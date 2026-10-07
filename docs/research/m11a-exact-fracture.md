@@ -510,3 +510,34 @@ of the accepted merges.
 - **Welds (C7)**: the grown-plane test needs nothing but the exact parts; at C5 the comparison becomes exact against
   exact. Pieces made at run time (children against neighbours, impact.c) were not compared here.
 - The object hook stays useful for C5's authored-part checks (or goes, once parts are exact in the world).
+
+## C4: physics hulls from known topology, the Box3D side (2026-10-07)
+
+Built beside the engine; nothing calls it yet, and every `lpf_bench` hash is the same.
+
+- **The patch** (`extern/box3d/src/hull.c`, in PATCHES.md): `b3CreateHullFromFaces( points, pointCount, planes,
+  faceSizes, faceCount, indices )` takes a plane per face and the face loops back to back (counter clockwise from
+  outside) and keeps their order: vertex i is point i, face i is loop i, each face's edge starts at its loop's first
+  point. The step after quickhull (layout, SOA copies, bounds, bulk properties, hash) is split off the end of
+  `b3CreateHull` as `b3MakeHull` and shared, so quickhull's hulls are byte for byte what they were. It returns NULL for
+  a surface that is open, not manifold (an edge used twice the same way, a twin on the same face, two fans at a point)
+  or inconsistently oriented, for bad indices or points, non-unit planes, over 128 vertices, faces or edges, and for no
+  volume or a centroid not behind every plane; convexity is the caller's. The bulk-property step reports degeneracy by
+  its return value only (its three debug `B3_VALIDATE`s become one on quickhull's result), and `b3IsValidHull`'s
+  checks are compiled in every build as `b3ValidateHull` (our presets define NDEBUG).
+- **The seam:** `lpPhys_CreateHullFromFaces` (plain data in our types), `lpPhys_IsValidHull`, `lpPhys_GetHullVolume`,
+  `LP_PHYS_MAX_HULL_FACES` and `_EDGES`; `lpShape_CreateHullFromFaces` gathers a shape's faces.
+- **`TestHullFromFaces`** on boxes, prisms, random hulls, cut boxes and about 13,700 parts and post-bombardment pieces
+  of walls, lumber, town, ruins and keep: every hull passes Box3D's checks and keeps the shape's points, planes and
+  loops bit for bit; none refused within the limits; centroids as quickhull's to 6e-7 of (radius + distance from the
+  origin); volumes within 1e-6 plus what float vertices an ulp off their planes leave open (two triangulations differ
+  by up to FLT_EPSILON x area x farthest coordinate; the worst used 0.41 of it). Bad inputs are refused one fault at a
+  time; the pinched corner only by the fan check (Box3D's own checks pass it).
+- **Cost:** on 5,784 town pieces, 0.97 µs a hull against quickhull's 3.4 µs (3.6x).
+- **For C6:** no face merging can rescue a big cell, so the limit is exactly V + F - 2 <= 128 edges (77 the most seen
+  here, 99 on C0's rungs). Quickhull split a face a float's width off its plane in 49 of 400 cut boxes and merged
+  near-coplanar faces in 4 of 5,784 town cells; hulls from faces keep the shape's faces, so hull order, contact features
+  and mass properties change at C6, and the hashes with them.
+- **Gates:** tests and the contract on msvc-release and clang-cl; every suite under ASan; the Spark's gcc 13.3 and
+  clang 18 (every suite); CI on all 14 legs (run 37600682266, branch `m11a-ci-c4`); the bench `same` on all 24 rows;
+  only `phys_box3d.c` sees Box3D.
