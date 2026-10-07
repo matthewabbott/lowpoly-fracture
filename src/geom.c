@@ -4,20 +4,59 @@
 
 #include <math.h>
 
+#if defined( _MSC_VER )
+#include <intrin.h>
+#endif
+
 static uint64_t lpAbs64( int64_t x )
 {
 	return x < 0 ? 0u - (uint64_t)x : (uint64_t)x;
 }
 
+// The number of trailing zero bits of x > 0
+static int lpTrailingZeros64( uint64_t x )
+{
+#if defined( _MSC_VER )
+	unsigned long index;
+	_BitScanForward64( &index, x );
+	return (int)index;
+#elif defined( __GNUC__ ) || defined( __clang__ )
+	return __builtin_ctzll( x );
+#else
+	int n = 0;
+	while ( ( x & 1u ) == 0 )
+	{
+		x >>= 1;
+		n += 1;
+	}
+	return n;
+#endif
+}
+
+// Stein's binary gcd: Euclid's answer (a gcd is unique) without a division. Euclid's 64-bit remainders (40 to 90 cycles
+// each on x64) made a bisector cost about 140 ns, 15 classifications (milestone 11a, C2b). gcd(0, b) = b.
 static uint64_t lpGcd64( uint64_t a, uint64_t b )
 {
-	while ( b != 0 )
+	if ( a == 0 || b == 0 )
 	{
-		uint64_t r = a % b;
-		a = b;
-		b = r;
+		return a | b;
 	}
-	return a;
+	if ( a == 1 || b == 1 )
+	{
+		return 1; // the common case of a gcd of three (a primitive pair first)
+	}
+	int shift = lpTrailingZeros64( a | b );
+	a >>= lpTrailingZeros64( a );
+	do
+	{
+		// Both odd: the smaller stays, the difference (even) goes on; minimum and maximum without a branch
+		b >>= lpTrailingZeros64( b );
+		uint64_t low = a < b ? a : b;
+		b = ( a < b ? b : a ) - low;
+		a = low;
+	}
+	while ( b != 0 );
+	return a << shift;
 }
 
 static bool lpGeomFail( lpGeomReject* why, lpGeomReject reason )
@@ -67,6 +106,21 @@ bool lpIPlane_IsValid( const lpIPlane* plane )
 	return l1 > 0 && lpAbs64( plane->d ) <= (uint64_t)l1 * LP_GRID_RANGE && g == 1;
 }
 
+// x / g, exactly: no division when g is 1 (most planes), a 32-bit one when both fit (a 64-bit division costs 40 to 90
+// cycles on x64)
+static uint64_t lpDivideExact( uint64_t x, uint64_t g )
+{
+	if ( g == 1 )
+	{
+		return x;
+	}
+	if ( ( x | g ) <= 0xFFFFFFFFu )
+	{
+		return (uint32_t)x / (uint32_t)g;
+	}
+	return x / g;
+}
+
 // The canonical half-space v.x <= v.m2 / 2 (a plane through the half-grid point m2 / 2, which lies within the grid's
 // range): v divided by its gcd, then doubled only when the offset would be a half. Every constructor ends here.
 static bool lpIPlane_Through( const int64_t v[3], const int64_t m2[3], lpIPlane* plane, lpGeomReject* why )
@@ -80,7 +134,7 @@ static bool lpIPlane_Through( const int64_t v[3], const int64_t m2[3], lpIPlane*
 	for ( int i = 0; i < 3; ++i )
 	{
 		// |v_i| / g <= 2^63 here; the range check follows before any product
-		uint64_t m = lpAbs64( v[i] ) / g;
+		uint64_t m = lpDivideExact( lpAbs64( v[i] ), g );
 		if ( m > LP_PLANE_NORMAL_MAX )
 		{
 			return lpGeomFail( why, lp_geomNormalRange );
@@ -482,15 +536,30 @@ lpI128 lpIVertex_Evaluate( const lpIVertex* vertex, const lpIPlane* plane )
 // 2^-45: an estimate further than this (relative) from a rounding boundary is on its side (the estimate is within 2^-50)
 #define LP_ROUND_SLACK ( 1.0 / 35184372088832.0 )
 
-int64_t lpGeom_RoundToGrid( lpI128 x, lpI128 w )
+// lpGeom_RoundToGrid with w's double given (dw = lpI128_ToDouble( w ): a vertex converts its w once for its three
+// coordinates). The estimate is lpGeom_Ratio's bit for bit, written out (MSVC calls lpGeom_Ratio rather than inline it,
+// through 16-byte temporaries).
+static int64_t lpRoundToGrid( const lpI128* xp, const lpI128* wp, double dw )
 {
+	lpI128 x = *xp;
+	lpI128 w = *wp;
 	LP_ASSERT( lpI128_Sign( w ) > 0 );
-	double e = lpGeom_Ratio( x, w );
+	double e = lpI128_ToDouble( x ) / dw;
 	double ae = e < 0.0 ? -e : e;
 	LP_ASSERT( ae <= 1125899906842624.0 ); // 2^50 (an estimate of a value just below may round to it)
+	// The nearest integer to ae, halves up (ae - f is exact)
+#if defined( __aarch64__ ) || defined( _M_ARM64 ) || defined( _M_ARM64EC )
+	// ARM64: floor is an instruction, and the selects do not branch
 	double f = floor( ae );
-	double r = ae - f >= 0.5 ? f + 1.0 : f; // ae - f is exact
+	double r = ae - f >= 0.5 ? f + 1.0 : f;
 	int64_t q = e < 0.0 ? -(int64_t)r : (int64_t)r;
+#else
+	// x64: floor is a library call below SSE4.1, and the truncation (exact for ae < 2^63) is the same; the half added as
+	// an integer, without a branch on the fraction (as good as random; C2b)
+	double f = (double)(int64_t)ae;
+	int64_t magnitude = (int64_t)f + ( ae - f >= 0.5 ? 1 : 0 );
+	int64_t q = e < 0.0 ? -magnitude : magnitude;
+#endif
 	// e - q is exact (Sterbenz: q within a factor of two of e, or q = 0); the estimate is within ae 2^-50 of x / w
 	double frac = e - (double)q;
 	frac = frac < 0.0 ? -frac : frac;
@@ -516,6 +585,19 @@ int64_t lpGeom_RoundToGrid( lpI128 x, lpI128 w )
 		}
 		return q;
 	}
+}
+
+int64_t lpGeom_RoundToGrid( lpI128 x, lpI128 w )
+{
+	return lpRoundToGrid( &x, &w, lpI128_ToDouble( w ) );
+}
+
+void lpIVertex_RoundToGrid( const lpIVertex* v, int64_t out[3] )
+{
+	double dw = lpI128_ToDouble( v->w );
+	out[0] = lpRoundToGrid( &v->x, &v->w, dw );
+	out[1] = lpRoundToGrid( &v->y, &v->w, dw );
+	out[2] = lpRoundToGrid( &v->z, &v->w, dw );
 }
 
 static uint32_t lpBitsOfFloat( float value )
@@ -584,17 +666,21 @@ static int lpCompareToMidpoint( lpI128 a, lpI128 w, double m )
 	return lpI128_Compare( lpI128_Shl( a, -s ), wk );
 }
 
-float lpGeom_RoundToFloat( lpI128 x, lpI128 w )
+// lpGeom_RoundToFloat with w's double given (dw = lpI128_ToDouble( w ), as lpRoundToGrid)
+static float lpRoundToFloat( const lpI128* xp, const lpI128* wp, double dw )
 {
+	lpI128 x = *xp;
+	lpI128 w = *wp;
 	LP_ASSERT( lpI128_Sign( w ) > 0 );
-	int sign = lpI128_Sign( x );
-	if ( sign == 0 )
+	if ( lpI128_IsZero( x ) )
 	{
 		return 0.0f;
 	}
-	lpI128 a = sign < 0 ? lpI128_Neg( x ) : x;
-	double e = lpGeom_Ratio( a, w ) * ( 1.0 / 65536.0 );
-	float f = (float)e; // the float nearest the estimate; a / (w 2^16) is a normal float's distance from it at most
+	// lpGeom_Ratio of |x| and w, bit for bit, without making |x| or branching on the sign (as good as random): the
+	// conversion is odd (lpI128_ToDouble of -x is minus that of x), so |x|'s double is the magnitude of x's
+	uint32_t negative = (uint32_t)( x.hi >> 63 );
+	double e = fabs( lpI128_ToDouble( x ) ) / dw * ( 1.0 / 65536.0 );
+	float f = (float)e; // the float nearest the estimate; |x| / (w 2^16) is a normal float's distance from it at most
 	for ( ;; )
 	{
 		uint32_t bits = lpBitsOfFloat( f );
@@ -607,6 +693,7 @@ float lpGeom_RoundToFloat( lpI128 x, lpI128 w )
 			break;
 		}
 		bool odd = ( bits & 1u ) != 0; // at a midpoint, the even significand
+		lpI128 a = negative != 0 ? lpI128_Neg( x ) : x;
 		int below = lpCompareToMidpoint( a, w, lower );
 		if ( below < 0 || ( below == 0 && odd ) )
 		{
@@ -621,5 +708,24 @@ float lpGeom_RoundToFloat( lpI128 x, lpI128 w )
 		}
 		break;
 	}
-	return sign < 0 ? -f : f;
+#if defined( LP_INT128_BRANCHLESS )
+	return lpFloatOfBits( lpBitsOfFloat( f ) | negative << 31 ); // -f when x < 0, without MSVC's branch
+#else
+	return negative != 0 ? -f : f;
+#endif
+}
+
+float lpGeom_RoundToFloat( lpI128 x, lpI128 w )
+{
+	return lpRoundToFloat( &x, &w, lpI128_ToDouble( w ) );
+}
+
+lpVec3 lpIVertex_RoundToFloat( const lpIVertex* v )
+{
+	double dw = lpI128_ToDouble( v->w );
+	lpVec3 r;
+	r.x = lpRoundToFloat( &v->x, &v->w, dw );
+	r.y = lpRoundToFloat( &v->y, &v->w, dw );
+	r.z = lpRoundToFloat( &v->z, &v->w, dw );
+	return r;
 }

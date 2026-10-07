@@ -55,3 +55,8 @@ int lpBenchExactVoronoi( const char* path, int onlyJob, int repeat );
 // job's best of n summed, with what the exact pieces are worth (valid, holding their cells exactly). 0 when they check
 // out, 5 when not, 1 when the file cannot be read.
 int lpBenchExactMerge( const char* path, int onlyJob, int repeat );
+
+// --replay-fractures path --whole-jobs (milestone 11a, C2b): the jobs whose pattern gives fewer than two cells, why
+// (by pattern, and for the Voronoi pattern where the focus lies against the piece), and what they cost against the
+// jobs that split, each job's best of n summed. 0, or 1 when the file cannot be read.
+int lpBenchWholeJobs( const char* path, int onlyJob, int repeat );

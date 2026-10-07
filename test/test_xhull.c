@@ -515,6 +515,68 @@ static int FuzzSet( lpRandom* rng, int32_t ( *out )[3], int* kind )
 	return count;
 }
 
+// A grid point strictly inside a solid hull by its faces (n.p < d), as C3's merge tested its keep-out points
+static bool FacesHoldStrictly( const lpGeomHull* hull, const int32_t p[3] )
+{
+	for ( int f = 0; f < hull->faceCount; ++f )
+	{
+		const lpHullFace* face = hull->faces + f;
+		lpI128 s = lpI128_Add( lpI128_Add( lpI128_Mul64( face->n[0], p[0] ), lpI128_Mul64( face->n[1], p[1] ) ),
+							   lpI128_Mul64( face->n[2], p[2] ) );
+		if ( lpI128_Compare( s, face->d ) >= 0 )
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+// C2b: the triangulation decides as the faces do, on probes made without a draw (the fuzz's sets stay C3's): each
+// point, the points a unit off it on each axis, the midpoints of consecutive points, and the mean
+static int CheckTriangulation( const int32_t ( *points )[3], int count, const lpGeomHull* hull, lpHullTriangulation* tri,
+							   int* probes, int* inside )
+{
+	ENSURE( lpGeom_HullTriangulate( points, count, tri ) == hull->kind );
+	if ( hull->kind != lp_hullSolid )
+	{
+		return 0;
+	}
+	ENSURE( lpI128_Equal( lpHullTriangulation_Volume6( tri ), lpGeomHull_Volume6( hull ) ) );
+	int64_t sum[3] = { 0, 0, 0 };
+	for ( int i = 0; i < count; ++i )
+	{
+		for ( int probe = 0; probe < 8; ++probe )
+		{
+			int32_t q[3] = { points[i][0], points[i][1], points[i][2] };
+			if ( probe >= 1 && probe <= 6 )
+			{
+				int axis = ( probe - 1 ) / 2;
+				int step = ( probe & 1 ) != 0 ? 1 : -1;
+				q[axis] = q[axis] + step >= -LP_GRID_RANGE && q[axis] + step <= LP_GRID_RANGE ? q[axis] + step : q[axis];
+			}
+			else if ( probe == 7 )
+			{
+				const int32_t* o = points[i + 1 < count ? i + 1 : 0];
+				for ( int k = 0; k < 3; ++k )
+				{
+					q[k] = (int32_t)( ( (int64_t)q[k] + o[k] ) / 2 );
+				}
+			}
+			bool held = FacesHoldStrictly( hull, q );
+			ENSURE( lpHullTriangulation_HoldsStrictly( tri, q ) == held );
+			*probes += 1;
+			*inside += held ? 1 : 0;
+		}
+		for ( int k = 0; k < 3; ++k )
+		{
+			sum[k] += points[i][k];
+		}
+	}
+	int32_t mean[3] = { (int32_t)( sum[0] / count ), (int32_t)( sum[1] / count ), (int32_t)( sum[2] / count ) };
+	ENSURE( lpHullTriangulation_HoldsStrictly( tri, mean ) == FacesHoldStrictly( hull, mean ) );
+	return 0;
+}
+
 static int TestHullFuzz( void )
 {
 	enum
@@ -525,6 +587,8 @@ static int TestHullFuzz( void )
 	lpRandom_Seed( &rng, 0xC3A11ull, 1 );
 	lpGeomHull* hull = malloc( sizeof( lpGeomHull ) );
 	lpGeomHull* again = malloc( sizeof( lpGeomHull ) );
+	lpHullTriangulation* tri = malloc( sizeof( lpHullTriangulation ) );
+	int probes = 0, held = 0;
 	Brute* br = malloc( sizeof( Brute ) );
 	int32_t points[LP_HULL_MAX_POINTS][3], shuffled[LP_HULL_MAX_POINTS][3];
 	int kinds[8] = { 0 }, byKind[7] = { 0 }, wide = 0, maxFaces = 0, maxVertices = 0, coplanarMerged = 0, skipped = 0;
@@ -577,6 +641,7 @@ static int TestHullFuzz( void )
 			ENSURE( CompareNormals( again->faces[f].n, hull->faces[f].n ) == 0 && again->faces[f].first == hull->faces[f].first &&
 					again->faces[f].count == hull->faces[f].count );
 		}
+		ENSURE( CheckTriangulation( (const int32_t( * )[3])points, count, hull, tri, &probes, &held ) == 0 );
 	}
 	printf( "  %d sets (random %d, lattice %d, coplanar %d, collinear %d, repeats %d, on faces and edges %d, whole range "
 			"%d): solid %d, flat %d, line %d, point %d; %d int128; up to %d faces, %d vertices; %d faces of four "
@@ -584,6 +649,8 @@ static int TestHullFuzz( void )
 			lp_sets, byKind[0], byKind[1], byKind[2], byKind[3], byKind[4], byKind[5], byKind[6], kinds[lp_hullSolid],
 			kinds[lp_hullFlat], kinds[lp_hullLine], kinds[lp_hullPoint], wide, maxFaces, maxVertices, coplanarMerged, skipped );
 	ENSURE( kinds[lp_hullFailed] == 0 );
+	printf( "  the triangulation's volume and inside as the faces': %d probes, %d strictly inside\n", probes, held );
+	ENSURE( held > 0 && held < probes );
 
 	// Limits: empty, too many, off the grid
 	ENSURE( lpGeom_Hull( (const int32_t( * )[3])points, 0, hull ) == lp_hullEmpty );
@@ -591,6 +658,7 @@ static int TestHullFuzz( void )
 	points[0][0] = LP_GRID_RANGE + 1;
 	ENSURE( lpGeom_Hull( (const int32_t( * )[3])points, 4, hull ) == lp_hullOffGrid );
 	free( br );
+	free( tri );
 	free( again );
 	free( hull );
 	return 0;
@@ -750,7 +818,7 @@ typedef struct PartTally
 typedef struct PartRun
 {
 	PartTally* tally;
-	lpXPoly* scratch;
+	lpXWork* scratch;
 	lpPoly* poly;
 } PartRun;
 
@@ -849,7 +917,7 @@ static void PartHook( void* context, const lpWorld* world, const lpObjectDef* de
 
 	// Welds: the object's pieces as lpTryBond tries them
 	const lpBody* b = world->bodies.data + body;
-	lpXPoly* work = malloc( 2 * sizeof( lpXPoly ) );
+	lpXWork* work = malloc( sizeof( lpXWork ) );
 	for ( int k = first; k < b->pieces.count; ++k )
 	{
 		const lpPiece* pa = world->pieces.data + b->pieces.data[k];
@@ -955,7 +1023,7 @@ static void AddTally( PartTally* all, const PartTally* t )
 static int TestAuthoredHulls( void )
 {
 	PartRun run;
-	run.scratch = malloc( sizeof( lpXPoly ) );
+	run.scratch = malloc( sizeof( lpXWork ) );
 	run.poly = malloc( sizeof( lpPoly ) );
 	PartTally* tallies = calloc( lp_sceneCount + 2, sizeof( PartTally ) );
 	PartTally* all = tallies + lp_sceneCount + 1;
@@ -1020,7 +1088,7 @@ static lpShape* ShapeOf( const lpXPoly* x, lpPoly* poly )
 }
 
 // An axis-aligned box of integer bounds
-static bool IntBox( const int64_t lo[3], const int64_t hi[3], lpXPoly* out, lpXPoly* scratch )
+static bool IntBox( const int64_t lo[3], const int64_t hi[3], lpXPoly* out, lpXWork* scratch )
 {
 	lpIPlane planes[6];
 	for ( int i = 0; i < 3; ++i )
@@ -1040,8 +1108,8 @@ static int TestGrownFuzz( void )
 	lpRandom rng;
 	lpRandom_Seed( &rng, 0x6E0E5ull, 3 );
 	lpXPoly* x = malloc( 4 * sizeof( lpXPoly ) );
-	lpXPoly* work = malloc( 2 * sizeof( lpXPoly ) );
-	lpXPoly* scratch = malloc( sizeof( lpXPoly ) );
+	lpXWork* work = malloc( sizeof( lpXWork ) );
+	lpXWork* scratch = malloc( sizeof( lpXWork ) );
 	lpGeomHull* hull = malloc( sizeof( lpGeomHull ) );
 	lpPoly* poly = malloc( sizeof( lpPoly ) );
 
@@ -1226,7 +1294,7 @@ static int TestMergePieces( void )
 			lo[i] = (int64_t)centre[i] - h;
 			hi[i] = (int64_t)centre[i] + h;
 		}
-		ENSURE( IntBox( lo, hi, whole, scratch ) );
+		ENSURE( IntBox( lo, hi, whole, &work->clip ) );
 		int cuts = (int)( lpRandom_Next( &rng ) % 4u );
 		for ( int k = 0; k < cuts; ++k )
 		{

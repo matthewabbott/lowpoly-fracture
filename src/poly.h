@@ -90,6 +90,10 @@ float lpPoly_MaxDistanceSquared( const lpPoly* poly, lpVec3 point );
 // of the true distance near edges and corners.
 float lpPoly_SignedDistance( const lpPoly* poly, lpVec3 point );
 
+// lpPoly_SignedDistance( poly, point ) > -margin, decided at the first face plane less than margin above the point (the
+// same face distances, so the same answer; milestone 11a, C2b): a point not inside by the margin
+bool lpPoly_OutsideMargin( const lpPoly* poly, lpVec3 point, float margin );
+
 // Topology and geometry checks for tests: closed 2-manifold with consistent orientation, planar faces,
 // convex (every vertex behind every plane), Euler characteristic 2.
 bool lpPoly_IsValid( const lpPoly* poly, float tolerance );

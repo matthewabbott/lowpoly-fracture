@@ -32,6 +32,7 @@ typedef struct lpXVoronoiStats
 	int faceBins[LP_CELL_BINS];
 	int vertexBins[LP_CELL_BINS];
 	lpXClipStats clip;
+	int poolMoves; // lpXPool_Reserve's (C2b; never on the recorded jobs)
 
 	// The phases (when profile is set; timers per cell): sites (draw, rounding, sorts), clips, rounding to floats, mass
 	// and shape
@@ -42,10 +43,12 @@ typedef struct lpXVoronoiStats
 	double shapeMs;
 } lpXVoronoiStats;
 
-// The stage's room, about 1.8 MB: allocate it once
+// The stage's room, about 1.9 MB: allocate it once per job (or thread). Each cell is clipped as an lpXCell in the pool,
+// whose base is the parent's vertices (milestone 11a, C2b), and made a polyhedron once.
 typedef struct lpXVoronoiWork
 {
-	lpXPoly scratch;
+	lpXWork clip;
+	lpXCell parent;				 // the parent as a cell, its vertices the pool's base
 	lpXPoly cells[LP_MAX_SITES]; // the exact cells the stage returned, in its order
 	int32_t sites[LP_MAX_SITES][3];
 	int siteCount;

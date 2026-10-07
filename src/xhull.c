@@ -70,27 +70,10 @@ static uint64_t lpHullAbs( int64_t x )
 
 enum
 {
-	lp_hullMaxTris = LP_HULL_MAX_FACES, // 2 V - 4 for the V points a triangulation can hold
+	lp_hullMaxTris = LP_HULL_MAX_TRIS,
 };
 
-typedef struct lpHullTri
-{
-	int64_t n[3];  // (v1 - v0) x (v2 - v0), outward
-	uint8_t v[3];  // sorted point indices, counter clockwise from outside
-	int16_t nb[3]; // the triangle across edge v[k] -> v[k + 1]
-	bool alive;
-	bool visible;
-} lpHullTri;
-
-typedef struct lpHullBuild
-{
-	const int32_t ( *p )[3];
-	bool wide;
-	lpHullTri tris[lp_hullMaxTris];
-	int triCount; // slots used so far
-	int16_t free[lp_hullMaxTris];
-	int freeCount;
-} lpHullBuild;
+typedef lpHullTriangulation lpHullBuild;
 
 static int lpHullAddTri( lpHullBuild* b, int v0, int v1, int v2 )
 {
@@ -103,8 +86,16 @@ static int lpHullAddTri( lpHullBuild* b, int v0, int v1, int v2 )
 	tri->nb[0] = tri->nb[1] = tri->nb[2] = -1;
 	tri->alive = true;
 	tri->visible = false;
+	b->mark[t] = 0;
 	lpHullNormal( b->p[v0], b->p[v1], b->p[v2], tri->n );
 	return t;
+}
+
+// True when q is strictly beyond triangle t's plane (t alive)
+static bool lpHullSees( const lpHullBuild* b, int t, int q )
+{
+	const lpHullTri* tri = b->tris + t;
+	return tri->alive && lpHullSide( tri->n, b->p[tri->v[0]], b->p[q], b->wide ) > 0;
 }
 
 // The edge of t that runs a -> b, or -1
@@ -123,16 +114,60 @@ static int lpHullEdge( const lpHullTri* t, int a, int b )
 // Adds point q beyond the triangles it sees strictly; false on an inconsistency (never: every test is exact)
 static bool lpHullInsert( lpHullBuild* b, int q )
 {
-	int visibleCount = 0;
-	for ( int t = 0; t < b->triCount; ++t )
+	// The triangles q sees strictly (milestone 11a, C2b; testing every slot was a third of the hull's time). They are one
+	// disc of the surface (the horizon below is one cycle), so a walk across edges from one of them finds them all, testing
+	// only them and their neighbours. The first: among the triangles the last point made, which q, the next point in
+	// sorted order, most often sees; else the first slot that sees it. Then in slot order, so that everything below runs
+	// as it did when every slot was tested: the same triangles in the same slots. Outside an insertion no triangle is
+	// marked visible.
+	int start = -1;
+	for ( int r = 0; r < b->recentCount && start < 0; ++r )
 	{
-		lpHullTri* tri = b->tris + t;
-		tri->visible = tri->alive && lpHullSide( tri->n, b->p[tri->v[0]], b->p[q], b->wide ) > 0;
-		visibleCount += tri->visible ? 1 : 0;
+		start = lpHullSees( b, b->recent[r], q ) ? b->recent[r] : -1;
 	}
-	if ( visibleCount == 0 )
+	for ( int t = 0; t < b->triCount && start < 0; ++t )
+	{
+		start = lpHullSees( b, t, q ) ? t : -1;
+	}
+	if ( start < 0 )
 	{
 		return true; // inside the hull or on it
+	}
+	b->stamp += 1;
+	int16_t seen[lp_hullMaxTris];
+	int visibleCount = 0;
+	seen[visibleCount++] = (int16_t)start;
+	b->mark[start] = b->stamp;
+	b->tris[start].visible = true;
+	for ( int i = 0; i < visibleCount; ++i )
+	{
+		const lpHullTri* tri = b->tris + seen[i];
+		for ( int k = 0; k < 3; ++k )
+		{
+			int u = tri->nb[k];
+			if ( b->mark[u] == b->stamp )
+			{
+				continue;
+			}
+			b->mark[u] = b->stamp;
+			bool sees = lpHullSees( b, u, q );
+			b->tris[u].visible = sees;
+			if ( sees )
+			{
+				seen[visibleCount++] = (int16_t)u;
+			}
+		}
+	}
+	for ( int i = 1; i < visibleCount; ++i )
+	{
+		int16_t t = seen[i];
+		int j = i - 1;
+		while ( j >= 0 && seen[j] > t )
+		{
+			seen[j + 1] = seen[j];
+			j -= 1;
+		}
+		seen[j + 1] = t;
 	}
 
 	// The horizon: edges of seen triangles whose neighbour is not seen. They form one cycle (q sees a disc of the
@@ -145,13 +180,9 @@ static bool lpHullInsert( lpHullBuild* b, int q )
 	int16_t outside[lp_maxHorizon];
 	int16_t startOf[LP_HULL_MAX_POINTS], endOf[LP_HULL_MAX_POINTS];
 	int count = 0;
-	for ( int t = 0; t < b->triCount; ++t )
+	for ( int s = 0; s < visibleCount; ++s )
 	{
-		const lpHullTri* tri = b->tris + t;
-		if ( tri->visible == false )
-		{
-			continue;
-		}
+		const lpHullTri* tri = b->tris + seen[s];
 		for ( int k = 0; k < 3; ++k )
 		{
 			int u = tri->nb[k];
@@ -189,14 +220,12 @@ static bool lpHullInsert( lpHullBuild* b, int q )
 	}
 
 	// The seen triangles go; a cone from q to the horizon replaces them
-	for ( int t = 0; t < b->triCount; ++t )
+	for ( int s = 0; s < visibleCount; ++s )
 	{
-		if ( b->tris[t].visible )
-		{
-			b->tris[t].alive = false;
-			b->tris[t].visible = false;
-			b->free[b->freeCount++] = (int16_t)t;
-		}
+		int t = seen[s];
+		b->tris[t].alive = false;
+		b->tris[t].visible = false;
+		b->free[b->freeCount++] = (int16_t)t;
 	}
 	int16_t made[lp_maxHorizon];
 	for ( int h = 0; h < count; ++h )
@@ -224,6 +253,8 @@ static bool lpHullInsert( lpHullBuild* b, int q )
 		tri->nb[1] = made[next];
 		tri->nb[2] = made[prev];
 	}
+	memcpy( b->recent, made, sizeof( made[0] ) * (size_t)count );
+	b->recentCount = count;
 	return true;
 }
 
@@ -243,25 +274,31 @@ static lpHullKind lpHullDone( lpGeomHull* hull, lpHullKind kind )
 	return kind;
 }
 
-lpHullKind lpGeom_Hull( const int32_t ( *points )[3], int count, lpGeomHull* hull )
+static lpHullKind lpHullTriangulationDone( lpHullTriangulation* t, lpHullKind kind )
 {
-	hull->vertexCount = 0;
-	hull->faceCount = 0;
-	hull->indexCount = 0;
-	hull->wide = false;
+	t->kind = kind;
+	return kind;
+}
+
+lpHullKind lpGeom_HullTriangulate( const int32_t ( *points )[3], int count, lpHullTriangulation* t )
+{
+	t->wide = false;
+	t->count = 0;
+	t->triCount = 0;
+	t->freeCount = 0;
 	if ( count > LP_HULL_MAX_POINTS )
 	{
-		return lpHullDone( hull, lp_hullTooMany );
+		return lpHullTriangulationDone( t, lp_hullTooMany );
 	}
 	if ( count <= 0 )
 	{
-		return lpHullDone( hull, lp_hullEmpty );
+		return lpHullTriangulationDone( t, lp_hullEmpty );
 	}
 	for ( int i = 0; i < count; ++i )
 	{
 		if ( lpGrid_Contains( points[i] ) == false )
 		{
-			return lpHullDone( hull, lp_hullOffGrid );
+			return lpHullTriangulationDone( t, lp_hullOffGrid );
 		}
 	}
 
@@ -277,8 +314,8 @@ lpHullKind lpGeom_Hull( const int32_t ( *points )[3], int count, lpGeomHull* hul
 		}
 		order[j + 1] = i;
 	}
-	int32_t p[LP_HULL_MAX_POINTS][3];
-	int source[LP_HULL_MAX_POINTS];
+	int32_t( *p )[3] = t->p;
+	int* source = t->source;
 	int m = 0;
 	for ( int k = 0; k < count; ++k )
 	{
@@ -302,10 +339,11 @@ lpHullKind lpGeom_Hull( const int32_t ( *points )[3], int count, lpGeomHull* hul
 		}
 		wide = wide || (int64_t)hi - lo > LP_HULL_SPAN64;
 	}
-	hull->wide = wide;
+	t->wide = wide;
+	t->count = m;
 	if ( m == 1 )
 	{
-		return lpHullDone( hull, lp_hullPoint );
+		return lpHullTriangulationDone( t, lp_hullPoint );
 	}
 
 	// The first tetrahedron: points 0 and 1, the first point off their line, the first point off their plane
@@ -318,7 +356,7 @@ lpHullKind lpGeom_Hull( const int32_t ( *points )[3], int count, lpGeomHull* hul
 	}
 	if ( c < 0 )
 	{
-		return lpHullDone( hull, lp_hullLine );
+		return lpHullTriangulationDone( t, lp_hullLine );
 	}
 	int d = -1;
 	int64_t base[3];
@@ -329,15 +367,11 @@ lpHullKind lpGeom_Hull( const int32_t ( *points )[3], int count, lpGeomHull* hul
 	}
 	if ( d < 0 )
 	{
-		return lpHullDone( hull, lp_hullFlat );
+		return lpHullTriangulationDone( t, lp_hullFlat );
 	}
 
-	lpHullBuild build; // about 12 KB of stack
-	lpHullBuild* b = &build;
-	b->p = (const int32_t( * )[3])p;
-	b->wide = wide;
-	b->triCount = 0;
-	b->freeCount = 0;
+	lpHullBuild* b = t;
+	b->stamp = 0;
 	int corners[4] = { 0, 1, c, d };
 	// The four faces (three corners) and the corner opposite each
 	static const uint8_t lp_tetra[4][4] = { { 0, 1, 2, 3 }, { 0, 1, 3, 2 }, { 0, 2, 3, 1 }, { 1, 2, 3, 0 } };
@@ -347,21 +381,22 @@ lpHullKind lpGeom_Hull( const int32_t ( *points )[3], int count, lpGeomHull* hul
 		int w = corners[lp_tetra[f][3]];
 		if ( lpGeom_Orient( p[x], p[y], p[z], p[w], wide ) > 0 )
 		{
-			int t = y; // the opposite corner must be inside: turn the face over
+			int swap = y; // the opposite corner must be inside: turn the face over
 			y = z;
-			z = t;
+			z = swap;
 		}
-		lpHullAddTri( b, x, y, z );
+		b->recent[f] = (int16_t)lpHullAddTri( b, x, y, z );
 	}
-	for ( int t = 0; t < 4; ++t )
+	b->recentCount = 4;
+	for ( int f = 0; f < 4; ++f )
 	{
 		for ( int k = 0; k < 3; ++k )
 		{
 			for ( int u = 0; u < 4; ++u )
 			{
-				if ( u != t && lpHullEdge( b->tris + u, b->tris[t].v[k < 2 ? k + 1 : 0], b->tris[t].v[k] ) >= 0 )
+				if ( u != f && lpHullEdge( b->tris + u, b->tris[f].v[k < 2 ? k + 1 : 0], b->tris[f].v[k] ) >= 0 )
 				{
-					b->tris[t].nb[k] = (int16_t)u;
+					b->tris[f].nb[k] = (int16_t)u;
 				}
 			}
 		}
@@ -377,8 +412,27 @@ lpHullKind lpGeom_Hull( const int32_t ( *points )[3], int count, lpGeomHull* hul
 	if ( ok == false )
 	{
 		LP_ASSERT( false );
-		return lpHullDone( hull, lp_hullFailed );
+		return lpHullTriangulationDone( t, lp_hullFailed );
 	}
+	return lpHullTriangulationDone( t, lp_hullSolid );
+}
+
+lpHullKind lpGeom_HullFaces( const lpHullTriangulation* triangulation, lpGeomHull* hull )
+{
+	hull->vertexCount = 0;
+	hull->faceCount = 0;
+	hull->indexCount = 0;
+	hull->wide = triangulation->wide;
+	if ( triangulation->kind != lp_hullSolid )
+	{
+		return lpHullDone( hull, triangulation->kind );
+	}
+	const lpHullBuild* b = triangulation;
+	const int32_t( *p )[3] = (const int32_t( * )[3])triangulation->p;
+	const int* source = triangulation->source;
+	int m = triangulation->count;
+	bool wide = triangulation->wide;
+	bool ok = true;
 
 	// Faces: triangles exactly coplanar across an edge are one face (union-find, the lowest triangle the root)
 	int16_t parent[lp_hullMaxTris];
@@ -558,6 +612,66 @@ lpHullKind lpGeom_Hull( const int32_t ( *points )[3], int count, lpGeomHull* hul
 	return lpHullDone( hull, lp_hullSolid );
 }
 
+lpHullKind lpGeom_Hull( const int32_t ( *points )[3], int count, lpGeomHull* hull )
+{
+	lpHullTriangulation t; // about 15 KB of stack
+	lpGeom_HullTriangulate( points, count, &t );
+	return lpGeom_HullFaces( &t, hull );
+}
+
+lpI128 lpHullTriangulation_Volume6( const lpHullTriangulation* t )
+{
+	lpI128 sum = lpI128_FromI64( 0 );
+	if ( t->kind != lp_hullSolid )
+	{
+		return sum;
+	}
+	// Tetrahedra from the first point (any reference point gives the same exact sum over a closed surface)
+	const int32_t* r = t->p[0];
+	for ( int k = 0; k < t->triCount; ++k )
+	{
+		const lpHullTri* tri = t->tris + k;
+		if ( tri->alive == false )
+		{
+			continue;
+		}
+		// det[a - r; b - r; c - r] = (a - r).((b - r) x (c - r)): below 3 2^73
+		int64_t n[3];
+		const int32_t* a = t->p[tri->v[0]];
+		lpHullNormal( r, t->p[tri->v[1]], t->p[tri->v[2]], n );
+		for ( int i = 0; i < 3; ++i )
+		{
+			sum = lpI128_Add( sum, lpI128_Mul64( n[i], (int64_t)a[i] - r[i] ) );
+		}
+	}
+	return sum;
+}
+
+bool lpHullTriangulation_HoldsStrictly( const lpHullTriangulation* t, const int32_t p[3] )
+{
+	if ( t->kind != lp_hullSolid )
+	{
+		return false;
+	}
+	for ( int k = 0; k < t->triCount; ++k )
+	{
+		const lpHullTri* tri = t->tris + k;
+		if ( tri->alive == false )
+		{
+			continue;
+		}
+		// n.(p - a), n below 2^49 and p - a below 2^25: int128
+		const int32_t* a = t->p[tri->v[0]];
+		lpI128 s = lpI128_Add( lpI128_Mul64( tri->n[0], (int64_t)p[0] - a[0] ), lpI128_Mul64( tri->n[1], (int64_t)p[1] - a[1] ) );
+		s = lpI128_Add( s, lpI128_Mul64( tri->n[2], (int64_t)p[2] - a[2] ) );
+		if ( lpI128_Sign( s ) >= 0 )
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
 lpI128 lpGeomHull_Volume6( const lpGeomHull* hull )
 {
 	lpI128 sum = lpI128_FromI64( 0 );
@@ -585,7 +699,7 @@ lpI128 lpGeomHull_Volume6( const lpGeomHull* hull )
 	return sum;
 }
 
-lpXBuild lpXPoly_FromHull( const lpGeomHull* hull, lpXPoly* out, lpXPoly* scratch )
+lpXBuild lpXPoly_FromHull( const lpGeomHull* hull, lpXPoly* out, lpXWork* work )
 {
 	if ( hull->kind != lp_hullSolid )
 	{
@@ -603,7 +717,7 @@ lpXBuild lpXPoly_FromHull( const lpGeomHull* hull, lpXPoly* out, lpXPoly* scratc
 			return lp_xBadPlane;
 		}
 	}
-	return lpXPoly_FromPlanes( planes, NULL, NULL, hull->faceCount, out, scratch );
+	return lpXPoly_FromPlanes( planes, NULL, NULL, hull->faceCount, out, work );
 }
 
 bool lpGeomHull_FacePlane( const lpGeomHull* hull, int f, lpIPlane* plane )
@@ -876,7 +990,7 @@ static lpXBuild lpPartFail( lpXPartStats* stats, lpPartWork* w, lpXBuild result 
 	return result;
 }
 
-lpXBuild lpXPoly_FromPoints( const lpVec3* points, int count, uint8_t material, lpXPoly* out, lpXPoly* scratch,
+lpXBuild lpXPoly_FromPoints( const lpVec3* points, int count, uint8_t material, lpXPoly* out, lpXWork* work,
 							 lpXPartStats* stats )
 {
 	lpXPartStats ignored;
@@ -1019,7 +1133,7 @@ lpXBuild lpXPoly_FromPoints( const lpVec3* points, int count, uint8_t material, 
 		stats->exactPlanes += face->exact ? 1 : 0;
 		stats->snappedPlanes += face->exact ? 0 : 1;
 	}
-	lpXBuild built = lpXPoly_FromPlanes( w->planes, w->materials, w->tags, count2, out, scratch );
+	lpXBuild built = lpXPoly_FromPlanes( w->planes, w->materials, w->tags, count2, out, work );
 	if ( built != lp_xBuilt )
 	{
 		return lpPartFail( stats, w, built );
@@ -1110,13 +1224,13 @@ lpXBuild lpXPoly_FromPoints( const lpVec3* points, int count, uint8_t material, 
 	return lp_xBuilt;
 }
 
-lpXBuild lpXPoly_FromPart( const lpPartDef* part, lpXPoly* out, lpXPoly* scratch, lpXPartStats* stats )
+lpXBuild lpXPoly_FromPart( const lpPartDef* part, lpXPoly* out, lpXWork* work, lpXPartStats* stats )
 {
 	if ( part->pointCount > 0 )
 	{
-		return lpXPoly_FromPoints( part->points, part->pointCount, part->material, out, scratch, stats );
+		return lpXPoly_FromPoints( part->points, part->pointCount, part->material, out, work, stats );
 	}
-	lpXBuild built = lpXPoly_MakeBox( part->halfExtents, part->transform, part->material, out, scratch );
+	lpXBuild built = lpXPoly_MakeBox( part->halfExtents, part->transform, part->material, out, work );
 	if ( stats != NULL )
 	{
 		stats->parts += 1;

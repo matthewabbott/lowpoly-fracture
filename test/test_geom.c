@@ -338,6 +338,21 @@ static lpIPlane RandomPlane( lpRandom* rng, int32_t maxNormal )
 
 // ---- tests ----
 
+// C2's conversion as it was written, with the compiler's own unsigned conversions (C2b replaced them by lpU64_ToDouble)
+static double ToDoubleByCasts( lpI128 a )
+{
+	bool negative = ( a.hi >> 63 ) != 0;
+	uint64_t lo = negative ? 0u - a.lo : a.lo;
+	uint64_t hi = negative ? 0u - a.hi - ( a.lo != 0u ? 1u : 0u ) : a.hi;
+	double r = (double)hi * 18446744073709551616.0 + (double)lo;
+	return negative ? -r : r;
+}
+
+static bool SameBits( double a, double b )
+{
+	return memcmp( &a, &b, sizeof( a ) ) == 0;
+}
+
 static int CheckOps( lpI128 x, lpI128 y, int64_t a, int64_t b )
 {
 	ENSURE( lpI128_Equal( lpI128_Add( x, y ), lpI128_AddPortable( x, y ) ) );
@@ -381,6 +396,51 @@ static int CheckOps( lpI128 x, lpI128 y, int64_t a, int64_t b )
 	Wide error = WideAbs( WideSub( dw, WideFrom128( x ) ) );
 	ENSURE( WideCompare( WideShl( error, 51 ), WideAbs( WideFrom128( x ) ) ) <= 0 );
 	ENSURE( ( d < 0.0 ) == ( lpI128_Sign( x ) < 0 ) && ( d == 0.0 ) == lpI128_IsZero( x ) );
+
+	// C2b's: the conversion bit for bit as the compiler's unsigned conversions gave it
+	ENSURE( SameBits( d, ToDoubleByCasts( x ) ) );
+	ENSURE( SameBits( lpU64_ToDouble( x.lo ), (double)x.lo ) && SameBits( lpU64_ToDouble( x.hi ), (double)x.hi ) );
+	return 0;
+}
+
+// lpU64_ToDouble against (double)x where rounding decides: every bit length from 54 to 64, the bits below the double's
+// last one at each pattern a rounding turns on (zero, one, just below, at and just above the half, all ones), the last
+// bit odd and even (ties to even), and carries into the next power of two
+static int CheckU64Rounding( lpRandom* rng )
+{
+	int checked = 0;
+	for ( int length = 54; length <= 64; ++length )
+	{
+		int dropped = length - 53; // bits below the double's last one
+		uint64_t half = 1ull << ( dropped - 1 );
+		uint64_t low[] = { 0, 1, half - 1, half, half + 1, ( half << 1 ) - 1 };
+		for ( int r = 0; r < 200; ++r )
+		{
+			uint64_t significand = (uint64_t)lpRandom_Next( rng ) << 32; // one draw per statement (rule 13)
+			significand |= lpRandom_Next( rng );
+			significand &= ( 1ull << 53 ) - 1;
+			significand |= 1ull << 52;
+			significand = r == 0 ? ( 1ull << 53 ) - 1 : significand; // all ones: rounding up carries
+			for ( int k = 0; k < (int)( sizeof( low ) / sizeof( low[0] ) ); ++k )
+			{
+				for ( int odd = 0; odd < 2; ++odd )
+				{
+					uint64_t x = ( ( significand & ~1ull ) | (uint64_t)odd ) << dropped | low[k];
+					ENSURE( SameBits( lpU64_ToDouble( x ), (double)x ) );
+					checked += 1;
+				}
+			}
+		}
+	}
+	for ( int i = 0; i < 1000000; ++i )
+	{
+		uint64_t x = (uint64_t)lpRandom_Next( rng ) << 32;
+		x |= lpRandom_Next( rng );
+		x >>= lpRandom_Next( rng ) % 64u;
+		ENSURE( SameBits( lpU64_ToDouble( x ), (double)x ) );
+		checked += 1;
+	}
+	printf( "  lpU64_ToDouble equal to the unsigned conversion on %d values\n", checked );
 	return 0;
 }
 
@@ -481,6 +541,7 @@ static int TestInt128( void )
 		int64_t b = RandomI64( &rng );
 		ENSURE( CheckOps( x, y, a, b ) == 0 );
 	}
+	ENSURE( CheckU64Rounding( &rng ) == 0 );
 	return 0;
 }
 

@@ -71,6 +71,76 @@ typedef struct lpXClipStats
 // Copies the used part
 void lpXPoly_Copy( lpXPoly* out, const lpXPoly* in );
 
+// ---- clipping in a vertex pool (milestone 11a, C2b) ----
+//
+// A clip keeps most of its input's vertices, and copying each one (its point, doubles and triple: 91 bytes) into the
+// output was most of the exact Voronoi stage's bookkeeping (C2). A working polyhedron (lpXCell) names its vertices by
+// their place in a pool (lpXPool) that holds each point and its doubles once: a clip copies a 2-byte reference and the
+// triple of each vertex it keeps, and appends the vertices it makes to the pool. Cells are what the builders clip
+// (the Voronoi stage, lpXPoly_FromPlanes and through it the merge's pieces, the weld test); lpXPoly stays the result
+// and the public form, and lpXCell_ToPoly makes it value for value as lpXPoly_Clip's sequence of clips would have.
+//
+// A pool belongs to one job or one thread, never shared, so nothing in it depends on scheduling. Its first `base`
+// vertices (a job's parent: lpXPool_Load) outlive the cells made from them; lpXPool_Restart drops the rest, for the next
+// cell. A clip needs room for LP_XPOLY_MAX_VERTICES new vertices: lpXPool_Reserve makes it before each clip, moving the
+// cell's own vertices down to the base when the pool is nearly full (counted; another cell's references above the base
+// go stale). A cell's references increase along its vertex list (a clip keeps vertices in order and appends new ones
+// above every live one), so the move runs forward in place, and it changes no value.
+
+#define LP_XPOOL_CAPACITY 1024
+
+typedef struct lpXPool
+{
+	int count;		 // vertices in use
+	int base;		 // the first `base` outlive every cell made from them
+	int compactions; // lpXPool_Reserve's moves since the pool was last loaded
+	lpIVertex vertices[LP_XPOOL_CAPACITY];
+	double approx[LP_XPOOL_CAPACITY][3]; // as lpXPoly's
+} lpXPool;
+
+// lpXPoly's topology, with each vertex a reference into a pool
+typedef struct lpXCell
+{
+	int vertexCount;
+	int faceCount;
+	int indexCount;
+	uint16_t refs[LP_XPOLY_MAX_VERTICES]; // the pool's vertex of each, increasing along the list
+	uint8_t triples[LP_XPOLY_MAX_VERTICES][3];
+	lpXFace faces[LP_XPOLY_MAX_FACES];
+	uint8_t indices[LP_XPOLY_MAX_INDICES];
+} lpXCell;
+
+// Room for the builders below that take one (about 100 KB): one per job or thread
+typedef struct lpXWork
+{
+	lpXPool pool;
+	lpXCell cells[2];
+} lpXWork;
+
+// The pool emptied and the polyhedron's vertices put in it as its base; cell refers to them
+void lpXPool_Load( lpXPool* pool, const lpXPoly* poly, lpXCell* cell );
+
+// Every vertex above the base dropped (cells that referred to them go stale)
+static inline void lpXPool_Restart( lpXPool* pool )
+{
+	pool->count = pool->base;
+}
+
+// Room for one clip of cell: when fewer than LP_XPOLY_MAX_VERTICES are free, the cell's vertices above the base move
+// down to it (no value changes; other cells' references above the base go stale)
+void lpXPool_Reserve( lpXPool* pool, lpXCell* cell );
+
+// lpXPoly_ClipCounted on a cell: the same decisions, the same output once made a polyhedron. The pool needs room
+// (lpXPool_Reserve): without it the clip does nothing and returns lp_clipOverflow (counted). `out` must not alias `in`.
+lpClipResult lpXCell_Clip( const lpXCell* in, lpXPool* pool, const lpIPlane* plane, uint8_t material, int32_t tag, lpXCell* out,
+						   lpXClipStats* stats );
+
+// Copies the used part
+void lpXCell_Copy( lpXCell* out, const lpXCell* in );
+
+// The cell as a polyhedron: its vertices' points and doubles from the pool, in its order
+void lpXCell_ToPoly( const lpXCell* cell, const lpXPool* pool, lpXPoly* out );
+
 // Keep the part with n.x <= d. Exact in every case: a vertex on the plane stays and joins the cap; an edge crossing it
 // gets a new vertex (its two faces and the plane); a face that meets the plane in a vertex or an edge only is kept when
 // it has a vertex strictly inside, dropped otherwise; nothing outside the plane (a face may lie in it): unchanged, `out`
@@ -93,22 +163,23 @@ typedef enum lpXBuild
 	lp_xBadPlane, // a plane out of range or not canonical
 } lpXBuild;
 
-// The intersection of half-spaces: the box at the grid's range clipped by each in turn (materials and tags NULL: 0 and
-// LP_TAG_EXTERIOR). A face's material and tag are its plane's; of planes repeated, the first one's.
+// The intersection of half-spaces: the box at the grid's range clipped by each in turn, as a cell in work's pool
+// (materials and tags NULL: 0 and LP_TAG_EXTERIOR). A face's material and tag are its plane's; of planes repeated, the
+// first one's.
 lpXBuild lpXPoly_FromPlanes( const lpIPlane* planes, const uint8_t* materials, const int32_t* tags, int count, lpXPoly* out,
-							 lpXPoly* scratch );
+							 lpXWork* work );
 
 // The snap of the conversions below: a normal's largest component 2^23, within 8.4e-8 rad of the float one
 #define LP_XPOLY_SNAP_BITS 23
 
 // A box from six snapped planes (lpIPlane_MakeSnapped), each through the grid point nearest its face's centre in metres
-lpXBuild lpXPoly_MakeBox( lpVec3 halfExtents, lpTransform transform, uint8_t material, lpXPoly* out, lpXPoly* scratch );
+lpXBuild lpXPoly_MakeBox( lpVec3 halfExtents, lpTransform transform, uint8_t material, lpXPoly* out, lpXWork* work );
 
 // A float polyhedron converted (the fracture parents of C2's prototype; authored parts take lpXPoly_FromPart, xhull.h):
 // each face's plane snapped through the grid point nearest the mean of its vertices, which are offset by `origin` first
 // (metres: the poly's frame in the grid's), then lpXPoly_FromPlanes. Faces keep their material and tag; a face whose
 // snapped plane does not bound the result (redundant, or repeated) is lost.
-lpXBuild lpXPoly_FromPoly( const lpPoly* poly, lpVec3 origin, lpXPoly* out, lpXPoly* scratch );
+lpXBuild lpXPoly_FromPoly( const lpPoly* poly, lpVec3 origin, lpXPoly* out, lpXWork* work );
 
 // Each vertex rounded to the float nearest it, in metres (lpIVertex_RoundToFloat)
 void lpXPoly_Round( const lpXPoly* poly, lpVec3* rounded );
@@ -155,8 +226,8 @@ uint64_t lpXPoly_Digest( const lpXPoly* poly );
 // near edges and corners, where the grown planes reach past the rounded Minkowski sum: up to margin / sin(theta / 2)
 // out from an edge of dihedral angle theta (sqrt(2) margin for a right angle), and further at corners. A grown plane
 // that would leave the grid's range holds all of it and is skipped; so is a clip out of room (both keep a superset).
-// margin in grid units, at most 2^20; work holds two polyhedra.
-bool lpXPoly_NearlyOverlap( const lpXPoly* a, const lpXPoly* b, int64_t margin, lpXPoly* work );
+// margin in grid units, at most 2^20.
+bool lpXPoly_NearlyOverlap( const lpXPoly* a, const lpXPoly* b, int64_t margin, lpXWork* work );
 
 // A plane's growth for a margin (grid units, at most 2^20): the least integer t > margin |n|
 int64_t lpXPoly_Growth( const lpIPlane* plane, int64_t margin );

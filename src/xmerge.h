@@ -4,7 +4,8 @@
 //
 // A pair: the exact hull (xhull.h) of the grid points nearest the two cells' vertices decides, as today's quickhull of
 // their float vertices does: its volume against the allowance, and no keep-out point (the impact, the centroids of the
-// cells that do not merge) strictly inside it. The merged piece is then
+// cells that do not merge) strictly inside it (both on the hull's triangulation, its faces made only for a pair taken:
+// C2b). The merged piece is then
 // - the cells' faces whose planes hold the other cell (every vertex inside or on, exactly): the union's own faces, which
 //   keep their tag and material by provenance (today retags by a 0.9999 normal test); a face between the two never
 //   holds the other;
@@ -49,12 +50,13 @@ typedef struct lpXMergeStats
 	bool measure; // maxExcess too (a precise volume per accepted piece)
 } lpXMergeStats;
 
-// Room for a job's merge, about 2.3 MB: allocate it once
+// Room for a job's merge, about 2.4 MB: allocate it once
 typedef struct lpXMergeWork
 {
+	lpHullTriangulation triangulation; // the decision's (C2b: faces only for the pairs taken)
 	lpGeomHull hull;
 	lpHullFlat flat;
-	lpXPoly scratch;
+	lpXWork clip; // lpXPoly_FromPlanes's pool and cells
 	lpXPoly piece;
 	int32_t points[LP_HULL_MAX_POINTS][3];
 	const lpIVertex* exact[LP_HULL_MAX_POINTS];

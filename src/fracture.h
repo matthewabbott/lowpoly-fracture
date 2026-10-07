@@ -213,7 +213,8 @@ typedef struct lpFractureJob
 
 // Phase 2 of an impact: the cells, each one's fate, the physics hulls of the cells that need one, and the bonds between
 // the ones that stay. A pure function of the job's snapshot, which it leaves as it was (the cells it writes are moved
-// into the body frame; the poly and the input stay in the job's frame). Zeroes the job's stats first.
+// into the body frame; the poly and the input stay in the job's frame). Zeroes the job's stats first. A job the merge
+// leaves with one cell that no chips will split stops there (the piece stays whole: no hull, bonds or chips).
 void lpFracture_RunJob( lpFractureJob* job );
 
 // Frees the cells and hulls a job still owns

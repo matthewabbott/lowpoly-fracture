@@ -62,22 +62,6 @@ static int lpXHullVertexAt( const lpGeomHull* hull, const int32_t p[3] )
 	return -1;
 }
 
-// A grid point strictly inside the hull: below every face plane (n.p < d; n.p below 3 2^71)
-static bool lpXHullHolds( const lpGeomHull* hull, const int32_t p[3] )
-{
-	for ( int f = 0; f < hull->faceCount; ++f )
-	{
-		const lpHullFace* face = hull->faces + f;
-		lpI128 s = lpI128_Add( lpI128_Add( lpI128_Mul64( face->n[0], p[0] ), lpI128_Mul64( face->n[1], p[1] ) ),
-							   lpI128_Mul64( face->n[2], p[2] ) );
-		if ( lpI128_Compare( s, face->d ) >= 0 )
-		{
-			return false;
-		}
-	}
-	return true;
-}
-
 static double lpXElapsed( const lpXMergeStats* stats, uint64_t* ticks )
 {
 	return stats->profile ? (double)lpGetMillisecondsAndReset( ticks ) : 0.0;
@@ -95,34 +79,44 @@ bool lpXMerge_Pair( const lpXPoly* a, const int32_t ( *gridA )[3], const lpXPoly
 	}
 	uint64_t ticks = stats->profile ? lpGetTicks() : 0;
 
-	// The decision: the exact hull of the vertices' grid points, its volume and the keep-out points
+	// The decision: the exact hull of the vertices' grid points, its volume and the keep-out points, on its triangulation
+	// (the same values as on its faces: C2b), whose faces are made only for a pair taken
 	memcpy( work->points, gridA, sizeof( work->points[0] ) * (size_t)na );
 	memcpy( work->points + na, gridB, sizeof( work->points[0] ) * (size_t)nb );
 	stats->hulls += 1;
+	const lpHullTriangulation* triangulation = &work->triangulation;
 	const lpGeomHull* hull = &work->hull;
-	if ( lpGeom_Hull( (const int32_t( * )[3])work->points, n, &work->hull ) != lp_hullSolid )
+	if ( lpGeom_HullTriangulate( (const int32_t( * )[3])work->points, n, &work->triangulation ) != lp_hullSolid )
 	{
 		stats->flat += 1;
 		stats->hullMs += lpXElapsed( stats, &ticks );
 		return false;
 	}
-	double hullVolume = lpI128_ToDouble( lpGeomHull_Volume6( hull ) ) / 6.0 / 281474976710656.0; // u^3 = 2^-48 m^3
+	double hullVolume = lpI128_ToDouble( lpHullTriangulation_Volume6( triangulation ) ) / 6.0 / 281474976710656.0; // u^3 = 2^-48 m^3
 	bool keptOut = false;
 	for ( int k = 0; k < keepOutCount && keptOut == false; ++k )
 	{
-		keptOut = lpXHullHolds( hull, keepOut[k] );
+		keptOut = lpHullTriangulation_HoldsStrictly( triangulation, keepOut[k] );
 	}
-	stats->hullMs += lpXElapsed( stats, &ticks );
 	if ( ( hullVolume <= allowedVolume ) == false )
 	{
+		stats->hullMs += lpXElapsed( stats, &ticks );
 		stats->tooFull += 1;
 		return false;
 	}
 	if ( keptOut )
 	{
+		stats->hullMs += lpXElapsed( stats, &ticks );
 		stats->keptOut += 1;
 		return false;
 	}
+	if ( lpGeom_HullFaces( triangulation, &work->hull ) != lp_hullSolid )
+	{
+		stats->flat += 1; // never: the triangulation was solid
+		stats->hullMs += lpXElapsed( stats, &ticks );
+		return false;
+	}
+	stats->hullMs += lpXElapsed( stats, &ticks );
 
 	// The cells' faces whose planes hold the other cell, each plane once (both cells keep the parent's faces); which of
 	// them hold each vertex, from the face loops
@@ -244,7 +238,7 @@ bool lpXMerge_Pair( const lpXPoly* a, const int32_t ( *gridA )[3], const lpXPoly
 		made += 1;
 	}
 
-	lpXBuild built = lpXPoly_FromPlanes( planes, materials, tags, count, &work->piece, &work->scratch );
+	lpXBuild built = lpXPoly_FromPlanes( planes, materials, tags, count, &work->piece, &work->clip );
 	stats->buildMs += lpXElapsed( stats, &ticks );
 	if ( built != lp_xBuilt )
 	{

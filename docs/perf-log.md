@@ -981,3 +981,22 @@ workers. Job CPU ms: each recorded job replayed alone (`--replay-fractures --rep
 - Instrumentation costs nothing measurable when off: the ladder (best of 3) is within noise of the unmodified build
   (barrage 10.54 / 5.26 ms at 1 / 8 workers against 10.95 / 5.27, then 11.28 / 5.43 against 11.92 / 5.80 in a second
   pair; town 4.07 / 2.44 against 4.03 / 2.29). Validating every job costs 0.2 to 0.7 s a run.
+
+## 2026-10-07 milestone 11a C2b: pure wins before the switch
+
+Hashes, recorded jobs' digests and the exact stages' digests unchanged (detail in
+[research/m11a-exact-fracture.md](research/m11a-exact-fracture.md)). Each recorded job's best of 3, summed over keep,
+barrage, siege and town, quiet laptop, MSVC (clang-cl in brackets), before and after:
+
+| | before | after |
+|---|---|---|
+| exact Voronoi stage (C5's pattern) | 214.3 (178.5) | 194.8 (167.8) |
+| exact merge (C5's merge) | 821.9 (681.6) | 592.8 (522.6) |
+| float jobs that leave their piece whole, every stage | 54.5 (43.9) | 43.1 (36.8) |
+| float jobs, every stage | 973.6 (826.2) | 933.3 (818.9) |
+
+- The exact merge now costs what the float merge does (0.98 of it); the exact Voronoi stage 1.47 times the float one
+  (1.63 before). The merge decides on the hull's triangulation and makes faces only for the pairs it takes.
+- The exact clip's cost was its face walk's mispredicted branches and the bisector's 64-bit gcd, not copying vertices.
+- MSVC x64's rounding: 20 to 12 ns a coordinate to float, 24 to 10 to the grid (branchless conversions there only).
+- Jobs that leave their piece whole: the merged-whole ones skip their physics hull; every job's site draws are cheaper.

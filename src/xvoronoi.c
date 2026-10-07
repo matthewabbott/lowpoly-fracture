@@ -26,14 +26,15 @@ static void lpSortKeys64( uint64_t* keys, int count )
 // at d2 >= 4 R^2 lies beyond the cell (a vertex at most touches it), so the clip would leave the cell unchanged. The
 // doubles are within 2^-50 of the exact points (2^-26 u at the grid's edge); the unit of margin covers them and every
 // rounding below for any R up to 2^50.
-static double lpXReach( const lpXPoly* poly, const int32_t site[3] )
+static double lpXReach( const lpXCell* cell, const lpXPool* pool, const int32_t site[3] )
 {
 	double m = 0.0;
-	for ( int i = 0; i < poly->vertexCount; ++i )
+	for ( int i = 0; i < cell->vertexCount; ++i )
 	{
-		double dx = poly->approx[i][0] - (double)site[0];
-		double dy = poly->approx[i][1] - (double)site[1];
-		double dz = poly->approx[i][2] - (double)site[2];
+		const double* p = pool->approx[cell->refs[i]];
+		double dx = p[0] - (double)site[0];
+		double dy = p[1] - (double)site[1];
+		double dz = p[2] - (double)site[2];
 		double d = dx * dx + dy * dy + dz * dz;
 		m = d > m ? d : m;
 	}
@@ -41,9 +42,10 @@ static double lpXReach( const lpXPoly* poly, const int32_t site[3] )
 	return 4.0 * r * r;
 }
 
-// The exact cell of site `index`: false when it comes out empty (never for a site strictly inside the parent)
-static bool lpXVoronoiCell( const lpXPoly* parent, const int32_t ( *sites )[3], int siteCount, int index, uint8_t material,
-							lpXPoly* scratch, lpXPoly* out, lpXVoronoiStats* stats )
+// The exact cell of site `index`, clipped from the parent cell in the pool (the pool restarted for it) and made a
+// polyhedron in out: false when it comes out empty (never for a site strictly inside the parent)
+static bool lpXVoronoiCell( const lpXCell* parent, const int32_t ( *sites )[3], int siteCount, int index, uint8_t material,
+							lpXWork* work, lpXPoly* out, lpXVoronoiStats* stats )
 {
 	const int32_t* site = sites[index];
 	uint64_t keys[LP_MAX_SITES];
@@ -63,10 +65,13 @@ static bool lpXVoronoiCell( const lpXPoly* parent, const int32_t ( *sites )[3], 
 	}
 	lpSortKeys64( keys, keyCount );
 
-	lpXPoly_Copy( out, parent );
-	lpXPoly* current = out;
-	lpXPoly* next = scratch;
-	double reach = lpXReach( current, site );
+	// The first clip reads the parent itself; the cuts then alternate between the work's two cells
+	lpXPool* pool = &work->pool;
+	lpXPool_Restart( pool );
+	lpXCell* cells = work->cells;
+	const lpXCell* current = parent;
+	int next = 0;
+	double reach = lpXReach( current, pool, site );
 	for ( int k = 0; k < keyCount; ++k )
 	{
 		uint64_t d2 = keys[k] >> 7; // below 2^53: exact in double
@@ -81,13 +86,16 @@ static bool lpXVoronoiCell( const lpXPoly* parent, const int32_t ( *sites )[3], 
 			stats->planeRejects += 1;
 			continue;
 		}
-		lpClipResult result = lpXPoly_ClipCounted( current, &plane, material, j, next, &stats->clip );
+		if ( current != parent )
+		{
+			lpXPool_Reserve( pool, cells + ( next ^ 1 ) ); // the current cell (the parent's vertices never move)
+		}
+		lpClipResult result = lpXCell_Clip( current, pool, &plane, material, j, cells + next, &stats->clip );
 		if ( result == lp_clipCut )
 		{
-			lpXPoly* t = current;
-			current = next;
-			next = t;
-			reach = lpXReach( current, site );
+			current = cells + next;
+			next ^= 1;
+			reach = lpXReach( current, pool, site );
 		}
 		else if ( result == lp_clipEmpty )
 		{
@@ -95,10 +103,7 @@ static bool lpXVoronoiCell( const lpXPoly* parent, const int32_t ( *sites )[3], 
 		}
 		// overflow (counted): the plane is skipped, as the float loop skips a failed clip
 	}
-	if ( current != out )
-	{
-		lpXPoly_Copy( out, current );
-	}
+	lpXCell_ToPoly( current, pool, out );
 	return true;
 }
 
@@ -155,14 +160,21 @@ int lpXVoronoi_Run( const lpXPoly* parent, const lpFractureInput* input, lpVec3 
 	double volumes[LP_MAX_SITES];
 	double centroids[LP_MAX_SITES][3];
 	int count = 0;
+	// The parent's vertices, the pool's base for every cell: loaded only once two sites are known (a fifth to a third of
+	// the jobs draw fewer: C2b)
+	bool loaded = siteCount >= 2;
+	if ( loaded )
+	{
+		lpXPool_Load( &work->clip.pool, parent, &work->parent );
+	}
 	for ( int pass = 0; pass < 3 && siteCount >= 2; ++pass )
 	{
 		count = 0;
 		for ( int i = 0; i < siteCount && count < capacity; ++i )
 		{
 			lpXPoly* cell = work->cells + count;
-			bool made = lpXVoronoiCell( parent, (const int32_t( * )[3])work->sites, siteCount, i, input->interiorMaterial,
-										&work->scratch, cell, stats );
+			bool made = lpXVoronoiCell( &work->parent, (const int32_t( * )[3])work->sites, siteCount, i, input->interiorMaterial,
+										&work->clip, cell, stats );
 			if ( stats->profile )
 			{
 				stats->clipMs += lpGetMillisecondsAndReset( &ticks );
@@ -233,6 +245,7 @@ int lpXVoronoi_Run( const lpXPoly* parent, const lpFractureInput* input, lpVec3 
 		count = 0;
 	}
 	work->siteCount = siteCount;
+	stats->poolMoves += loaded ? work->clip.pool.compactions : 0;
 
 	for ( int c = 0; c < count; ++c )
 	{

@@ -541,3 +541,132 @@ Built beside the engine; nothing calls it yet, and every `lpf_bench` hash is the
 - **Gates:** tests and the contract on msvc-release and clang-cl; every suite under ASan; the Spark's gcc 13.3 and
   clang 18 (every suite); CI on all 14 legs (run 37600682266, branch `m11a-ci-c4`); the bench `same` on all 24 rows;
   only `phys_box3d.c` sees Box3D.
+
+## C2b: pure-win speed-ups before the switch (2026-10-07)
+
+Nothing changes behaviour: every simulation hash, every recorded job's digest and every exact digest is the same.
+
+### What was built
+
+- **Clipping in a vertex pool** (xpoly.h): `lpXCell` is a working polyhedron whose vertices are references into an
+  `lpXPool` (each point and its doubles held once); `lpXCell_Clip` copies a 2-byte reference and the triple of each
+  vertex it keeps and appends the vertices it makes. A pool belongs to one job: its base is the parent's vertices, so a
+  cell starts from the parent without a copy (`lpXPool_Restart`), and `lpXPool_Reserve` moves a cell's vertices down when
+  the pool nears its capacity (counted; never on the rungs). `lpXPoly` stays the result and the public form
+  (`lpXCell_ToPoly`): `Validate`, `Digest` and the tests see nothing new. The pool lives inside the builders (the Voronoi
+  stage; `lpXPoly_FromPlanes`, and through it the merge's pieces, boxes and authored parts; the weld test), which take
+  an `lpXWork` where they took a scratch polyhedron. A pool inside `lpXPoly` itself would have tied every cell of a job
+  to one pool for its life (no reset per cell, no move) and changed every caller for nothing more.
+- **One clip, fewer branches**: `lpXClipTopology` makes the clip's decisions for both forms. A face strictly inside is
+  copied with its loop mapped, and a face across the plane with no vertex on it is made from its exit and entry edges;
+  only faces touching the plane take the vertex-by-vertex loop. C2's clip is kept in `TestXClipFuzz` as the reference:
+  both halves of all 24,000 clips equal it value for value, and the cell clip equals them (12,000 times after a move).
+- **The bisector's gcd**: Stein's binary gcd, and no division when the gcd is 1 (a 32-bit one otherwise). A bisector
+  cost 145 ns on MSVC, 15 classifications, in two 64-bit Euclid loops; 61 ns now.
+- **Rounding** (int128.h, geom.c): MSVC x64 compiles a 64-bit unsigned conversion to double as a branch on the top bit,
+  and `lpI128_ToDouble`'s sign as another, both as good as random on geometry's values; it now takes branchless forms
+  (32-bit halves, the sign by mask). Other compilers keep the plain forms, which they compile without branches (the
+  halves cost ARM64 1.5 to 3 ns a coordinate: measured and withdrawn there). A vertex converts its w once for its three
+  coordinates; on x64 the grid's floor is a truncation (MSVC calls a library floor) and the half is added as an integer.
+  The same bits: `TestInt128` compares the conversion with the compiler's own on 1,026,400 values (every bit length 54
+  to 64 at each rounding boundary) on every path, and `TestCanonicalRounding` is unchanged.
+- **The hull in two steps** (xhull.h): `lpGeom_HullTriangulate`, then `lpGeom_HullFaces`. The merge decides on the
+  triangulation (`lpHullTriangulation_Volume6` and `_HoldsStrictly`, exactly the faces' values: the triangles tile the
+  faces on their planes) and makes faces only for the pairs it takes (9 to 25% of those it tries). A point's visible
+  triangles are found by a walk from one it sees (the last point's cone first) and then taken in slot order, so the
+  triangulation is the old one slot for slot; the horizon and the removal walk that list, not every slot. `TestHullFuzz`
+  checks every solid's volume and 746,240 probes (each point, a unit off it, midpoints, the mean) against the faces.
+- **Jobs that split nothing** (fracture.c): the site generator's inside-by-the-margin test stops at the first face that
+  refuses (`lpPoly_OutsideMargin`: the same comparisons); the Voronoi pattern copies its parent only to squash a grain,
+  and the float and exact stages take room for cells only once two sites are drawn; a job whose merge leaves one cell
+  that no chips will split returns before its physics hull, bonds and chips (impact.c drops it, and below two cells the
+  job's digest holds no hull). The stats count one physics hull fewer for each such job.
+- **`lpf_bench --replay-fractures path --whole-jobs`**: each job that leaves its piece whole, why, and its cost by stage.
+
+### The gates
+
+Written before the results. G4 ran on a quiet laptop (load 1 to 6%, nothing else running), twice.
+
+| gate | result |
+|---|---|
+| G1 | `tools/build.ps1 -Test`: 11 of 11; `lpf_test --contract` passes; the catalogue check: 193 tests, 113 in the contract, no problems. |
+| G2 | `tools/bench.ps1`: all 24 rows `same`. |
+| G3 | Taken at C4's commit before any change, and after, on msvc-release, clang-cl, the portable build and the Spark's gcc 13.3 and clang 18: exact Voronoi cells keep `5ffe071379840380`, barrage `43fb33b778959c85`, siege `65bb0cf690df103e`, town `f88a971de5cd5642` (float shapes `74e8d4a62729e420`, `02e731ecb82e0e14`, `e77fa2ba425558df`, `b7891f700e4c9d75`); merged pieces keep `d00e5e4ec918af8d`, barrage `c34e0f643d39995b`, siege `6b876bd453e056c3`, town `8c40c63c88e81931`; every check clean, no pool move. All 6,946 recorded jobs replay `same` on the five builds (the float engine's changes). |
+| G4 | The table below. |
+| G5 | The geom suite and every other pass on clang-cl, a whole portable build, and the Spark's gcc 13.3 and clang 18; the fuzz counts, the authored parts' digest `850c1f7040bfea82` and G3's digests are the same on all of them. |
+| G6 | The ASan preset (asserts on): the geom, fracture and poly suites, and the four rungs' exact Voronoi, exact merge, replay and `--whole-jobs`: clean, the same digests, every job `same`. |
+
+### Speed (G4)
+
+Each job's best of 3, summed over the four rungs (ms); two passes, the second in brackets.
+
+| | MSVC before | MSVC after | clang-cl before | clang-cl after |
+|---|---|---|---|---|
+| exact Voronoi stage (impact and grain) | 214.3 (211.0) | 194.8 (188.9): -9 to -10% | 178.5 (178.6) | 167.8 (164.3): -6 to -8% |
+| against the float stage | 1.63 (1.63) | 1.47 (1.47) | 1.75 (1.75) | 1.66 (1.66) |
+| exact merge | 821.9 (815.2) | 592.8 (589.9): -28% | 681.6 (681.9) | 522.6 (523.3): -23% |
+| against the float merge | 1.35 (1.36) | 0.98 (0.98) | 1.26 (1.26) | 0.97 (0.97) |
+| float jobs that split nothing, every stage | 54.5 (51.2) | 43.1 (42.8): -16 to -21% | 43.9 (44.0) | 36.8 (35.8): -16 to -19% |
+| of which their pattern / their hulls | 24.7 / 6.0 | 20.5 / 0.0 | 19.4 / 5.1 | 17.3 / 0.0 |
+| float pattern stage, every job | 152.0 (144.2) | 147.5 (145.6): within noise | 117.0 (115.8) | 116.6 (113.9) |
+
+By rung, the exact Voronoi stage against the float one (MSVC, first pass): keep 1.73 to 1.55, barrage 1.59 to 1.42,
+siege 1.63 to 1.49, town 1.64 to 1.46; the exact merge against the float merge: keep 1.24 to 0.88, barrage 1.59 to 1.20,
+siege 1.24 to 0.88, town 1.58 to 1.20. Inside them (MSVC, the four rungs): the merge's hulls and decisions 569 to 357 ms,
+building its pieces 137 to 122; the Voronoi clips' cost beyond classification and new vertices 98 to 84, its sites 43
+to 38. Alone: rounding a coordinate to float 20 to 12 ns, to the grid 24 to 10 (clang-cl 13 to 11, 15 to 9); a hull of
+26 points 7.7 to 6.9 us (faces included). On the Spark, pinned to a big core, the Voronoi stage is flat with gcc (keep
++1%, siege -1%) and 2 to 5% faster with clang, and the exact merge takes 260 ms with gcc and 252 with clang on the
+four rungs, against C3's 345 and 323.
+
+### The jobs that split nothing
+
+C0's jobs that left their piece whole are of two kinds. Some never split: the Voronoi pattern drew fewer than two sites
+(or a radial pattern's cells held the piece in one). The others split, and the keeper merge joined every cell back into
+one piece; every cell of every such job was a keeper
+(none had one to eject), and the job paid for its pattern, its merge and a physics hull.
+
+| rung | jobs | split | whole at the pattern: Voronoi, 0 / 1 site; radial, in one cell | merged back whole | whole jobs' share of job time (pattern, merge, hulls ms) |
+|---|---|---|---|---|---|
+| keep | 626 | 298 | 142: 39 / 103; 0 | 186 | 3.4% (2.1, 2.0, 0.7) |
+| barrage | 2,853 | 1,837 | 527: 124 / 403; 12 | 477 | 7.9% (8.9, 11.5, 2.0) |
+| siege | 2,427 | 973 | 889: 178 / 711; 0 | 565 | 4.3% (9.5, 5.8, 2.3) |
+| town | 1,040 | 689 | 192: 68 / 124; 5 | 154 | 7.1% (3.2, 3.7, 0.7) |
+
+The draws fail on pieces small or thin against the damage, near the impact: on barrage's whole jobs, of 95,048 inner
+draws 27% fell outside the damage sphere, 37% to the density, 35% not inside the piece by the margin and 0.6% too close
+to a site (330 taken); of 23,640 ring draws 99% were not inside the piece. Fewer than two sites can be proved before
+drawing only when no part of the piece lies within 1.5 radii of the focus (less the margin) and at most one far site
+fits: 1 job in 6,946, so no such test was built. What was built makes every job's draws cheaper and stops the
+merged-whole jobs before their hulls.
+
+### Early outs that would change behaviour (proposed, not built)
+
+1. **A blast that ejects nothing leaves the piece whole**: a Voronoi job whose cells are all keepers stops after the
+   pattern. Today such a job merges back to one piece (every merged-whole job above) or splits into keeper plates bonded
+   with damaged bonds: keep 134 jobs, siege 434 (barrage 439 and town 174 counting snap, radial and masonry jobs, which
+   never merge and would be left out). It would save most of their time: 88 ms of keep's 140 and 258 of siege's 414
+   (at most 101 of barrage's 282, 27 of town's 106). A player would see fewer cracks: a wall or block beside a crater,
+   outside the break radius, stays one piece instead of a few plates with weakened bonds, so structures hit near, not
+   in, a blast end up stronger, and later collapses start elsewhere.
+2. **Pieces wholly beyond the break radius are not fractured** (decided before the pattern from the parent's face
+   planes: a lower bound on the distance to the impact): a part of 1 that also saves the pattern. It would spare the
+   whole of 111, 147, 505 and 52 jobs on keep, barrage, siege and town (already whole today) and leave whole 50, 86, 171
+   and 28 jobs that split today (29, 23, 90 and 7 ms of job time).
+3. **Fewer draws where they keep missing** (say, the inner loop giving up after 32 refusals in a row): the
+   never-split jobs cost about 6 us each in the pattern (0.8, 3.1, 5.4 and 1.2 ms a rung, before C2b). Now and then a
+   small piece that splits in two on a late draw would stay whole.
+
+### For C5
+
+- C2 put the stage's bookkeeping down to copying vertices. Cycle counters inside the stage said otherwise: the clip's
+  face walk (a branch or two a vertex, mispredicted: nearly half of a cut's cost) and the bisector's gcd (64-bit divisions)
+  came first; the pool alone saved a few percent. Classification is now the largest single cost of a clip (C9's double
+  filter, if the spike gate asks).
+- The exact merge now costs what the float merge does; the exact Voronoi stage 1.47 (MSVC) and 1.66 (clang-cl) times
+  the float stage.
+- One `lpXVoronoiWork` and one `lpXMergeWork` per worker suffice: each job loads its own pool and nothing carries over
+  from one job to the next.
+- Not done: each bisector is made from both of its sites (a job's cache of the negations would save half, about 4% of
+  the stage); the hull's point sort is about 9% of a hull.
+- Stats: `hullsBuilt` no longer counts the merged-whole jobs' hulls; `lpXVoronoiStats.poolMoves` counts the pool's.

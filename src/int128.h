@@ -14,6 +14,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 
 typedef struct lpI128
 {
@@ -164,17 +165,51 @@ static inline lpI128 lpI128_ShlPortable( lpI128 a, int k )
 	return lpI128_FromLimbs( r );
 }
 
-// a as a double, the same bits on every path (one formula on the two words, nothing path-specific): |a| as
-// hi 2^64 + lo with at most three roundings (hi's past 2^53, lo's, the sum's), each within 2^-53 of what it rounds, so
-// the relative error is below 2^-52 + 2^-106 < 2^-51 for every a. For estimates only: exact geometry never decides on
-// it (geom.h's rounding corrects it exactly).
+// MSVC x64 (not clang-cl) compiles an unsigned conversion to double as a branch on the top bit, and the ternaries below
+// as branches: on geometry's values, whose low words and signs are as good as random, half of them mispredict (the
+// conversion took about 5 ns; milestone 11a, C2b). It takes the branchless forms of the same arithmetic; every other
+// compiler has a branchless conversion of its own (ucvtf on ARM64, a magic-number sequence on x64) and selects without
+// branching, so takes the plain forms. Both give the same bits (TestInt128).
+#if defined( _MSC_VER ) && !defined( __clang__ ) && ( defined( _M_X64 ) || defined( _M_AMD64 ) ) && !defined( _M_ARM64EC )
+#define LP_INT128_BRANCHLESS 1
+#endif
+
+// x as the double nearest it, ties to even: exactly (double)x, which IEEE rounds so on every compiler. MSVC x64's form:
+// each 32-bit half is exact in double, and the sum rounds x once.
+static inline double lpU64_ToDouble( uint64_t x )
+{
+#if defined( LP_INT128_BRANCHLESS )
+	return (double)(int64_t)( x >> 32 ) * 4294967296.0 + (double)(int64_t)( x & 0xFFFFFFFFull );
+#else
+	return (double)x;
+#endif
+}
+
+// a as a double, the same bits on every path (one formula on the two words): |a| as hi 2^64 + lo with at most three
+// roundings (hi's past 2^53, lo's, the sum's), each within 2^-53 of what it rounds, so the relative error is below
+// 2^-52 + 2^-106 < 2^-51 for every a. For estimates only: exact geometry never decides on it (geom.h's rounding corrects
+// it exactly).
 static inline double lpI128_ToDouble( lpI128 a )
 {
+#if defined( LP_INT128_BRANCHLESS )
+	// m is all ones when a < 0, and then (a ^ m) - m is -a word by word, the high word taking the low one's borrow
+	// (-hi - 1 unless lo is 0); the sign goes back on as a bit
+	uint64_t m = 0u - ( a.hi >> 63 );
+	uint64_t lo = ( a.lo ^ m ) - m;
+	uint64_t hi = ( a.hi ^ m ) + ( m & ( a.lo == 0u ? 1u : 0u ) );
+	double r = lpU64_ToDouble( hi ) * 18446744073709551616.0 + lpU64_ToDouble( lo );
+	uint64_t bits;
+	memcpy( &bits, &r, sizeof( bits ) );
+	bits ^= m & 0x8000000000000000ull; // -r when a < 0
+	memcpy( &r, &bits, sizeof( r ) );
+	return r;
+#else
 	bool negative = ( a.hi >> 63 ) != 0;
 	uint64_t lo = negative ? 0u - a.lo : a.lo;
 	uint64_t hi = negative ? 0u - a.hi - ( a.lo != 0u ? 1u : 0u ) : a.hi;
-	double r = (double)hi * 18446744073709551616.0 + (double)lo;
+	double r = lpU64_ToDouble( hi ) * 18446744073709551616.0 + lpU64_ToDouble( lo );
 	return negative ? -r : r;
+#endif
 }
 
 // ---- the native path ----

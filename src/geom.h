@@ -223,18 +223,6 @@ int64_t lpGeom_RoundToGrid( lpI128 x, lpI128 w );
 // float or zero there. One exact point rounds to one float, so siblings' shared vertices are bit-identical in float.
 float lpGeom_RoundToFloat( lpI128 x, lpI128 w );
 
-static inline void lpIVertex_RoundToGrid( const lpIVertex* v, int64_t out[3] )
-{
-	out[0] = lpGeom_RoundToGrid( v->x, v->w );
-	out[1] = lpGeom_RoundToGrid( v->y, v->w );
-	out[2] = lpGeom_RoundToGrid( v->z, v->w );
-}
-
-static inline lpVec3 lpIVertex_RoundToFloat( const lpIVertex* v )
-{
-	lpVec3 r;
-	r.x = lpGeom_RoundToFloat( v->x, v->w );
-	r.y = lpGeom_RoundToFloat( v->y, v->w );
-	r.z = lpGeom_RoundToFloat( v->z, v->w );
-	return r;
-}
+// A vertex's coordinates rounded, as lpGeom_RoundToGrid and lpGeom_RoundToFloat round each (w converted once)
+void lpIVertex_RoundToGrid( const lpIVertex* v, int64_t out[3] );
+lpVec3 lpIVertex_RoundToFloat( const lpIVertex* v );

@@ -241,7 +241,7 @@ static int lpGenerateImpactSites( const lpPoly* parent, const lpSiteParams* para
 		{
 			continue;
 		}
-		if ( lpPoly_SignedDistance( parent, p ) > -margin || lpIsTooClose( p, sites, count, spacing * spacing ) )
+		if ( lpPoly_OutsideMargin( parent, p, margin ) || lpIsTooClose( p, sites, count, spacing * spacing ) )
 		{
 			continue;
 		}
@@ -268,7 +268,7 @@ static int lpGenerateImpactSites( const lpPoly* parent, const lpSiteParams* para
 		}
 		float r = radius * lpRandom_Range( rng, 0.95f, 1.5f );
 		lpVec3 p = lpMulAdd( focus, r, dir );
-		if ( lpPoly_SignedDistance( parent, p ) > -margin || lpIsTooClose( p, sites, count, ringSpacing * ringSpacing ) )
+		if ( lpPoly_OutsideMargin( parent, p, margin ) || lpIsTooClose( p, sites, count, ringSpacing * ringSpacing ) )
 		{
 			continue;
 		}
@@ -287,7 +287,7 @@ static int lpGenerateImpactSites( const lpPoly* parent, const lpSiteParams* para
 		{
 			float t = along + (float)side * lpRandom_Range( rng, 1.15f, 1.4f ) * radius / params->stretch;
 			lpVec3 p = lpMulAdd( center, t, a );
-			if ( lpPoly_SignedDistance( parent, p ) > -margin || lpIsTooClose( p, sites, count, spacing * spacing ) )
+			if ( lpPoly_OutsideMargin( parent, p, margin ) || lpIsTooClose( p, sites, count, spacing * spacing ) )
 			{
 				continue;
 			}
@@ -309,7 +309,7 @@ static int lpGenerateImpactSites( const lpPoly* parent, const lpSiteParams* para
 		{
 			continue;
 		}
-		if ( lpPoly_SignedDistance( parent, p ) > -margin || lpIsTooClose( p, sites, count, farSpacing * farSpacing ) )
+		if ( lpPoly_OutsideMargin( parent, p, margin ) || lpIsTooClose( p, sites, count, farSpacing * farSpacing ) )
 		{
 			continue;
 		}
@@ -324,18 +324,19 @@ static int lpGenerateImpactSites( const lpPoly* parent, const lpSiteParams* para
 static int lpFractureVoronoi( const lpFractureInput* input, lpRandom* rng, lpShape** cells, int* cellSites, int capacity,
 							  lpFractureStats* stats )
 {
-	lpPoly* work = lpAlloc( 3 * sizeof( lpPoly ) );
-	lpPoly* parent = work;
-	lpPoly* cell = work + 1;
-	lpPoly* scratch = work + 2;
-
-	*parent = *input->parent;
+	// The parent as it is, or squashed along the grain into a copy (C2b: no copy otherwise, and no room for cells
+	// until two sites are drawn, which a fifth to a third of the jobs never are)
+	const lpPoly* parent = input->parent;
+	lpPoly* squashed = NULL;
 	lpVec3 impact = input->impact;
 	lpMatrix3 unsquash = { 0 };
 
 	bool grain = input->pattern == lp_breakGrain && input->stretch > 1.0f;
 	if ( grain )
 	{
+		squashed = lpAlloc( sizeof( lpPoly ) );
+		*squashed = *input->parent;
+		parent = squashed;
 		// Squash along the grain: isotropic Voronoi there becomes cells `stretch` times longer after unsquashing.
 		lpVec3 a = input->axis;
 		float s = 1.0f / input->stretch;
@@ -351,7 +352,7 @@ static int lpFractureVoronoi( const lpFractureInput* input, lpRandom* rng, lpSha
 			{ g * a.x * a.y, 1.0f + g * a.y * a.y, g * a.z * a.y },
 			{ g * a.x * a.z, g * a.y * a.z, 1.0f + g * a.z * a.z },
 		};
-		lpPoly_ApplyLinear( parent, squash );
+		lpPoly_ApplyLinear( squashed, squash );
 		impact = lpMulMV( squash, impact );
 	}
 
@@ -378,6 +379,9 @@ static int lpFractureVoronoi( const lpFractureInput* input, lpRandom* rng, lpSha
 	// hands their volume to the neighbours while keeping the tiling exact and every cell convex.
 	int count = 0;
 	int dropped = 0;
+	lpPoly* work = siteCount >= 2 ? lpAlloc( 2 * sizeof( lpPoly ) ) : NULL;
+	lpPoly* cell = work;
+	lpPoly* scratch = work != NULL ? work + 1 : NULL;
 	for ( int pass = 0; pass < 3 && siteCount >= 2; ++pass )
 	{
 		count = 0;
@@ -455,6 +459,7 @@ static int lpFractureVoronoi( const lpFractureInput* input, lpRandom* rng, lpSha
 	}
 
 	lpFree( work );
+	lpFree( squashed );
 	return count;
 }
 
@@ -463,13 +468,16 @@ int lpFracture_VoronoiSites( const lpFractureInput* input, lpVec3* sites )
 	// lpFracturePattern's seed and lpFractureVoronoi's first lines, kept in step with them
 	lpRandom rng;
 	lpRandom_Seed( &rng, input->seed, 0x5EEDu );
-	lpPoly* parent = lpAlloc( sizeof( lpPoly ) );
-	*parent = *input->parent;
+	const lpPoly* parent = input->parent;
+	lpPoly* squashed = NULL;
 	lpVec3 impact = input->impact;
 	lpMatrix3 unsquash = { 0 };
 	bool grain = input->pattern == lp_breakGrain && input->stretch > 1.0f;
 	if ( grain )
 	{
+		squashed = lpAlloc( sizeof( lpPoly ) ); // the parent copied only to be squashed (C2b)
+		*squashed = *input->parent;
+		parent = squashed;
 		lpVec3 a = input->axis;
 		float s = 1.0f / input->stretch;
 		float k = s - 1.0f;
@@ -484,7 +492,7 @@ int lpFracture_VoronoiSites( const lpFractureInput* input, lpVec3* sites )
 			{ g * a.x * a.y, 1.0f + g * a.y * a.y, g * a.z * a.y },
 			{ g * a.x * a.z, g * a.y * a.z, 1.0f + g * a.z * a.z },
 		};
-		lpPoly_ApplyLinear( parent, squash );
+		lpPoly_ApplyLinear( squashed, squash );
 		impact = lpMulMV( squash, impact );
 	}
 	lpSiteParams params = { 0 };
@@ -501,7 +509,7 @@ int lpFracture_VoronoiSites( const lpFractureInput* input, lpVec3* sites )
 	{
 		sites[i] = lpMulMV( unsquash, sites[i] );
 	}
-	lpFree( parent );
+	lpFree( squashed );
 	return count;
 }
 
@@ -1401,6 +1409,20 @@ int lpFracture_ChipGhost( const lpFractureJob* job, int cell, int cellCount, lpS
 					   job->particleVolume, &rng, chips, room < 4 ? room : 4, stats );
 }
 
+// The output cells' sizes, for the bench's histograms
+static void lpJobOutputStats( lpFractureJob* job )
+{
+	job->stats.outputCells = job->cellCount;
+	for ( int i = 0; i < job->cellCount; ++i )
+	{
+		const lpShape* cell = job->cells[i];
+		job->stats.maxFaces = cell->faceCount > job->stats.maxFaces ? cell->faceCount : job->stats.maxFaces;
+		job->stats.maxVertices = cell->vertexCount > job->stats.maxVertices ? cell->vertexCount : job->stats.maxVertices;
+		job->stats.faceBins[lpCellBin( true, cell->faceCount )] += 1;
+		job->stats.vertexBins[lpCellBin( false, cell->vertexCount )] += 1;
+	}
+}
+
 void lpFracture_RunJob( lpFractureJob* job )
 {
 	job->input.parent = &job->poly; // the job array may have moved since the job was prepared
@@ -1439,6 +1461,17 @@ void lpFracture_RunJob( lpFractureJob* job )
 		{
 			job->cellClass[i] = volume < job->ghostVolume ? lp_cellGhost : lp_cellLight;
 		}
+	}
+
+	// Merged back into one piece, and no chips to come of it: the piece stays whole (impact.c drops a job of fewer than
+	// two cells), so its physics hull, bonds and chips would be thrown away. The job's output is the same without them:
+	// below two cells, classes and hulls are not part of it (milestone 11a, C2b).
+	bool chipped = job->cellCount == 1 && job->cellClass[0] == lp_cellGhost && job->chipSplits > 0;
+	if ( job->cellCount < 2 && chipped == false )
+	{
+		job->stats.hullMs = lpGetMillisecondsAndReset( &ticks );
+		lpJobOutputStats( job );
+		return;
 	}
 
 	for ( int i = 0; i < job->cellCount; ++i )
@@ -1488,17 +1521,7 @@ void lpFracture_RunJob( lpFractureJob* job )
 		}
 	}
 	job->stats.chipMs = lpGetMillisecondsAndReset( &ticks );
-
-	// The output cells' sizes, for the bench's histograms
-	job->stats.outputCells = job->cellCount;
-	for ( int i = 0; i < job->cellCount; ++i )
-	{
-		const lpShape* cell = job->cells[i];
-		job->stats.maxFaces = cell->faceCount > job->stats.maxFaces ? cell->faceCount : job->stats.maxFaces;
-		job->stats.maxVertices = cell->vertexCount > job->stats.maxVertices ? cell->vertexCount : job->stats.maxVertices;
-		job->stats.faceBins[lpCellBin( true, cell->faceCount )] += 1;
-		job->stats.vertexBins[lpCellBin( false, cell->vertexCount )] += 1;
-	}
+	lpJobOutputStats( job );
 }
 
 void lpFracture_FreeJob( lpFractureJob* job )

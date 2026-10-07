@@ -500,6 +500,20 @@ float lpPoly_SignedDistance( const lpPoly* poly, lpVec3 point )
 	return lpPlanesDistance( poly->faces, poly->faceCount, point );
 }
 
+bool lpPoly_OutsideMargin( const lpPoly* poly, lpVec3 point, float margin )
+{
+	// The largest of the face distances exceeds -margin exactly when one of them does (a maximum rounds nothing)
+	for ( int f = 0; f < poly->faceCount; ++f )
+	{
+		const lpFace* face = poly->faces + f;
+		if ( lpDot( face->plane.normal, point ) - face->plane.offset > -margin )
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 bool lpPoly_IsValid( const lpPoly* poly, float tolerance )
 {
 	if ( poly->vertexCount < 4 || poly->faceCount < 4 )

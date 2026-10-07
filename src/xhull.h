@@ -70,6 +70,54 @@ typedef struct lpGeomHull
 // faces are written for a solid hull only.
 lpHullKind lpGeom_Hull( const int32_t ( *points )[3], int count, lpGeomHull* hull );
 
+// ---- the hull in two steps (milestone 11a, C2b) ----
+//
+// lpGeom_Hull is a triangulation of the points (incremental, every decision an orientation) and then its faces (the
+// triangles exactly coplanar across an edge joined, the corners found, everything sorted). The merge decides most pairs
+// against it on the triangulation alone, whose volume and inside are the hull's (the triangles tile the faces, on their
+// planes, facing out), and makes the faces only for the pairs it takes.
+
+#define LP_HULL_MAX_TRIS LP_HULL_MAX_FACES // 2 V - 4 for the V points a triangulation can hold
+
+typedef struct lpHullTri
+{
+	int64_t n[3];  // (v1 - v0) x (v2 - v0), outward
+	uint8_t v[3];  // sorted point indices, counter clockwise from outside
+	int16_t nb[3]; // the triangle across edge v[k] -> v[k + 1]
+	bool alive;
+	bool visible;
+} lpHullTri;
+
+// About 15 KB
+typedef struct lpHullTriangulation
+{
+	lpHullKind kind;
+	bool wide;	 // as lpGeomHull's
+	int count;	 // the distinct points, sorted (x, then y, then z)
+	int32_t p[LP_HULL_MAX_POINTS][3];
+	int source[LP_HULL_MAX_POINTS]; // the lowest input index holding each
+	lpHullTri tris[LP_HULL_MAX_TRIS];
+	int triCount; // slots used so far (the dead ones are free)
+	int16_t free[LP_HULL_MAX_TRIS];
+	int freeCount;
+	uint32_t mark[LP_HULL_MAX_TRIS]; // the insertion that last tested each slot
+	uint32_t stamp;
+	int16_t recent[LP_HULL_MAX_POINTS]; // the triangles the last insertion made
+	int recentCount;
+} lpHullTriangulation;
+
+// The triangulation of a solid hull (writes t->kind and returns it: lp_hullSolid, or what lpGeom_Hull would return)
+lpHullKind lpGeom_HullTriangulate( const int32_t ( *points )[3], int count, lpHullTriangulation* t );
+
+// A solid triangulation's faces, vertices and loops: lpGeom_Hull's hull
+lpHullKind lpGeom_HullFaces( const lpHullTriangulation* t, lpGeomHull* hull );
+
+// lpGeomHull_Volume6 of its hull, exactly, from the triangles
+lpI128 lpHullTriangulation_Volume6( const lpHullTriangulation* t );
+
+// True when the grid point is strictly inside its hull: below every triangle's plane (the faces' planes)
+bool lpHullTriangulation_HoldsStrictly( const lpHullTriangulation* t, const int32_t p[3] );
+
 // Six times the hull's volume in cubic grid units, exactly (tetrahedra from its first vertex)
 lpI128 lpGeomHull_Volume6( const lpGeomHull* hull );
 
@@ -168,12 +216,12 @@ typedef struct lpXPartStats
 // The points (object frame, metres) made exact as above, with material on every face and LP_TAG_EXTERIOR. Counted into
 // stats (NULL: not counted). lp_xEmpty also for points that make no solid (flat, a line, a point); lp_xBadPlane for a
 // point off the grid; lp_xOverflow for more than LP_HULL_MAX_POINTS points or a polyhedron past xpoly's limits.
-lpXBuild lpXPoly_FromPoints( const lpVec3* points, int count, uint8_t material, lpXPoly* out, lpXPoly* scratch,
+lpXBuild lpXPoly_FromPoints( const lpVec3* points, int count, uint8_t material, lpXPoly* out, lpXWork* work,
 							 lpXPartStats* stats );
 
 // A part as lpCreateObject makes it: a box by lpXPoly_MakeBox, points by lpXPoly_FromPoints
-lpXBuild lpXPoly_FromPart( const lpPartDef* part, lpXPoly* out, lpXPoly* scratch, lpXPartStats* stats );
+lpXBuild lpXPoly_FromPart( const lpPartDef* part, lpXPoly* out, lpXWork* work, lpXPartStats* stats );
 
 // The polyhedron of a hull's exact faces, when every face's primitive normal fits an lpIPlane (points less than about
 // 4.4 cm apart always do; so do faces on simple slopes): lp_xBadPlane otherwise. Its vertices are the hull's, exactly.
-lpXBuild lpXPoly_FromHull( const lpGeomHull* hull, lpXPoly* out, lpXPoly* scratch );
+lpXBuild lpXPoly_FromHull( const lpGeomHull* hull, lpXPoly* out, lpXWork* work );
