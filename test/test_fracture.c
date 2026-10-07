@@ -172,8 +172,10 @@ static int TestFractureFuzz( void )
 		lpVec3 points[16];
 		for ( int i = 0; i < 16; ++i )
 		{
-			points[i] = (lpVec3){ lpRandom_Range( &rng, -1.0f, 1.0f ), lpRandom_Range( &rng, -0.6f, 0.6f ),
-								  lpRandom_Range( &rng, -0.4f, 0.4f ) };
+			// The draws as statements (rule 13: an initializer's order is unspecified)
+			points[i].x = lpRandom_Range( &rng, -1.0f, 1.0f );
+			points[i].y = lpRandom_Range( &rng, -0.6f, 0.6f );
+			points[i].z = lpRandom_Range( &rng, -0.4f, 0.4f );
 		}
 		if ( lpPoly_MakeFromPoints( &parent, points, 16, 0 ) == false )
 		{

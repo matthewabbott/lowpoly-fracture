@@ -810,7 +810,10 @@ static int TestReducedAssembly( void )
 	for ( int i = 0; i < count; ++i )
 	{
 		lpArray_Push( fine.nodes, i );
-		nodeRef[i] = (lpVec3){ lpRandom_Range( &rng, -3.0f, 3.0f ), lpRandom_Range( &rng, 0.0f, 6.0f ), lpRandom_Range( &rng, -3.0f, 3.0f ) };
+		// The draws as statements (rule 13: an initializer's order is unspecified)
+		nodeRef[i].x = lpRandom_Range( &rng, -3.0f, 3.0f );
+		nodeRef[i].y = lpRandom_Range( &rng, 0.0f, 6.0f );
+		nodeRef[i].z = lpRandom_Range( &rng, -3.0f, 3.0f );
 	}
 	for ( int k = 0; k < edgeCount; ++k )
 	{
@@ -892,8 +895,12 @@ static int TestReducedAssembly( void )
 	lpVec6 y[count], kry[count], py[count], kpy[count], ptkpy[count];
 	for ( int g = 0; g < m; ++g )
 	{
-		y[g].f = (lpVec3){ lpRandom_Range( &rng, -1.0f, 1.0f ), lpRandom_Range( &rng, -1.0f, 1.0f ), lpRandom_Range( &rng, -1.0f, 1.0f ) };
-		y[g].t = (lpVec3){ lpRandom_Range( &rng, -0.3f, 0.3f ), lpRandom_Range( &rng, -0.3f, 0.3f ), lpRandom_Range( &rng, -0.3f, 0.3f ) };
+		y[g].f.x = lpRandom_Range( &rng, -1.0f, 1.0f );
+		y[g].f.y = lpRandom_Range( &rng, -1.0f, 1.0f );
+		y[g].f.z = lpRandom_Range( &rng, -1.0f, 1.0f );
+		y[g].t.x = lpRandom_Range( &rng, -0.3f, 0.3f );
+		y[g].t.y = lpRandom_Range( &rng, -0.3f, 0.3f );
+		y[g].t.z = lpRandom_Range( &rng, -0.3f, 0.3f );
 	}
 	lpSystemApply( &reduced, y, kry );
 	memset( py, 0, sizeof( py ) );
