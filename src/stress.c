@@ -1438,7 +1438,7 @@ static void lpStressCreakOutside( lpWorld* w, const lpStressJob* job )
 {
 	lpBody* body = w->bodies.data + job->body;
 	const lpStressSystem* s = job->system;
-	int strained = 0, snapped = 0;
+	int strained = 0;
 	w->scratchOverloads.count = 0;
 	for ( int k = 0; k < s->edges.count; ++k )
 	{
@@ -1454,7 +1454,7 @@ static void lpStressCreakOutside( lpWorld* w, const lpStressJob* job )
 		if ( lpInRegion( job, i ) == false )
 		{
 			int slender = 0;
-			snapped += lpStrainSlender( w, job->xf, s->nodes.data[i], &strained, &slender );
+			lpStrainSlender( w, job->xf, s->nodes.data[i], &strained, &slender );
 		}
 	}
 	w->stats.stressBreaks += broken;

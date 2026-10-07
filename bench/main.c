@@ -546,6 +546,11 @@ int main( int argc, char** argv )
 			return 1;
 		}
 	}
+	if ( workerCount < 1 ) // --workers with no counts: nothing to run, and no results to report
+	{
+		printf( "--workers wants counts, e.g. 1,4,8\n" );
+		return 1;
+	}
 
 	if ( replayPath != NULL && exactVoronoi )
 	{

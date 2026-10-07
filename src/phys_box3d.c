@@ -652,6 +652,12 @@ lpVec3 lpPhys_GetMaxExtent( const lpPhys* p, lpPhysBody body )
 
 lpPhysHull* lpPhys_CreateHull( const lpVec3* points, int count, int maxVertices )
 {
+	// No points, no hull (b3CreateHull returns NULL below four without reading them). It also shows gcc 13 that the
+	// stack copy is written before Box3D reads it, which it otherwise doubts (-Wmaybe-uninitialized), with no memset
+	if ( count <= 0 )
+	{
+		return NULL;
+	}
 	b3Vec3 local[LP_PHYS_MAX_POINTS];
 	b3Vec3* copy = count <= LP_PHYS_MAX_POINTS ? local : lpAlloc( (size_t)count * sizeof( b3Vec3 ) );
 	for ( int i = 0; i < count; ++i )

@@ -2,6 +2,7 @@ add_executable(lpf_test main.c test_macros.h test_sim.h test_poly.c test_fractur
 target_link_libraries(lpf_test PRIVATE lpf lpf_scenes lpf_net)
 target_include_directories(lpf_test PRIVATE ${PROJECT_SOURCE_DIR}/src) # tests reach into the core's internals
 target_compile_definitions(lpf_test PRIVATE LPF_ROOT="${PROJECT_SOURCE_DIR}") # scripts/ for tests that replay them
+target_compile_definitions(lpf_test PRIVATE _CRT_SECURE_NO_WARNINGS) # fopen for the catalogue and dumps
 set_target_properties(lpf_test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
 lpf_warnings(lpf_test)
 

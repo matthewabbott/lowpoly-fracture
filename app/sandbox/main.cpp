@@ -1841,11 +1841,11 @@ void HandleInput( const sapp_event* ev )
 	switch ( ev->type )
 	{
 		case SAPP_EVENTTYPE_KEY_DOWN:
-			if ( ev->key_code >= 0 && ev->key_code < 512 )
+			if ( (int)ev->key_code >= 0 && (int)ev->key_code < 512 ) // as ints: clang assumes a sapp_keycode is below 512
 			{
 				app.keys[ev->key_code] = true;
 			}
-			if ( ev->key_code >= SAPP_KEYCODE_1 && ev->key_code < SAPP_KEYCODE_1 + ToolCount )
+			if ( ev->key_code >= SAPP_KEYCODE_1 && ev->key_code < SAPP_KEYCODE_1 + (int)ToolCount )
 			{
 				app.tool = ev->key_code - SAPP_KEYCODE_1;
 			}
@@ -1891,7 +1891,7 @@ void HandleInput( const sapp_event* ev )
 			}
 			break;
 		case SAPP_EVENTTYPE_KEY_UP:
-			if ( ev->key_code >= 0 && ev->key_code < 512 )
+			if ( (int)ev->key_code >= 0 && (int)ev->key_code < 512 )
 			{
 				app.keys[ev->key_code] = false;
 			}
