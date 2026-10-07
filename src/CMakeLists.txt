@@ -35,6 +35,10 @@ add_library(lpf_core OBJECT
 	wheel.c
 	world.c
 	world.h
+	xhull.c
+	xhull.h
+	xmerge.c
+	xmerge.h
 	xpoly.c
 	xpoly.h
 	xvoronoi.c

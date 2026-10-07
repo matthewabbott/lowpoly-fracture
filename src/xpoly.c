@@ -620,6 +620,61 @@ uint64_t lpXPoly_Digest( const lpXPoly* poly )
 	return lpMix64( h );
 }
 
+// ---- welds: the grown-plane test ----
+
+int64_t lpXPoly_Growth( const lpIPlane* plane, int64_t margin )
+{
+	LP_ASSERT( margin >= 0 && margin <= ( 1 << 20 ) );
+	// t^2 > margin^2 n.n: n.n < 3 2^48, margin^2 <= 2^40, so the target is below 2^91.6 and t below 2^45.8
+	int64_t nn = (int64_t)plane->n[0] * plane->n[0] + (int64_t)plane->n[1] * plane->n[1] + (int64_t)plane->n[2] * plane->n[2];
+	lpI128 target = lpI128_Mul64( margin * margin, nn );
+	int64_t t = (int64_t)( (double)margin * sqrt( (double)nn ) ); // within a few units; settled exactly below
+	while ( lpI128_Compare( lpI128_Mul64( t, t ), target ) <= 0 )
+	{
+		t += 1;
+	}
+	while ( t > 0 && lpI128_Compare( lpI128_Mul64( t - 1, t - 1 ), target ) > 0 )
+	{
+		t -= 1;
+	}
+	return t;
+}
+
+// a clipped by every face plane of b grown: true while a volume is left
+static bool lpXGrownInside( const lpXPoly* a, const lpXPoly* b, int64_t margin, lpXPoly* work )
+{
+	const lpXPoly* current = a;
+	int next = 0;
+	for ( int f = 0; f < b->faceCount; ++f )
+	{
+		lpIPlane grown = b->faces[f].plane;
+		int64_t reach = ( (int64_t)( grown.n[0] < 0 ? -grown.n[0] : grown.n[0] ) + ( grown.n[1] < 0 ? -grown.n[1] : grown.n[1] ) +
+						  ( grown.n[2] < 0 ? -grown.n[2] : grown.n[2] ) ) *
+						LP_GRID_RANGE;
+		grown.d += lpXPoly_Growth( &grown, margin );
+		if ( grown.d > reach )
+		{
+			continue; // the whole grid's range is inside it (and d stays in the predicates' budget otherwise)
+		}
+		lpClipResult result = lpXPoly_Clip( current, &grown, 0, 0, work + next );
+		if ( result == lp_clipEmpty )
+		{
+			return false;
+		}
+		if ( result == lp_clipCut )
+		{
+			current = work + next;
+			next ^= 1;
+		}
+	}
+	return true;
+}
+
+bool lpXPoly_NearlyOverlap( const lpXPoly* a, const lpXPoly* b, int64_t margin, lpXPoly* work )
+{
+	return lpXGrownInside( a, b, margin, work ) || lpXGrownInside( b, a, margin, work );
+}
+
 bool lpXPoly_SamePoint( const lpXPoly* a, int va, const lpXPoly* b, int vb )
 {
 	const uint8_t* t = b->triples[vb];

@@ -104,10 +104,10 @@ lpXBuild lpXPoly_FromPlanes( const lpIPlane* planes, const uint8_t* materials, c
 // A box from six snapped planes (lpIPlane_MakeSnapped), each through the grid point nearest its face's centre in metres
 lpXBuild lpXPoly_MakeBox( lpVec3 halfExtents, lpTransform transform, uint8_t material, lpXPoly* out, lpXPoly* scratch );
 
-// A float polyhedron converted, the authoring path's first draft (C3 refines it: near-coplanar faces merged): each face's
-// plane snapped through the grid point nearest the mean of its vertices, which are offset by `origin` first (metres:
-// the poly's frame in the grid's), then lpXPoly_FromPlanes. Faces keep their material and tag; a face whose snapped
-// plane does not bound the result (redundant, or repeated) is lost.
+// A float polyhedron converted (the fracture parents of C2's prototype; authored parts take lpXPoly_FromPart, xhull.h):
+// each face's plane snapped through the grid point nearest the mean of its vertices, which are offset by `origin` first
+// (metres: the poly's frame in the grid's), then lpXPoly_FromPlanes. Faces keep their material and tag; a face whose
+// snapped plane does not bound the result (redundant, or repeated) is lost.
 lpXBuild lpXPoly_FromPoly( const lpPoly* poly, lpVec3 origin, lpXPoly* out, lpXPoly* scratch );
 
 // Each vertex rounded to the float nearest it, in metres (lpIVertex_RoundToFloat)
@@ -143,3 +143,20 @@ bool lpXPoly_SamePoint( const lpXPoly* a, int va, const lpXPoly* b, int vb );
 // The exact polyhedron's digest, field by field: counts, the exact points, triples, face planes, loops, materials and
 // tags (not the doubles, which only estimate)
 uint64_t lpXPoly_Digest( const lpXPoly* poly );
+
+// ---- welds: the grown-plane test (milestone 11a, C3; C7 replaces lpShape_NearlyOverlap's GJK with it) ----
+//
+// a and b nearly overlap when a clipped by b's face planes, each pushed outward by more than margin |n| (its "growth":
+// the least integer t with t > margin |n|, exact), keeps a volume, or b clipped by a's grown planes does. Exact (clips
+// and integer square roots only), and a superset of distance <= margin: for a in A and b in B at most margin apart,
+// n.a - d <= n.b - d + |n| |a - b| <= margin |n| < t on every face of B, so a lies strictly inside B grown, and A, which
+// has a volume, keeps one there. Both directions are tried, so it also holds every pair today's test takes by its
+// vertex tests (a vertex of one within margin of every face plane of the other). It takes more than distance <= margin
+// near edges and corners, where the grown planes reach past the rounded Minkowski sum: up to margin / sin(theta / 2)
+// out from an edge of dihedral angle theta (sqrt(2) margin for a right angle), and further at corners. A grown plane
+// that would leave the grid's range holds all of it and is skipped; so is a clip out of room (both keep a superset).
+// margin in grid units, at most 2^20; work holds two polyhedra.
+bool lpXPoly_NearlyOverlap( const lpXPoly* a, const lpXPoly* b, int64_t margin, lpXPoly* work );
+
+// A plane's growth for a margin (grid units, at most 2^20): the least integer t > margin |n|
+int64_t lpXPoly_Growth( const lpIPlane* plane, int64_t margin );

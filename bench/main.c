@@ -8,6 +8,7 @@
 //   lpf_bench --scene town --period 3 --workers 1,8 --check-fractures --record-fractures build/fractures/barrage.lpfr
 //   lpf_bench --replay-fractures build/fractures/barrage.lpfr --repeat 3 [--job 42] [--check-fractures]   (fractures.c)
 //   lpf_bench --replay-fractures build/fractures/keep.lpfr --exact-voronoi --repeat 3   (exact against float: C2's go/no-go)
+//   lpf_bench --replay-fractures build/fractures/keep.lpfr --exact-merge --repeat 3   (the merge on exact cells: C3)
 //
 // Also checks determinism: the final state hash must be the same for every worker count. Exit codes: 2 when worker
 // counts (or a replayed job) differ, 4 when --check-hash fails, 6 when the fracture checks differ between worker
@@ -328,6 +329,7 @@ int main( int argc, char** argv )
 	int replayJob = -1;
 	int replayRepeat = 1;
 	bool exactVoronoi = false; // --replay-fractures path --exact-voronoi (milestone 11a, C2)
+	bool exactMerge = false;   // --replay-fractures path --exact-merge (milestone 11a, C3)
 
 	for ( int i = 1; i < argc; ++i )
 	{
@@ -405,6 +407,11 @@ int main( int argc, char** argv )
 		else if ( strcmp( a, "--exact-voronoi" ) == 0 )
 		{
 			exactVoronoi = true;
+			continue;
+		}
+		else if ( strcmp( a, "--exact-merge" ) == 0 )
+		{
+			exactMerge = true;
 			continue;
 		}
 		else if ( strcmp( a, "--job" ) == 0 )
@@ -528,7 +535,7 @@ int main( int argc, char** argv )
 					"                 [--host [127.0.0.1:]port [--peers N] | --join host:port] [--input-delay N] [--inject-desync tick]\n"
 					"                 [--net-delay ms[,jitter]] [--net-stall tick,ms] [--leave-at tick]\n"
 					"                 [--check-fractures] [--record-fractures path.lpfr]\n"
-					"       lpf_bench --replay-fractures path.lpfr [--job k] [--repeat n] [--check-fractures | --exact-voronoi]\n" );
+					"       lpf_bench --replay-fractures path.lpfr [--job k] [--repeat n] [--check-fractures | --exact-voronoi | --exact-merge]\n" );
 			return 1;
 		}
 	}
@@ -536,6 +543,10 @@ int main( int argc, char** argv )
 	if ( replayPath != NULL && exactVoronoi )
 	{
 		return lpBenchExactVoronoi( replayPath, replayJob, replayRepeat );
+	}
+	if ( replayPath != NULL && exactMerge )
+	{
+		return lpBenchExactMerge( replayPath, replayJob, replayRepeat );
 	}
 	if ( replayPath != NULL )
 	{

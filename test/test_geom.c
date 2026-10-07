@@ -1473,6 +1473,7 @@ static int TestRoundingCost( void )
 }
 
 int XPolyTest( void );
+int XHullTest( void );
 
 int GeomTest( void )
 {
@@ -1483,5 +1484,9 @@ int GeomTest( void )
 	RUN_TEST( TestPredicateCost, TIMING );
 	RUN_TEST( TestCanonicalRounding, MECHANISM );
 	RUN_TEST( TestRoundingCost, TIMING );
-	return XPolyTest();
+	if ( XPolyTest() != 0 )
+	{
+		return 1;
+	}
+	return XHullTest();
 }

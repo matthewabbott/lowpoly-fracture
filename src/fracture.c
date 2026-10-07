@@ -1037,7 +1037,7 @@ int lpFindCellBonds( lpShape* const* cells, const int* cellSites, int count, lpC
 // Volume of conv(a + p) for the vertex p of b that adds the most: a's volume plus the pyramids from p over the faces
 // of a that p can see, which is exact for adding one point to a convex solid. The hull of a and b contains every
 // such solid, so this is a true lower bound on the hull's volume, found without building it.
-static float lpHullVolumeLowerBound( const lpShape* a, const lpShape* b )
+float lpHullVolumeLowerBound( const lpShape* a, const lpShape* b )
 {
 	float area[LP_POLY_MAX_FACES];
 	for ( int f = 0; f < a->faceCount; ++f )

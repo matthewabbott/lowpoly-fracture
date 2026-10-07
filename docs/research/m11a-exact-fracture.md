@@ -337,3 +337,176 @@ touched a vertex (generic sites), and exact clips number about what float clips 
   path.
 - lpShape for C5: `lpXPoly_ToPoly` gives float planes from the integer normals (unit normal, offset in metres); the
   float shapes of the exact cells are bit-identical across the five builds.
+
+## C3: the exact hull, authored parts made exact, the merge's bridges and the grown-plane weld test (2026-10-07)
+
+Built beside the engine (nothing in a simulation calls it): every simulation hash is the same.
+
+### What was built
+
+- `src/xhull.h/.c`, **`lpGeom_Hull`**: the exact convex hull of up to 128 grid points. Incremental (beneath and
+  beyond) over the points sorted (x, y, z), repeats dropped; a point strictly beyond some facet is added, one on or
+  inside the hull skipped; triangles exactly coplanar across an edge merge into one face, and loop vertices where the
+  boundary goes straight on are dropped, so the faces and vertices are the hull's true ones. Every decision is an
+  orientation: int64 for points within `LP_HULL_SPAN64` = 1,664,510 u (25.4 m) on every axis, int128 beyond. The
+  budget (in the header) is tighter than C1's 4 S^3: a coordinate at the box's low or high side gives its column of
+  b - a, c - a, d - a one sign, so the determinant is S^3 times a 0/1 determinant (at most 2) and normals are at most
+  S^2. Output: vertices in sorted order with their lowest input index, faces sorted by their first edge, loops counter
+  clockwise from their lowest vertex, each face's normal (b - a) x (c - a) of its first corners (not reduced: the gcd
+  was 37% of the hull's time) and offset in int128; a flat set, a line, a point, too many points or one off the grid
+  reported as such. `lpGeomHull_Volume6` (exact), `lpGeomHull_FacePlane` (the face as a canonical `lpIPlane` when its
+  primitive normal fits), `lpXPoly_FromHull`, `lpGeom_Orient`.
+- **Near-coplanar faces** (`lpGeomHull_MergeFlat`, the authoring path's one tolerance): adjacent faces, least deviation
+  first, join while their vertices fit a slab `LP_XPART_FLAT` = 4 u (61 um) thick normal to the area-weighted mean
+  normal (deterministic doubles from the exact integers).
+- **Authored parts** (`lpXPoly_FromPart`): a box takes C2's `lpXPoly_MakeBox` (six snapped planes); points go to the
+  grid, through the hull and the flat merge, and each face gets a plane: its exact one when it merged nothing and its
+  primitive normal fits A, else snapped at k = 23 (`lpIPlane_MakeSnappedD`, constructor c with a double normal)
+  through an anchor vertex; then `lpXPoly_FromPlanes`. Anchors keep concurrent faces concurrent where they can: a
+  vertex of d >= 4 faces stays one point only if every snapped face through it is anchored there, so anchors are a
+  weighted independent set, greedily (most saved, d - 3, per vertex blocked first); the rest are counted as clusters.
+- **Constructor e, `lpIPlane_MakeSupport`** (geom.h): a snapped normal made primitive and the least integer offset that
+  holds a set of exact points (double estimates settled by classification). The bridges use it.
+- `src/xmerge.h/.c`, **the merge prototype**: `lpXMerge_Pair` decides by the exact hull of the two cells' vertices
+  rounded to the grid (its volume against the allowance, and no keep-out grid point strictly inside), then builds the
+  piece from the cells' faces whose planes hold the other cell (exactly; they keep tag and material by provenance)
+  and bridges: the hull facets no kept face explains (a kept plane holds a vertex nearest each corner, or every corner
+  is within 4 u of one kept plane: a rounding sliver along a face's edge), flat-merged, each group one supporting plane
+  of every vertex of both cells. The piece holds both cells by construction. `lpXMerge_Cells` is lpMergeCells' loop
+  (the same pairs in the same order, today's float pre-reject) on exact cells; `lpXPoly_Contains`. `lpf_bench
+  --replay-fractures path --exact-merge` runs it on every impact and grain job's exact Voronoi cells (C2's stage)
+  against lpMergeCells on the same cells' float shapes, with validity, containment, counts, times and a digest.
+  `lpHullVolumeLowerBound` (fracture.c) is exported for it.
+- **The grown-plane weld test** (`lpXPoly_NearlyOverlap`, xpoly.h): a clipped by b's face planes each pushed out by its
+  growth (the least integer t > margin |n|, exact), keeping a volume, or b by a's. A superset of distance <= margin
+  (a point of A within the margin of B is strictly inside every grown plane), and, both ways round, of today's vertex
+  tests; it takes more near edges (margin / sin(theta / 2) out from a dihedral theta) and corners.
+- `lpWorld_SetObjectHook` (world.h): a tool's view of each object lpCreateObject makes (the test's parts).
+- Tests (suite `geom`, `test/test_xhull.c`): `TestHullFuzz`, `TestHullBudget`, `TestAuthoredHulls`, `TestGrownFuzz`,
+  `TestMergePieces` (mechanism), `TestHullCost` (timing).
+
+### The gates
+
+Written before the results. The laptop showed 3 to 6% load for the timings; another agent worked on C4 in its own
+worktree, so timings are provisional.
+
+| gate | result |
+|---|---|
+| G1 | `tools/build.ps1 -Test`: 11 of 11; `lpf_test --contract` passes; the catalogue check: 191 tests, 113 in the contract, no problems. |
+| G2 | `tools/bench.ps1 -StrictSolver`: all 24 rows `same` (keep 8253462fa0036e93, barrage dc3c85713d8fbf85, siege b00ae8d8bf643bd3, town d4e4fb0a443a1adf, as C0). |
+| G3 | `TestHullFuzz`: 10,000 seeded sets (random, lattices, coplanar, collinear, repeats, points on a coarse polytope's faces and edges, the grid's whole range; 4 to 64 points, spans 2 u to 2^24 u): 6,502 solid, 1,614 flat, 1,645 lines, 239 points; 2,703 on the int128 path; 4,166 faces of four corners or more; 38,504 input points not corners. Each against brute force (every plane through three points with all points on one side; corners in no triangle or segment of the face's other points): the same kind, vertex set, faces (normal direction, offset, corners), loops convex and counter clockwise from the lowest vertex, sorted faces, a closed 2-manifold, Euler 2, positive exact volume; and the same hull, bit for bit, from a shuffled copy. `TestHullBudget`: 200,000 orientations within S = 1,664,510 u, int64 equal to int128, 1,157 at the bound 2 S^3; 2 S^3 < 2^63 <= 2 (S + 1)^3. |
+| G4 | `TestAuthoredHulls`, every part of the 12 scenes and the two templates (4,254 parts: 3,961 boxes, 293 point sets): all valid, none failed; face counts equal Box3D's quickhull's on every part (268 near-coplanar merges, slab at most 0.85 u, none needed explaining). Volume: point parts within 9.2e-5 but one template part (1.2e-4); **boxes up to 2.2e-4, 439 of them over 1e-4**, every one within half the grid's floor (a face snapped through the grid point nearest its centre moves up to 0.5 u: 2.5e-4 for a 6 cm thick box); the test asserts each part within 1e-4 or within its floor. The gate's 1e-4 is below the grid's resolution for thin parts at arbitrary float positions: see the decisions. |
+| G5 | Every pair today's welding examines (bounds within 3 cm and no shared face of 1 cm^2): 1,972 pairs, both take 1,590, neither 382, only grown planes 0, **only GJK 0**; the 9,259 pairs bonded by a shared face are all taken too. `TestGrownFuzz`: 4,000 box pairs taken exactly when within the margin on every axis; 6,000 random shapes of known distance (their support points t u apart across a slab): all 2,015 within the margin taken, 151 of 3,985 beyond it (up to 2.18 margins, at sharp corners); GJK takes 2,014, today's test 2,134, none that grown planes miss. |
+| G6 | The four rungs' recordings, `--exact-merge`: every merged piece valid (19,830), every cell (26,033) inside its piece exactly by classification, **0 overflows**, 0 unbounded. The table below. `TestMergePieces`: 1,500 polyhedra split in two rejoin face for face (every face of the whole holds both halves; bridges cut nothing); with a corner cut off one half they merge into pieces that hold both exactly, valid, within the whole (673 needed bridges); a keep-out point inside or too little allowance refuses each. |
+| G7 | The geom suite and `--exact-merge` on the four rungs pass on msvc-release, clang-cl (warnings not errors: none from the new code), a whole portable build (and every suite there and on clang-cl), and the Spark's gcc 13.3 and clang 18 (every suite; no new warnings). Every build prints the same: the authored parts' digest `850c1f7040bfea82`, the merged pieces' digests (keep `d00e5e4ec918af8d`, barrage `c34e0f643d39995b`, siege `6b876bd453e056c3`, town `8c40c63c88e81931`) and every fuzz count. The ASan preset (asserts on): the geom suite and the four rungs clean, the same digests. |
+
+### Authored parts
+
+Boxes are six faces and eight vertices on both sides everywhere; the vertices column is the point parts' (exact /
+Box3D). Clusters: hull vertices of four faces or more that split (vertices they became, widest spread). Shortest
+edge of the point parts: inside a cluster, and between two different hull vertices.
+
+| scene | parts (boxes) | faces exact / Box3D | point parts' vertices | merges (slab) | four-face corners kept | clusters | shortest edge | volume error: boxes (over 1e-4), points |
+|---|---|---|---|---|---|---|---|---|
+| walls | 42 (37) | 295 / 295 | 108 / 69 | 21 (0.54 u) | 6 of 25 | 19 (58, 0.77 u) | 4e-4 u; 163 mm | 2.1e-4 (7), 1.5e-5 |
+| house | 93 (85) | 611 / 611 | 146 / 92 | 21 (0.65 u) | 8 of 36 | 28 (82, 3.9 u) | 4e-5 u; 159 mm | 1.8e-4 (15), 1.9e-5 |
+| town | 1,150 (1,091) | 7,206 / 7,206 | 934 / 619 | 126 (0.68 u) | 49 of 207 | 158 (473, 3.5 u) | 1e-4 u; 143 mm | 2.2e-4 (112), 4.0e-5 |
+| tower | 102 (96) | 665 / 665 | 132 / 79 | 21 (0.55 u) | 9 of 34 | 25 (78, 0.17 u) | 5e-4 u; 163 mm | 2.4e-5 (0), 1.1e-5 |
+| pile | 513 (352) | 5,103 / 5,103 | 4,190 / 1,818 | 1 (0.09 u) | 397 of 1,667 | 1,270 (3,642, 8.7 u) | 5e-6 u; 16 mm | 5.2e-5 (0), 4.5e-5 |
+| lumber | 81 (50) | 699 / 699 | 604 / 455 | 78 (0.85 u) | 23 of 93 | 70 (219, 6.1 u) | 6e-4 u; 144 mm | 1.1e-4 (10), 3.4e-5 |
+| ruins | 22 (13) | 132 / 132 | 72 / 72 | 0 | none | 0 | 500 mm | 3.1e-5 (0), 1.3e-5 |
+| yard | 34 (28) | 288 / 288 | 216 / 216 | 0 | none | 0 | 60 mm | 1.6e-4 (4), 9.2e-5 |
+| keep | 1,973 (1,973) | 11,838 / 11,838 | none | 0 | none | 0 | (boxes 60 mm) | 2.2e-4 (280) |
+| track | 82 (78) | 488 / 488 | 24 / 24 | 0 | none | 0 | 700 mm | 1.9e-4 (8), 8.2e-6 |
+| mech | 81 (79) | 484 / 484 | 12 / 12 | 0 | none | 0 | 1.07 m | 1.9e-4 (2), 6.8e-6 |
+| contraption | 79 (79) | 474 / 474 | none | 0 | none | 0 | (boxes 140 mm) | 1.7e-4 (1) |
+| templates | 2 (0) | 53 / 53 | 73 / 35 | 0 | 12 of 29 | 17 (55, 0.02 u) | 2e-4 u; 70 mm | 1.2e-4 (1) |
+| all | 4,254 (3,961) | 28,336 / 28,336 | 6,511 / 3,491 | 268 (0.85 u) | 504 of 2,091 | 1,587 (4,607, 8.7 u) | 5e-6 u; 16 mm | 2.2e-4 (439), 1.2e-4 (1) |
+
+735 faces kept their exact plane, 3,835 were snapped; no face was lost and no vertex strayed. Prisms, frustums,
+wedges and logs (ruins, yard, track, mech) come out with Box3D's vertices exactly; triangulated point clouds (pile's
+rocks, the canopies, the cannonball) carry the clusters. The digest of the exact parts is the same on all five builds.
+
+### The weld comparison
+
+| scene | pairs within 3 cm | by a shared face | examined | both | only grown | only GJK | neither |
+|---|---|---|---|---|---|---|---|
+| walls | 75 | 51 | 24 | 24 | 0 | 0 | 0 |
+| house | 292 | 213 | 79 | 55 | 0 | 0 | 24 |
+| town | 3,967 | 2,807 | 1,160 | 815 | 0 | 0 | 345 |
+| tower | 265 | 167 | 98 | 93 | 0 | 0 | 5 |
+| lumber | 128 | 86 | 42 | 34 | 0 | 0 | 8 |
+| keep | 6,296 | 5,764 | 532 | 532 | 0 | 0 | 0 |
+| track | 116 | 92 | 24 | 24 | 0 | 0 | 0 |
+| mech | 52 | 39 | 13 | 13 | 0 | 0 | 0 |
+| ruins, yard | 40 | 40 | 0 | | | | |
+| all | 11,231 | 9,259 | 1,972 | 1,590 | 0 | 0 | 382 |
+
+Grown planes (on the exact parts, margin 1,967 u) and GJK (on the float shapes, 3 cm) agree on every examined pair of
+every scene: authored parts are either touching or well apart, so the over-reach near edges and corners never shows.
+
+### The merge prototype
+
+The impact and grain jobs of the four recordings with two exact cells or more; lpMergeCells on the exact cells' float
+shapes against the exact merge on the exact cells; each job's best of 3, summed (ms, MSVC):
+
+| rung | jobs (keepers) | tried | hulls: float / exact | accepted: float / exact | exact refused: too full, kept out, too big | bridges: float / exact | cells out: faces, vertices (float / exact) | largest piece (float / exact) | ms: float / exact |
+|---|---|---|---|---|---|---|---|---|---|
+| keep | 484 (2,677) | 10,398 | 7,380 / 7,379 | 641 / 637 | 6,710, 32, 0 | 3,584 / 3,676 | 27,688 / 27,783; 40,740 / 44,753 | 40 f 54 v / 42 f 80 v | 116.1 / 132.5 (1.14) |
+| barrage | 1,452 (6,304) | 13,393 | 11,165 / 11,154 | 2,731 / 2,718 | 7,806, 630, 20 | 10,334 / 10,617 | 66,772 / 67,390; 96,008 / 107,542 | 55 f 70 v / 62 f 120 v | 155.4 / 233.3 (1.50) |
+| siege | 1,538 (7,688) | 28,461 | 21,155 / 21,145 | 1,859 / 1,859 | 19,195, 91, 0 | 9,883 / 10,093 | 82,782 / 82,923; 123,324 / 134,788 | 51 f 62 v / 50 f 96 v | 321.1 / 402.4 (1.25) |
+| town | 500 (2,349) | 5,006 | 3,912 / 3,918 | 988 / 989 | 2,658, 271, 3 | 3,987 / 4,095 | 25,431 / 25,507; 36,567 / 40,564 | 45 f 74 v / 50 f 96 v | 52.5 / 81.7 (1.55) |
+
+Totals, float against exact: MSVC 645 / 850 ms (1.32), clang-cl 582 / 707 (1.21), Spark gcc 271 / 345 (1.28),
+Spark clang 268 / 323 (1.20), portable 641 / 1,479 (2.31). The exact side's time is the decisions (a hull per tried
+pair: 98, 142, 300, 50 ms on MSVC) more than building the accepted pieces (16, 59, 47, 21 ms). The exact hull of 26
+points costs about Box3D's quickhull (TestHullCost: MSVC 8.0 against 7.3 to 8.9 us, clang-cl 6.9 / 7.7, Spark 3.8 to
+4.0 / 3.5 to 3.7); its faces are about a quarter of that. Accepted pieces exceed their hull's volume by 1.1e-4 at most
+(the bridges' slack and the slivers left to kept faces). Decisions agree with the float merge's to within half a percent
+of the accepted merges.
+
+### Decisions
+
+- **The hull's normals are not reduced** (the brief allowed it): a face's normal is the cross product of its first
+  three corners, so it is a function of the point set alone; `lpGeomHull_FacePlane` reduces where a plane is made.
+  Sorting faces by their first edge rather than their normal keeps the order canonical without the gcd.
+- **Boxes take MakeBox**, not their eight corners through the hull: always six exact faces and eight three-face
+  corners, while snapped corners of a rotated box are not coplanar.
+- **The authoring tolerance is a 4 u slab.** Snapping coplanar float points moves each up to 0.87 u, so a face's
+  facets deviate a unit or two; Box3D's coplanar merge (a few tenths of a unit to two at these sizes) keeps the same
+  faces. With 4 u every scene's face counts equal Box3D's; the widest merge was 0.85 u.
+- **Anchors as a weighted independent set.** Against "most faces first" it keeps 504 corners of four faces or more
+  against 464, but the vertex count barely moves (6,511 against 6,517): a triangle has one anchor, so at most about a
+  quarter of a triangulated hull's vertices can keep. The clusters are inherent in snapping planes through one point.
+- **G4's volume bound.** Snapped through grid points (the brief's constructor), a box face lands within 0.5 u of its
+  float position, which is 2.5e-4 of a 6 cm box: every part over 1e-4 is within half that floor. Meeting 1e-4 would
+  take planes off the grid points (a normal snapped at k bits with the offset rounded at 2^-k u: a sixth constructor,
+  volumes to about 1e-11) at the price of losing the accidental exact coincidence of faces authored at the same float
+  position, which grid planes give for free and plane welding (C7) relies on. Not done; the lead's call.
+  **Post hoc (the lead, 2026-10-07):** G4's 1e-4, written before the results, did not allow for the grid's floor on
+  thin parts. Accepted as built: a face within 7.6 µm of where it was authored is invisible, and keeping faces on grid
+  points keeps C7's exact coincidence. The gate is relaxed after the results; this note says so.
+- **The merge's slivers.** Without the 4 u sliver rule, one barrage merge needed 45 kept planes and 33 bridges and
+  overflowed 64 faces; most bridges were rounding slivers along kept faces' edges. Leaving a bridge out only makes the
+  piece larger, so containment is never at risk (an unbounded piece would be refused, and none is).
+- **Keep-out and allowance as today's**: the float pre-reject, the float allowance in double, keep-out points rounded
+  to the grid and tested strictly inside the exact hull.
+- **Welds both ways round**: one-sided grown planes hold distance <= margin, but not today's test of b's vertices
+  against a's planes; trying both costs a second pass only on rejection.
+
+### For C5 to C7
+
+- **Vertex inflation**: exact authored point clouds have about twice Box3D's vertices (+87%), and exact merged pieces
+  about a tenth more than the float merge's (+10% keep, +12% barrage, +9% siege, +11% town; the largest 120 vertices
+  against 70). Both come from snapped planes that cannot pass through rational or off-plane points; C5's cells inherit
+  them. The 128-vertex limit was reached by none, but barrage's largest piece is at 120 and 20 of its pairs were too
+  big to try (more than 128 vertices together; the float cells had none): watch both at C5.
+- **Micro-edges reach 5e-6 u (1e-10 m) inside clusters**, against a shortest corner-to-corner edge of 16 mm. C6's
+  hulls from topology will see them: weld the physics hull's vertices (rounded floats within Box3D's linear slop), or
+  measure Box3D on them first.
+- **The merge's cost** is in the decisions: 60 to 75% of the exact merge is a hull per tried pair, of which the faces
+  are a quarter; a decision that stops at the triangulation (volume and keep-out need no faces) and a visible-region
+  walk instead of a scan of every triangle are the easy wins if the spike gate asks.
+- **Welds (C7)**: the grown-plane test needs nothing but the exact parts; at C5 the comparison becomes exact against
+  exact. Pieces made at run time (children against neighbours, impact.c) were not compared here.
+- The object hook stays useful for C5's authored-part checks (or goes, once parts are exact in the world).

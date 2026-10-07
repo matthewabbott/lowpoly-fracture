@@ -154,6 +154,10 @@ int lpFindCellBonds( lpShape* const* cells, const int* cellSites, int count, lpC
 int lpMergeCells( lpShape** cells, int* cellSites, uint8_t* classes, int count, uint8_t mergeClass, float slack,
 				  uint8_t interiorMaterial, lpVec3 impact, lpFractureStats* stats );
 
+// The merge's pre-reject (lpMergeCells; xmerge.h too): a lower bound on the volume of the hull of a and b, a's volume
+// plus the pyramids from b's best vertex over the faces of a it sees
+float lpHullVolumeLowerBound( const lpShape* a, const lpShape* b );
+
 // Splits a small ejecta cell into up to 1 + splits chips with random planes near its centroid: a blast throws a
 // dirtier spray of real fragments than the Voronoi budget alone gives, at the price of a few plane clips. With a
 // grain axis the planes contain it, so wood chips stay long splinters. Chips tile the cell and their new faces are

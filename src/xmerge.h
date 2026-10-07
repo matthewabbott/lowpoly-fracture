@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: MIT
+// The keeper merge on exact cells (milestone 11a, C3): a prototype beside lpMergeCells (fracture.h), not wired into the
+// engine; C5 switches the merge over to it. Cells are exact polyhedra in the object frame (xpoly.h).
+//
+// A pair: the exact hull (xhull.h) of the grid points nearest the two cells' vertices decides, as today's quickhull of
+// their float vertices does: its volume against the allowance, and no keep-out point (the impact, the centroids of the
+// cells that do not merge) strictly inside it. The merged piece is then
+// - the cells' faces whose planes hold the other cell (every vertex inside or on, exactly): the union's own faces, which
+//   keep their tag and material by provenance (today retags by a 0.9999 normal test); a face between the two never
+//   holds the other;
+// - and bridges for the hull's facets that no such face explains. A facet is explained when one face's plane holds a
+//   vertex nearest each of its corners, or when every corner lies within LP_XPART_FLAT grid units of one face's plane
+//   (a sliver the rounding made along the edge of a face). The facets left join where near-coplanar
+//   (lpGeomHull_MergeFlat, the authoring rule: rounding splits a gap's face into facets), and each group is one bridge:
+//   its area-weighted normal snapped (k = 23), its offset the least integer that holds every vertex of both cells
+//   (lpIPlane_MakeSupport). Bridges are cut faces of the interior material.
+// The piece holds both cells exactly, by construction: every plane holds every vertex of both (a bridge left out only
+// makes the piece larger). It is the intersection of those half-spaces (lpXPoly_FromPlanes); past 64 faces or 128
+// vertices the merge is refused (counted). A bridge misses the cells' vertices by a fraction of a unit (they are not grid
+// points, and its normal is snapped), so where it meets kept faces at a hull vertex the vertex splits into a cluster, as
+// authored parts' do: pieces have about a tenth more vertices than the float merge's (the four rungs).
+
+#pragma once
+
+#include "fracture.h"
+#include "xhull.h"
+
+typedef struct lpXMergeStats
+{
+	int jobs;
+	int tried;
+	int tooBig;		 // more than LP_HULL_MAX_POINTS vertices between the two (today's limit too)
+	int prerejected; // today's float lower bound on the hull's volume proves it too big
+	int hulls;		 // exact hulls taken
+	int flat;		 // the grid points of both lie on one plane (never for cells with volume; counted)
+	int tooFull;	 // the hull's volume past the allowance
+	int keptOut;	 // a keep-out point strictly inside the hull
+	int overflows;	 // the piece past xpoly's limits
+	int unbounded;	 // the planes left the piece unbounded (never: counted)
+	int accepted;
+	int planesKept;	 // the cells' faces whose planes hold both, over the accepted merges
+	int bridges;	 // bridge faces of the accepted pieces
+	int bridgesMade; // bridges made for them (some cut nothing)
+	int64_t faces, vertices; // of the accepted pieces
+	int maxFaces, maxVertices;
+	double maxExcess; // the largest of an accepted piece's volume over its hull's, less one (the bridges' slack)
+	double hullMs, buildMs; // the exact hulls and decisions, and building the accepted pieces (when profile is set)
+	bool profile;
+	bool measure; // maxExcess too (a precise volume per accepted piece)
+} lpXMergeStats;
+
+// Room for a job's merge, about 2.3 MB: allocate it once
+typedef struct lpXMergeWork
+{
+	lpGeomHull hull;
+	lpHullFlat flat;
+	lpXPoly scratch;
+	lpXPoly piece;
+	int32_t points[LP_HULL_MAX_POINTS][3];
+	const lpIVertex* exact[LP_HULL_MAX_POINTS];
+	lpIVertex vertices[LP_HULL_MAX_POINTS];
+	int32_t grid[LP_MAX_SITES][LP_XPOLY_MAX_VERTICES][3]; // each cell's vertices to the grid, made when it changes
+	bool gridValid[LP_MAX_SITES];
+	lpVec3 rounded[LP_XPOLY_MAX_VERTICES];
+	lpPoly poly;
+} lpXMergeWork;
+
+// One pair, as above (allowedVolume in m^3, keep-out points on the grid): true with the merged piece in work->piece.
+// gridA and gridB: each cell's vertices rounded to the grid (lpIVertex_RoundToGrid). Counted into stats.
+bool lpXMerge_Pair( const lpXPoly* a, const int32_t ( *gridA )[3], const lpXPoly* b, const int32_t ( *gridB )[3],
+					double allowedVolume, const int32_t ( *keepOut )[3], int keepOutCount, uint8_t interiorMaterial,
+					lpXMergeWork* work, lpXMergeStats* stats );
+
+// As lpMergeCells on exact cells: cells and their float shapes (each cell's rounded, lpXPoly_ToPoly: the same faces in
+// the same order; for the pre-reject, the volumes and the keep-out centroids, and made again for each merged piece),
+// sites and classes, compacted in place; returns the new count. The same pairs in the same order as lpMergeCells; only
+// the decision (the exact hull) and the merged piece differ. groupOf (NULL: not written): for each cell as it came in,
+// the index of the cell it ended in.
+int lpXMerge_Cells( lpXPoly* cells, lpShape** shapes, int* cellSites, uint8_t* classes, int count, uint8_t mergeClass,
+					float slack, uint8_t interiorMaterial, lpVec3 impact, lpXMergeWork* work, int* groupOf,
+					lpXMergeStats* stats );
+
+// True if every vertex of inner is inside or on every face plane of outer (exactly)
+bool lpXPoly_Contains( const lpXPoly* outer, const lpXPoly* inner );

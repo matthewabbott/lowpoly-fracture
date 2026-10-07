@@ -5,6 +5,7 @@
 #include "fractures.h"
 
 #include "world.h"
+#include "xmerge.h"
 #include "xvoronoi.h"
 
 #include <float.h>
@@ -984,6 +985,254 @@ int lpBenchExactVoronoi( const char* path, int onlyJob, int repeat )
 	free( sides );
 	free( parents );
 	free( work );
+	lpFractureJob_Destroy( job );
+	free( rec.data );
+	if ( broken )
+	{
+		return 1;
+	}
+	return violations > 0 ? 5 : 0;
+}
+
+// ---- the keeper merge on exact cells against the float merge (milestone 11a, C3) ----
+
+static lpShape* lpCopyShape( const lpShape* shape, lpPoly* poly )
+{
+	lpShape_ToPoly( shape, poly );
+	return lpShape_Create( poly );
+}
+
+int lpBenchExactMerge( const char* path, int onlyJob, int repeat )
+{
+	lpRecording rec;
+	if ( lpRecording_Open( path, &rec ) == false )
+	{
+		return 1;
+	}
+	repeat = repeat < 1 ? 1 : repeat;
+	printf( "exact merge against float (milestone 11a, C3) on %s (%.*s), best of %d, int128 path %s\n", path, rec.metaLength,
+			(const char*)rec.data + 12, repeat, lpI128_Path() );
+
+	lpFractureJob* job = lpFractureJob_Create();
+	lpXVoronoiWork* vwork = malloc( sizeof( lpXVoronoiWork ) );
+	lpXMergeWork* mwork = malloc( sizeof( lpXMergeWork ) );
+	lpXPoly* parents = malloc( 2 * sizeof( lpXPoly ) );
+	lpXPoly* merged = malloc( LP_MAX_SITES * sizeof( lpXPoly ) );
+	lpPoly* poly = malloc( sizeof( lpPoly ) );
+	lpShape* shapes[LP_MAX_SITES];
+	lpShape* copies[LP_MAX_SITES];
+	int sites[LP_MAX_SITES], siteCopies[LP_MAX_SITES], groupOf[LP_MAX_SITES];
+	uint8_t classes[LP_MAX_SITES], classCopies[LP_MAX_SITES];
+
+	int count = 0, jobs = 0, cellsIn = 0, keepers = 0, outFloat = 0, outExact = 0;
+	int64_t floatFaces = 0, floatVertices = 0, exactFaces = 0, exactVertices = 0; // over every cell out
+	int floatMaxFaces = 0, floatMaxVertices = 0, exactMaxFaces = 0, exactMaxVertices = 0;
+	double floatMs = 0.0, exactMs = 0.0;
+	lpFractureStats fstats;
+	memset( &fstats, 0, sizeof( fstats ) );
+	lpXMergeStats xstats, profile;
+	memset( &xstats, 0, sizeof( xstats ) );
+	memset( &profile, 0, sizeof( profile ) );
+	profile.profile = true;
+	profile.measure = true;
+	int pieces = 0, invalid = 0, uncontained = 0, cellsChecked = 0, firstOverflow = -1;
+	const char* firstInvalid = NULL;
+	uint64_t digest = LP_HASH_INIT;
+	bool broken = false;
+	const uint8_t* snapshot;
+	int snapshotSize, tick;
+	uint64_t recorded;
+	for ( int index = 0; lpRecording_Next( &rec, index, &snapshot, &snapshotSize, &recorded, &tick, &broken ); ++index )
+	{
+		if ( onlyJob >= 0 && index != onlyJob )
+		{
+			continue;
+		}
+		if ( lpFractureJob_Read( job, snapshot, snapshotSize ) == false )
+		{
+			printf( "record %d: corrupt snapshot\n", index );
+			broken = true;
+			break;
+		}
+		count += 1;
+		int pattern = lpJobPattern( job );
+		if ( ( pattern != 0 && pattern != 1 ) || lpXPoly_FromPoly( &job->poly, job->center, parents, parents + 1 ) != lp_xBuilt )
+		{
+			continue;
+		}
+		lpXVoronoiStats ignored = { 0 };
+		int made = lpXVoronoi_Run( parents, &job->input, job->center, vwork, shapes, sites, LP_MAX_SITES, &ignored );
+		if ( made < 2 )
+		{
+			for ( int c = 0; c < made; ++c )
+			{
+				lpShape_Destroy( shapes[c] );
+			}
+			continue;
+		}
+		jobs += 1;
+		cellsIn += made;
+		for ( int c = 0; c < made; ++c )
+		{
+			classes[c] = lpFracture_ClassifyCell( job, shapes[c] );
+			keepers += classes[c] == lp_cellKeep ? 1 : 0;
+		}
+
+		// The float merge (lpMergeCells: quickhulls of the float vertices) on the exact cells' float shapes
+		float best = 1e30f;
+		for ( int n = 0; n < repeat; ++n )
+		{
+			for ( int c = 0; c < made; ++c )
+			{
+				copies[c] = lpCopyShape( shapes[c], poly );
+				siteCopies[c] = sites[c];
+				classCopies[c] = classes[c];
+			}
+			lpFractureStats one;
+			memset( &one, 0, sizeof( one ) );
+			uint64_t ticks = lpGetTicks();
+			int out = lpMergeCells( copies, siteCopies, classCopies, made, lp_cellKeep, job->mergeSlack, job->input.interiorMaterial,
+									job->localImpact, &one );
+			float ms = lpGetMilliseconds( ticks );
+			best = ms < best ? ms : best;
+			if ( n == 0 )
+			{
+				outFloat += out;
+				fstats.mergeTried += one.mergeTried;
+				fstats.mergeTooBig += one.mergeTooBig;
+				fstats.mergePrerejected += one.mergePrerejected;
+				fstats.mergeHulls += one.mergeHulls;
+				fstats.mergeAccepted += one.mergeAccepted;
+				fstats.mergeRetagged += one.mergeRetagged;
+				fstats.mergeBridges += one.mergeBridges;
+			}
+			for ( int c = 0; c < out; ++c )
+			{
+				if ( n == 0 )
+				{
+					floatFaces += copies[c]->faceCount;
+					floatVertices += copies[c]->vertexCount;
+					floatMaxFaces = copies[c]->faceCount > floatMaxFaces ? copies[c]->faceCount : floatMaxFaces;
+					floatMaxVertices = copies[c]->vertexCount > floatMaxVertices ? copies[c]->vertexCount : floatMaxVertices;
+				}
+				lpShape_Destroy( copies[c] );
+			}
+		}
+		floatMs += best;
+
+		// The exact merge on the exact cells
+		best = 1e30f;
+		for ( int n = 0; n < repeat + 1; ++n )
+		{
+			for ( int c = 0; c < made; ++c )
+			{
+				lpXPoly_Copy( merged + c, vwork->cells + c );
+				copies[c] = lpCopyShape( shapes[c], poly );
+				siteCopies[c] = sites[c];
+				classCopies[c] = classes[c];
+			}
+			lpXMergeStats one;
+			memset( &one, 0, sizeof( one ) );
+			lpXMergeStats* into = n < repeat ? &one : &profile; // a last run with timers and measures
+			uint64_t ticks = lpGetTicks();
+			int out = lpXMerge_Cells( merged, copies, siteCopies, classCopies, made, lp_cellKeep, job->mergeSlack,
+									  job->input.interiorMaterial, job->localImpact, mwork, groupOf, into );
+			float ms = lpGetMilliseconds( ticks );
+			if ( n < repeat )
+			{
+				best = ms < best ? ms : best;
+			}
+			if ( n == 0 )
+			{
+				outExact += out;
+				xstats.jobs += one.jobs;
+				xstats.tried += one.tried;
+				xstats.tooBig += one.tooBig;
+				xstats.prerejected += one.prerejected;
+				xstats.hulls += one.hulls;
+				xstats.flat += one.flat;
+				xstats.tooFull += one.tooFull;
+				xstats.keptOut += one.keptOut;
+				firstOverflow = firstOverflow < 0 && one.overflows > 0 ? index : firstOverflow;
+				xstats.overflows += one.overflows;
+				xstats.unbounded += one.unbounded;
+				xstats.accepted += one.accepted;
+				xstats.planesKept += one.planesKept;
+				xstats.bridges += one.bridges;
+				xstats.bridgesMade += one.bridgesMade;
+				xstats.faces += one.faces;
+				xstats.vertices += one.vertices;
+				xstats.maxFaces = one.maxFaces > xstats.maxFaces ? one.maxFaces : xstats.maxFaces;
+				xstats.maxVertices = one.maxVertices > xstats.maxVertices ? one.maxVertices : xstats.maxVertices;
+
+				// Every piece valid, and holding every cell that went into it, exactly
+				for ( int c = 0; c < out; ++c )
+				{
+					exactFaces += merged[c].faceCount;
+					exactVertices += merged[c].vertexCount;
+					exactMaxFaces = merged[c].faceCount > exactMaxFaces ? merged[c].faceCount : exactMaxFaces;
+					exactMaxVertices = merged[c].vertexCount > exactMaxVertices ? merged[c].vertexCount : exactMaxVertices;
+					const char* why = lpXPoly_Validate( merged + c );
+					pieces += 1;
+					invalid += why != NULL ? 1 : 0;
+					firstInvalid = firstInvalid != NULL ? firstInvalid : why;
+					uint64_t d = lpXPoly_Digest( merged + c );
+					digest = lpHashWords( digest, &d, sizeof( d ) );
+				}
+				for ( int c = 0; c < made; ++c )
+				{
+					cellsChecked += 1;
+					uncontained += lpXPoly_Contains( merged + groupOf[c], vwork->cells + c ) ? 0 : 1;
+				}
+			}
+			for ( int c = 0; c < out; ++c )
+			{
+				lpShape_Destroy( copies[c] );
+			}
+		}
+		exactMs += best;
+		for ( int c = 0; c < made; ++c )
+		{
+			lpShape_Destroy( shapes[c] );
+		}
+		if ( onlyJob >= 0 )
+		{
+			printf( "record %d (tick %d, %s): %d cells\n", index, tick, lp_patternNames[pattern], made );
+		}
+	}
+
+	printf( "%d jobs read; %d impact and grain jobs of two cells or more (exact Voronoi cells): %d cells, %d keepers\n", count,
+			jobs, cellsIn, keepers );
+	printf( "  float merge: tried %d, too big %d, pre-rejected %d, quickhulls %d, accepted %d (faces retagged %d, bridges %d); "
+			"cells out %d: faces %lld (max %d), vertices %lld (max %d); %.2f ms (each job's best, summed)\n",
+			fstats.mergeTried, fstats.mergeTooBig, fstats.mergePrerejected, fstats.mergeHulls, fstats.mergeAccepted,
+			fstats.mergeRetagged, fstats.mergeBridges, outFloat, (long long)floatFaces, floatMaxFaces, (long long)floatVertices,
+			floatMaxVertices, floatMs );
+	printf( "  exact merge: tried %d, too big %d, pre-rejected %d, exact hulls %d (flat %d), too full %d, kept out %d, "
+			"overflows %d, unbounded %d, accepted %d (faces kept %d, bridges %d of %d made; accepted pieces up to %d faces, %d "
+			"vertices); cells out %d: faces %lld (max %d), vertices %lld (max %d); %.2f ms (each job's best, summed): ratio "
+			"%.2f\n",
+			xstats.tried, xstats.tooBig, xstats.prerejected, xstats.hulls, xstats.flat, xstats.tooFull, xstats.keptOut,
+			xstats.overflows, xstats.unbounded, xstats.accepted, xstats.planesKept, xstats.bridges, xstats.bridgesMade,
+			xstats.maxFaces, xstats.maxVertices, outExact, (long long)exactFaces, exactMaxFaces, (long long)exactVertices,
+			exactMaxVertices, exactMs, floatMs > 0.0 ? exactMs / floatMs : 0.0 );
+	printf( "  exact merge's time (a run with timers): hulls and decisions %.2f ms, building accepted pieces %.2f ms; the "
+			"largest piece over its hull's volume by %.3g\n",
+			profile.hullMs, profile.buildMs, profile.maxExcess );
+	printf( "  checks: %d pieces, %d invalid%s%s; %d cells, %d not inside their piece exactly; digest %016llx\n", pieces, invalid,
+			firstInvalid != NULL ? ": " : "", firstInvalid != NULL ? firstInvalid : "", cellsChecked, uncontained,
+			(unsigned long long)lpMix64( digest ) );
+	if ( firstOverflow >= 0 )
+	{
+		printf( "  the first overflow: record %d\n", firstOverflow );
+	}
+	int violations = invalid + uncontained + xstats.overflows + xstats.unbounded;
+
+	free( poly );
+	free( merged );
+	free( parents );
+	free( mwork );
+	free( vwork );
 	lpFractureJob_Destroy( job );
 	free( rec.data );
 	if ( broken )

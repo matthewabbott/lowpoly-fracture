@@ -49,3 +49,9 @@ int lpBenchReplay( const char* path, int onlyJob, int repeat, bool check );
 // exact cells are worth (valid, tiling, twins), their faces and vertices beside the float cells', and where the exact
 // stage spends its time. 0 when the exact cells check out, 5 when not, 1 when the file cannot be read.
 int lpBenchExactVoronoi( const char* path, int onlyJob, int repeat );
+
+// --replay-fractures path --exact-merge (milestone 11a, C3): every impact and grain job's exact Voronoi cells (as
+// --exact-voronoi makes them) merged by lpMergeCells on their float shapes and by the exact merge (src/xmerge.h), each
+// job's best of n summed, with what the exact pieces are worth (valid, holding their cells exactly). 0 when they check
+// out, 5 when not, 1 when the file cannot be read.
+int lpBenchExactMerge( const char* path, int onlyJob, int repeat );

@@ -1044,7 +1044,17 @@ int lpCreateObject( lpWorld* w, const lpObjectDef* def )
 	{
 		lpMarkDirty( w, bodyIndex ); // one stress check, so a structure that cannot stand comes down
 	}
+	if ( w->objectHook != NULL )
+	{
+		w->objectHook( w->objectHookContext, w, def, bodyIndex, first );
+	}
 	return bodyIndex;
+}
+
+void lpWorld_SetObjectHook( lpWorld* world, lpObjectHook* fn, void* context )
+{
+	world->objectHook = fn;
+	world->objectHookContext = context;
 }
 
 void lpWorld_AddImpact( lpWorld* w, const lpImpactDef* impact )

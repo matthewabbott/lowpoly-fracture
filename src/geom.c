@@ -137,11 +137,16 @@ static int32_t lpRoundHalfAway( double x )
 
 bool lpGeom_SnapDirection( lpVec3 direction, int k, int32_t out[3] )
 {
+	double v[3] = { (double)direction.x, (double)direction.y, (double)direction.z };
+	return lpGeom_SnapDirectionD( v, k, out );
+}
+
+bool lpGeom_SnapDirectionD( const double v[3], int k, int32_t out[3] )
+{
 	if ( k < 0 || k > LP_SNAP_BITS_MAX )
 	{
 		return false;
 	}
-	double v[3] = { (double)direction.x, (double)direction.y, (double)direction.z };
 	double m = 0.0;
 	for ( int i = 0; i < 3; ++i )
 	{
@@ -230,6 +235,12 @@ bool lpGeom_GridPoint( double x, double y, double z, int32_t p[3] )
 
 bool lpIPlane_MakeSnapped( lpVec3 normal, int k, const int32_t p[3], lpIPlane* plane, lpGeomReject* why )
 {
+	double v[3] = { (double)normal.x, (double)normal.y, (double)normal.z };
+	return lpIPlane_MakeSnappedD( v, k, p, plane, why );
+}
+
+bool lpIPlane_MakeSnappedD( const double normal[3], int k, const int32_t p[3], lpIPlane* plane, lpGeomReject* why )
+{
 	if ( lpGrid_Contains( p ) == false )
 	{
 		return lpGeomFail( why, lp_geomOffGrid );
@@ -239,7 +250,7 @@ bool lpIPlane_MakeSnapped( lpVec3 normal, int k, const int32_t p[3], lpIPlane* p
 		return lpGeomFail( why, lp_geomParamRange );
 	}
 	int32_t s[3];
-	if ( lpGeom_SnapDirection( normal, k, s ) == false )
+	if ( lpGeom_SnapDirectionD( normal, k, s ) == false )
 	{
 		return lpGeomFail( why, lp_geomDegenerate );
 	}
@@ -276,6 +287,69 @@ bool lpIPlane_MakeAxial( const int32_t g[3], const int32_t p[3], lpVec3 directio
 					 (int64_t)g[0] * s[1] - (int64_t)g[1] * s[0] };
 	int64_t m2[3] = { 2 * (int64_t)p[0], 2 * (int64_t)p[1], 2 * (int64_t)p[2] };
 	return lpIPlane_Through( v, m2, plane, why ); // v = 0 (s along g): degenerate
+}
+
+bool lpIPlane_MakeSupport( const double normal[3], int k, const lpIVertex* points, int count, lpIPlane* plane,
+						   lpGeomReject* why )
+{
+	if ( k < 0 || k > LP_SNAP_BITS_MAX )
+	{
+		return lpGeomFail( why, lp_geomParamRange );
+	}
+	int32_t s[3];
+	if ( count <= 0 || lpGeom_SnapDirectionD( normal, k, s ) == false )
+	{
+		return lpGeomFail( why, lp_geomDegenerate );
+	}
+	// Primitive: gcd(n) = 1, so (n, d) is canonical for any d
+	int32_t g = (int32_t)lpGcd64( lpGcd64( lpAbs64( s[0] ), lpAbs64( s[1] ) ), lpAbs64( s[2] ) );
+	lpIPlane p = { { s[0] / g, s[1] / g, s[2] / g }, 0 };
+	int64_t limit = (int64_t)( lpAbs64( p.n[0] ) + lpAbs64( p.n[1] ) + lpAbs64( p.n[2] ) ) * LP_GRID_RANGE;
+
+	// The estimate: the largest n.X / W (n.X is the classification against (n, 0)), rounded up
+	double best = -1e300;
+	for ( int i = 0; i < count; ++i )
+	{
+		double e = lpGeom_Ratio( lpIVertex_Evaluate( points + i, &p ), points[i].w );
+		best = e > best ? e : best;
+	}
+	if ( !( best <= (double)limit + 2.0 && best >= -(double)limit - 2.0 ) )
+	{
+		return lpGeomFail( why, lp_geomOffGrid );
+	}
+	// Settled exactly: up until every point is inside or on (the estimate is within a unit: a step at most), then down
+	// while every point still is, so d is the least such integer
+	int64_t d = (int64_t)ceil( best );
+	for ( int i = 0; i < count; ++i )
+	{
+		p.d = d;
+		while ( lpIVertex_Classify( points + i, &p ) > 0 )
+		{
+			d += 1;
+			p.d = d;
+		}
+	}
+	for ( ;; )
+	{
+		p.d = d - 1;
+		int i = 0;
+		while ( i < count && lpIVertex_Classify( points + i, &p ) <= 0 )
+		{
+			i += 1;
+		}
+		if ( i < count )
+		{
+			break;
+		}
+		d -= 1;
+	}
+	if ( d > limit || d < -limit )
+	{
+		return lpGeomFail( why, lp_geomOffGrid );
+	}
+	p.d = d;
+	*plane = p;
+	return lpGeomOk( why );
 }
 
 // ---- the grain's metric ----

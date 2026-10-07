@@ -6,7 +6,7 @@
 // The grid: u = 2^-16 m (15 um); a grid point has integer coordinates |p_i| <= P = 2^23 (+-128 m). A plane is
 // n.x <= d, the inside where n.x < d (the same side as the float lpPlane's dot(normal, x) <= offset), with |n_i| <= A =
 // 2^24 - 1, n != 0, and the plane meets the grid's range (|d| <= |n|_1 P, so |d| <= D = 3 A P < 2^48.59). Planes are
-// made only by the four constructors below, which check every range and return false (and a reason) when a plane
+// made only by the five constructors below, which check every range and return false (and a reason) when a plane
 // would leave it: the caller skips the cut and counts a reject. Their planes are canonical: gcd(n_x, n_y, n_z, d) = 1,
 // so a half-space has one representation (equal planes are equal field by field) and the negation of a canonical plane
 // is canonical (the other side of the same cut).
@@ -95,7 +95,7 @@ static inline bool lpGrid_Contains( const int32_t p[3] )
 		   p[2] >= -LP_GRID_RANGE && p[2] <= LP_GRID_RANGE;
 }
 
-// ---- the four constructors ----
+// ---- the five constructors ----
 
 // a. The bisector of two grid sites (the Voronoi pattern): n = 2 (b - a), d = |b|^2 - |a|^2, reduced; a is inside, b
 // outside, and their midpoint on it. Sites less than 2^23 apart on every axis always get a plane (|n_i| <= A after
@@ -140,6 +140,10 @@ bool lpIPlane_MakeMetricBisector( const lpIMetric* metric, const int32_t a[3], c
 // length of 2^k at least): 1.1e-5 rad at k = 16, 8.4e-8 rad at 23. p lies on the plane exactly.
 bool lpIPlane_MakeSnapped( lpVec3 normal, int k, const int32_t p[3], lpIPlane* plane, lpGeomReject* why );
 
+// c with the normal in doubles (an exact integer direction, a fitted one): the same rounding, and the same plane for a
+// float normal given as doubles
+bool lpIPlane_MakeSnappedD( const double normal[3], int k, const int32_t p[3], lpIPlane* plane, lpGeomReject* why );
+
 // d. A plane containing the integer axis g through the grid point p (radial wedges, grain-aligned chips): n = g x s for
 // `direction` snapped to s as in c, so n.g = 0 exactly and every such plane through p contains the whole line p + t g:
 // they meet exactly on it. The inside is where (g x s).x < d. The plane is within about 2^-k / (sqrt(2) sin(g, s)) rad
@@ -148,9 +152,21 @@ bool lpIPlane_MakeSnapped( lpVec3 normal, int k, const int32_t p[3], lpIPlane* p
 bool lpIPlane_MakeAxial( const int32_t g[3], const int32_t p[3], lpVec3 direction, int k, lpIPlane* plane,
 						 lpGeomReject* why );
 
+// e. The supporting plane of exact points (the merge's bridges, milestone 11a's C3): the normal snapped as in c and made
+// primitive, and d the least integer with every point inside or on (n.X <= d W). The plane holds them all exactly and
+// is no further than a unit of d (1 / |n| grid units: below 2^-23 u at k = 23) from the outermost. Each n.X / W is
+// estimated in double and the integer settled by classification (exact; the same plane on every machine). The points
+// are vertices of in-range planes or grid points (geom.h's budget: n.X - d W is a classification). False with no points,
+// a direction that does not snap, or d past the grid's range (|d| > |n|_1 P).
+bool lpIPlane_MakeSupport( const double normal[3], int k, const lpIVertex* points, int count, lpIPlane* plane,
+						   lpGeomReject* why );
+
 // A float direction rounded to integers whose largest magnitude is 2^k (k <= 23), half away from zero. False for a zero
 // or non-finite direction or k out of range.
 bool lpGeom_SnapDirection( lpVec3 direction, int k, int32_t out[3] );
+
+// The same for a direction in doubles (a float direction given as doubles snaps the same)
+bool lpGeom_SnapDirectionD( const double direction[3], int k, int32_t out[3] );
 
 // The primitive integer direction with |g_i| <= LP_GRAIN_AXIS_MAX nearest the axis (sign: first nonzero component
 // positive). False for a zero or non-finite axis.
