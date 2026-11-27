@@ -20,6 +20,9 @@ prints the JSON replies, one line per player.
   python tools/coop.py log p1 [lines]        the end of a player's log (its reports, a desync's)
   python tools/coop.py stop                  quit every window of the session
   python tools/coop.py test [name ...]       the scenarios in test/coop/*.py, each in its own session
+The sandbox is $LPF_SANDBOX, else build/msvc-release/bin/sandbox.exe on Windows, build/gcc-release/bin/sandbox on
+Linux (then clang-release). On Linux without a desktop (no DISPLAY), launch starts an Xvfb for the session (Mesa's
+llvmpipe draws; build/coop/NAME/xvfb.log) and stop ends it; with DISPLAY set, the windows open there.
 --name NAME picks the session on any command (default: "default"); several sessions may run at once. A relative
 path given to shot or dump goes in build/coop/NAME/shots/; keep other scratch files there too (in a folder of your
 player's), so agents sharing a machine do not overwrite each other's.
@@ -62,8 +65,21 @@ import time
 import zlib
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SANDBOX = os.environ.get('LPF_SANDBOX', os.path.join(REPO, 'build', 'msvc-release', 'bin',
-                                                      'sandbox.exe' if os.name == 'nt' else 'sandbox'))
+
+
+def _find_sandbox():
+    """$LPF_SANDBOX, else the first build that has one (Windows: msvc-release; Linux: gcc-release, then the rest)"""
+    if os.environ.get('LPF_SANDBOX'):
+        return os.environ['LPF_SANDBOX']
+    if os.name == 'nt':
+        presets, exe = ('msvc-release', 'clangcl-release'), 'sandbox.exe'
+    else:
+        presets, exe = ('gcc-release', 'clang-release', 'gcc-debug'), 'sandbox'
+    paths = [os.path.join(REPO, 'build', p, 'bin', exe) for p in presets]
+    return next((p for p in paths if os.path.exists(p)), paths[0])
+
+
+SANDBOX = _find_sandbox()
 ROOT = os.path.join(REPO, 'build', 'coop')
 
 
@@ -149,30 +165,84 @@ def _wait_for(log, pattern, process, seconds=30.0):
     raise CoopError('nothing like "%s" in %s within %d s' % (pattern, log, seconds))
 
 
-def _start(args, log):
-    flags = 0
+def _start(args, log, display=None):
+    flags, env = 0, None
     if os.name == 'nt':
         flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+    elif display:
+        env = dict(os.environ, DISPLAY=display)
     with open(log, 'w') as out:
-        # Detached: no pipes of ours, so the shell that ran coop.py returns while the windows stay
+        # Detached: no pipes of ours, so the shell that ran coop.py returns while the windows stay (and on POSIX in
+        # a session of their own, so a Ctrl-C to coop.py does not reach them)
         return subprocess.Popen([SANDBOX] + args, cwd=REPO, stdin=subprocess.DEVNULL, stdout=out,
-                                stderr=subprocess.STDOUT, close_fds=True, creationflags=flags)
+                                stderr=subprocess.STDOUT, close_fds=True, creationflags=flags, env=env,
+                                start_new_session=os.name != 'nt')
 
 
-def _screen_width():
-    try:
+def _screen_width(display=None):
+    if os.name == 'nt':
+        try:
+            import ctypes
+            return ctypes.windll.user32.GetSystemMetrics(0)
+        except (ImportError, AttributeError, OSError):
+            return 1920
+    try:  # X11: the default screen's width, through Xlib itself (no xdpyinfo needed)
         import ctypes
-        return ctypes.windll.user32.GetSystemMetrics(0)
-    except Exception:
-        return 1920
+        x11 = ctypes.CDLL('libX11.so.6')
+        x11.XOpenDisplay.restype = ctypes.c_void_p
+        x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        x11.XDefaultScreen.argtypes = x11.XDisplayWidth.argtypes = x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+        x11.XDisplayWidth.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        handle = x11.XOpenDisplay((display or os.environ.get('DISPLAY', '')).encode())
+        if handle:
+            width = x11.XDisplayWidth(handle, x11.XDefaultScreen(handle))
+            x11.XCloseDisplay(handle)
+            return width
+    except (OSError, AttributeError):
+        pass
+    return 1920
+
+
+def _headless():
+    """Linux without a desktop (no DISPLAY): the session's windows go on an X server of their own"""
+    return os.name != 'nt' and sys.platform.startswith('linux') and not os.environ.get('DISPLAY')
+
+
+def _start_xvfb(folder, players, size):
+    """An Xvfb big enough to tile every window (Mesa's llvmpipe draws them); returns (display, pid)"""
+    columns = min(players, 4)
+    rows = (players + columns - 1) // columns
+    width, height = max(1920, columns * (size[0] + 16)), max(1080, rows * (size[1] + 40))
+    read, write = os.pipe()
+    try:
+        with open(os.path.join(folder, 'xvfb.log'), 'w') as out:
+            process = subprocess.Popen(['Xvfb', '-displayfd', str(write), '-screen', '0', '%dx%dx24' % (width, height),
+                                        '-nolisten', 'tcp'], stdin=subprocess.DEVNULL, stdout=out,
+                                       stderr=subprocess.STDOUT, pass_fds=(write,), start_new_session=True)
+    except FileNotFoundError:
+        raise CoopError('no DISPLAY and no Xvfb to make one (apt install xvfb), or run from a desktop session')
+    finally:
+        os.close(write)
+    number = b''
+    with os.fdopen(read, 'rb') as f:  # Xvfb writes its display number once it accepts connections
+        while not number.endswith(b'\n'):
+            byte = f.read(1)
+            if not byte:
+                break
+            number += byte
+    if not number.strip().isdigit():
+        _kill(process.pid)
+        raise CoopError('Xvfb did not start; its log: %s' % os.path.join(folder, 'xvfb.log'))
+    return ':' + number.strip().decode(), process.pid
 
 
 # ---- a session ----
 
 class Session:
-    def __init__(self, name, players, scene, game=None, others=None):
+    def __init__(self, name, players, scene, game=None, others=None, display=None, xvfb=0):
         self.name, self.players, self.scene, self.game = name, players, scene, game
         self.others = others or []  # sandboxes outside the session that stop with it (join_late's)
+        self.display, self.xvfb = display, xvfb  # Linux without a desktop: the session's own Xvfb, and its pid
         self.dir = os.path.join(ROOT, name)
 
     @property
@@ -196,15 +266,18 @@ class Session:
         folder = os.path.join(ROOT, name)
         os.makedirs(os.path.join(folder, 'shots'), exist_ok=True)
         if not os.path.exists(SANDBOX):
-            raise CoopError('no sandbox at %s (pwsh tools/build.ps1)' % SANDBOX)
+            raise CoopError('no sandbox at %s (build it, or set LPF_SANDBOX)' % SANDBOX)
         cameras, scripts = cameras or {}, scripts or {}
-        columns = max(1, min(players, _screen_width() // (size[0] + 16)))
+        session = Session(name, [], scene)
+        if _headless():
+            session.display, session.xvfb = _start_xvfb(folder, players, size)
+            session.save()
+        columns = max(1, min(players, _screen_width(session.display) // (size[0] + 16)))
         common = ['--scene', scene, '--control', '0', '--background', '--width', str(size[0]), '--height',
                   str(size[1]), '--input-delay', str(delay)]
         common += [] if running else ['--paused']
         common += ['--allow-input'] if allow_input else []
         common += ['--bombard', str(bombard)] if bombard > 0 else []
-        session = Session(name, [], scene)
         try:
             for k in range(players):
                 args = list(common)
@@ -216,7 +289,7 @@ class Session:
                 if players > 1:
                     args += ['--host', '127.0.0.1:0', '--peers', str(players - 1)] if k == 0 else ['--join', '127.0.0.1:%d' % session.game]
                 log = os.path.join(folder, 'p%d.log' % k)
-                process = _start(args, log)
+                process = _start(args, log, session.display)
                 session.players.append(Player(k, 0, process.pid, log))
                 session.save()  # at once: a launch that fails part way can still be stopped
                 session.players[k].port = int(_wait_for(log, r'control 127\.0\.0\.1:(\d+)', process).group(1))
@@ -250,7 +323,7 @@ class Session:
         session. Returns it as a Player."""
         log = os.path.join(self.dir, '%s.log' % label)
         process = _start(['--scene', self.scene, '--control', '0', '--background', '--width', '640', '--height', '360',
-                          '--join', '127.0.0.1:%d' % self.game], log)
+                          '--join', '127.0.0.1:%d' % self.game], log, self.display)
         player = Player(len(self.players) + len(self.others), 0, process.pid, log)
         self.others.append(player)
         self.save()  # so a stop from anywhere (the scenario runner's) ends it too
@@ -269,7 +342,7 @@ class Session:
             time.sleep(0.05)
 
     def save(self):
-        data = {'name': self.name, 'scene': self.scene, 'game': self.game,
+        data = {'name': self.name, 'scene': self.scene, 'game': self.game, 'display': self.display, 'xvfb': self.xvfb,
                 'players': [{'peer': p.peer, 'port': p.port, 'pid': p.pid, 'log': p.log} for p in self.players],
                 'others': [{'peer': p.peer, 'port': p.port, 'pid': p.pid, 'log': p.log} for p in self.others]}
         with open(os.path.join(self.dir, 'session.json'), 'w') as f:
@@ -284,7 +357,8 @@ class Session:
             data = json.load(f)
         return Session(data['name'], [Player(p['peer'], p['port'], p['pid'], p['log']) for p in data['players']],
                        data['scene'], data.get('game'),
-                       [Player(p['peer'], p['port'], p['pid'], p['log']) for p in data.get('others', [])])
+                       [Player(p['peer'], p['port'], p['pid'], p['log']) for p in data.get('others', [])],
+                       data.get('display'), data.get('xvfb', 0))
 
     # -- the clock --
 
@@ -351,6 +425,8 @@ class Session:
         for p in alive:
             if _alive(p.pid):
                 _kill(p.pid)
+        if self.xvfb and _alive(self.xvfb, 'Xvfb'):
+            _kill(self.xvfb, 15)
         try:
             os.remove(os.path.join(self.dir, 'session.json'))  # its pids may be reused by now
         except OSError:
@@ -364,11 +440,17 @@ class Session:
             pass
 
 
-def _alive(pid):
-    """Whether that pid is still a sandbox"""
+def _alive(pid, name='sandbox'):
+    """Whether that pid is still a sandbox (or the named program)"""
     if os.name == 'nt':
         out = subprocess.run(['tasklist', '/FI', 'PID eq %d' % pid, '/NH'], capture_output=True, text=True).stdout
-        return 'sandbox' in out.lower()
+        return name in out.lower()
+    try:  # Linux: by its name, so a reused pid is not taken for it, and an exited child not yet reaped is gone
+        with open('/proc/%d/stat' % pid) as f:
+            stat = f.read()
+        return stat[stat.index('(') + 1:stat.rindex(')')] == name and stat[stat.rindex(')') + 2] != 'Z'
+    except (OSError, ValueError, IndexError):
+        pass
     try:
         os.kill(pid, 0)
         return True
@@ -376,13 +458,13 @@ def _alive(pid):
         return False
 
 
-def _kill(pid):
+def _kill(pid, signal=9):
     """Ends a sandbox that did not quit when asked"""
     if os.name == 'nt':
         subprocess.run(['taskkill', '/PID', str(pid), '/F'], capture_output=True)
     else:
         try:
-            os.kill(pid, 9)
+            os.kill(pid, signal)
         except OSError:
             pass
 
