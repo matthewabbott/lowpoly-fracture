@@ -34,6 +34,27 @@ struct RVertex
 };
 static_assert( sizeof( RVertex ) == 24, "vertex layout" );
 
+// The shader's storage-buffer structs, as element types of a std::vector: sokol-shdc's alignment sits on their
+// typedefs, which gcc and clang drop from a template argument (a vector of the packed struct, handed to code that
+// assumes 16-byte alignment). These carry it in the type, layout for layout.
+struct alignas( 16 ) BodyXf
+{
+	float pos[4]; // .w = 1 visible, 0 hidden
+	float rot[4];
+};
+struct alignas( 16 ) ParticleInst
+{
+	float pos_size[4];
+	float color[4];
+	float rot[4];
+	float shape[4];
+};
+static_assert( sizeof( BodyXf ) == sizeof( scene_body_xf_t ) && offsetof( BodyXf, rot ) == offsetof( scene_body_xf_t, rot ),
+			   "body layout" );
+static_assert( sizeof( ParticleInst ) == sizeof( scene_particle_inst_t ) &&
+				   offsetof( ParticleInst, shape ) == offsetof( scene_particle_inst_t, shape ),
+			   "particle layout" );
+
 constexpr int kPageVertices = 1 << 17;
 constexpr int kShadowSize = 2048;
 constexpr int kMaxParticles = 16384;
@@ -73,8 +94,8 @@ struct State
 	std::vector<int> wheelLink = std::vector<int>( kWheelSlots, -1 ); // the link each wheel slot draws
 	std::vector<uint32_t> wheelGeneration = std::vector<uint32_t>( kWheelSlots, 0u );
 	std::vector<uint32_t> pieceMap;			 // [piece + 1] -> body slot
-	std::vector<scene_body_xf_t> bodyXf;	 // [body + 1]
-	std::vector<scene_particle_inst_t> particleInst;
+	std::vector<BodyXf> bodyXf;	 // [body + 1]
+	std::vector<ParticleInst> particleInst;
 	std::vector<lpVertex> scratch;
 
 	StorageBuffer pieceBuffer, bodyBuffer, particleBuffer;
@@ -426,7 +447,7 @@ void Renderer_Init()
 
 	MakeCube();
 	s.pieceMap.assign( 1, 0u );
-	s.bodyXf.assign( 1, scene_body_xf_t{} );
+	s.bodyXf.assign( 1, BodyXf{} );
 }
 
 void Renderer_Shutdown()
@@ -452,11 +473,11 @@ void Renderer_Reset()
 		page.dirty = false;
 	}
 	s.pieceMap.assign( 1 + kWheelSlots, 0u );
-	s.bodyXf.assign( 1 + kWheelSlots, scene_body_xf_t{} );
+	s.bodyXf.assign( 1 + kWheelSlots, BodyXf{} );
 	s.particleCount = 0;
 }
 
-void SetBodyXf( scene_body_xf_t& dst, const lpWorldTransform& xf )
+void SetBodyXf( BodyXf& dst, const lpWorldTransform& xf )
 {
 	dst.pos[0] = (float)xf.p.x;
 	dst.pos[1] = (float)xf.p.y;
@@ -629,7 +650,7 @@ void Renderer_Sync( const lpWorld* world )
 
 	int bodyCapacity = lpWorld_GetBodyCapacity( world );
 	s.bodyXf.resize( (size_t)bodyCapacity + 1 + kWheelSlots );
-	s.bodyXf[0] = scene_body_xf_t{};
+	s.bodyXf[0] = BodyXf{};
 	for ( int b = 0; b < bodyCapacity; ++b )
 	{
 		lpWorldTransform xf;
@@ -639,7 +660,7 @@ void Renderer_Sync( const lpWorld* world )
 		}
 		else
 		{
-			s.bodyXf[b + 1 + kWheelSlots] = scene_body_xf_t{};
+			s.bodyXf[b + 1 + kWheelSlots] = BodyXf{};
 			s.bodyXf[b + 1 + kWheelSlots].rot[3] = 1.0f;
 		}
 	}
@@ -666,7 +687,7 @@ void Renderer_SetParticles( const Particle* particles, int count )
 	for ( int i = 0; i < count; ++i )
 	{
 		const Particle& p = particles[i];
-		scene_particle_inst_t& d = s.particleInst[i];
+		ParticleInst& d = s.particleInst[i];
 		d.pos_size[0] = p.position.x;
 		d.pos_size[1] = p.position.y;
 		d.pos_size[2] = p.position.z;
@@ -702,10 +723,10 @@ void Renderer_BeginFrame( const lpMat4& view, const lpMat4& proj, V3 cameraPos, 
 	s.stats.drawCalls = 0;
 
 	UploadStorage( s.pieceBuffer, s.pieceMap.data(), (int)( sizeof( uint32_t ) * s.pieceMap.size() ), "piece-map" );
-	UploadStorage( s.bodyBuffer, s.bodyXf.data(), (int)( sizeof( scene_body_xf_t ) * s.bodyXf.size() ), "body-xf" );
+	UploadStorage( s.bodyBuffer, s.bodyXf.data(), (int)( sizeof( BodyXf ) * s.bodyXf.size() ), "body-xf" );
 	if ( s.particleCount > 0 )
 	{
-		UploadStorage( s.particleBuffer, s.particleInst.data(), (int)( sizeof( scene_particle_inst_t ) * (size_t)s.particleCount ),
+		UploadStorage( s.particleBuffer, s.particleInst.data(), (int)( sizeof( ParticleInst ) * (size_t)s.particleCount ),
 					   "particles" );
 	}
 	s.stats.uploadKB = s.uploadBytes / 1024;
