@@ -25,7 +25,7 @@ jobs:
           - { leg: windows-x64-clangcl, os: windows-latest, vsarch: x64, toolset: ClangCL }
           - { leg: windows-arm64-msvc, os: windows-11-arm, vsarch: ARM64 }
           - { leg: linux-x64-gcc, os: ubuntu-latest, cc: gcc, cxx: g++, keepbin: true, pair: true }
-          - { leg: linux-x64-clang, os: ubuntu-latest, cc: clang, cxx: clang++ }
+          - { leg: linux-x64-clang, os: ubuntu-latest, cc: clang, cxx: clang++, sandbox: true }
           # control: contraction stays off, but gcc may use every instruction of the runner's CPU (FMA, AVX-512)
           - { leg: linux-x64-gcc-native, os: ubuntu-latest, cc: gcc, cxx: g++, cflags: -march=native }
           - { leg: linux-arm64-gcc, os: ubuntu-24.04-arm, cc: gcc, cxx: g++ }
@@ -139,6 +139,32 @@ jobs:
           [ "$codes" = " 0 0" ]
           pair leave 7781 "--peers 2" "" "--leave-at 150"
           [ "$codes" = " 6 6 0" ] && grep -q "peer [12] left" out/leave_host.txt && grep -q "peer [12] left" out/leave_peer.txt
+
+      # One leg builds the sandbox (GL on X11) in a build of its own, so it cannot rot on Linux: the shader header is
+      # what tools/shaders.py makes of scene.glsl, a scripted run under Xvfb (Mesa's llvmpipe) saves a screenshot, and
+      # its per-tick hashes are lpf_bench's for the same script. The hash ladder above never sees this build.
+      - name: Sandbox on Linux
+        if: matrix.sandbox
+        shell: bash
+        timeout-minutes: 15
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends libx11-dev libxi-dev libxcursor-dev libgl-dev xvfb xauth \
+            libgl1-mesa-dri > /dev/null
+          python3 tools/shaders.py --check
+          cmake -S . -B build/sandbox -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=${{ matrix.cc }} \
+            -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} -DLPF_TESTS=OFF
+          cmake --build build/sandbox --parallel 4 --target sandbox lpf_bench
+          test -x build/sandbox/bin/sandbox || { echo "the sandbox was not built (configure skipped it?)"; exit 1; }
+          mkdir -p out/sandbox
+          run="--scene lumber --script scripts/lumber_demo.txt"
+          xvfb-run -a -s "-screen 0 1280x720x24" build/sandbox/bin/sandbox $run --frames 120 --width 960 --height 540 \
+            --hide-ui --screenshot out/sandbox/lumber.png --hash-log out/sandbox/sandbox_hashes.txt > out/sandbox/log.txt 2>&1
+          build/sandbox/bin/lpf_bench $run --ticks 120 --period 0 --workers 1 --hash-log out/sandbox/bench > /dev/null
+          grep -E '^(screenshot|done|timing)' out/sandbox/log.txt
+          test -s out/sandbox/lumber.png
+          diff <(tail -n +2 out/sandbox/bench.w1.txt) out/sandbox/sandbox_hashes.txt > /dev/null \
+            && echo "the sandbox's 120 ticks hash as lpf_bench's" || { echo "the sandbox's hashes differ from lpf_bench's"; exit 1; }
 
       - name: Keep the x64 binaries for the emulators
         if: matrix.keepbin
