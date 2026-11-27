@@ -118,7 +118,7 @@ multiplayer and golden-hash tests possible. Box3D guarantees it for the physics;
 - `lpf_bench`: final hash per worker count; the run fails (exit 2) if they differ. `--check-hash` compares the kept
   hash with a full recompute every tick and fails (exit 4) naming the element; `TestHashIncremental` does the same on
   seven scenes.
-- `tools/check-determinism.ps1`: runs the real sandbox with a script at 1, 4 and 8 workers and diffs the per-tick
+- `tools/check-determinism.py`: runs a script headless (`lpf_bench --script`) at 1, 4 and 8 workers and diffs the per-tick
   hash logs.
 - Release and ASan (`RelWithDebInfo`) builds produce the same test hash.
 
@@ -141,5 +141,5 @@ multiplayer and golden-hash tests possible. Box3D guarantees it for the physics;
   bombardment: scripted drivers, a driven car, wheels coming off), and the mech yard (its demo under bombardment: the
   patrol, a walked mech losing legs; `scripts/mech_arms.txt`: reaches, a grab and a stomp), at 1, 4 and 8 workers.
   The contraption (a minute of dominoes, each frozen and woken in turn) is checked by `TestContraptionOnTime` at 1, 4
-  and 8 workers. `tools/check-determinism.ps1` runs headless through `lpf_bench --script`, whose replays match the
+  and 8 workers. `tools/check-determinism.py` runs headless through `lpf_bench --script`, whose replays match the
   sandbox's hash logs tick for tick.

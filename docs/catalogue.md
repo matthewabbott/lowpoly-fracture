@@ -22,7 +22,7 @@ lpf_test --list                                   # every test with its suite an
 lpf_test --check-catalogue docs/catalogue.md      # every contract test is named here, and only those (CI runs it)
 ```
 
-**Visual entries** have contact sheets in [catalogue/](catalogue/), made by `tools/catalogue-shots.ps1` from
+**Visual entries** have contact sheets in [catalogue/](catalogue/), made by `tools/catalogue-shots.py` from
 `docs/catalogue/shots.txt`, and judged by eye against the entry's words. **References** to the behaviour an entry
 aspires to (clips from other games, real footage) are in [references.md](references.md).
 

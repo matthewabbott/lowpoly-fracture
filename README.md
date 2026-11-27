@@ -7,28 +7,33 @@ debris bodies.
 
 - `src/`, `include/lpf/lpf.h`: the destruction core (C17), engine-agnostic
 - `scenes/`: procedural low-poly test scenes (walls, house, town, tower, pile, lumber, ruins, yard, keep, track, mech, contraption)
-- `app/sandbox/`: playable sandbox (sokol D3D11 + Dear ImGui)
+- `app/sandbox/`: playable sandbox (sokol: GL 4.3 core on X11 on Linux, D3D11 on Windows; Dear ImGui)
 - `test/`, `bench/`: unit, fuzz and determinism tests; headless benchmark
 - `docs/`: [goals](docs/goals.md) (the games, the feel), [feasibility report](docs/feasibility.md), [roadmap](docs/roadmap.md), [architecture](docs/architecture.md),
   [determinism rules](docs/determinism-rules.md), [materials](docs/materials.md), [perf log](docs/perf-log.md),
   [outcome catalogue](docs/catalogue.md) (the contract a redesign must meet), [references](docs/references.md)
 
-## Build (Windows)
+## Build (Linux)
 
-Needs Visual Studio 2022 C++ tools (or Build Tools), CMake and Ninja (`winget install Kitware.CMake Ninja-build.Ninja`).
+Development happens on Linux; Windows machines are test targets. Needs gcc or clang, CMake 3.25+ and Ninja
+(`sudo apt install build-essential cmake ninja-build`; the sandbox also wants `libx11-dev libxi-dev libxcursor-dev
+libgl-dev`).
 
-```powershell
-pwsh tools/build.ps1 -Test               # msvc-release: configure, build, run tests
-pwsh tools/build.ps1 -Preset msvc-asan -Test
-python tools/shaders.py                  # after editing app/sandbox/shaders/*.glsl (fetches sokol-shdc)
+```bash
+python3 tools/build.py --test                    # gcc-release: configure, build, run tests
+python3 tools/build.py --preset gcc-asan --test  # ASan + UBSan, lpf asserts on
+python3 tools/shaders.py                         # after editing app/sandbox/shaders/*.glsl (fetches sokol-shdc)
 ```
+
+On Windows (Visual Studio 2022 C++ tools, CMake and Ninja: `winget install Kitware.CMake Ninja-build.Ninja`) the same
+tools build `msvc-release` by default, setting up the MSVC environment themselves: `python tools/build.py --test`.
 
 ## Run
 
-```powershell
-build/msvc-release/bin/sandbox.exe --scene town
-build/msvc-release/bin/lpf_bench.exe --scene town --workers 1,4,8
-pwsh tools/check-determinism.ps1 -Scene walls -Script scripts/walls_demo.txt
+```bash
+build/gcc-release/bin/sandbox --scene town
+build/gcc-release/bin/lpf_bench --scene town --workers 1,4,8
+python3 tools/check-determinism.py --scene walls --script scripts/walls_demo.txt
 ```
 
 Sandbox controls: hold right mouse to look, WASD/QE to move (shift is fast), left mouse fires.

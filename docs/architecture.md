@@ -235,7 +235,7 @@ differs.
     steps with the same breaks; the oracle sees no more error. A removed support needs almost the whole structure
     before the boundary is quiet: the quasi-static answer is global, and the speed only spreads it over steps.
 - `lpWorld_HashStress` hashes the solver's state (solutions, loads, utilizations, strains, solves in progress); a
-  refactor of the solver must keep it equal (`tools/bench.ps1 -StrictSolver`), not only the simulation hash.
+  refactor of the solver must keep it equal (`tools/bench.py --strict-solver`), not only the simulation hash.
 - Fracture keeps only chunks on a structure: kept cells smaller than light debris fall, which keeps both the physics
   and the solve cheap (no crumbs hanging on tiny bonds).
 - Invariants are checked every tick in tests by `lpWorld_Validate` (every piece on one live body with one shape,
