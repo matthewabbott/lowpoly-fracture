@@ -12947,10 +12947,20 @@ _SOKOL_PRIVATE bool _sapp_x11_window_visible(void) {
 
 _SOKOL_PRIVATE void _sapp_x11_show_window(void) {
     if (!_sapp_x11_window_visible()) {
+        // Local patch: a window started in the background (win32.no_activate, read here too) asks the window
+        // manager not to focus it (EWMH: a user time of 0 before mapping) and is not raised
+        const bool no_activate = _sapp.desc.win32.no_activate;
+        if (no_activate) {
+            const Atom user_time = XInternAtom(_sapp.x11.display, "_NET_WM_USER_TIME", False);
+            const unsigned long zero = 0;
+            XChangeProperty(_sapp.x11.display, _sapp.x11.window, user_time, XA_CARDINAL, 32, PropModeReplace, (const unsigned char*)&zero, 1);
+        }
         XMapWindow(_sapp.x11.display, _sapp.x11.window);
         XEvent dummy;
         _sapp_x11_wait_for_event(VisibilityNotify, 0.1, &dummy);
-        XRaiseWindow(_sapp.x11.display, _sapp.x11.window);
+        if (!no_activate) {
+            XRaiseWindow(_sapp.x11.display, _sapp.x11.window);
+        }
         XFlush(_sapp.x11.display);
     }
 }
