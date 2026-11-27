@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Milestone 11a's fracture check: lpf_bench --check-fractures on four rungs at 1 and 8 workers (src/fcheck.h).
+
+  python3 tools/check-fractures.py               # keep, barrage, siege, town: two tables; JSON in build/fractures/
+  python3 tools/check-fractures.py --record      # also each rung's recording, build/fractures/<rung>.lpfr
+  python3 tools/check-fractures.py --strict      # fail on any exactness violation (from C5)
+
+Rungs as in tools/bench.py: keep (the keep, a blast every 12 ticks), barrage (town every 3), siege (keep every 4), town
+(every 12). Fails on a crash, on worker counts whose hashes differ (exit 2) or whose fracture counts differ (exit 6),
+and, with --strict, on an exactness violation (exit 5). Floats have violations until C5, so reporting is the default.
+Every failure is reported and the tool exits 1. A recording replays alone:
+lpf_bench --replay-fractures build/fractures/barrage.lpfr [--job k] --repeat 3
+"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lpftools  # noqa: E402
+
+RUNGS = {'keep': ('keep', 12), 'barrage': ('town', 3), 'siege': ('keep', 4), 'town': ('town', 12)}
+TIMES = ('jobCpuMs', 'validateMs')  # differ between worker counts; everything else in 'fractures' must not
+
+
+def g(x, digits):
+    """PowerShell's {0:G2}-like: digits significant figures."""
+    return f'{x:.{digits}g}'
+
+
+def run_rung(exe, rung, workers, ticks, record, strict, out):
+    """The rung's runs, or None after reporting a failure."""
+    scene, period = RUNGS.get(rung, (rung, 12))
+    path = os.path.join(out, f'{rung}.json')
+    args = [exe, '--scene', scene, '--period', str(period), '--ticks', str(ticks), '--workers', workers,
+            '--check-fractures', '--json', path]
+    if record:
+        args += ['--record-fractures', os.path.join(out, f'{rung}.lpfr')]
+    try:
+        if os.path.exists(path):
+            os.remove(path)
+        with open(os.path.join(out, f'{rung}.txt'), 'w') as log:
+            code = subprocess.run(args, stdout=log).returncode
+    except OSError as e:
+        print(f'cannot write to {out}: {e}')
+        return None
+    failed = False
+    if code == 2:
+        print(f"NONDETERMINISTIC: {rung}'s hashes differ across worker counts")
+        failed = True
+    elif code == 6:
+        print(f"NONDETERMINISTIC: {rung}'s fracture counts differ across worker counts")
+        failed = True
+    elif code == 5:
+        if strict:
+            print(f'VIOLATIONS: {rung}')
+            failed = True
+    elif code != 0:
+        print(f'lpf_bench failed on {rung} (exit {code}; see {out}/{rung}.txt)')
+        return None
+    try:
+        with open(path) as f:
+            runs = json.load(f)['runs']
+    except (OSError, ValueError, KeyError):
+        print(f'no JSON from {rung}')
+        return None
+    counts = {json.dumps({k: v for k, v in r['fractures'].items() if k not in TIMES}, sort_keys=True) for r in runs}
+    if len(counts) != 1:
+        print(f'COUNTS DIFFER between worker counts on {rung}')
+        failed = True
+    return runs, failed
+
+
+def main():
+    p = argparse.ArgumentParser(description='lpf_bench --check-fractures on four rungs at 1 and 8 workers.')
+    p.add_argument('--rungs', default='keep,barrage,siege,town')
+    p.add_argument('--workers', default='1,8')
+    p.add_argument('--ticks', type=int, default=600)
+    p.add_argument('--preset', default=lpftools.default_preset())
+    p.add_argument('--record', action='store_true', help='also write build/fractures/<rung>.lpfr')
+    p.add_argument('--strict', action='store_true', help='fail on exactness violations (report only by default)')
+    a = p.parse_args()
+
+    exe = lpftools.need_binary(a.preset, 'lpf_bench')
+    out = os.path.join(lpftools.ROOT, 'build', 'fractures')
+    try:
+        os.makedirs(out, exist_ok=True)
+    except OSError as e:
+        sys.exit(f'cannot make {out}: {e}')
+    failed = False
+    results = {}
+    for rung in [r for r in a.rungs.split(',') if r]:
+        got = run_rung(exe, rung, a.workers, a.ticks, a.record, a.strict, out)
+        if got is None:
+            failed = True
+            continue
+        results[rung], bad = got
+        failed = failed or bad
+
+    print()
+    print('what the jobs did (shifts: clips that pushed their plane; merges: tried/accepted; bonds: by tag/by contact)')
+    row = '{:<8} {:>2} | {:>6} {:>7} | {:>8} {:<17} {:>5} | {:<13} {:>6} | {:<13} {:>5} {:<11} | {}'
+    print(row.format('rung', 'w', 'jobs', 'cells', 'clips', 'shifts (%, mm)', 'fails', 'merges', 'qhulls', 'bonds',
+                     'hullX', 'chips', 'hash'))
+    for rung, runs in results.items():
+        for run in runs:
+            f = run['fractures']
+            clips = sum(f['clips'])
+            shifts = sum(f['planeShifts'])
+            share = 100.0 * shifts / clips if clips else 0.0
+            print(row.format(rung, run['workers'], f['jobs'], f['outputCells'], clips,
+                             f"{shifts} ({share:.2f}, {1000.0 * f['maxShift']:.3f})", sum(f['clipFailures']),
+                             f"{f['mergeTried']}/{f['mergeAccepted']}", f['mergeHulls'],
+                             f"{f['bondsByTag']}/{f['bondsByContact']}", f['hullFailsLarge'] + f['hullFailsOther'],
+                             f"{f['ghostsChipped']}->{f['chipsMade']}", run['hash']))
+    print()
+    print('what the checks found (violations; siblings: exact/covered/near/unmatched; census of the cells out)')
+    row = '{:<8} {:>2} | {:>6} | {:<16} {:<18} {:<23} {:<14} {:<14} {:<9} | {:<8} {:<9} {}'
+    print(row.format('rung', 'w', 'viol', 'tiling (n, max)', 'overlap (n, m^3)', 'siblings', 'not convex', 'contain',
+                     'chips', 'max |x|', 'min edge', 'close'))
+    for rung, runs in results.items():
+        for run in runs:
+            f = run['fractures']
+            c = f['census']
+            print(row.format(rung, run['workers'], f['violations'],
+                             f"{f['tilingViolations']} {g(f['tilingMaxError'], 2)}",
+                             f"{f['overlapViolations']} {g(f['overlapMax'], 2)}",
+                             f"{f['siblingExact']}/{f['siblingCovered']}/{f['siblingNear']}/{f['siblingUnmatched']}",
+                             f"{f['convexViolations']} {g(f['maxConvexExcess'], 2)}",
+                             f"{f['containViolations']} {g(f['maxContainExcess'], 2)}",
+                             f"{f['chipViolations']}/{f['chipSets']}", f"{c['maxCoordinate']:.2f}",
+                             g(c['minEdge'], 3), c['closePairs']))
+    print()
+    rel = os.path.relpath(out, lpftools.ROOT)
+    print(f"JSON and the bench's own summaries: {rel}/<rung>.json, {rel}/<rung>.txt"
+          + (f'; recordings: {rel}/<rung>.lpfr' if a.record else ''))
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
