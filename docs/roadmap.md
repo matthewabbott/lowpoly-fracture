@@ -8,11 +8,21 @@ The direction since milestone 7 (agreed 2026-09-30, [multiplayer-research.md](mu
 [goals.md](goals.md) "North star"): lockstep multiplayer on a simulation that is deterministic from the ground up, and
 Box3D replaced by a block-scaled integer rigid-body core that runs on the GPU with a bit-identical CPU twin.
 
+The owner's aims (2026-11-27, [goals.md](goals.md) "The aims"): large-scale destruction, in co-op, on low-end GPUs,
+feeling instant. Determinism is for multiplayer sync: lossy tricks that change behaviour are welcome as long as every
+machine takes them identically.
+
 Standing practices:
-- every milestone ends with a short simplicity pass by an independent reviewer, Fable or the Codex reviewer (seams
-  first: a subsystem behind a clean boundary with its own outcome tests can be swapped whole);
-- performance is measured at 1 and 2 workers and on the Intel GPU as the low-end proxies (fewer busy cores, less
-  heat), as well as at 8;
+- the lead agent decides and proceeds within those aims, with a lot of autonomy (the owner, 2026-11-27). The owner is
+  asked about spending money, hardware and changes of direction;
+- development happens on Linux (`spark-d683`, aarch64) since 2026-11-27. Windows machines are test targets, reached
+  over ssh with binaries cross-built here: `potato-pc`, the floor machine (an i5-4670 with a GTX 780 Ti), and the
+  owner's NVIDIA gaming laptop;
+- every milestone ends with a short simplicity pass by an independent reviewer (seams first: a subsystem behind a clean
+  boundary with its own outcome tests can be swapped whole). Currently that means Claude Fable 5.2 for the hardest
+  reviews and design work, and GPT-6.2 Sol through the Codex CLI as the second opinion. Cheap mechanical checks go to
+  flash models (DeepSeek v4.1 Flash, GLM-5.3 Flash) through pi;
+- performance is measured at 1, 2 and 8 workers here and on the floor machine (4 cores, Kepler GPU);
 - the `determinism` CI runs on every push to `sandbox`; `master` is fast-forwarded to `sandbox` after each milestone;
 - every push range is checked for game names first (the games live in their own private repository).
 
@@ -713,7 +723,9 @@ exact fracture geometry became milestone 11a.
 Exit: the arithmetic chosen by the rule in multiplayer-research.md §10, provisional on the gate below.
 
 **The gate before milestone 12:** E11's binaries and the toy on a Pascal GPU (GTX 1060: no full-rate int32
-multiply) and an AMD GPU, when the owner's low-end box exists.
+multiply) and an AMD GPU, when the owner's low-end box exists. Since 2026-11-27 the floor machine `potato-pc` has a
+GTX 780 Ti (Kepler, whose int32 multiply is reduced-rate too): early evidence, not the gate. The owner's gaming laptop
+has an NVIDIA GPU (its generation is to be checked). The AMD half still needs hardware.
 
 **Status (2026-10-04, overnight):** the lab, E11 on the Spark and the toy's seven steps are done; both decision
 points passed for both dialects on every device to hand (research/m11-gpu-lab.md), and the reviews (Fable and the
@@ -786,6 +798,10 @@ design:
   every machine steps every unit; stepping units in isolation needs keys that do not depend on allocation order.
 - The world-wide budgets that couple units unseen today (milestone 10's E3): fracture jobs per step, the stress share,
   the debris ranks and freezes, the free lists. A unit stepped alone must not read them, or they must become per unit.
+  The owner (2026-11-27) accepts such coupling outright: fidelity may depend on unrelated load elsewhere. So a unit
+  stepped alone takes the world-wide quantities it reads (the load rung, its budget shares) as inputs fixed at the
+  start of the tick. Repair then gets the same bits. The bubble, which cannot know them ahead, mispredicts a little more
+  often under load, which is when the feel bar is relaxed anyway.
 
 And from milestone 8 (the lag verdict and the simplicity pass), for a backend that runs on the GPU:
 - the servos and the tyres run inside the step, as the core's own constraints (a motor with a position target, a
@@ -829,7 +845,8 @@ at 12 ticks without prediction (`coop.py launch --delay 12 --running --allow-inp
 beat.
 
 Exit: a predicted avatar and vehicle at 12 ticks of delay whose corrections are rare and eased; the bubble's cost per
-tick measured. Also measured here, for the deferred decision (§16): a player's own hits predicted inside their bubble
+tick measured. The owner's bar (2026-11-27): walking or driving through woods or a town has no latency a person can
+perceive, on a client as on the host and on the floor machine. During large-scale destruction the bar relaxes. Also measured here, for the deferred decision (§16): a player's own hits predicted inside their bubble
 (the struck pieces' fracture jobs stepped ahead), against hits that wait for the round trip. The feel test wants a
 third-person humanoid stand-in to run around as (the owner, 2026-10-04: a first-person fly camera was confusing).
 

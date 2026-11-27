@@ -670,3 +670,64 @@ merged-whole jobs before their hulls.
 - Not done: each bisector is made from both of its sites (a job's cache of the negations would save half, about 4% of
   the stage); the hull's point sort is about 9% of a hull.
 - Stats: `hullsBuilt` no longer counts the merged-whole jobs' hulls; `lpXVoronoiStats.poolMoves` counts the pool's.
+
+## What is left, and the owner's decisions for it (2026-10-07; written down 2026-11-27)
+
+These decisions lived only in a session's private notes until the move to the Spark. Steps C5 to C8 are as planned
+before C0; the plan file itself was lost with the laptop's scratch, so this list is the plan now.
+
+### The masonry fix (its own commit, before C5)
+
+The bug (C0, walls job 7): a masonry job over the 128-cell limit silently dropped 23% of the wall's volume. The owner's
+fix is the band approach:
+- Two noisy ovals around the impact, following the mortar lines. Inside the inner one, bricks come loose. In the
+  outer, wider one, bonded bands crack, and the cracks end irregularly. Beyond it nothing changes.
+- When the plan exceeds 128 cells, bands are cut inside the outer zone only and refractured through the deferred-job
+  queue.
+- No seam may run from the blast zone far beyond it. New bonds take their damage at the seam's centroid (impact.c,
+  about line 316).
+- Volume is never dropped silently. Only the named rules may delete volume, each counted by rule (Teardown-style
+  obliteration at the epicentre is fine; accidental loss is a bug).
+- A new catalogue outcome, "a blast's effects stay local": a contract test on a very long wall (the far pieces
+  bit-identical) and a contact sheet. This is about geometry, the blast's cuts and bonds. It promises nothing about
+  independence from load elsewhere, which the owner allows (goals.md, "The aims"); the test runs in a calm world.
+
+### C5: the switch to exact fracture (hashes change)
+
+The exact Voronoi, grain and merge stages replace the float ones in the engine. The early-out options are listed under
+C2b above.
+- **Option 3, fewer draws where they keep missing: taken outright.**
+- **Option 1, a blast that ejects nothing leaves the piece whole: taken under load.** The load threshold is a count,
+  and a session-wide world setting, never per machine (lockstep). A session may set it to always-cheap. A piece left
+  whole gets a "weakened" level: a byte, no extra compute, hashed because game logic may read it. Games take the
+  location from the impact they already see, e.g. to crack the texture. Optionally the piece's bonds weaken too, so a
+  later hit or stress check finishes it. If this goes well, option 1 may become the only behaviour.
+- **Option 2, skipping pieces wholly beyond the break radius: taken as option 1's early test** (the lead,
+  2026-11-27). It is a subset of option 1 decided before the pattern, so under the same load switch it changes nothing
+  that option 1 would not, and it saves the pattern too. The owner had passed it over on 2026-10-07 as an always-on
+  rule, which is a different thing.
+- **Grain** lands here: |g_i| <= 16, Q = 64, the axis snapped once per piece at object creation (C1's section).
+- **Range:** grounds reach 120 m from the origin, near the ±128 m limit; test there.
+- **Speed gate:** an interleaved A/B against the C0 build (4e52fbe) on the same machine, not the stale bench baseline.
+- The brief also proposes further behaviour-changing corner cuts, each with what changes and how it would look. Since
+  2026-11-27 these are welcome by default (goals.md, "The aims").
+- C3's notes apply: point parts carry +87% vertices (clusters, micro-edges of about 1e-10 m: weld or measure them
+  before C6). Exact merged pieces carry +10% vertices (barrage's maximum is 120 of 128).
+
+### C6: physics hulls from the exact cells (hashes change)
+
+Box3D hulls are built straight from the exact cells' faces (C4's `b3CreateHullFromFaces`) instead of quickhull. The
+limit is V + F - 2 <= 128 edges. Hull order, contact features and mass properties change.
+
+### C7: welds by the grown-plane test (hashes change)
+
+The grown-plane test replaces the GJK distance test when welding pieces (C3's exact coincidence).
+
+### C8: close-out
+
+- Every tolerance and the plane-shift workaround go from fracture.
+- Quickhull and GJK move from the physics backend into a geometry module of our own.
+- The record, the perf log, and the review: Fable plus a second reviewer.
+- The exit check: recorded blasts fracture exactly (`--check-fractures` with exactness violations failing).
+
+C9 (double arenas) was only for a failed spike gate, which passed, so there is no C9.

@@ -8,6 +8,33 @@ The games themselves are designed in a private sibling repository, `lowpoly-game
 out at `../lowpoly-games`, its `docs/games.md` has their pitches; this file describes them only by what they ask of
 the engine.
 
+## The aims (the owner, 2026-11-27)
+
+Large-scale destruction, in co-op, on low-end GPUs, feeling instant. Aim for what these mean, above any one rule
+written elsewhere:
+- **Large-scale destruction** is what the engine is for, and it must hold up in co-op multiplayer.
+- **Snappy:** under normal circumstances, walking around the woods or a town, nobody feels any latency, clients
+  included. The bar may relax while large-scale destruction is under way.
+- **Determinism is for multiplayer sync, nothing more.** There are two consistencies. The engine's (every machine,
+  host or client, computes the same bits) is mandatory. The physical model's (the same situation always plays out the
+  same way, or the way the highest-fidelity computation would) is not required. A tree may fall differently because
+  unrelated destruction elsewhere forced a rougher computation. Lossy tricks that change behaviour are welcome as long
+  as every machine takes them identically. The low-resolution behaviour need not match the high-fidelity one. This
+  holds for the whole engine, not only physics: what counts is the feel.
+- **Every performance trick in the book, and some from outside it.** As models grow stronger, try what has not been
+  done.
+- **Low-end GPU machines** carry all of it. The floor machine (below) is the measure.
+- **Whatever it takes to feel instant** (prediction, rollback of the player's own bubble), without breaking the bank
+  on performance.
+
+What this means for design:
+- The default shape for any costly path is a fidelity ladder keyed on load. The load is counted, never timed, and fixed
+  at the start of a tick from state every machine has, so every machine takes the same rung. The outcome catalogue's
+  contract tests stay the guardrail for what players must see.
+- Responsiveness comes from prediction, not from a smaller world: the world runs in delayed lockstep, and each
+  player's own bubble is predicted ([roadmap.md](roadmap.md) sections 15 and 16, multiplayer-research.md section 10).
+  Destruction joins the bubble where that is cheap.
+
 ## North star
 
 Agreed with the owner on 2026-09-30. A world made entirely of things that break, where modern compute goes into how
@@ -40,7 +67,9 @@ touchstone, in 3D: every detail can matter to play, down to a crack in a pane of
 
 First targets, to be pinned by measurement:
 - **Floor:** a GTX 1060-class PC with an old quad-core (a game may raise it): 4-player co-op in a destructible town
-  block at 60 Hz, a building collapse leaving thousands of physical pieces, about 5,000 awake bodies.
+  block at 60 Hz, a building collapse leaving thousands of physical pieces, about 5,000 awake bodies. The floor machine
+  since 2026-11-27 is the owner's old PC, `potato-pc`: an i5-4670 (4 cores, 4 threads), a GTX 780 Ti and 8 GB of RAM.
+  Its GPU has about a GTX 1060's throughput on an older architecture.
 - **Dream:** an RTX 2080-class PC: a whole district under barrage, tens of thousands of physical bodies.
 - **Always:** solo equals co-op; any session replays exactly; a zone left and revisited is as it was left; joining a
   game in progress takes seconds.
@@ -69,7 +98,8 @@ Open, to research later:
 3. **Everything else.**
 
 Determinism is not negotiable: same inputs, bit-identical state at any worker count, because lockstep multiplayer
-depends on it ([determinism-rules.md](determinism-rules.md)).
+depends on it ([determinism-rules.md](determinism-rules.md)). It means consistency between machines, not consistency
+of the physical model (see "The aims" above).
 
 ## The games it serves
 
