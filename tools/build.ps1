@@ -1,7 +1,7 @@
 # One-stop build for agents and humans.
 #   pwsh tools/build.ps1                      # msvc-release: configure + build
 #   pwsh tools/build.ps1 -Preset msvc-debug -Test
-#   pwsh tools/build.ps1 -Shaders             # regenerate shader headers with sokol-shdc first
+#   pwsh tools/build.ps1 -Shaders             # regenerate shader headers first (python tools/shaders.py)
 param(
     [string]$Preset = 'msvc-release',
     [switch]$Test,
@@ -13,13 +13,9 @@ $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
 if ($Shaders) {
-    $shdc = Join-Path $PSScriptRoot 'bin\sokol-shdc.exe'
-    if (-not (Test-Path $shdc)) { & (Join-Path $PSScriptRoot 'get-shdc.ps1') }
-    Get-ChildItem app/sandbox/shaders -Filter *.glsl | ForEach-Object {
-        $out = Join-Path $_.DirectoryName ("generated\" + $_.Name + '.h')
-        & $shdc --input $_.FullName --output $out --slang hlsl5 --format sokol
-        if ($LASTEXITCODE -ne 0) { throw "sokol-shdc failed on $($_.Name)" }
-    }
+    # tools/shaders.py fetches the pinned sokol-shdc and writes every backend (hlsl5 and glsl430) into one header
+    python (Join-Path $PSScriptRoot 'shaders.py')
+    if ($LASTEXITCODE -ne 0) { throw 'tools/shaders.py failed' }
 }
 
 if ($Fresh -and (Test-Path "build/$Preset")) { Remove-Item -Recurse -Force "build/$Preset" }

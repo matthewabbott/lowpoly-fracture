@@ -20,7 +20,7 @@ Needs Visual Studio 2022 C++ tools (or Build Tools), CMake and Ninja (`winget in
 ```powershell
 pwsh tools/build.ps1 -Test               # msvc-release: configure, build, run tests
 pwsh tools/build.ps1 -Preset msvc-asan -Test
-pwsh tools/build.ps1 -Shaders            # after editing app/sandbox/shaders/*.glsl (fetches sokol-shdc)
+python tools/shaders.py                  # after editing app/sandbox/shaders/*.glsl (fetches sokol-shdc)
 ```
 
 ## Run

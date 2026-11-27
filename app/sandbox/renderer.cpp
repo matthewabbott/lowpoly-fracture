@@ -10,7 +10,12 @@
 
 #include "shaders/generated/scene.glsl.h"
 
+#if defined( SOKOL_D3D11 )
 #include <d3d11.h>
+#elif defined( SOKOL_GLCORE )
+#define GL_GLEXT_PROTOTYPES
+#include <GL/gl.h>
+#endif
 
 #include <stdio.h>
 #include <string.h>
@@ -849,6 +854,8 @@ void Renderer_EndFrame()
 	sg_commit();
 }
 
+#if defined( SOKOL_D3D11 )
+
 // A texture read back to the CPU and written as an RGB PNG (bgra: the swapchain's channel order)
 static bool SaveTexture( ID3D11Texture2D* tex, bool bgra, const char* path )
 {
@@ -928,6 +935,61 @@ bool Renderer_ScreenshotWindow( const char* path )
 	}
 	return ok;
 }
+
+#elif defined( SOKOL_GLCORE )
+
+// The bound read framebuffer's pixels as an RGB PNG. GL stores rows bottom first: the PNG's go top first.
+static bool SaveReadFramebuffer( int width, int height, const char* path )
+{
+	if ( width <= 0 || height <= 0 || glCheckFramebufferStatus( GL_READ_FRAMEBUFFER ) != GL_FRAMEBUFFER_COMPLETE )
+	{
+		return false;
+	}
+	std::vector<uint8_t> pixels( (size_t)width * height * 3 ), rgb( pixels.size() );
+	glPixelStorei( GL_PACK_ALIGNMENT, 1 );
+	glReadPixels( 0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, pixels.data() );
+	if ( glGetError() != GL_NO_ERROR )
+	{
+		return false;
+	}
+	size_t row = (size_t)width * 3;
+	for ( int y = 0; y < height; ++y )
+	{
+		memcpy( rgb.data() + (size_t)y * row, pixels.data() + (size_t)( height - 1 - y ) * row, row );
+	}
+	return WritePng( path, rgb.data(), width, height );
+}
+
+bool Renderer_Screenshot( const char* path )
+{
+	if ( s.colorImage.id == SG_INVALID_ID )
+	{
+		return false;
+	}
+	sg_gl_image_info info = sg_gl_query_image_info( s.colorImage );
+	GLuint fbo = 0;
+	glGenFramebuffers( 1, &fbo );
+	glBindFramebuffer( GL_READ_FRAMEBUFFER, fbo );
+	glFramebufferTexture2D( GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, info.tex[info.active_slot], 0 );
+	glReadBuffer( GL_COLOR_ATTACHMENT0 );
+	bool ok = SaveReadFramebuffer( s.targetWidth, s.targetHeight, path );
+	glBindFramebuffer( GL_READ_FRAMEBUFFER, 0 );
+	glDeleteFramebuffers( 1, &fbo );
+	sg_reset_state_cache(); // sokol's cached bindings no longer hold
+	return ok;
+}
+
+bool Renderer_ScreenshotWindow( const char* path )
+{
+	// The back buffer, as presented next (sokol_app swaps after the frame callback)
+	glBindFramebuffer( GL_READ_FRAMEBUFFER, (GLuint)sapp_get_swapchain().gl.framebuffer );
+	glReadBuffer( GL_BACK );
+	bool ok = SaveReadFramebuffer( sapp_width(), sapp_height(), path );
+	sg_reset_state_cache();
+	return ok;
+}
+
+#endif
 
 const RenderStats& Renderer_GetStats()
 {

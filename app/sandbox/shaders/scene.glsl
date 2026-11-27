@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MIT
-// Low-poly scene shaders. Compile with tools/build.ps1 -Shaders (sokol-shdc, hlsl5).
+// Low-poly scene shaders. Compile with python tools/shaders.py (sokol-shdc: hlsl5 for D3D11, glsl430 for GL).
+//
+// The sandbox's matrices are D3D's (math3d.h: clip z in [0, 1], a texture's first row at the top). GL clips z to
+// [-w, w] and stores a render target bottom row first, so the GL output remaps z and samples render
+// targets unflipped (SOKOL_GLSL); the HLSL is what it always was.
 //
 // Pieces live in shared vertex pages in their body frame. Each vertex carries its piece index; a storage buffer maps
 // piece -> body slot and another holds body transforms (position + quaternion), so moving a piece to another body
@@ -72,6 +76,9 @@ void main()
 	v_world = wp;
 	v_light = light_view_proj * vec4( wp, 1.0 );
 	gl_Position = view_proj * vec4( wp, 1.0 );
+#if SOKOL_GLSL
+	gl_Position.z = 2.0 * gl_Position.z - gl_Position.w; // D3D's clip z [0, w] to GL's [-w, w]: the same depth stored
+#endif
 }
 #pragma sokol @end
 
@@ -105,7 +112,9 @@ float shadow_factor( vec3 n )
 	}
 	vec3 p = v_light.xyz / v_light.w;
 	vec2 uv = p.xy * 0.5 + 0.5;
+#if !SOKOL_GLSL
 	uv.y = 1.0 - uv.y;
+#endif
 	if ( uv.x <= 0.0 || uv.x >= 1.0 || uv.y <= 0.0 || uv.y >= 1.0 || p.z >= 1.0 )
 	{
 		return 1.0;
@@ -162,6 +171,9 @@ void main()
 	body_xf xf = body[piece[in_piece].body];
 	vec3 wp = rotate_vector( xf.rot, in_pos * xf.pos.w ) + xf.pos.xyz;
 	gl_Position = light_view_proj_s * vec4( wp, 1.0 );
+#if SOKOL_GLSL
+	gl_Position.z = 2.0 * gl_Position.z - gl_Position.w; // D3D's clip z [0, w] to GL's [-w, w]: the same depth stored
+#endif
 }
 #pragma sokol @end
 
@@ -229,6 +241,9 @@ void main()
 	v_pcolor = p.color.rgb * ( 0.88 + 0.24 * hash1( p.color.a * 53.0 + 3.7 ) );
 	v_glint = p.shape.w;
 	gl_Position = view_proj_p * vec4( wp, 1.0 );
+#if SOKOL_GLSL
+	gl_Position.z = 2.0 * gl_Position.z - gl_Position.w; // D3D's clip z [0, w] to GL's [-w, w]: the same depth stored
+#endif
 }
 #pragma sokol @end
 
@@ -260,7 +275,11 @@ out vec2 v_uv;
 void main()
 {
 	vec2 p = vec2( ( gl_VertexIndex << 1 ) & 2, gl_VertexIndex & 2 );
+#if SOKOL_GLSL
+	v_uv = p;
+#else
 	v_uv = vec2( p.x, 1.0 - p.y );
+#endif
 	gl_Position = vec4( p * 2.0 - 1.0, 0.0, 1.0 );
 }
 #pragma sokol @end

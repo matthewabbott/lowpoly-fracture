@@ -1,4 +1,19 @@
-# lowpoly-fracture sandbox: sokol (D3D11) + Dear ImGui
+# lowpoly-fracture sandbox: sokol + Dear ImGui; D3D11 on Windows, GL 4.3 core on X11 (Linux)
+
+if(NOT WIN32)
+	# sokol_app on X11 with GLX. Without the dev packages the sandbox is skipped, not the build (the headless tools
+	# need none of them): apt install libx11-dev libxi-dev libxcursor-dev libgl-dev
+	set(OpenGL_GL_PREFERENCE GLVND)
+	find_package(OpenGL COMPONENTS OpenGL GLX)
+	find_package(X11)
+	find_package(Threads REQUIRED)
+	if(NOT TARGET OpenGL::OpenGL OR NOT TARGET OpenGL::GLX OR NOT TARGET X11::X11 OR NOT TARGET X11::Xi
+			OR NOT TARGET X11::Xcursor)
+		message(WARNING "The sandbox is skipped: it wants X11, Xi, Xcursor and GL "
+			"(apt install libx11-dev libxi-dev libxcursor-dev libgl-dev), or configure with -DLPF_SANDBOX=OFF")
+		return()
+	endif()
+endif()
 
 set(LPF_IMGUI_DIR "${PROJECT_SOURCE_DIR}/extern/imgui")
 add_library(lpf_imgui STATIC
@@ -30,8 +45,15 @@ set(LPF_SANDBOX_FILES
 add_executable(sandbox ${LPF_SANDBOX_FILES})
 target_include_directories(sandbox PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(sandbox SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/extern/sokol)
-target_link_libraries(sandbox PRIVATE lpf lpf_scenes lpf_net lpf_imgui d3d11 dxgi dxguid user32 gdi32 shell32 ole32)
-target_compile_definitions(sandbox PRIVATE SOKOL_D3D11 NOMINMAX _CRT_SECURE_NO_WARNINGS)
+target_link_libraries(sandbox PRIVATE lpf lpf_scenes lpf_net lpf_imgui)
+if(WIN32)
+	target_link_libraries(sandbox PRIVATE d3d11 dxgi dxguid user32 gdi32 shell32 ole32)
+	target_compile_definitions(sandbox PRIVATE SOKOL_D3D11 NOMINMAX _CRT_SECURE_NO_WARNINGS)
+else()
+	target_link_libraries(sandbox PRIVATE OpenGL::OpenGL OpenGL::GLX X11::X11 X11::Xi X11::Xcursor Threads::Threads
+		${CMAKE_DL_LIBS} m)
+	target_compile_definitions(sandbox PRIVATE SOKOL_GLCORE)
+endif()
 set_target_properties(sandbox PROPERTIES
 	CXX_STANDARD 20
 	CXX_STANDARD_REQUIRED ON
