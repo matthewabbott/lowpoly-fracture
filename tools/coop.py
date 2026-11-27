@@ -532,6 +532,8 @@ def run_tests(names):
     failed = []
     for f in chosen:
         spec = importlib.util.spec_from_file_location('coop_' + f[:-3], os.path.join(folder, f))
+        if spec is None or spec.loader is None:
+            raise CoopError('cannot load the scenario %s' % f)
         module = importlib.util.module_from_spec(spec)
         start = time.time()
         try:
