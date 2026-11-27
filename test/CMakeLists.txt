@@ -3,7 +3,7 @@ target_link_libraries(lpf_test PRIVATE lpf lpf_scenes lpf_net)
 target_include_directories(lpf_test PRIVATE ${PROJECT_SOURCE_DIR}/src) # tests reach into the core's internals
 # scripts/ for tests that replay them: the repository, or "." for a binary run elsewhere from a directory that holds
 # scripts/ (tools/remote.py's cross builds for Windows machines)
-set(LPF_TEST_ROOT "${PROJECT_SOURCE_DIR}" CACHE PATH "Where lpf_test finds scripts/ at run time")
+set(LPF_TEST_ROOT "${PROJECT_SOURCE_DIR}" CACHE STRING "Where lpf_test finds scripts/ at run time (a STRING: cmake makes a relative PATH absolute)")
 target_compile_definitions(lpf_test PRIVATE LPF_ROOT="${LPF_TEST_ROOT}")
 target_compile_definitions(lpf_test PRIVATE _CRT_SECURE_NO_WARNINGS) # fopen for the catalogue and dumps
 set_target_properties(lpf_test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
