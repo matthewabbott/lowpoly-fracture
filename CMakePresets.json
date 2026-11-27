@@ -3,7 +3,59 @@
   "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
   "configurePresets": [
     {
-      "name": "base",
+      "name": "linux",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
+    },
+    {
+      "name": "gcc-release",
+      "displayName": "GCC Release (the primary dev build)",
+      "inherits": "linux",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "CMAKE_C_COMPILER": "gcc", "CMAKE_CXX_COMPILER": "g++" }
+    },
+    {
+      "name": "gcc-debug",
+      "displayName": "GCC Debug",
+      "inherits": "linux",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "CMAKE_C_COMPILER": "gcc", "CMAKE_CXX_COMPILER": "g++" }
+    },
+    {
+      "name": "clang-release",
+      "displayName": "Clang Release",
+      "inherits": "linux",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "CMAKE_C_COMPILER": "clang", "CMAKE_CXX_COMPILER": "clang++" }
+    },
+    {
+      "name": "gcc-asan",
+      "displayName": "GCC RelWithDebInfo + AddressSanitizer + UndefinedBehaviorSanitizer, lpf asserts on",
+      "inherits": "linux",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo", "CMAKE_C_COMPILER": "gcc", "CMAKE_CXX_COMPILER": "g++",
+        "LPF_SANITIZE": "ON", "LPF_ASSERTS": "ON", "LPF_SANDBOX": "OFF"
+      }
+    },
+    {
+      "name": "clang-asan",
+      "displayName": "Clang RelWithDebInfo + AddressSanitizer + UndefinedBehaviorSanitizer, lpf asserts on",
+      "inherits": "linux",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo", "CMAKE_C_COMPILER": "clang", "CMAKE_CXX_COMPILER": "clang++",
+        "LPF_SANITIZE": "ON", "LPF_ASSERTS": "ON", "LPF_SANDBOX": "OFF"
+      }
+    },
+    {
+      "name": "gcc-portable",
+      "displayName": "GCC Release on the portable int128 reference (src/int128.h)",
+      "inherits": "linux",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release", "CMAKE_C_COMPILER": "gcc", "CMAKE_CXX_COMPILER": "g++",
+        "LPF_INT128_PORTABLE": "ON", "LPF_SANDBOX": "OFF"
+      }
+    },
+    {
+      "name": "windows",
       "hidden": true,
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/${presetName}",
@@ -11,26 +63,26 @@
     },
     {
       "name": "msvc-release",
-      "displayName": "MSVC Release (run tools/devenv.ps1 first)",
-      "inherits": "base",
+      "displayName": "MSVC Release (tools/build.py sets up the MSVC environment)",
+      "inherits": "windows",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "CMAKE_C_COMPILER": "cl", "CMAKE_CXX_COMPILER": "cl" }
     },
     {
       "name": "msvc-debug",
       "displayName": "MSVC Debug",
-      "inherits": "base",
+      "inherits": "windows",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "CMAKE_C_COMPILER": "cl", "CMAKE_CXX_COMPILER": "cl" }
     },
     {
-      "name": "clang-release",
+      "name": "clangcl-release",
       "displayName": "clang-cl Release",
-      "inherits": "base",
+      "inherits": "windows",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "CMAKE_C_COMPILER": "clang-cl", "CMAKE_CXX_COMPILER": "clang-cl" }
     },
     {
       "name": "msvc-asan",
       "displayName": "MSVC RelWithDebInfo + AddressSanitizer",
-      "inherits": "base",
+      "inherits": "windows",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo", "CMAKE_C_COMPILER": "cl", "CMAKE_CXX_COMPILER": "cl",
         "LPF_SANITIZE": "ON", "LPF_ASSERTS": "ON", "LPF_SANDBOX": "OFF"
@@ -38,15 +90,27 @@
     }
   ],
   "buildPresets": [
+    { "name": "gcc-release", "configurePreset": "gcc-release" },
+    { "name": "gcc-debug", "configurePreset": "gcc-debug" },
+    { "name": "clang-release", "configurePreset": "clang-release" },
+    { "name": "gcc-asan", "configurePreset": "gcc-asan" },
+    { "name": "clang-asan", "configurePreset": "clang-asan" },
+    { "name": "gcc-portable", "configurePreset": "gcc-portable" },
     { "name": "msvc-release", "configurePreset": "msvc-release" },
     { "name": "msvc-debug", "configurePreset": "msvc-debug" },
-    { "name": "clang-release", "configurePreset": "clang-release" },
+    { "name": "clangcl-release", "configurePreset": "clangcl-release" },
     { "name": "msvc-asan", "configurePreset": "msvc-asan" }
   ],
   "testPresets": [
+    { "name": "gcc-release", "configurePreset": "gcc-release", "output": { "outputOnFailure": true } },
+    { "name": "gcc-debug", "configurePreset": "gcc-debug", "output": { "outputOnFailure": true } },
+    { "name": "clang-release", "configurePreset": "clang-release", "output": { "outputOnFailure": true } },
+    { "name": "gcc-asan", "configurePreset": "gcc-asan", "output": { "outputOnFailure": true } },
+    { "name": "clang-asan", "configurePreset": "clang-asan", "output": { "outputOnFailure": true } },
+    { "name": "gcc-portable", "configurePreset": "gcc-portable", "output": { "outputOnFailure": true } },
     { "name": "msvc-release", "configurePreset": "msvc-release", "output": { "outputOnFailure": true } },
     { "name": "msvc-debug", "configurePreset": "msvc-debug", "output": { "outputOnFailure": true } },
-    { "name": "clang-release", "configurePreset": "clang-release", "output": { "outputOnFailure": true } },
+    { "name": "clangcl-release", "configurePreset": "clangcl-release", "output": { "outputOnFailure": true } },
     { "name": "msvc-asan", "configurePreset": "msvc-asan", "output": { "outputOnFailure": true } }
   ]
 }
