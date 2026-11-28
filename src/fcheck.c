@@ -536,6 +536,8 @@ void lpFractureStats_Add( lpFractureStats* total, const lpFractureStats* one )
 		lpAddClipStats( total->clips + k, one->clips + k );
 	}
 	total->sitesDrawn += one->sitesDrawn;
+	total->siteDraws += one->siteDraws;
+	total->siteGiveUps += one->siteGiveUps;
 	total->sliversAbsorbed += one->sliversAbsorbed;
 	total->cellsDropped += one->cellsDropped;
 	total->patternCells += one->patternCells;

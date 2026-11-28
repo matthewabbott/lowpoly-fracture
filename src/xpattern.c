@@ -600,6 +600,8 @@ int lpXFracture( const lpFractureJob* job, const lpFractureInput* input, lpFract
 	lpXVoronoiStats voronoi = { 0 };
 	int count = lpXVoronoi_Run( parent, input, job->center, job->grain, &work->voronoi, cells, cellSites, capacity, &voronoi );
 	stats->sitesDrawn += voronoi.sitesDrawn;
+	stats->siteDraws += voronoi.siteDraws;
+	stats->siteGiveUps += voronoi.siteGiveUps;
 	stats->sliversAbsorbed += voronoi.sliversAbsorbed;
 	stats->cellsDropped += voronoi.cellsEmpty + voronoi.cellsDropped;
 	stats->siteDuplicates += voronoi.siteDuplicates;

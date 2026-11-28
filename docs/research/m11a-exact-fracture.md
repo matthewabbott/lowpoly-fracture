@@ -655,7 +655,8 @@ merged-whole jobs before their hulls.
    and 28 jobs that split today (29, 23, 90 and 7 ms of job time).
 3. **Fewer draws where they keep missing** (say, the inner loop giving up after 32 refusals in a row): the
    never-split jobs cost about 6 us each in the pattern (0.8, 3.1, 5.4 and 1.2 ms a rung, before C2b). Now and then a
-   small piece that splits in two on a late draw would stay whole.
+   small piece that splits in two on a late draw would stay whole. (Built at C5 as 64 draws before a loop's first
+   site: "32 in a row" does far more than this says. See "C5c" below.)
 
 ### For C5
 
@@ -744,7 +745,8 @@ The fix the owner asked for before C5 (below, "The masonry fix"), in `lpFracture
 ## C5: exact fracture in the engine (2026-11-27)
 
 The switch, in commits that each say which hashes they change: C5a the grain's axis, C5b1 exact shapes on the pieces,
-C5b2 the exact job (this section so far), then the early outs (C5c, C5d, below when they land).
+C5b2 the exact job, then the early outs: C5c the site draws that give up (below), C5d the load switch (when it
+lands).
 
 ### What was built
 
@@ -869,6 +871,54 @@ because that run keeps 42% more contacts awake, and 1.97 to 2.37 across the seve
   base to C5b2: walls 5.6 to 2.1 m/s, town 6.3 to 4.3, tower 5.8 to 4.3, barrage 9.2 to 6.0, siege 3.8 to 3.1, keep
   3.3 to 3.1, lumber 2.1 to 1.0, ruins 1.8 to 1.6, track 4.5 to 4.6, mech 1.1, pile 1.1 to 1.6, yard 0.6 to 1.0.
 
+### C5c: site draws that give up (option 3, 2026-11-28)
+
+**The rule.** Each loop of the site generator (inner, ring, far) gives up when its first 64 draws place no site
+(`LP_SITE_FIRST_DRAWS`). A loop that has placed a site runs its attempts out as before. A count, so the same on every
+machine; both the float and the exact Voronoi and grain stages draw their sites here.
+
+**Why not "32 refused in a row"**, as the note of 2026-10-07 had it. The generator refuses most draws by design: its
+1/d density thins them toward the rim, and a draw must fall inside the damage sphere and inside the piece by a margin.
+The keep takes 145,413 draws for 3,524 sites, 41 a site. So 32 misses in a row come up in jobs that are doing well, and
+the rule as written is not a corner cut but a coarser fracture. Four rules on the jobs recorded at C5b2 (keep, barrage,
+siege, town; each job replayed alone, best of 3, against no rule):
+
+| rule | jobs that differ | cells out | job CPU |
+|---|---|---|---|
+| A. 32 refused in a row | 52% / 39% / 48% / 29% | -43% / -19% / -57% / -10% | -64% / -51% / -69% / -46% |
+| B. 128 refused in a row | 9% / 13% / 15% / 8% | -3.5% / -3% / -9% / -1% | -9% / -8% / -11% / -3% |
+| C. 32 draws before a loop's first site | 15% / 16% / 17% / 12% | -7% / -6% / -15% / -2.5% | -4% / -11% / -15% / -6% |
+| **D. 64 draws before a loop's first site** | 4% / 8% / 6.5% / 5% | -2% / -2.6% / -5% / -1% | -1% to -4% |
+
+D was taken (the lead, 2026-11-28). A is half the fracture for a third of the cost: a real offer, but a look, not an
+early out (see "What is left").
+
+**What D does.** On the jobs recorded at the commit before it (600 ticks, the same jobs with the rule and without):
+
+| rung | jobs | split nothing, without -> with | of them fewer than two sites | loops that gave up | draws |
+|---|---|---|---|---|---|
+| walls | 262 | 82 -> 83 | 59 -> 61 | 28 | 19,452 |
+| keep | 641 | 336 -> 346 | 138 -> 160 | 97 | 131,328 |
+| barrage | 3604 | 1309 -> 1435 | 789 -> 986 | 717 | 514,554 |
+| siege | 2467 | 1476 -> 1552 | 873 -> 1005 | 635 | 567,862 |
+| town | 1155 | 339 -> 364 | 171 -> 216 | 158 | 137,559 |
+
+So 1, 10, 126, 76 and 25 jobs that split now leave their piece whole (0.6 to 8% of the jobs that split): small pieces
+at a blast's rim that used to get their second site on a late draw. More jobs than that stop at the pattern, because
+some of them used to make two or three cells that the merge put back together. The time it buys is small, 3 to 4% of
+the replayed job time (the perf log), because a job that draws no site was already cheap: what a rim piece costs is its
+merge, which is option 1's business.
+
+**The test** (`TestSiteDrawsGiveUp`): a pane too thin for a site stays whole as it did, for a tenth of the draws
+(8,600 against 91,100 over 50 seeds); a slab broken well, by impact and along its grain, makes the same draws and the
+same sites to the bit with the rule and without (200 jobs, 8,604 sites), and the rest of a job is a function of those.
+
+**Hashes** change on the rungs with Voronoi or grain jobs (walls, town, pile, lumber, tower, keep, barrage, siege:
+state and solver); ruins, yard, track and mech keep theirs. `--check-fractures` stays at 0 violations on the four
+rungs. A run's totals move far more than the rule does (the town's 1155 jobs became 771): one job that differs early
+changes what stands and what is hit after it, the chaos every hash-changing commit of C5 shows; the medians over seven
+fragment scales are in the perf log.
+
 ### For C6
 
 - **Vertex clusters compound.** C3 measured the exact merge's pieces at a tenth more vertices than the float merge's,
@@ -920,7 +970,14 @@ fix is the band approach:
 
 The exact Voronoi, grain and merge stages replace the float ones in the engine. The early-out options are listed under
 C2b above.
-- **Option 3, fewer draws where they keep missing: taken outright.**
+- **Option 3, fewer draws where they keep missing: taken outright.** The owner's note said "give up after 32 refused
+  draws" in a row. Built at C5c (2026-11-28) as "a loop of draws that has placed no site gives up after 64 draws": the
+  lead chose it on measurement (the table under "C5c" above: four rules on the recorded C5b2 jobs, each replayed alone,
+  best of 3), because 32 in a row turned out to halve the fracture of stone, not to trim wasted draws.
+  **Proposed to the owner, not built in C5: "coarser fracture under load".** Rule A of that table (32 refused in a row)
+  halves the job time (-46 to -69%) for 10 to 57% fewer cells: larger pieces at the rim of every blast, the same
+  pieces at its centre. It could ride option 1's load switch (the first N jobs of a step draw in full, the rest by A),
+  so that a quiet scene never shows it.
 - **Option 1, a blast that ejects nothing leaves the piece whole: taken under load.** The load threshold is a count,
   and a session-wide world setting, never per machine (lockstep). A session may set it to always-cheap. A piece left
   whole gets a "weakened" level: a byte, no extra compute, hashed because game logic may read it. Games take the

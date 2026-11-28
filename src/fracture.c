@@ -18,6 +18,7 @@ typedef struct lpSiteParams
 	lpVec3 grainAxis; // ring sites stay out of a 25 degree cone around this axis; zero for none
 	float stretch;	  // the parent is squashed along grainAxis by this (> 1): distances along it count this much more
 	int ringSites;	  // how many ring sites to aim for (0 for none: a broken log end is one piece)
+	int firstDraws;	  // a loop of draws with no site yet gives up after this many (LP_SITE_FIRST_DRAWS)
 } lpSiteParams;
 
 static uint32_t lpFloatBits( float value )
@@ -182,7 +183,13 @@ static float lpSiteDistance( const lpSiteParams* params, lpVec3 p, lpVec3 focus 
 	return lpLength( v );
 }
 
-static int lpGenerateImpactSites( const lpPoly* parent, const lpSiteParams* params, lpRandom* rng, lpVec3* sites )
+// Each loop of draws (inner, ring, far) gives up when its first params->firstDraws draws place no site (milestone
+// 11a, C5's option 3): on a piece the damage barely reaches nearly every draw misses (outside the damage sphere, thinned
+// out by the density, not inside the piece by the margin), and a job that never splits used to pay for all of them. A
+// loop that has placed a site runs its attempts out as before, so a job that is doing well draws what it drew. A
+// count, so the same on every machine. Now and then a piece that would have split on a late draw stays whole.
+// tally (may be NULL): [0] draws made, [1] loops that gave up.
+static int lpGenerateImpactSites( const lpPoly* parent, const lpSiteParams* params, lpRandom* rng, lpVec3* sites, int* tally )
 {
 	int maxSites = params->maxSites < LP_MAX_SITES ? params->maxSites : LP_MAX_SITES;
 	float radius = params->radius;
@@ -227,9 +234,14 @@ static int lpGenerateImpactSites( const lpPoly* parent, const lpSiteParams* para
 		lpMin( bounds.upperBound, lpAdd( focus, reach ) ),
 	};
 
+	int draws = 0, giveUps = 0;
 	int attempts = 30 * innerTarget + 64;
-	for ( int a = 0; a < attempts && count < innerTarget; ++a )
+	int refused = 0;
+	bool placed = false; // this loop has a site: it runs its attempts out
+	for ( int a = 0; a < attempts && count < innerTarget && ( placed || refused < params->firstDraws ); ++a )
 	{
+		draws += 1;
+		refused += 1;
 		lpVec3 p = lpRandomInBox( rng, innerBox );
 		float d = lpSiteDistance( params, p, focus );
 		if ( d > radius )
@@ -247,7 +259,9 @@ static int lpGenerateImpactSites( const lpPoly* parent, const lpSiteParams* para
 			continue;
 		}
 		sites[count++] = p;
+		placed = true;
 	}
+	giveUps += placed == false && refused >= params->firstDraws ? 1 : 0;
 
 	// A handful of ring sites around the damage radius: their cells stay on the piece and give the hole (or the broken
 	// end of a log) a jagged rim of a few big facets. Sites near the grain axis are skipped so the rim cuts across the
@@ -256,8 +270,12 @@ static int lpGenerateImpactSites( const lpPoly* parent, const lpSiteParams* para
 	float ringSpacing = lpMaxFloat( spacing, 0.6f * radius );
 	int ringEnd = count + ringTarget < maxSites ? count + ringTarget : maxSites;
 	bool avoidAxis = lpLengthSquared( params->grainAxis ) > 0.0f;
-	for ( int a = 0; a < 12 * ringTarget && count < ringEnd; ++a )
+	refused = 0;
+	placed = false;
+	for ( int a = 0; a < 12 * ringTarget && count < ringEnd && ( placed || refused < params->firstDraws ); ++a )
 	{
+		draws += 1;
+		refused += 1;
 		lpVec3 dir = lpRandomUnitVector( rng );
 		if ( avoidAxis && lpAbsFloat( lpDot( dir, params->grainAxis ) ) > 0.906f ) // within 25 degrees
 		{
@@ -274,7 +292,9 @@ static int lpGenerateImpactSites( const lpPoly* parent, const lpSiteParams* para
 			continue;
 		}
 		sites[count++] = p;
+		placed = true;
 	}
+	giveUps += placed == false && refused >= params->firstDraws ? 1 : 0;
 
 	// Grained pieces get an anchor site on the grain line through the middle, just past the damage radius on each
 	// side. Each claims the whole remaining end of a log or plank, which then breaks off as one piece whose broken
@@ -303,8 +323,12 @@ static int lpGenerateImpactSites( const lpPoly* parent, const lpSiteParams* para
 	farTarget = farTarget < 0 ? 0 : ( farTarget > 3 ? 3 : farTarget );
 	int farEnd = count + farTarget < maxSites ? count + farTarget : maxSites;
 	float farSpacing = 0.8f * plate;
-	for ( int a = 0; a < 16 * farTarget && count < farEnd; ++a )
+	refused = 0;
+	placed = false;
+	for ( int a = 0; a < 16 * farTarget && count < farEnd && ( placed || refused < params->firstDraws ); ++a )
 	{
+		draws += 1;
+		refused += 1;
 		lpVec3 p = lpRandomInBox( rng, bounds );
 		if ( lpSiteDistance( params, p, focus ) < 1.4f * radius )
 		{
@@ -315,8 +339,15 @@ static int lpGenerateImpactSites( const lpPoly* parent, const lpSiteParams* para
 			continue;
 		}
 		sites[count++] = p;
+		placed = true;
 	}
+	giveUps += placed == false && refused >= params->firstDraws ? 1 : 0;
 
+	if ( tally != NULL )
+	{
+		tally[0] += draws;
+		tally[1] += giveUps;
+	}
 	return count;
 }
 
@@ -369,10 +400,14 @@ static int lpFractureVoronoi( const lpFractureInput* input, lpRandom* rng, lpSha
 	// Walls get a ring of rim cells for a jagged hole; a snapped log keeps each end whole, its broken face already
 	// jagged from the splinters that left it.
 	params.ringSites = grain ? 0 : 5;
-	int siteCount = lpGenerateImpactSites( parent, &params, rng, sites );
+	params.firstDraws = LP_SITE_FIRST_DRAWS;
+	int tally[2] = { 0, 0 };
+	int siteCount = lpGenerateImpactSites( parent, &params, rng, sites, tally );
 	lpClipStats* clipStats = stats != NULL ? stats->clips + ( grain ? lp_clipGrain : lp_clipVoronoi ) : NULL;
 	if ( stats != NULL )
 	{
+		stats->siteDraws += tally[0];
+		stats->siteGiveUps += tally[1];
 		stats->sitesDrawn += siteCount;
 	}
 
@@ -464,7 +499,12 @@ static int lpFractureVoronoi( const lpFractureInput* input, lpRandom* rng, lpSha
 	return count;
 }
 
-int lpFracture_VoronoiSites( const lpFractureInput* input, lpVec3* sites )
+int lpFracture_VoronoiSites( const lpFractureInput* input, lpVec3* sites, int* tally )
+{
+	return lpFracture_VoronoiSitesWithin( input, sites, tally, LP_SITE_FIRST_DRAWS );
+}
+
+int lpFracture_VoronoiSitesWithin( const lpFractureInput* input, lpVec3* sites, int* tally, int firstDraws )
 {
 	// lpFracturePattern's seed and lpFractureVoronoi's first lines, kept in step with them
 	lpRandom rng;
@@ -505,7 +545,8 @@ int lpFracture_VoronoiSites( const lpFractureInput* input, lpVec3* sites )
 	params.grainAxis = grain ? input->axis : lpVec3_zero;
 	params.stretch = grain ? input->stretch : 1.0f;
 	params.ringSites = grain ? 0 : 5;
-	int count = lpGenerateImpactSites( parent, &params, &rng, sites );
+	params.firstDraws = firstDraws;
+	int count = lpGenerateImpactSites( parent, &params, &rng, sites, tally );
 	for ( int i = 0; i < count && grain; ++i )
 	{
 		sites[i] = lpMulMV( unsquash, sites[i] );

@@ -179,8 +179,11 @@ int lpXVoronoi_Run( const lpXPoly* parent, const lpFractureInput* input, lpVec3 
 
 	// Today's draws, to the grid: duplicates and sites not strictly inside dropped
 	lpVec3 drawn[LP_MAX_SITES];
-	int drawnCount = lpFracture_VoronoiSites( input, drawn );
+	int tally[2] = { 0, 0 };
+	int drawnCount = lpFracture_VoronoiSites( input, drawn, tally );
 	stats->sitesDrawn += drawnCount;
+	stats->siteDraws += tally[0];
+	stats->siteGiveUps += tally[1];
 	int siteCount = 0;
 	for ( int i = 0; i < drawnCount; ++i )
 	{

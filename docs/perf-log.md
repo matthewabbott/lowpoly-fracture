@@ -1121,3 +1121,20 @@ impact and grain, exact masonry, radial, snap and chips, C3's exact merge. The r
 - `bench/hashes.json` and `bench/timings/spark-d683.json`: `tools/bench.py --repeat 3 --accept-hashes --strict-solver
   --update`; every rung's hash changes (the cells are other cells). The recorded town reads +19% at 1 worker: that run
   keeps 42% more contacts awake (2876 against 2021), one sample of a range of 1.97 to 2.37 ms.
+
+## 2026-11-28 milestone 11a C5c: site draws that give up
+
+A loop of the site generator that places no site in its first 64 draws gives up (`LP_SITE_FIRST_DRAWS`; the rule and
+the four that were measured are in `docs/research/m11a-exact-fracture.md`, "C5c"). Spark, clang 18, against the
+commit before (15f9ba8):
+
+- Recorded jobs replayed alone, the same jobs with the rule and without (job CPU, ms a rung, best of 5): walls 10.2 to
+  9.9, keep 62.0 to 60.4, barrage 154.7 to 147.9, siege 184.3 to 177.9, town 53.5 to 52.0: 3 to 4% less. Draws: a
+  tenth fewer (the keep's C5b2 jobs, 145,413 to 132,768). Jobs that split and now leave their piece whole: 1 of 262, 10 of 641, 126 of
+  3604, 76 of 2467, 25 of 1155.
+- Step avg ms at 1 worker, medians of seven runs at fragment scales within 3e-5 of 1, before / after: walls 0.46 /
+  0.46, keep 2.65 / 2.60, barrage 5.00 / 4.90, siege 8.46 / 7.77, town 1.69 / 1.52, tower 0.89 / 1.17. The tower's is
+  not the rule: its step time follows whether the tower comes down within the run (2,200 to 5,000 contacts awake; the
+  ranges are 0.82..1.31 and 0.88..1.75).
+- `bench/hashes.json` and `bench/timings/spark-d683.json` updated: walls, town, pile, lumber, tower, keep, barrage and
+  siege change (they have Voronoi or grain jobs); ruins, yard, track and mech do not.

@@ -219,8 +219,10 @@ void lpBenchFractures_Print( const lpBenchFractures* bf )
 	{
 		printf( "%s%s %d", k > 0 ? ", " : "", lp_patternNames[k], bf->patterns[k] );
 	}
-	printf( "); pattern cells %d (sites %d, slivers absorbed %d, dropped %d, left for refracturing %d), cells out %d\n",
-			s->patternCells, s->sitesDrawn, s->sliversAbsorbed, s->cellsDropped, s->cellsRefractured, s->outputCells );
+	printf( "); pattern cells %d (sites %d from %d draws, %d loops gave up, slivers absorbed %d, dropped %d, left for "
+			"refracturing %d), cells out %d\n",
+			s->patternCells, s->sitesDrawn, s->siteDraws, s->siteGiveUps, s->sliversAbsorbed, s->cellsDropped,
+			s->cellsRefractured, s->outputCells );
 	printf( "        volume to dust by rule (m^3): ejecta under the particle volume %.4g, slivers %.4g, cells thinner than "
 			"0.1 mm %.4g (%d), degenerate cells %.4g; by no rule: a hull that failed %.4g (%d too large, %d other)\n",
 			(double)s->dustVolume, (double)s->sliverVolume, (double)s->thinVolume, s->hullFailsThin, (double)s->droppedVolume,
@@ -341,6 +343,7 @@ int lpBenchFractures_Counts( const lpBenchFractures* bf, char* text, int size )
 	const lpFractureStats* s = &bf->stats;
 	lpAppend( &t, "\"jobs\": %d, ", bf->jobs );
 	lpAppendInts( &t, "patterns", bf->patterns, 5, 1 );
+	lpAppend( &t, "\"siteDraws\": %d, \"siteGiveUps\": %d, ", s->siteDraws, s->siteGiveUps );
 	lpAppend( &t, "\"sitesDrawn\": %d, \"sliversAbsorbed\": %d, \"cellsDropped\": %d, \"patternCells\": %d, \"outputCells\": %d, ",
 			  s->sitesDrawn, s->sliversAbsorbed, s->cellsDropped, s->patternCells, s->outputCells );
 	lpAppend( &t, "\"cellsRefractured\": %d, \"dustVolume\": %.9g, \"sliverVolume\": %.9g, \"noHullVolume\": %.9g, \"droppedVolume\": %.9g, ",
@@ -1099,6 +1102,7 @@ enum
 typedef struct lpSiteRefusals
 {
 	int64_t counts[4][lp_siteTests];
+	int64_t gaveUp[4]; // loops that gave up: LP_SITE_FIRST_DRAWS draws and no site
 } lpSiteRefusals;
 
 static bool lpTooCloseCopy( lpVec3 p, const lpVec3* sites, int count, float spacingSquared )
@@ -1202,8 +1206,11 @@ static int lpCountSites( const lpFractureInput* input, lpPoly* parent, lpSiteRef
 	int count = 0;
 	lpAABB innerBox = { lpMax( bounds.lowerBound, lpSub( focus, reach ) ), lpMin( bounds.upperBound, lpAdd( focus, reach ) ) };
 	int attempts = 30 * innerTarget + 64;
-	for ( int a = 0; a < attempts && count < innerTarget; ++a )
+	int refused = 0;
+	bool placed = false; // this loop has a site: it runs its attempts out
+	for ( int a = 0; a < attempts && count < innerTarget && ( placed || refused < LP_SITE_FIRST_DRAWS ); ++a )
 	{
+		refused += 1;
 		r->counts[0][lp_siteAttempts] += 1;
 		lpVec3 p = lpInBoxCopy( &rng, innerBox );
 		lpVec3 v = lpSub( p, focus );
@@ -1231,12 +1238,17 @@ static int lpCountSites( const lpFractureInput* input, lpPoly* parent, lpSiteRef
 		}
 		r->counts[0][lp_siteTaken] += 1;
 		sites[count++] = p;
+		placed = true;
 	}
+	r->gaveUp[0] += placed == false && refused >= LP_SITE_FIRST_DRAWS ? 1 : 0;
 	float ringSpacing = lpMaxFloat( spacing, 0.6f * radius );
 	int ringEnd = count + ringSites < maxSites ? count + ringSites : maxSites;
 	bool avoidAxis = lpLengthSquared( grainAxis ) > 0.0f;
-	for ( int a = 0; a < 12 * ringSites && count < ringEnd; ++a )
+	refused = 0;
+	placed = false;
+	for ( int a = 0; a < 12 * ringSites && count < ringEnd && ( placed || refused < LP_SITE_FIRST_DRAWS ); ++a )
 	{
+		refused += 1;
 		r->counts[1][lp_siteAttempts] += 1;
 		lpVec3 dir = lpUnitCopy( &rng );
 		if ( avoidAxis && lpAbsFloat( lpDot( dir, grainAxis ) ) > 0.906f )
@@ -1258,7 +1270,9 @@ static int lpCountSites( const lpFractureInput* input, lpPoly* parent, lpSiteRef
 		}
 		r->counts[1][lp_siteTaken] += 1;
 		sites[count++] = p;
+		placed = true;
 	}
+	r->gaveUp[1] += placed == false && refused >= LP_SITE_FIRST_DRAWS ? 1 : 0;
 	if ( stretch > 1.0f )
 	{
 		lpVec3 a = grainAxis;
@@ -1285,8 +1299,11 @@ static int lpCountSites( const lpFractureInput* input, lpPoly* parent, lpSiteRef
 	farTarget = farTarget < 0 ? 0 : ( farTarget > 3 ? 3 : farTarget );
 	int farEnd = count + farTarget < maxSites ? count + farTarget : maxSites;
 	float farSpacing = 0.8f * plate;
-	for ( int a = 0; a < 16 * farTarget && count < farEnd; ++a )
+	refused = 0;
+	placed = false;
+	for ( int a = 0; a < 16 * farTarget && count < farEnd && ( placed || refused < LP_SITE_FIRST_DRAWS ); ++a )
 	{
+		refused += 1;
 		r->counts[3][lp_siteAttempts] += 1;
 		lpVec3 p = lpInBoxCopy( &rng, bounds );
 		lpVec3 v = lpSub( p, focus );
@@ -1307,7 +1324,9 @@ static int lpCountSites( const lpFractureInput* input, lpPoly* parent, lpSiteRef
 		}
 		r->counts[3][lp_siteTaken] += 1;
 		sites[count++] = p;
+		placed = true;
 	}
+	r->gaveUp[3] += placed == false && refused >= LP_SITE_FIRST_DRAWS ? 1 : 0;
 	return count;
 }
 
@@ -1539,9 +1558,9 @@ int lpBenchWholeJobs( const char* path, int onlyJob, int repeat )
 	{
 		const int64_t* c = refusals.counts[k];
 		printf( "    %-6s sites: %lld attempts: %lld out of range or cone, %lld density, %lld not inside by the margin, %lld too close, "
-				"%lld taken\n",
+				"%lld taken; loops that gave up %lld\n",
 				lp_siteKindNames[k], (long long)c[lp_siteAttempts], (long long)c[lp_siteRange], (long long)c[lp_siteDensity],
-				(long long)c[lp_siteMargin], (long long)c[lp_siteClose], (long long)c[lp_siteTaken] );
+				(long long)c[lp_siteMargin], (long long)c[lp_siteClose], (long long)c[lp_siteTaken], (long long)refusals.gaveUp[k] );
 	}
 	free( parent );
 	lpFractureJob_Destroy( job );

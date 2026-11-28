@@ -86,6 +86,8 @@ typedef struct lpFractureStats
 
 	// The pattern
 	int sitesDrawn;		  // Voronoi sites placed (the first pass)
+	int siteDraws;		  // the draws they took: three loops (inner, ring, far), most draws refused
+	int siteGiveUps;	  // loops that gave up: LP_SITE_FIRST_DRAWS draws and no site
 	int sliversAbsorbed;  // sites dropped because their cell was a sliver outside the damage radius
 	int cellsDropped;	  // cells of the last pass that came out empty or degenerate
 	int patternCells;	  // what the pattern returned
@@ -148,6 +150,13 @@ typedef struct lpFractureStats
 } lpFractureStats;
 
 #define LP_MAX_SITES 128
+// A loop of site draws that has placed no site gives up after this many draws (milestone 11a's C5, option 3). 64 and
+// "before the first site", not the "32 refused in a row" first proposed: the generator refuses most draws by design
+// (its 1/d density: 41 draws a site on the keep), so 32 misses in a row come up in jobs that are doing well, and that
+// rule made 29 to 52% of a rung's jobs differ and took 10 to 57% of its cells (a coarser fracture, which the fragment
+// size already buys). This one touches the pieces the damage barely reaches: 4 to 8% of the jobs differ, 1 to 5% fewer
+// cells (the table is in docs/research/m11a-exact-fracture.md, "C5c").
+#define LP_SITE_FIRST_DRAWS 64
 
 // A cell's site (lpFracture's cellSites) is its Voronoi site, or one of these for patterns without sites
 #define LP_SITE_NONE ( -1 )		  // classified by its distance from the impact (lpFracture_ClassifyCell)
@@ -162,8 +171,11 @@ int lpFracture( const lpFractureInput* input, lpShape** cells, int* cellSites, i
 
 // The sites the Voronoi pattern (impact and grain) draws for its first pass with a capacity of LP_MAX_SITES, in the
 // parent's frame (a grain's unsquashed back from the frame it is drawn in): milestone 11a's exact prototype
-// (xvoronoi.h) starts from them. Writes up to LP_MAX_SITES sites and returns the count.
-int lpFracture_VoronoiSites( const lpFractureInput* input, lpVec3* sites );
+// (xvoronoi.h) starts from them. Writes up to LP_MAX_SITES sites and returns the count. tally (may be NULL) gains the
+// draws made and the loops that gave up (lpFractureStats's siteDraws and siteGiveUps).
+int lpFracture_VoronoiSites( const lpFractureInput* input, lpVec3* sites, int* tally );
+// The same with another limit in place of LP_SITE_FIRST_DRAWS (INT_MAX: none), for tests of the rule
+int lpFracture_VoronoiSitesWithin( const lpFractureInput* input, lpVec3* sites, int* tally, int firstDraws );
 
 // A face two cells of one fracture share
 typedef struct lpCellBond

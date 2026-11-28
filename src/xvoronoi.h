@@ -25,6 +25,8 @@ typedef struct lpXVoronoiStats
 {
 	int jobs;
 	int sitesDrawn;		// the float draws (the first pass)
+	int siteDraws;		// the draws they took, and the loops that gave up (lpFractureStats)
+	int siteGiveUps;
 	int siteDuplicates; // rounded onto an earlier site
 	int sitesOutside;	// not strictly inside the exact parent
 	int planeRejects;	// bisectors the constructor refused (never within an object)

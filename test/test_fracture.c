@@ -5,6 +5,9 @@
 #include "test_macros.h"
 #include "test_sim.h"
 
+#include <limits.h>
+#include <string.h>
+
 // Cells must be valid convex polyhedra that tile the parent: volumes sum to the parent volume.
 static int CheckTiling( const lpPoly* parent, lpShape** cells, int count, float relativeTolerance )
 {
@@ -583,6 +586,82 @@ static int TestFractureHookChangesNothing( void )
 }
 
 // The jobs' stats and the checks' counts are the same at 1 and 8 workers (only their timings differ)
+// Option 3 of milestone 11a's C5 (LP_SITE_FIRST_DRAWS): a loop of site draws that has placed no site in its first 64
+// draws gives up. Two promises. A piece that cannot take a site (a pane too thin for the sites' margin, as glass and
+// planks are to a blast beside them) stays whole as it did, for a tenth of the draws. And a job that is doing well is
+// not touched: where no loop gives up, the generator made the same draws and the same sites to the bit, and the rest of
+// the job is a function of those (the cells, their order, the generator's state for the patterns after it).
+static int TestSiteDrawsGiveUp( void )
+{
+	// The pane: 2 m by 1 m and 4 cm thick, tilted, struck on its face
+	lpPoly pane;
+	lpVec3 half = { 1.0f, 0.02f, 0.5f };
+	lpQuat q = lpMakeQuatFromAxisAngle( lpNormalize( (lpVec3){ 0.3f, 0.2f, 1.0f } ), 0.7f );
+	lpPoly_MakeBox( &pane, half, (lpTransform){ lpVec3_zero, q }, 0 );
+	lpVec3 with[LP_MAX_SITES], without[LP_MAX_SITES];
+	int drawsWith = 0, drawsWithout = 0, wholeWith = 0, wholeWithout = 0, gaveUp = 0;
+	for ( int seed = 1; seed <= 50; ++seed )
+	{
+		lpFractureInput input = { 0 };
+		input.parent = &pane;
+		input.impact = lpRotateVector( q, (lpVec3){ 0.8f, 0.02f, 0.0f } );
+		input.radius = 0.6f;
+		input.fragmentSize = 0.14f;
+		input.plateSize = 0.5f;
+		input.maxCells = 64;
+		input.pattern = lp_breakImpact;
+		input.seed = (uint64_t)seed;
+		input.tolerance = 1e-4f;
+		int a[2] = { 0, 0 }, b[2] = { 0, 0 };
+		wholeWithout += lpFracture_VoronoiSitesWithin( &input, without, a, INT_MAX ) < 2 ? 1 : 0;
+		wholeWith += lpFracture_VoronoiSitesWithin( &input, with, b, LP_SITE_FIRST_DRAWS ) < 2 ? 1 : 0;
+		drawsWithout += a[0];
+		drawsWith += b[0];
+		gaveUp += b[1];
+		ENSURE( a[1] == 0 );
+
+		// and the job itself: no cells, and it counts what it drew
+		lpShape* cells[LP_MAX_SITES];
+		lpFractureStats stats = { 0 };
+		int count = lpFracture( &input, cells, NULL, LP_MAX_SITES, &stats );
+		FreeCells( cells, count );
+		ENSURE( count == 0 );
+		ENSURE( stats.siteDraws == b[0] && stats.siteGiveUps == b[1] );
+	}
+	printf( "  a pane too thin for a site, 50 seeds: whole in %d (%d without the rule), %d draws (%d without), %d loops gave up\n",
+			wholeWith, wholeWithout, drawsWith, drawsWithout, gaveUp );
+	ENSURE( wholeWith == 50 && wholeWithout == 50 );
+	ENSURE( gaveUp >= 50 );
+	ENSURE( 5 * drawsWith < drawsWithout );
+
+	// The slab the pattern tests break, by impact and along its grain: the rule does nothing
+	int jobs = 0, untouched = 0, sites = 0;
+	for ( int pattern = 0; pattern < 2; ++pattern )
+	{
+		for ( int seed = 1; seed <= 100; ++seed )
+		{
+			lpPoly slab;
+			lpFractureInput input = SlabInput( &slab, pattern == 0 ? lp_breakImpact : lp_breakGrain );
+			input.plateSize = 0.5f;
+			input.seed = (uint64_t)seed;
+			int a[2] = { 0, 0 }, b[2] = { 0, 0 };
+			int countWithout = lpFracture_VoronoiSitesWithin( &input, without, a, INT_MAX );
+			int countWith = lpFracture_VoronoiSitesWithin( &input, with, b, LP_SITE_FIRST_DRAWS );
+			jobs += 1;
+			sites += countWith;
+			bool same = countWith == countWithout && a[0] == b[0] && b[1] == 0;
+			same = same && memcmp( with, without, sizeof( lpVec3 ) * (size_t)countWith ) == 0;
+			untouched += same ? 1 : 0;
+			// where no loop gave up nothing may differ
+			ENSURE( b[1] > 0 || same );
+		}
+	}
+	printf( "  a slab broken well, %d jobs (%d sites): %d with the same draws and the same sites to the bit\n", jobs, sites, untouched );
+	ENSURE( untouched == jobs );
+	ENSURE( sites > 8 * jobs );
+	return 0;
+}
+
 static int TestFractureStatsWorkers( void )
 {
 	enum
@@ -873,6 +952,7 @@ int FractureTest( void )
 	RUN_TEST( TestCheckCatchesFaults, MECHANISM );
 	RUN_TEST( TestJobSnapshotRoundTrip, MECHANISM );
 	RUN_TEST( TestFractureHookChangesNothing, MECHANISM );
+	RUN_TEST( TestSiteDrawsGiveUp, MECHANISM );
 	RUN_TEST( TestFractureStatsWorkers, MECHANISM );
 	return 0;
 }
