@@ -1051,12 +1051,14 @@ static int TestWeldedHull( void )
 // them, and needles (prisms of 3 to 12 sides, 40 um to 1 cm across). A thin one gets none, by rule. Shapes a tenth of
 // a millimetre thick are where a weld of that width could take a real edge for a cluster: only vertices within 10 um
 // of each other's planes are joined (LP_HULL_WELD_PLANE), so none of these loses its thickness.
-// For needles up to 4000 times as long as wide, that is. Past it the physics engine's floats cannot weigh one (the
-// error goes with the square of that ratio; a plate's goes with the ratio, and plates 10000 times their thickness
-// pass here): Box3D's volume, centre and inner radius of a needle 8000 times its width come out negative for one hull
-// in some hundreds, whoever built it (quickhull refuses 7% of those, the faces 0.2%), and the hull is refused. Those
-// are counted here and not judged (docs/research/m11a-exact-fracture.md has the measure, and the ladder's cells).
+// The needles are up to 32 m long, and judged up to LP_NEEDLE_JUDGED times as long as wide. Box3D weighs a hull
+// (volume, centre, inner radius) and refuses one whose volume or radius is not positive; with those sums in floats
+// a needle past 4000 to 1 was refused now and then, whoever built its faces (the error goes with the square of the
+// ratio). They are in double now (extern/box3d/PATCHES.md) and no needle the grid holds is refused: none up to
+// 512,000 to 1 was found, and half of that is judged here. The few past it are counted.
 // The first 1600 seeds; lpf_test --fuzz n poly TestWeldedHullThin runs more.
+#define LP_NEEDLE_JUDGED 256000.0f
+
 static int TestWeldedHullThin( void )
 {
 	int seeds = lp_testFuzz > 0 ? lp_testFuzz : 1600;
@@ -1079,7 +1081,7 @@ static int TestWeldedHullThin( void )
 			lpRandom_Seed( &rng, (uint64_t)seed, 78 );
 			int sides = 3 + (int)( lpRandom_Float( &rng ) * 9.99f );
 			float radius = ThinPow10( lpRandom_Range( &rng, -4.7f, -2.3f ) );
-			float half = lpRandom_Range( &rng, 0.02f, 1.0f );
+			float half = 16.0f * ThinPow10( lpRandom_Range( &rng, -2.9f, 0.0f ) ); // 2 cm to 16 m
 			lpQuat q = ThinRandomQuat( &rng );
 			float range = lpRandom_Float( &rng ) < 0.5f ? 4.0f : 100.0f;
 			float px = lpRandom_Range( &rng, -range, range );
@@ -1113,9 +1115,9 @@ static int TestWeldedHullThin( void )
 			lpShape_Destroy( shape );
 			continue;
 		}
-		if ( seed >= seeds && SlendernessOf( shape ) > 4000.0f )
+		if ( seed >= seeds && SlendernessOf( shape ) > LP_NEEDLE_JUDGED )
 		{
-			// A needle past what the physics engine's floats can weigh (see the comment above): counted, not judged
+			// A needle past the ratio that is judged (see the comment above): counted
 			slender += 1;
 			slenderNone += hull == NULL ? 1 : 0;
 			if ( hull != NULL )
@@ -1141,7 +1143,9 @@ static int TestWeldedHullThin( void )
 		// vertices than the weld allows (with room for floats 120 m out), nothing of the shape outside the hull, and the
 		// volume Box3D has for the faces as they are or the shape's own (on a needle either can be a percent out)
 		ENSURE( r.path == lp_hullPathFaces );
-		ENSURE( r.offPlane <= LP_HULL_WELD_PLANE + 4e-5f && r.cut <= LP_HULL_WELD_PLANE + 4e-5f );
+		// (an exact shape's planes, that is: the few needles the grid cannot build come from quickhull, whose float
+		// planes of a sliver face are centimetres off its far vertices before any hull is made of them)
+		ENSURE( isExact == false || ( r.offPlane <= LP_HULL_WELD_PLANE + 4e-5f && r.cut <= LP_HULL_WELD_PLANE + 4e-5f ) );
 		lpPhysHull* plain = lpShape_CreateHullFaces( shape, 0.0f, NULL );
 		ENSURE( plain != NULL );
 		float plainVolume = lpPhys_GetHullVolume( plain, NULL );
@@ -1166,7 +1170,7 @@ static int TestWeldedHullThin( void )
 		lpShape_Destroy( shape );
 	}
 	printf( "    %d solids not thin (%d exact, %d needles tried): %d hulls from their faces (%d welded), %d reduced; %d thin, "
-			"no hull; the reduced step alone leaves a vertex %.3f mm outside at most; %d needles more slender than 4000 to "
+			"no hull; the reduced step alone leaves a vertex %.3f mm outside at most; %d needles more slender than 256,000 to "
 			"1, %d of them with no hull\n",
 			solids, exactSolids, needles, byFaces, welded, reduced, thin, 1e3 * (double)worstCut, slender, slenderNone );
 	ENSURE( solids > 300 && thin > 100 );

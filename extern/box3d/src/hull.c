@@ -2037,6 +2037,9 @@ static void b3UpdateHullBounds( b3HullData* hull )
 }
 
 // M. Kallay - "Computing the Moment of Inertia of a Solid Defined by a Triangle Mesh"
+// Patched (PATCHES.md): the sums are in double. In floats the error of a needle's volume grows with the square of its
+// length over its width, and past a few thousand to one the volume or the inner radius came out negative and a
+// valid hull was refused. Only + - * / and sqrt, so the result is the same on every machine.
 static bool b3UpdateHullBulkProperties( b3HullData* hull )
 {
 	const b3Vec3* points = b3GetHullPoints( hull );
@@ -2044,19 +2047,20 @@ static bool b3UpdateHullBulkProperties( b3HullData* hull )
 	const b3HullHalfEdge* edges = b3GetHullEdges( hull );
 	const b3Plane* planes = b3GetHullPlanes( hull );
 
-	float area = 0.0f;
-	float volume = 0.0f;
-	b3Vec3 center = b3Vec3_zero;
+	double area = 0.0;
+	double volume = 0.0;
+	double cx = 0.0, cy = 0.0, cz = 0.0;
 
 	// Use the first vertex to reduce round-off errors.
 	b3Vec3 origin = points[0];
+	double ox = origin.x, oy = origin.y, oz = origin.z;
 
-	float xx = 0.0f;
-	float xy = 0.0f;
-	float yy = 0.0f;
-	float xz = 0.0f;
-	float zz = 0.0f;
-	float yz = 0.0f;
+	double xx = 0.0;
+	double xy = 0.0;
+	double yy = 0.0;
+	double xz = 0.0;
+	double zz = 0.0;
+	double yz = 0.0;
 
 	int faceCount = hull->faceCount;
 
@@ -2070,31 +2074,46 @@ static bool b3UpdateHullBulkProperties( b3HullData* hull )
 		B3_ASSERT( edge1 != edge3 );
 		B3_ASSERT( edge1->origin < hull->vertexCount );
 
-		b3Vec3 v1 = b3Sub( points[edge1->origin], origin );
+		b3Vec3 p1 = points[edge1->origin];
+		double v1x = p1.x - ox, v1y = p1.y - oy, v1z = p1.z - oz;
 
 		do
 		{
 			B3_ASSERT( edge2->origin < hull->vertexCount );
 			B3_ASSERT( edge3->origin < hull->vertexCount );
 
-			b3Vec3 v2 = b3Sub( points[edge2->origin], origin );
-			b3Vec3 v3 = b3Sub( points[edge3->origin], origin );
+			b3Vec3 p2 = points[edge2->origin];
+			b3Vec3 p3 = points[edge3->origin];
+			double v2x = p2.x - ox, v2y = p2.y - oy, v2z = p2.z - oz;
+			double v3x = p3.x - ox, v3y = p3.y - oy, v3z = p3.z - oz;
 
-			area += b3Length( b3Cross( b3Sub( v2, v1 ), b3Sub( v3, v1 ) ) );
+			// |( v2 - v1 ) x ( v3 - v1 )|
+			double ax = v2x - v1x, ay = v2y - v1y, az = v2z - v1z;
+			double bx = v3x - v1x, by = v3y - v1y, bz = v3z - v1z;
+			double nx = ay * bz - az * by;
+			double ny = az * bx - ax * bz;
+			double nz = ax * by - ay * bx;
+			area += sqrt( nx * nx + ny * ny + nz * nz );
 
-			float det = b3ScalarTripleProduct( v1, v2, v3 );
+			// v1 . ( v2 x v3 )
+			double kx = v2y * v3z - v2z * v3y;
+			double ky = v2z * v3x - v2x * v3z;
+			double kz = v2x * v3y - v2y * v3x;
+			double det = v1x * kx + v1y * ky + v1z * kz;
 
 			volume += det;
 
-			b3Vec3 v4 = b3Add( v1, b3Add( v2, v3 ) );
-			center = b3Add( center, b3MulSV( det, v4 ) );
+			double v4x = v1x + v2x + v3x, v4y = v1y + v2y + v3y, v4z = v1z + v2z + v3z;
+			cx += det * v4x;
+			cy += det * v4y;
+			cz += det * v4z;
 
-			xx += det * ( v1.x * v1.x + v2.x * v2.x + v3.x * v3.x + v4.x * v4.x );
-			yy += det * ( v1.y * v1.y + v2.y * v2.y + v3.y * v3.y + v4.y * v4.y );
-			zz += det * ( v1.z * v1.z + v2.z * v2.z + v3.z * v3.z + v4.z * v4.z );
-			xy += det * ( v1.x * v1.y + v2.x * v2.y + v3.x * v3.y + v4.x * v4.y );
-			xz += det * ( v1.x * v1.z + v2.x * v2.z + v3.x * v3.z + v4.x * v4.z );
-			yz += det * ( v1.y * v1.z + v2.y * v2.z + v3.y * v3.z + v4.y * v4.z );
+			xx += det * ( v1x * v1x + v2x * v2x + v3x * v3x + v4x * v4x );
+			yy += det * ( v1y * v1y + v2y * v2y + v3y * v3y + v4y * v4y );
+			zz += det * ( v1z * v1z + v2z * v2z + v3z * v3z + v4z * v4z );
+			xy += det * ( v1x * v1y + v2x * v2y + v3x * v3y + v4x * v4y );
+			xz += det * ( v1x * v1z + v2x * v2z + v3x * v3z + v4x * v4z );
+			yz += det * ( v1y * v1z + v2y * v2z + v3y * v3z + v4y * v4z );
 
 			edge2 = edge3;
 			edge3 = edges + edge3->next;
@@ -2104,8 +2123,10 @@ static bool b3UpdateHullBulkProperties( b3HullData* hull )
 
 	// Patched (PATCHES.md): no validation here, as faces from b3CreateHullFromFaces may be degenerate; the checks
 	// below return false instead, and b3CreateHull validates its own result.
-	b3Vec3 localCenter = volume > 0.0f ? b3MulSV( 0.25f / volume, center ) : b3Vec3_zero;
-	center = b3Add( localCenter, origin );
+	double lx = volume > 0.0 ? 0.25 * cx / volume : 0.0;
+	double ly = volume > 0.0 ? 0.25 * cy / volume : 0.0;
+	double lz = volume > 0.0 ? 0.25 * cz / volume : 0.0;
+	b3Vec3 center = { (float)( lx + ox ), (float)( ly + oy ), (float)( lz + oz ) };
 
 	float radius = FLT_MAX;
 	for ( int faceIndex = 0; faceIndex < faceCount; ++faceIndex )
@@ -2116,39 +2137,36 @@ static bool b3UpdateHullBulkProperties( b3HullData* hull )
 		radius = b3MinFloat( radius, -distance );
 	}
 
-	b3Matrix3 inertia;
-	inertia.cx.x = yy + zz;
-	inertia.cy.x = -xy;
-	inertia.cz.x = -xz;
-	inertia.cx.y = -xy;
-	inertia.cy.y = xx + zz;
-	inertia.cz.y = -yz;
-	inertia.cx.z = -xz;
-	inertia.cy.z = -yz;
-	inertia.cz.z = xx + yy;
+	double mass = volume / 6.0;
 
-	float mass = volume / 6.0f;
-
-	b3Matrix3 centralInertia = b3MulSM( 1.0f / 120.0f, inertia );
-	centralInertia = b3SubMM( centralInertia, b3Steiner( mass, localCenter ) );
+	// The inertia about the first vertex, less Steiner's term for the offset of the center (Ic = Io - Is)
+	double scale = 1.0 / 120.0;
+	b3Matrix3 centralInertia;
+	centralInertia.cx.x = (float)( scale * ( yy + zz ) - mass * ( ly * ly + lz * lz ) );
+	centralInertia.cy.y = (float)( scale * ( xx + zz ) - mass * ( lx * lx + lz * lz ) );
+	centralInertia.cz.z = (float)( scale * ( xx + yy ) - mass * ( lx * lx + ly * ly ) );
+	float ixy = (float)( mass * lx * ly - scale * xy );
+	float ixz = (float)( mass * lx * lz - scale * xz );
+	float iyz = (float)( mass * ly * lz - scale * yz );
+	centralInertia.cy.x = ixy;
+	centralInertia.cx.y = ixy;
+	centralInertia.cz.x = ixz;
+	centralInertia.cx.z = ixz;
+	centralInertia.cz.y = iyz;
+	centralInertia.cy.z = iyz;
 
 	hull->center = center;
 	hull->centralInertia = centralInertia;
-	hull->volume = mass;
-	hull->surfaceArea = 0.5f * area;
+	hull->volume = (float)mass;
+	hull->surfaceArea = (float)( 0.5 * area );
 	hull->innerRadius = radius;
 
-	if ( mass <= 0.0f )
+	if ( mass <= 0.0 || hull->volume <= 0.0f )
 	{
 		return false;
 	}
 
-	if ( volume <= 0.0f )
-	{
-		return false;
-	}
-
-	if ( area <= 0.0f )
+	if ( area <= 0.0 || hull->surfaceArea <= 0.0f )
 	{
 		return false;
 	}

@@ -111,6 +111,42 @@
   um of a piece's surface (`LP_XPATTERN_THIN`), which is where the slab came from. Clouds can fail at any width (a
   needle, four corners of one face) and NULL is their answer. Physics hulls leave quickhull at C6
   (`b3CreateHullFromFaces`).
+- `hull.c`, `b3UpdateHullBulkProperties`: the sums are in double (volume, centroid, area, the six inertia sums, and
+  the Steiner term, which was `b3Steiner` in floats), and the results are rounded to float once, at the end. The inner
+  radius is still the float plane distances of the rounded centre. Why: the function refuses a hull whose volume, area
+  or inner radius is not positive, and both ways of making a hull end in it (`b3CreateHull` and
+  `b3CreateHullFromFaces`, through `b3MakeHull`). In floats the error of a needle's volume grows with the square of
+  its length over its width (each tetrahedron from the first vertex is a difference of products of long edges), and
+  past a few thousand to one the volume or the radius came out negative: a valid hull was refused, whoever built its
+  faces, and its cell became dust (milestone 11a's C6a met it; "The limit that is left" in
+  docs/research/m11a-exact-fracture.md). Prisms of 3 to 8 sides, half of them out to 100 m, 2000 a row
+  (`build/c5/needleprobe2.c`, scratch), refused before -> after:
+
+  | width | length / width | from faces | reduced hull | both steps of `lpShape_CreateHullWelded` | quickhull | volume off, from faces: median, worst |
+  |---|---|---|---|---|---|---|
+  | 0.15 mm | 4000 | 0 -> 0 | 0 -> 0 | 0 -> 0 | 0 -> 0 | 5.5%, 64% -> 4.7%, 63% |
+  | 0.15 mm | 8000 | 4 -> 0 | 3 -> 0 | 1 -> 0 | 129 -> 123 | 9.4%, 82% -> 4.8%, 63% |
+  | 0.15 mm | 16000 | 146 -> 0 | 144 -> 0 | 49 -> 0 | 800 -> 781 | 22%, 240% -> 4.7%, 62% |
+  | 0.15 mm | 32000 | 424 -> 0 | 448 -> 0 | 211 -> 0 | 1225 -> 1203 | 38%, 919% -> 4.7%, 65% |
+  | 0.5 mm | 4000 | 0 -> 0 | 0 -> 0 | 0 -> 0 | 1 -> 1 | 1.7%, 22% -> 0.8%, 5.6% |
+  | 0.5 mm | 8000 | 6 -> 0 | 3 -> 0 | 1 -> 0 | 148 -> 139 | 4.1%, 79% -> 0.8%, 5.6% |
+  | 0.5 mm | 16000 | 189 -> 0 | 180 -> 0 | 45 -> 0 | 921 -> 883 | 14%, 535% -> 0.8%, 4.7% |
+  | 2 mm | 4000 | 0 -> 0 | 0 -> 0 | 0 -> 0 | 0 -> 0 | 1.0%, 24% -> 0.2%, 1.3% |
+
+  With the patch nothing built from faces is refused at any ratio the grid holds: none on rows up to 512,000 to 1
+  (0.15 mm by 77 m), and of 4.5 million solids in `lpf_test --fuzz 12000000 poly TestWeldedHullThin` (needles up to
+  32 m long, judged up to 256,000 to 1, half of what was found clean; 1665 past that, all with a hull). The volume
+  that is left "off" is the needle's own: a section 0.15 mm across, 100 m out, has 5% of its area in the steps of
+  its float vertices. Quickhull gains little (the last column but one): it refuses most needles in its builder,
+  before it gets here.
+  Determinism: only `+ - * /` and `sqrt` on doubles, which IEEE 754 rounds the same everywhere; Box3D is compiled
+  with the core's flags (`-ffp-contract=off` on gcc and clang, also set by Box3D's own CMakeLists; `/fp:precise` on
+  MSVC, from the root's `add_compile_options`, which comes before `add_subdirectory(extern/box3d)`), and the object
+  file has no fused multiply-add on aarch64. **Every hash changes**: a hull's mass, centre and inertia are the same
+  to about 2e-7, 1 um and 2e-6 (boxes and clouds up to 3 m, 10 m from the origin), not to the bit, so every body's
+  mass data moves in its last bits. Cost: none measured (the hull stage of the recorded jobs replays at 24.1 against
+  24.2 ms on barrage, 8.2 against 8.2 on keep). Milestone 11a, before C6b; whether mass comes from the exact cell
+  instead is C8's question.
 
 ## Known issues at this commit (found in a code audit; not patched, avoided instead)
 

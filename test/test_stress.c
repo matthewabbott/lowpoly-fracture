@@ -1288,18 +1288,6 @@ static float StoneTop( const lpWorld* w )
 	return top;
 }
 
-// How many bodies move faster than `speed` (m/s)
-static int BodiesFasterThan( const lpWorld* world, float speed )
-{
-	int count = 0;
-	for ( int i = 0; i < lpWorld_GetBodyCapacity( world ); ++i )
-	{
-		lpBodyInfo b = lpWorld_GetBodyInfo( world, i );
-		count += b.alive && lpLength( b.linearVelocity ) > speed ? 1 : 0;
-	}
-	return count;
-}
-
 // The fastest body above the ground (its centre no lower than 1 m under the ground's top: a fragment that leaves the
 // scene's ground slab falls until the kill depth takes it, 50 m down and past 30 m/s, and is nobody's concern), and
 // the largest gain in speed any body older than three ticks made since the step before (lastSpeed and lastSeen: the

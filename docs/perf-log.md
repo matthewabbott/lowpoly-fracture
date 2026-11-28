@@ -1260,3 +1260,19 @@ fracture hook, ten at once, so the ratios are the finding). The whole is in `doc
 - `--check-fractures` builds each cell's hull again for its census: siege's checks take 245 ms for 674 jobs against
   229 (one worker, three runs each).
 - The step itself is untouched: all 24 hashes of `tools/bench.py --strict-solver` are the same.
+
+## 2026-11-28 milestone 11a: Box3D's hull mass sums in double (every hash changes; no cost)
+
+`b3UpdateHullBulkProperties` sums in double so that no needle's hull is refused for a negative float volume
+(`extern/box3d/PATCHES.md`; "C6a", "The limit that is left" in `docs/research/m11a-exact-fracture.md`). Every
+hull's mass moves in its last bits, so all 24 hashes change, state and solver.
+
+- The hull stage of the recorded jobs, replayed alone (CPU ms, best of 3; before / after): walls 3.0 / 3.0, keep 8.2
+  / 8.2, barrage 24.1 / 24.2, siege 19.6 / 19.9, town 6.0 / 6.2; whole jobs 12.2 / 12.3, 40.7 / 40.8, 101.6 / 101.3,
+  95.4 / 96.5, 24.5 / 24.9. Noise. Every job replays to its recorded digest (cells are unchanged).
+- The ladder's rows in `bench/timings/spark-d683.json` are new runs of chaotic rungs, not a cost. The one that
+  moved far is the tower rung (1.89 ms a step against 0.96, 2864 pieces at its peak against 1180, 435 fractures
+  against 170): at a shot every 12 ticks the tower mostly stood before and comes down now, in all seven fragment
+  scales alike, since they share the run up to the first fracture. With the shots every 9 to 16 ticks instead, the
+  build before peaks at 933 to 2794 pieces (mean 1965) and this one at 1364 to 3017 (mean 2187), each lowest at a
+  different period: the same spread. C6b's A/B has this commit as its own column.

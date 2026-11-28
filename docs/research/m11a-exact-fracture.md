@@ -1557,6 +1557,32 @@ Three ways on, for the lead before C6b:
   the review's (e) (it is most of what exact mass would give).
 - *A rule*: a cell more than 4000 times as long as wide is thin, dust by name. It deletes volume the patch would keep.
 
+**Taken: the sums in double (2026-11-28, its own commit before C6b; every hash changes).** The lead chose the second
+way. `b3UpdateHullBulkProperties` sums volume, centroid, area and inertia in double and rounds once
+(`extern/box3d/PATCHES.md` has the entry and the table before and after). Hulls from faces refused, on the rows
+above: 4, 146, 6 and 189 before, none after; and none on rows up to 512,000 to 1 (0.15 mm by 77 m), which is as far
+as the ±128 m grid lets a needle go. Box3D's volume of a 0.5 mm needle is within 6% at any length (it was 535% out
+at 16,000 to 1), which is the needle's own float vertices and no longer the sum. Quickhull gains little (129 -> 123
+refused at 8000 to 1, 800 -> 781 at 16,000): it gives a needle up in its builder, before the sums.
+`TestWeldedHullThin` now makes needles up to 32 m long and judges them up to 256,000 to 1, half of the largest
+ratio found clean: of 12 million seeds, 4,541,773 solids, every one with a hull from its faces, and 1665 needles
+past the ratio, counted, all with a hull too. (The plane measure is asked of exact shapes only: 1273 of the
+solids are needles too slender for the grid to build and come from quickhull as float shapes, whose own planes of a
+sliver face are up to 9 cm off its far vertices before any hull is made.) Every hull's mass, centre and inertia move in
+their last bits (2e-7, 1 um, 2e-6 on ordinary hulls), so all 24 hashes change and nothing else is meant to: the
+recorded jobs replay to their digests, the hull stage costs the same (24.1 against 24.2 ms on barrage), and
+`check-fractures` is unchanged in kind (0 violations at 1 and 8 workers). The third way is not taken; past whatever
+the patch covers, a cell without a hull is dust and counted, as before.
+One contract test flipped with the new last bits, S12 (`TestBuildingGoesQuiet`): a block of the house's rubble
+stirred at 28 s. By the catalogue's rule it was run perturbed, 156 runs before the patch and 156 after: "nothing
+over 5 cm/s after 20 s" held in 139 of each, so it was luck, and the outcome is reworded to what S5 asks (at most 4
+bodies over 0.5 m/s at the 20th and at the 30th second; 311 of 312). The defect behind it, a block of a rubble heap
+that rocks on or tips off after lying still, is in the catalogue's row.
+S5's 108 perturbed runs again, since the tower's hash changed: the tower comes down in all 108 (430 of 432 over four
+sets); the highest stone left is at 7.86 m (seed 44; the limit is 8 m and the sets before had 5.6, 7.0 and 6.1 m, so
+this one is close and is flagged, not tuned); nothing above the ground over 32.9 m/s, no step gain over 15.4 m/s,
+nothing moving at the 20th second in any run. C6b runs them again.
+
 **Tests** (all mechanism; the contract is unchanged at 117):
 - `TestWeldedHull` (poly): a box as it is; a box with a corner cut 4 um deep, its three vertices welded to one; the
   five cells that once had no hull, as tables of integer planes (`test/hull_cells.h`), each with a valid reduced hull
@@ -1642,8 +1668,9 @@ fallback, quickhull out of the step for exact shapes.
   census in `--check-fractures`; called by nothing in the engine yet. "C6a" above.
 - **C6b (every hash changes):** `lpShape_CreateHull` takes that path for exact shapes, with the evidence listed in
   the design and the review.
-- **Open after C6a, the lead's to decide before C6b:** needles more than 4000 times as long as wide can be refused
-  by Box3D's float mass sums, whoever built their faces ("C6a", "The limit that is left").
+- **Needles, closed 2026-11-28 (every hash changed):** needles more than 4000 times as long as wide could be refused
+  by Box3D's float mass sums, whoever built their faces; the sums are in double now and none is ("C6a", "The limit
+  that is left"; `extern/box3d/PATCHES.md`).
 
 ### C7: welds by the grown-plane test (hashes change)
 
@@ -1654,7 +1681,9 @@ The grown-plane test replaces the GJK distance test when welding pieces (C3's ex
 - Every tolerance and the plane-shift workaround go from fracture.
 - Quickhull and GJK move from the physics backend into a geometry module of our own.
 - C8 decides whether mass and inertia come from the exact form (`b3Body_SetMassData`), so the weld never touches
-  mass.
+  mass. The refusal half of that question is answered: Box3D's sums are in double since 2026-11-28, so no hull is
+  refused for its mass. What is left for C8 is whose solid is weighed: the welded hull's, as now (within 7.8e-5 of
+  the cell's on the runs), or the exact cell's.
 - The record, the perf log, and the review: Fable plus a second reviewer.
 - The exit check: recorded blasts fracture exactly (`--check-fractures` with exactness violations failing).
 

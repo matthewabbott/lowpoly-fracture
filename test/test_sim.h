@@ -169,6 +169,18 @@ static inline float MaxBodySpeed( const lpWorld* world )
 	return fastest;
 }
 
+// How many bodies move faster than `speed` (m/s)
+static inline int BodiesFasterThan( const lpWorld* world, float speed )
+{
+	int count = 0;
+	for ( int i = 0; i < lpWorld_GetBodyCapacity( world ); ++i )
+	{
+		lpBodyInfo b = lpWorld_GetBodyInfo( world, i );
+		count += b.alive && lpLength( b.linearVelocity ) > speed ? 1 : 0;
+	}
+	return count;
+}
+
 // A replay script from scripts/ (LPF_ROOT is the repository, set by the build)
 static inline bool LoadRepoScript( lpScript* script, const char* name )
 {

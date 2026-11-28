@@ -666,11 +666,14 @@ static int TestFragmentColours( void )
 }
 
 // A house that lost two corners slumps or gives out, then goes quiet: no joint breaks after it, no structure left
-// solving or straining, nothing moving
+// solving or straining, and its rubble at rest. "At rest" is at most 4 bodies over 0.5 m/s at the 20th and at the 30th
+// second, as S5 has it, and not "nothing over 5 cm/s from the 20th second on", which this test asked until 11a: with
+// the blasts moved by up to 4 cm that held in 139 runs of 156 (a block of the heap rocks on, or one that lay still
+// tips off it; docs/catalogue.md, S12), and what is asked now in 311 of 312.
 static int TestBuildingGoesQuiet( void )
 {
 	Sim s = CreateSimWorkers( lp_sceneHouse, 1 );
-	int lastBreak = -1, lastMoving = -1, lastUnsettled = -1;
+	int lastBreak = -1, lastMoving = -1, lastUnsettled = -1, moving20 = 0;
 	for ( int tick = 0; tick < 1800; ++tick )
 	{
 		if ( tick == 10 || tick == 40 )
@@ -688,10 +691,14 @@ static int TestBuildingGoesQuiet( void )
 		lastBreak = st.stressBreaks > 0 ? tick : lastBreak;
 		lastUnsettled = st.unsettledStructures > 0 ? tick : lastUnsettled;
 		lastMoving = MaxBodySpeed( s.world ) > 0.05f ? tick : lastMoving;
+		moving20 = tick == 1199 ? BodiesFasterThan( s.world, 0.5f ) : moving20;
 	}
-	printf( "  the last joint broke at %.1f s; the last structure settled at %.1f s; the last body stopped at %.1f s\n",
-			(double)lastBreak / 60.0, (double)lastUnsettled / 60.0, (double)lastMoving / 60.0 );
-	ENSURE( lastBreak < 900 && lastUnsettled < 1200 && lastMoving < 1200 ); // quiet within 20 s of the blasts
+	int moving30 = BodiesFasterThan( s.world, 0.5f );
+	printf( "  the last joint broke at %.1f s; the last structure settled at %.1f s; %d bodies over 0.5 m/s at 20 s, %d at 30 s "
+			"(the last one over 5 cm/s at %.1f s)\n",
+			(double)lastBreak / 60.0, (double)lastUnsettled / 60.0, moving20, moving30, (double)lastMoving / 60.0 );
+	ENSURE( lastBreak < 900 && lastUnsettled < 1200 ); // no joint breaks after 15 s, nothing unsettled after 20 s
+	ENSURE( moving20 <= 4 && moving30 <= 4 );
 	ENSURE( lpWorld_Validate( s.world ) );
 	DestroySim( &s );
 	return 0;
