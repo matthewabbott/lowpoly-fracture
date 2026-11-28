@@ -1355,3 +1355,10 @@ of 9,405 on the runs as they are now, all beyond 3 cm); pile, yard, track and me
   (3.6 / 3.4), 2.80 / 2.77 (8.7 / 9.1), 4.09 / 4.08 (9.3 / 9.5), 5.28 / 5.33 (13.4 / 12.5), 1.61 / 1.63 (5.9 / 6.1),
   1.16 / 1.16 (5.6 / 6.0), 0.86 / 0.82 (3.8 / 3.6), 0.13 / 0.14. All inside the seven runs' spread; pile, the same
   simulation in both, moves as much.
+- potato-pc at 8dc0465 (workers 1, 2 and 4, best of 3; its 36 hashes equal the Spark's, `lpf_test` passes), against
+  its ladder at C6b (98c20f4), step avg ms (worst tick). One worker: walls 0.97 -> 0.96 (8.0 -> 7.9), keep 6.18 ->
+  6.18 (23.4 -> 24.8), barrage 12.54 -> 12.50 (24.9 -> 21.6), siege 16.10 -> 15.83 (38.8 -> 36.4), town 3.31 -> 3.32
+  (10.8 -> 11.1), tower 3.67 -> 3.71 (14.1 -> 14.1), pile 2.38 -> 2.39 (9.8 -> 10.2), lumber 0.18 -> 0.18. Four
+  workers: walls 0.63 -> 0.64, keep 4.46 -> 4.44 (14.4 -> 15.0), barrage 6.26 -> 6.30 (14.3 -> 12.3), siege 9.85 ->
+  9.63 (23.4 -> 23.1), town 2.06 -> 2.06 (6.4 -> 6.6), tower 1.81 -> 1.82 (7.0 -> 7.8), pile 1.07 -> 1.09. Nothing
+  moves on the floor machine either.
