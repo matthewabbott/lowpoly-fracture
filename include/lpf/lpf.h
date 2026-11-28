@@ -205,7 +205,7 @@ typedef struct lpWorldDef
 	float stressGlue; // a joint loaded to this share of its limit keeps both its pieces out of clusters
 	int maxStressBreaks;   // joints a structure may lose per check below twice their limit (worse ones go at once)
 	int stressPatience;	   // steps on one solve before its tolerance relaxes from 0.1% to 1%
-	float strainRate;	   // how fast an overloaded joint gives: at 1, 10% over its limit lasts 10 checks
+	float strainRate;	   // how fast an overloaded joint gives: at 1, 10% over its limit lasts 10 checks (and one barely over, 300)
 	int maxLinks;		   // live links; bodies with links are exempt from freezing and the debris budgets
 	int maxWheelCastsPerStep; // wheel suspension casts per step; a wheel not cast keeps its last contact
 	int maxFootCastsPerStep;  // rig foothold casts per step; a foot not cast lands where it was planned

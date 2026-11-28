@@ -159,8 +159,10 @@ differs.
   depend on the worker count.
 - Each bond's tension side (axial plus bending), compression side and shear (Coulomb: cohesion plus friction times
   compression) against its joint's limits, scaled by `stressScale` and the bond's health, give a utilization. Over
-  1, strain accumulates each converged check (`strainRate`); at strain 1 the bond breaks, everything at twice its
-  limit at once and otherwise the worst few per check, so failure cascades and a structure creaks before it gives.
+  1, strain accumulates each converged check (`strainRate`; by at least 1/300 of it, so a joint a hair over its limit
+  gives within 5 s instead of creaking, its structure unsettled, for minutes); at strain 1 the bond breaks, everything
+  at twice its limit at once and otherwise the worst few per check, so failure cascades and a structure creaks before
+  it gives.
 - Nothing is judged on an unconverged solution. Converged means the whole residual is within 0.1% of the whole load
   **and** every node balances to 5% of its own load plus the forces through it: a global norm alone let the residual
   gather on small fracture cells, whose joints then read absurd utilizations. After `stressPatience` steps without a

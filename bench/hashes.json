@@ -1,5 +1,5 @@
 {
-  "commit": "6f72c2b",
+  "commit": "1666969",
   "date": "2026-11-27",
   "ticks": 600,
   "period": 12,
@@ -47,8 +47,8 @@
       "settleIterations": 705,
       "pieces": 1150,
       "bonds": 3612,
-      "hash": "3e8dbd1e8d29b803",
-      "solverHash": "75ca2f3e7d06122f"
+      "hash": "b4224f78c894526b",
+      "solverHash": "875c5db2b19cf294"
     },
     "pile": {
       "maxPieces": 1926,
@@ -116,8 +116,8 @@
       "settleIterations": 64,
       "pieces": 102,
       "bonds": 250,
-      "hash": "28accefbe37bc6bd",
-      "solverHash": "0708dddbb32857fc"
+      "hash": "8004cd3e150953f8",
+      "solverHash": "fa2462995af7b6e8"
     },
     "ruins": {
       "maxPieces": 141,
@@ -189,27 +189,27 @@
       "solverHash": "5ae307f1373590a2"
     },
     "barrage": {
-      "maxPieces": 17142,
-      "maxBodies": 4511,
+      "maxPieces": 17617,
+      "maxBodies": 4462,
       "maxAwakeDebris": 1708,
-      "maxRubble": 2910,
-      "impacts": 5992,
-      "fractures": 2133,
-      "cells": 19987,
-      "awakeContactsAvg": 5763,
-      "maxContacts": 8239,
-      "planeShifts": 31,
+      "maxRubble": 2820,
+      "impacts": 5959,
+      "fractures": 2232,
+      "cells": 20706,
+      "awakeContactsAvg": 5799,
+      "maxContacts": 8742,
+      "planeShifts": 32,
       "clipFailures": 0,
-      "stressSolves": 2434,
-      "stressJudged": 891,
+      "stressSolves": 2411,
+      "stressJudged": 931,
       "stressReduced": 0,
       "stressAudits": 0,
-      "stressWaits": 149,
+      "stressWaits": 146,
       "settleIterations": 705,
       "pieces": 1150,
       "bonds": 3612,
-      "hash": "f2a69ae52ce77d59",
-      "solverHash": "f51b7c9d5d1a8af3"
+      "hash": "5006c79de20a8580",
+      "solverHash": "9d7f6243706c0778"
     },
     "siege": {
       "maxPieces": 8029,

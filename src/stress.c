@@ -613,6 +613,11 @@ static void lpStressDust( lpWorld* w, lpWorldTransform xf, const lpBond* bond, i
 	}
 }
 
+// What a joint or a slender piece over its limit strains by at least, each check (times the strain rate): one a hair
+// over gives within 300 checks, 5 s, instead of creaking for minutes (at 1.00024 of its limit, 69 s: a house once
+// stood unsettled so, dropping dust, for the rest of its test)
+#define LP_STRAIN_FLOOR ( 1.0f / 300.0f )
+
 // A joint over its limit strains a little more every check and creaks; at strain 1 it is queued to break
 static void lpApplyStrain( lpWorld* w, lpWorldTransform xf, int bondIndex, float rho, int* strained )
 {
@@ -639,7 +644,7 @@ static void lpApplyStrain( lpWorld* w, lpWorldTransform xf, int bondIndex, float
 	{
 		lpStressDust( w, xf, bond, bondIndex, 1 );
 	}
-	bond->strain += ( rho - 1.0f ) * w->def.strainRate;
+	bond->strain += lpMaxFloat( rho - 1.0f, LP_STRAIN_FLOOR ) * w->def.strainRate;
 	if ( bond->strain >= 1.0f )
 	{
 		lpOverload o = { rho, bondIndex };
@@ -904,7 +909,7 @@ static int lpStrainSlender( lpWorld* w, lpWorldTransform xf, int pi, int* strain
 	}
 	*strained += 1;
 	*slender += 1;
-	p->strain += ( p->slenderRho - 1.0f ) * w->def.strainRate;
+	p->strain += lpMaxFloat( p->slenderRho - 1.0f, LP_STRAIN_FLOOR ) * w->def.strainRate;
 	if ( p->strain < 1.0f )
 	{
 		return 0;
