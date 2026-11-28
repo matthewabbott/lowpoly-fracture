@@ -12,8 +12,9 @@ Rungs as in tools/bench.py: keep (the keep, a blast every 12 ticks), barrage (to
 on a cell that needs a physics hull and gets none or an invalid one from its own faces (C6, src/whull.h), and, with
 --strict, on an exactness violation (exit 5) or a hull that had to be reduced.
 --all adds the other rungs of the ladder, the tower felled by its script (s5: scripts/tower_topple.txt, nothing else
-fired) and lpf_bench --growth --check-fractures on stone, plaster, brick, wood and concrete at both hits (200 lineages
-of 10 generations each: every job validated, every hull from its cell's faces, the same jobs at each worker count).
+fired) and lpf_bench --growth --check-fractures on stone, plaster, brick, wood, concrete and glass at both hits (200
+lineages of 10 generations each: every job validated, every hull from its cell's faces, the same jobs at each worker
+count; glass since the review of 11a: the radial pattern once lost slivers there).
 Every failure is reported and the tool exits 1. A recording replays alone:
 lpf_bench --replay-fractures build/fractures/barrage.lpfr [--job k] --repeat 3
 """
@@ -35,7 +36,7 @@ ALL = 'walls,town,pile,lumber,tower,ruins,yard,keep,barrage,siege,track,mech,s5'
 GROWTH = [('stone:6,3,3', '0.6,14000'), ('stone:6,3,3', '1.3,70000'), ('plaster:3,2.8,0.3', '0.6,14000'),
           ('plaster:3,2.8,0.3', '1.3,70000'), ('brick:3,2.8,0.3', '0.6,14000'), ('brick:3,2.8,0.3', '1.3,70000'),
           ('wood:7,0.2,0.8', '0.6,14000'), ('wood:7,0.2,0.8', '1.3,70000'), ('concrete:7,0.2,6', '0.6,14000'),
-          ('concrete:7,0.2,6', '1.3,70000')]
+          ('concrete:7,0.2,6', '1.3,70000'), ('glass:3,2.8,0.3', '0.6,14000'), ('glass:3,2.8,0.3', '1.3,70000')]
 TIMES = ('jobCpuMs', 'validateMs')  # differ between worker counts; everything else in 'fractures' must not
 
 

@@ -209,6 +209,8 @@ void lpBenchFractures_Print( const lpBenchFractures* bf )
 	printf( "        clips %d, all exact (out of room %d; cuts not made %d); sites rounded onto another %d, not inside the "
 			"piece %d; planes a constructor refused %d\n",
 			s->exactClips, s->clipOverflows, s->failureCount, s->siteDuplicates, s->sitesOutside, s->planeRejects );
+	printf( "        radial jobs cut as a tree of splits, to lose no sliver: %d (cuts refused for a part that is no cell %d)\n",
+			s->radialTrees, s->cutsRefused );
 	printf( "        merge: %d tried, %d too big, %d past %d edges, %d pre-rejected, %d hulls, %d accepted (own faces kept "
 			"%d, bridges %d) | bonds: %d by tag, %d by contact | chips: %d ghosts into %d\n",
 			s->mergeTried, s->mergeTooBig, s->mergeTooManyEdges, LP_MERGE_MAX_EDGES, s->mergePrerejected, s->mergeHulls,
@@ -328,6 +330,7 @@ int lpBenchFractures_Counts( const lpBenchFractures* bf, char* text, int size )
 			  s->leftWholeCells );
 	lpAppend( &t, "\"sitesDrawn\": %d, \"sliversAbsorbed\": %d, \"cellsDropped\": %d, \"patternCells\": %d, \"outputCells\": %d, ",
 			  s->sitesDrawn, s->sliversAbsorbed, s->cellsDropped, s->patternCells, s->outputCells );
+	lpAppend( &t, "\"radialTrees\": %d, \"cutsRefused\": %d, ", s->radialTrees, s->cutsRefused );
 	lpAppend( &t, "\"cellsRefractured\": %d, \"dustVolume\": %.9g, \"sliverVolume\": %.9g, \"noHullVolume\": %.9g, \"droppedVolume\": %.9g, ",
 			  s->cellsRefractured, (double)s->dustVolume, (double)s->sliverVolume, (double)s->noHullVolume,
 			  (double)s->droppedVolume );

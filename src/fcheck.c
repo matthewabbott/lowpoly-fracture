@@ -540,6 +540,8 @@ void lpFractureStats_Add( lpFractureStats* total, const lpFractureStats* one )
 	total->leftWholeCells += one->leftWholeCells;
 	total->sliversAbsorbed += one->sliversAbsorbed;
 	total->cellsDropped += one->cellsDropped;
+	total->cutsRefused += one->cutsRefused;
+	total->radialTrees += one->radialTrees;
 	total->patternCells += one->patternCells;
 	total->cellsRefractured += one->cellsRefractured;
 	total->dustVolume += one->dustVolume;
@@ -1671,6 +1673,12 @@ static void lpCheckSiblings( lpFractureCheck* check, const lpPoly* parent, const
 void lpFractureCheck_Siblings( lpFractureCheck* check, const lpPoly* parent, lpShape* const* cells, int count )
 {
 	lpCheckSiblings( check, parent, NULL, 0, cells, count );
+}
+
+void lpFractureCheck_SiblingsExact( lpFractureCheck* check, const lpIPlane* planes, int planeCount, lpShape* const* cells,
+									int count )
+{
+	lpCheckSiblings( check, NULL, planes, planeCount, cells, count );
 }
 
 static int lpCompareU32( const void* a, const void* b )

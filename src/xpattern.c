@@ -46,9 +46,10 @@ static bool lpXGridPoint( const lpXCut* cut, lpVec3 p, int32_t out[3] )
 
 // The part of `in` inside the plane, in out: false when nothing is left there, or when the clip ran out of room (counted
 // as a failure: that part is lost)
-static bool lpXKeep( lpXCut* cut, const lpXPoly* in, const lpIPlane* plane, int32_t tag, lpXPoly* out )
+static bool lpXKeepResult( lpXCut* cut, const lpXPoly* in, const lpIPlane* plane, int32_t tag, lpXPoly* out, lpClipResult* made )
 {
 	lpClipResult result = lpXPoly_ClipCounted( in, plane, cut->input->interiorMaterial, tag, out, &cut->clips );
+	*made = result;
 	if ( result == lp_clipUnchanged )
 	{
 		lpXPoly_Copy( out, in );
@@ -60,6 +61,12 @@ static bool lpXKeep( lpXCut* cut, const lpXPoly* in, const lpIPlane* plane, int3
 	}
 	cut->stats->failureCount += result != lp_clipEmpty ? 1 : 0;
 	return false;
+}
+
+static bool lpXKeep( lpXCut* cut, const lpXPoly* in, const lpIPlane* plane, int32_t tag, lpXPoly* out )
+{
+	lpClipResult made;
+	return lpXKeepResult( cut, in, plane, tag, out, &made );
 }
 
 // A cell of the pattern; false when it has no volume in floats (counted, with the volume lost)
@@ -242,105 +249,7 @@ static int lpXSnap( lpXCut* cut, const lpXPoly* parent, lpRandom* rng, lpXPoly* 
 	return cut->count;
 }
 
-// ---- radial ----
-
-// The radial pattern's wedges and rings (glass). The wedges' sides are planes about the piece's snapped axis
-// through one grid point, so they all hold one line and the wedges tile the piece round it; each wedge is cut once from
-// the piece and its rings from what is left of it, inside out. A side or a ring the constructors refuse (never, for an
-// impact inside the grid) leaves the piece whole.
-static int lpXRadial( lpXCut* cut, const lpXPoly* parent, const int8_t* grain, lpRandom* rng, lpXPoly* polys )
-{
-	const lpFractureInput* input = cut->input;
-	lpVec3 n = input->axis;
-	lpVec3 t = lpAbsFloat( n.x ) < 0.57f ? (lpVec3){ 1.0f, 0.0f, 0.0f } : (lpVec3){ 0.0f, 1.0f, 0.0f };
-	lpVec3 u = lpNormalize( lpCross( t, n ) );
-	lpVec3 v = lpCross( n, u );
-	enum
-	{
-		lp_maxWedges = 12,
-		lp_maxRings = 8
-	};
-	int wedgeCount = 6 + (int)( lpRandom_Next( rng ) % 5u );
-	float step = 2.0f * LP_PI / (float)wedgeCount;
-	lpVec3 dirs[lp_maxWedges + 1];
-	for ( int k = 0; k < wedgeCount; ++k )
-	{
-		float angle = step * ( (float)k + lpRandom_Range( rng, -0.3f, 0.3f ) );
-		lpCosSin cs = lpComputeCosSin( angle );
-		dirs[k] = lpAdd( lpMulSV( cs.cosine, u ), lpMulSV( cs.sine, v ) );
-	}
-	dirs[wedgeCount] = dirs[0];
-	float rings[lp_maxRings];
-	int ringCount = 0;
-	float r = 1.2f * input->fragmentSize;
-	while ( ringCount < lp_maxRings && r < input->radius )
-	{
-		rings[ringCount++] = r;
-		r *= lpRandom_Range( rng, 1.6f, 2.0f );
-	}
-
-	int32_t g[3] = { grain[0], grain[1], grain[2] };
-	int32_t p[3];
-	lpIPlane sides[lp_maxWedges + 1];
-	bool made = lpXGridPoint( cut, input->impact, p );
-	for ( int k = 0; k < wedgeCount && made; ++k )
-	{
-		made = lpIPlane_MakeAxial( g, p, dirs[k], LP_XPATTERN_AXIAL_BITS, sides + k, NULL );
-	}
-	if ( made == false )
-	{
-		cut->stats->planeRejects += 1;
-		cut->stats->failureCount += 1;
-		return 0;
-	}
-	sides[wedgeCount] = sides[0];
-
-	lpXPoly* wedge = polys;
-	lpXPoly* rest = polys + 1;
-	lpXPoly* cell = polys + 2;
-	lpXPoly* next = polys + 3;
-	for ( int k = 0; k < wedgeCount; ++k )
-	{
-		// Inside side k + 1 and outside side k
-		lpIPlane side0 = lpIPlane_Negate( sides[k] );
-		if ( lpXKeep( cut, parent, &side0, 1000 + k, wedge ) == false ||
-			 lpXKeep( cut, wedge, sides + k + 1, 1000 + ( k + 1 ) % wedgeCount, rest ) == false )
-		{
-			continue;
-		}
-		lpVec3 mid = lpNormalize( lpAdd( dirs[k], dirs[k + 1] ) );
-		float cosHalf = lpDot( mid, dirs[k] );
-		bool hasRest = true;
-		for ( int j = 0; j < ringCount && hasRest; ++j )
-		{
-			int32_t q[3];
-			lpIPlane ring;
-			if ( lpXGridPoint( cut, lpMulAdd( input->impact, rings[j] * cosHalf, mid ), q ) == false ||
-				 lpIPlane_MakeSnapped( mid, LP_XPOLY_SNAP_BITS, q, &ring, NULL ) == false )
-			{
-				cut->stats->planeRejects += 1; // past the grid: the wedge ends here, in one cell
-				break;
-			}
-			lpIPlane beyond = lpIPlane_Negate( ring );
-			int32_t tag = 2000 + k * 16 + j;
-			if ( lpXKeep( cut, rest, &ring, tag, cell ) )
-			{
-				lpXEmit( cut, cell, LP_SITE_NONE );
-			}
-			hasRest = lpXKeep( cut, rest, &beyond, tag, next );
-			lpXPoly* swap = rest;
-			rest = next;
-			next = swap;
-		}
-		if ( hasRest )
-		{
-			lpXEmit( cut, rest, LP_SITE_NONE );
-		}
-	}
-	return cut->count;
-}
-
-// ---- masonry ----
+// ---- cuts that lose nothing ----
 
 // A joint that passes within this of the piece's surface does not cut it (grid units: 30 um). The plan puts joints
 // where the piece ends (a head joint at a wall's end, a bed joint at its top), in floats: off the piece's own face by
@@ -365,6 +274,252 @@ static int lpXJointSide( const lpXPoly* in, const lpIPlane* plane )
 	}
 	return behind && front ? 1 : ( front && behind == false ? 2 : 0 );
 }
+
+// lpXKeep, and `thin` set when the plane cuts the piece within LP_XPATTERN_THIN of its surface: a cut the thin rule would
+// not make
+static bool lpXKeepThin( lpXCut* cut, const lpXPoly* in, const lpIPlane* plane, int32_t tag, lpXPoly* out, bool* thin )
+{
+	lpClipResult made;
+	bool kept = lpXKeepResult( cut, in, plane, tag, out, &made );
+	*thin = *thin || ( made == lp_clipCut && lpXJointSide( in, plane ) != 1 );
+	return kept;
+}
+
+// True when the polyhedron can be a cell: its vertices rounded to floats hold a volume (what lpShape_CreateExact asks)
+static bool lpXViable( const lpXPoly* poly )
+{
+	lpPoly rounded; // about 4 KB
+	lpXPoly_Round( poly, rounded.vertices );
+	lpXPoly_ToPoly( poly, rounded.vertices, &rounded );
+	float volume;
+	lpVec3 centroid;
+	lpPoly_ComputeMass( &rounded, &volume, &centroid );
+	return volume > 0.0f;
+}
+
+// `in` split by a plane into the part behind it and the part in front, so that nothing is lost: 1 when it is cut (both
+// parts filled), else all of it goes to one side, 0 behind or 2 in front. The cut is not made when the plane passes within
+// LP_XPATTERN_THIN of the piece's surface (lpXJointSide), nor when a part it would leave could not be a cell (lpXViable: a
+// sliver the thin rule does not see, a few grid units across) or the clip ran out of room (counted as a failure): the
+// piece then goes whole to the side that could have been a cell, behind when neither or both could. Splits made one after
+// another on what the last one left are a tree, so the cells tile the piece whatever is refused, and each can be a cell
+// when the piece can.
+static int lpXSplitWhole( lpXCut* cut, const lpXPoly* in, const lpIPlane* plane, int32_t tag, lpXPoly* behind, lpXPoly* front )
+{
+	int side = lpXJointSide( in, plane );
+	if ( side == 1 )
+	{
+		lpIPlane flipped = lpIPlane_Negate( *plane );
+		bool hasBehind = lpXKeep( cut, in, plane, tag, behind ) && lpXViable( behind );
+		bool hasFront = lpXKeep( cut, in, &flipped, tag, front ) && lpXViable( front );
+		if ( hasBehind && hasFront )
+		{
+			return 1;
+		}
+		cut->stats->cutsRefused += 1;
+		side = hasFront && hasBehind == false ? 2 : 0;
+	}
+	lpXPoly_Copy( side == 0 ? behind : front, in );
+	return side;
+}
+
+// ---- radial ----
+
+enum
+{
+	lp_maxWedges = 12,
+	lp_maxRings = 8
+};
+
+typedef struct lpXRings
+{
+	lpVec3 dirs[lp_maxWedges + 1]; // the sides' directions about the axis, the first again at the end
+	float radii[lp_maxRings];
+	int count;
+} lpXRings;
+
+// The cells of one wedge (or of a part of it), cut by the wedge's rings from the inside out: `rest` holds the piece and
+// is used up, cell and next are scratch. Each ring is a split that loses nothing, so every cell can be made when the piece
+// can. A ring the constructor refuses (past the grid) ends the wedge there, in one cell.
+static void lpXRadialRings( lpXCut* cut, const lpXRings* rings, int k, lpXPoly* rest, lpXPoly* cell, lpXPoly* next )
+{
+	lpVec3 mid = lpNormalize( lpAdd( rings->dirs[k], rings->dirs[k + 1] ) );
+	float cosHalf = lpDot( mid, rings->dirs[k] );
+	for ( int j = 0; j < rings->count; ++j )
+	{
+		int32_t q[3];
+		lpIPlane ring;
+		if ( lpXGridPoint( cut, lpMulAdd( cut->input->impact, rings->radii[j] * cosHalf, mid ), q ) == false ||
+			 lpIPlane_MakeSnapped( mid, LP_XPOLY_SNAP_BITS, q, &ring, NULL ) == false )
+		{
+			cut->stats->planeRejects += 1;
+			break;
+		}
+		int side = lpXSplitWhole( cut, rest, &ring, 2000 + k * 16 + j, cell, next );
+		if ( side == 0 )
+		{
+			lpXEmit( cut, cell, LP_SITE_NONE ); // all of what is left lies inside this ring
+			return;
+		}
+		if ( side == 1 )
+		{
+			lpXEmit( cut, cell, LP_SITE_NONE );
+			lpXPoly* swap = rest;
+			rest = next;
+			next = swap;
+		}
+	}
+	lpXEmit( cut, rest, LP_SITE_NONE );
+}
+
+// The wedges as a tree of splits, for a piece whose plain wedges would lose a sliver (lpXRadial): the piece in two by the
+// first side's plane, the half in front of it by the sides that follow, one wedge off at a time, and the half behind it by
+// the sides before, from the last one back. The wedge that lies across the first side's plane from the axis comes out in
+// two parts, each cut by that wedge's rings. Whatever a split refuses, the cells tile the piece: the sides' order only
+// decides which cuts are tried on which part (`first` is the number of sides in front of the first one's plane, by their
+// angles in floats).
+static void lpXRadialTree( lpXCut* cut, const lpXPoly* parent, const lpIPlane* sides, int wedgeCount, int first,
+						   const lpXRings* rings, lpXPoly* polys )
+{
+	lpXPoly* front = polys;	   // what is left in front of the first side's plane
+	lpXPoly* behind = polys + 1; // and behind it
+	lpXPoly* piece = polys + 2;
+	lpXPoly* other = polys + 3;
+	lpXPoly* cell = polys + 4;
+	lpXPoly* next = polys + 5;
+	int side = lpXSplitWhole( cut, parent, sides, 1000, behind, front );
+	bool hasFront = side != 0, hasBehind = side != 2;
+	for ( int k = 1; k <= first && hasFront; ++k )
+	{
+		// Behind side k: wedge k - 1
+		side = lpXSplitWhole( cut, front, sides + k, 1000 + k, piece, other );
+		if ( side != 2 )
+		{
+			lpXRadialRings( cut, rings, k - 1, piece, cell, next );
+		}
+		hasFront = side != 0;
+		lpXPoly* swap = front;
+		front = other;
+		other = swap;
+	}
+	if ( hasFront )
+	{
+		lpXRadialRings( cut, rings, first, front, cell, next );
+	}
+	for ( int k = wedgeCount - 1; k > first && hasBehind; --k )
+	{
+		// In front of side k: wedge k
+		side = lpXSplitWhole( cut, behind, sides + k, 1000 + k, other, piece );
+		if ( side != 0 )
+		{
+			lpXRadialRings( cut, rings, k, piece, cell, next );
+		}
+		hasBehind = side != 2;
+		lpXPoly* swap = behind;
+		behind = other;
+		other = swap;
+	}
+	if ( hasBehind )
+	{
+		lpXRadialRings( cut, rings, first, behind, cell, next );
+	}
+}
+
+// The radial pattern's wedges and rings (glass). The wedges' sides are planes about the piece's snapped axis
+// through one grid point, so they all hold one line and the wedges tile the piece round it; each wedge is cut once from
+// the piece and its rings from what is left of it, inside out. A side the constructors refuse (never, for an impact
+// inside the grid) leaves the piece whole.
+//
+// No cell is lost. Every ring is a split that loses nothing (lpXSplitWhole: masonry's thin rule, and no part that could
+// not be a cell). The wedges are cut plainly, each by its two sides, while that is safe; when a side passes within
+// LP_XPATTERN_THIN of the piece's surface and cuts it, or a wedge could not be a cell (an impact on the piece's edge: the
+// wedges that face out of it are slivers under a grid unit thick), the cells made so far are taken back and the wedges
+// are cut as a tree of such splits instead (lpXRadialTree; counted).
+static int lpXRadial( lpXCut* cut, const lpXPoly* parent, const int8_t* grain, lpRandom* rng, lpXPoly* polys )
+{
+	const lpFractureInput* input = cut->input;
+	lpVec3 n = input->axis;
+	lpVec3 t = lpAbsFloat( n.x ) < 0.57f ? (lpVec3){ 1.0f, 0.0f, 0.0f } : (lpVec3){ 0.0f, 1.0f, 0.0f };
+	lpVec3 u = lpNormalize( lpCross( t, n ) );
+	lpVec3 v = lpCross( n, u );
+	int wedgeCount = 6 + (int)( lpRandom_Next( rng ) % 5u );
+	float step = 2.0f * LP_PI / (float)wedgeCount;
+	lpXRings rings;
+	float angles[lp_maxWedges];
+	for ( int k = 0; k < wedgeCount; ++k )
+	{
+		float angle = step * ( (float)k + lpRandom_Range( rng, -0.3f, 0.3f ) );
+		lpCosSin cs = lpComputeCosSin( angle );
+		angles[k] = angle;
+		rings.dirs[k] = lpAdd( lpMulSV( cs.cosine, u ), lpMulSV( cs.sine, v ) );
+	}
+	rings.dirs[wedgeCount] = rings.dirs[0];
+	rings.count = 0;
+	float r = 1.2f * input->fragmentSize;
+	while ( rings.count < lp_maxRings && r < input->radius )
+	{
+		rings.radii[rings.count++] = r;
+		r *= lpRandom_Range( rng, 1.6f, 2.0f );
+	}
+
+	int32_t g[3] = { grain[0], grain[1], grain[2] };
+	int32_t p[3];
+	lpIPlane sides[lp_maxWedges + 1];
+	bool made = lpXGridPoint( cut, input->impact, p );
+	for ( int k = 0; k < wedgeCount && made; ++k )
+	{
+		made = lpIPlane_MakeAxial( g, p, rings.dirs[k], LP_XPATTERN_AXIAL_BITS, sides + k, NULL );
+	}
+	if ( made == false )
+	{
+		cut->stats->planeRejects += 1;
+		cut->stats->failureCount += 1;
+		return 0;
+	}
+	sides[wedgeCount] = sides[0];
+
+	lpXPoly* wedge = polys;
+	lpXPoly* rest = polys + 1;
+	lpXPoly* cell = polys + 2;
+	lpXPoly* next = polys + 3;
+	int start = cut->count;
+	bool plain = true;
+	for ( int k = 0; k < wedgeCount && plain; ++k )
+	{
+		// In front of side k and behind side k + 1
+		lpIPlane side0 = lpIPlane_Negate( sides[k] );
+		bool thin = false;
+		if ( lpXKeepThin( cut, parent, &side0, 1000 + k, wedge, &thin ) == false ||
+			 lpXKeepThin( cut, wedge, sides + k + 1, 1000 + ( k + 1 ) % wedgeCount, rest, &thin ) == false )
+		{
+			plain = thin == false;
+			continue;
+		}
+		plain = thin == false && lpXViable( rest );
+		if ( plain )
+		{
+			lpXRadialRings( cut, &rings, k, rest, cell, next );
+		}
+	}
+	if ( plain == false )
+	{
+		for ( int i = start; i < cut->count; ++i )
+		{
+			lpShape_Destroy( cut->cells[i] );
+		}
+		cut->count = start;
+		cut->stats->radialTrees += 1;
+		int first = 1;
+		while ( first + 1 < wedgeCount && angles[first + 1] - angles[0] < LP_PI )
+		{
+			first += 1;
+		}
+		lpXRadialTree( cut, parent, sides, wedgeCount, first, &rings, polys );
+	}
+	return cut->count;
+}
+
+// ---- masonry ----
 
 // `in` cut by the plane n.x = d of the body frame (n a unit vector, d in metres), through the grid point nearest n d: the
 // part behind it and the part in front. A plane past the grid's range has all of the piece on one side.

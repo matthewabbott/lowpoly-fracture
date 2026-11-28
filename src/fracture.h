@@ -78,6 +78,8 @@ typedef struct lpFractureStats
 	int leftWholeCells;	  // and the cells their patterns had made
 	int sliversAbsorbed;  // sites dropped because their cell was a sliver outside the damage radius
 	int cellsDropped;	  // cells of the last pass that came out empty or degenerate
+	int cutsRefused;	  // cuts of the radial pattern not made: a part they would leave could not be a cell (xpattern.c)
+	int radialTrees;	  // radial jobs whose wedges were cut as a tree of splits, to lose no sliver (xpattern.c)
 	int patternCells;	  // what the pattern returned
 	int cellsRefractured; // cells left whole for the same impact to refracture at once (masonry over the cell limit)
 

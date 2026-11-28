@@ -156,6 +156,9 @@ struct lpXPoly;
 double lpFractureCheck_TilingExact( lpFractureCheck* check, const struct lpXPoly* parent, lpShape* const* cells, int count );
 void lpFractureCheck_Overlap( lpFractureCheck* check, lpShape* const* cells, int count );
 void lpFractureCheck_Siblings( lpFractureCheck* check, const lpPoly* parent, lpShape* const* cells, int count );
+// With the exact parent's planes: a face on none of them is a cut face (exact cells; the float parent is not asked)
+void lpFractureCheck_SiblingsExact( lpFractureCheck* check, const lpIPlane* planes, int planeCount, lpShape* const* cells,
+									int count );
 void lpFractureCheck_Cells( lpFractureCheck* check, lpShape* const* cells, int count ); // d, and the census
 // h, for one cell that needs a hull: the hull it got (NULL: none) and how it was made (lpHullPath, whull.h)
 void lpFractureCheck_Hull( lpFractureCheck* check, const lpShape* cell, const lpPhysHull* hull, int path, bool welded );

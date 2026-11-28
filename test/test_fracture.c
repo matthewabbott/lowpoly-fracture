@@ -139,6 +139,77 @@ static int TestRadialPattern( void )
 	return 0;
 }
 
+// Glass struck on its edge. The sides of the radial pattern all hold one line through the impact, and when that line lies
+// a grid unit inside an edge face, the wedges that face out of the pane are slivers under a unit thick: cells with a
+// volume and none once rounded to floats, which the pattern once dropped (a gap in the tiling, and faces of their
+// neighbours with no twin; the milestone 11a review). The pattern loses nothing now: every cell tiles, twins and can be
+// made, near the origin and 100 m from it.
+static int TestRadialOnEdge( void )
+{
+	int jobs = 0, trees = 0, refused = 0, dropped = 0, cellsOut = 0;
+	lpFractureCheck check;
+	lpFractureCheck_Init( &check );
+	lpXPoly* exact = malloc( sizeof( lpXPoly ) );
+	for ( int k = 0; k < 240; ++k )
+	{
+		lpRandom rng;
+		lpRandom_Seed( &rng, 0x61A55u + (uint64_t)k, 3 );
+		lpVec3 half = { lpRandom_Range( &rng, 0.4f, 1.5f ), lpRandom_Range( &rng, 0.3f, 1.4f ), lpRandom_Range( &rng, 0.01f, 0.15f ) };
+		float far = ( k & 1 ) ? 100.0f : 0.0f;
+		lpVec3 at = { far + lpRandom_Range( &rng, -2.0f, 2.0f ), lpRandom_Range( &rng, -2.0f, 2.0f ) - far, far };
+		// Turned about its own normal (two in three: its edge faces then lie between grid points) or any way (one in three)
+		lpVec3 about = k % 3 == 2 ? lpRandomUnitVector( &rng ) : (lpVec3){ 0.0f, 0.0f, 1.0f };
+		lpQuat q = lpMakeQuatFromAxisAngle( about, lpRandom_Range( &rng, 0.0f, 3.0f ) );
+		lpPoly pane;
+		lpPoly_MakeBox( &pane, half, (lpTransform){ at, q }, 0 );
+		// On the +x edge face, anywhere along it
+		lpVec3 on = { half.x, half.y * lpRandom_Range( &rng, -0.9f, 0.9f ), half.z * lpRandom_Range( &rng, -0.9f, 0.9f ) };
+		lpFractureInput input = { 0 };
+		input.parent = &pane;
+		input.impact = lpAdd( at, lpRotateVector( q, on ) );
+		input.radius = lpRandom_Range( &rng, 0.5f, 1.3f );
+		input.fragmentSize = 0.07f;
+		input.maxCells = 128;
+		input.pattern = lp_breakRadial;
+		input.axis = lpRotateVector( q, (lpVec3){ 0.0f, 0.0f, 1.0f } );
+		input.seed = (uint64_t)k + 1u;
+
+		lpShape* cells[LP_MAX_SITES];
+		int sites[LP_MAX_SITES];
+		lpPoly made;
+		lpFractureStats stats = { 0 };
+		lpFractureJob* job = PatternJob( &input, &made );
+		ENSURE( job != NULL );
+		lpFractureWork* work = lpFractureWork_Create();
+		int count = lpFracture_RunPattern( job, work, cells, sites, &stats, NULL );
+		lpXPoly_FromForm( job->poly.faces, job->poly.faceCount, job->poly.indices, job->poly.indexCount, job->poly.vertexCount,
+						  job->planes, (const uint8_t( * )[3])job->triples, exact );
+		lpIPlane planes[LP_POLY_MAX_FACES];
+		memcpy( planes, job->planes, sizeof( lpIPlane ) * (size_t)made.faceCount );
+		lpFractureWork_Destroy( work );
+		lpFractureJob_Destroy( job );
+		ENSURE( count >= 2 );
+		jobs += 1;
+		trees += stats.radialTrees;
+		refused += stats.cutsRefused;
+		dropped += stats.cellsDropped;
+		cellsOut += count;
+		lpFractureCheck_TilingExact( &check, exact, cells, count );
+		lpFractureCheck_Overlap( &check, cells, count );
+		lpFractureCheck_SiblingsExact( &check, planes, made.faceCount, cells, count );
+		lpFractureCheck_Cells( &check, cells, count );
+		FreeCells( cells, count );
+	}
+	free( exact );
+	printf( "  %d panes struck on an edge, half of them 100 m out: %d cells, %d cut as trees (%d cuts refused for a part that "
+			"is no cell), %d cells dropped, %d violations (tiling within %.2g, %d sibling faces, %d without a twin)\n",
+			jobs, cellsOut, trees, refused, dropped, lpFractureCheck_Violations( &check ), check.tilingMaxError, check.siblingFaces,
+			check.siblingUnmatched );
+	ENSURE( dropped == 0 && lpFractureCheck_Violations( &check ) == 0 && check.validatorOverflows == 0 );
+	ENSURE( trees > 20 && check.siblingFaces > 1000 );
+	return 0;
+}
+
 // Same input, same bytes
 static int TestFractureDeterminism( void )
 {
@@ -1938,6 +2009,7 @@ int FractureTest( void )
 	RUN_TEST( TestImpactPattern, OUTCOME );
 	RUN_TEST( TestGrainPattern, OUTCOME );
 	RUN_TEST( TestRadialPattern, OUTCOME );
+	RUN_TEST( TestRadialOnEdge, MECHANISM );
 	RUN_TEST( TestFractureDeterminism, DETERMINISM );
 	RUN_TEST( TestFractureFuzz, MECHANISM );
 	RUN_TEST( TestChipCell, MECHANISM );

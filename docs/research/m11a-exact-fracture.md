@@ -2706,6 +2706,54 @@ it the face test's tolerance, the default N of full jobs, the corner cuts), the 
 squeezed block, the crawl with one leg left on a side, wheels torn off by wreckage, a rubble block that rocks, a
 hull catching on a seam between static pieces), and for milestone 12 its own mass from exact cells and its own GJK.
 
+## The review (2026-11-28)
+
+Two reviewers read 11a at its close (0a5f782), each alone: one of ours and one of another make. Their reports are
+not in the repository; what they found, what was decided and the commit that did it are here, in the order built.
+Each fix has its test. What was refused is at the end.
+
+### R1: the radial pattern lost slivers (a reviewer's bug 1; no hash changes)
+
+**The fault.** A cell of the radial pattern (glass) with a volume, and none once its vertices are rounded to floats,
+was dropped: `lpShape_CreateExact` refuses it, the pattern counted it (`cellsDropped`) and went on, and the job's
+cells no longer tiled its piece (a gap, and faces of the neighbours with no twin). Masonry has `LP_XPATTERN_THIN`
+against this and the Voronoi patterns absorb their slivers; radial had neither. It happens when the impact lies on
+an edge face of the piece: the wedges' sides all hold one line through the impact's grid point, that line lies under
+a grid unit inside the edge face (the face passes between grid points when the piece is turned or was cut before),
+and every wedge that faces out of the face is a sliver under a unit thick. The exit check missed it: the ladder's
+panes are struck on their faces, and `--growth` had no glass. The reviewer's probe (boxes of six materials 2 m and
+100 m from their object's origin, half of them turned, 14 blasts each, every job validated) had 83 jobs with a
+violation in 73,094 at 2 m and 200 in 71,655 at 100 m, every one radial; `lpf_bench --growth glass:3,2.8,0.3 --hit
+1.3,70000 --check-fractures` exited 5 with 4 violations.
+
+**The fix** (`src/xpattern.c`). `lpXSplitWhole` splits a piece by a plane so that nothing is lost: the cut is not
+made when the plane passes within `LP_XPATTERN_THIN` of the piece's surface (masonry's rule, `lpXJointSide`), nor
+when a part it would leave could not be a cell (its rounded floats hold no volume: `lpXViable`, the question
+`lpShape_CreateExact` asks), and the piece then goes whole to one side. Splits made one after another on what the
+last one left are a tree, so the cells tile the piece whatever is refused, and each can be made when the piece can.
+A wedge's rings are such splits now, always. The wedges themselves are still cut plainly, each by its two sides from
+the whole piece, while that is safe: when a side cuts the piece within the thin rule's reach of its surface, or a
+wedge could not be a cell, the cells made so far are taken back and the wedges are cut as a tree instead
+(`lpXRadialTree`: the piece in two by the first side's plane, then each half by the sides on it, a wedge at a time;
+counted in `lpFractureStats.radialTrees`). The plain cut is kept for every other job because a tree of full planes
+must cut one wedge in two (the one across the first side's plane from the axis), and because the cells' vertex order
+would be another: on the ladder nothing changes, so its 24 hashes are the same.
+
+The thin rule alone, as proposed, is not enough, and neither is it sound on the plain wedges. Not enough: a sliver
+can be a unit thick and several units wide, more than two units past the plane that cuts it off and still without a
+volume in floats; in the probe 9 cuts in 78,921 radial jobs are refused by the second rule (`cutsRefused`). Not
+sound on plain wedges: each wedge is the piece behind one side and in front of the next, which tiles only while
+every side is a plane through the one line; a side "not made" for one wedge and made for its neighbour leaves points
+near the axis in two wedges or in none. Hence the tree.
+
+**After.** The probe: 0 jobs with a violation in 73,265 split jobs at 2 m, in 72,781 at 100 m and in 55,971 at 126.4
+m (the grid's edge); of 39,109 radial jobs at 2 m 341 are cut as trees, of 39,812 at 100 m 384; no pattern drops a
+cell. The glass commands exit 0 (49,013 jobs checked at the large hit, 12,229 at the small one, the same digests at
+1 and 8 workers), and glass at both hits is in the exit check's `--growth` cases (`tools/check-fractures.py`: twelve
+cases now). `TestRadialOnEdge` (240 panes struck on an edge face, turned, half of them 100 m out: 0 cells dropped, 0
+violations, 100 cut as trees; with the old pattern 100 cells dropped and 70 faces without a twin). `lpf_bench
+--check-fractures` prints the trees and the refused cuts.
+
 ## What is left, and the owner's decisions for it (2026-10-07; written down 2026-11-27)
 
 These decisions lived only in a session's private notes until the move to the Spark. Steps C5 to C8 are as planned
