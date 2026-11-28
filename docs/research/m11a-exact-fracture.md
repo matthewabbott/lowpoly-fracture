@@ -1738,6 +1738,166 @@ stands where the cells do.
   a piece sliding to rest, whose ulp rounds away in the next step, leaving no desync to find. They nudge the
   fastest piece instead, and the test says so when the two worlds are the same again a step after the nudge.
 
+### C7: the design (2026-11-28; for review, no code)
+
+**What is decided where today.** Two float tests join pieces, and only one of them has GJK in it:
+
+- `lpShape_Contact` (`poly.c`) is the *shared face* test and has no GJK: a face of each with normals opposite to
+  within 2.6 degrees (dot under -0.999), plane offsets within 2 mm, and the two loops' overlap, clipped in 2D, which
+  gives the bond its area, centre and extents. It runs in the bonds stage of a job for cells without Voronoi tags
+  (masonry, radial, snaps, chips: `lpFindCellBonds`, pairs whose bounds come within 2 mm) and first in `lpTryBond`.
+- `lpShape_NearlyOverlap` (`poly.c`) is the *weld* test, and the GJK is here: a vertex of one within 3 cm of every
+  face plane of the other (`lpShape_SignedDistance`, either way round), else Box3D's GJK distance of the two float
+  vertex sets under 3 cm (`lpPhys_HullDistance`: two solids can cross edge to edge with no vertex near the other).
+  `lpTryBond` (`world.c`) asks it of two pieces of one body whose bounds come within 3 cm and which share no face of
+  1 cm^2; if it says yes they get a weld, a nominal square patch of area 0.5 cbrt(v^2) of the smaller piece, facing
+  from one centroid to the other. `lpTryBond` is called for the parts of a new object (`lpBondParts`) and, in the
+  step, for every child of a fractured piece against each former neighbour of its parent (`impact.c`). The third
+  caller is a test's validator (`lpWorld_ValidateBondGeometry`, at 3.5 cm).
+
+So C7's subject is the weld test; nothing in a job calls GJK. Both tests read float shapes today whether or not the
+pieces are exact.
+
+**What the grown-plane test decides** (`lpXPoly_NearlyOverlap`, C3): whether a, clipped exactly by every face plane
+of b pushed out by the margin, keeps a volume. It holds every pair within the margin (a point of a within the margin
+of b is strictly inside every grown plane of b) and more at b's sharp edges and corners, where the grown planes meet
+margin / sin(theta / 2) out. C3 built it to say yes when *either* direction does, which makes it a superset of
+today's vertex tests, and compared it on authored parts only, where the two agreed on all 1,972 pairs.
+
+**Measured** on the twelve rungs (600 ticks, one worker) with `lpTryBond` and `lpFindCellBonds` instrumented in a
+scratch tree: every pair they try, by today's tests and by the candidates, the true distance of each pair by GJK, and
+the time of each. The decisions taken were today's, so the runs are the ladder's own.
+
+*Welds at creation* (the ten scenes; 1,893 pairs with no shared face): today welds 1,535 (121 of them only by GJK);
+grown planes either way and both ways weld the same 1,535, none of them farther apart than 3.0 cm: authored parts
+touch (1,463 within 0.1 mm), stand in a gap of 1 mm to 3 cm (72), or are well apart.
+
+*Welds in the step* (children against their parent's former neighbours):
+
+| rung | pairs tried | by a shared face | examined | welded today (of them by GJK) | either way: same / new / lost | both ways: same / new / lost | farthest weld, cm: today / either / both |
+|---|---|---|---|---|---|---|---|
+| walls | 975 | 552 | 423 | 267 (0) | 267 / 5 / 0 | 265 / 0 / 2 | 6.6 / 8.9 / 3.1 |
+| town | 3989 | 2673 | 1316 | 1078 (53) | 1078 / 18 / 0 | 1077 / 1 / 1 | 5.1 / 7.4 / 3.5 |
+| pile | 70 | 0 | 70 | 68 (0) | 68 / 0 / 0 | 68 / 0 / 0 | 1.1 / 1.1 / 1.1 |
+| lumber | 223 | 44 | 179 | 156 (0) | 156 / 2 / 0 | 156 / 1 / 0 | 1.6 / 3.6 / 3.1 |
+| tower | 3218 | 1153 | 2065 | 1200 (10) | 1200 / 68 / 0 | 1185 / 5 / 15 | 13.8 / 13.8 / 9.2 |
+| ruins | 64 | 27 | 37 | 25 (0) | 25 / 3 / 0 | 24 / 0 / 1 | 4.2 / 4.2 / 1.8 |
+| yard | 95 | 75 | 20 | 8 (0) | 8 / 0 / 0 | 8 / 0 / 0 | 2.0 / 2.0 / 2.0 |
+| keep | 6714 | 4380 | 2334 | 853 (11) | 853 / 96 / 0 | 842 / 8 / 11 | 6.3 / 16.7 / 4.2 |
+| barrage | 11109 | 6792 | 4317 | 3373 (74) | 3373 / 55 / 0 | 3368 / 7 / 5 | 5.4 / 10.7 / 3.7 |
+| siege | 15734 | 9515 | 6219 | 2534 (38) | 2534 / 260 / 0 | 2496 / 29 / 38 | 10.7 / 14.4 / 5.2 |
+| track, mech | 69 | 65 | 4 | 3 (0) | 3 / 0 / 0 | 3 / 0 / 0 | 1.9 |
+| all | 42,260 | 25,276 | 16,984 | 9,565 (186) | 9,565 / 507 / 0 | 9,492 / 51 / 73 | 13.8 / 16.7 / 9.2 |
+
+The same welds by the true distance between the two pieces:
+
+| test | under 0.1 mm | to 1 mm | to 1 cm | to 3 cm | 3 to 3.5 cm | to 4.25 | to 6 | farther |
+|---|---|---|---|---|---|---|---|---|
+| today (vertex tests, then GJK) | 7334 | 69 | 574 | 1455 | 74 | 32 | 21 | 6 |
+| grown planes, either way (C3's) | 7334 | 69 | 574 | 1455 | 209 | 200 | 156 | 75 |
+| grown planes, both ways | 7334 | 69 | 574 | 1455 | 77 | 27 | 6 | 1 |
+
+**Which is right.** The rule is "within 3 cm", and all three take every one of the 9,432 pairs that are; they differ
+only in what they take beyond it, and none of that is right:
+- *Today's* takes 133 pairs farther than 3 cm, up to 13.8 cm (tower, tick 471, pieces 2080 and 772: 0.042 and
+  0.044 m^3 of stone 13.8 cm apart, welded). Its GJK is exact about distance, but its vertex test, which decides 98%
+  of the welds, is already a grown-plane test: `lpShape_SignedDistance` is the greatest plane distance, so a vertex
+  that faces a knife edge passes from far off. The 186 welds GJK alone finds are all within 3 cm, as they must be.
+- *Either way* keeps all of today's and adds 507 (5%), up to 16.7 cm (keep; siege, tick 458, pieces 2832 and 2826:
+  14.4 cm apart): the vertex test's over-reach, extended from a's vertices to all of a.
+- *Both ways* (a reaches b grown *and* b reaches a grown) is still a superset of "within the margin", by the same
+  proof once in each direction, and the over-reach is left only where a sharp feature of each faces the other: 111
+  pairs beyond 3 cm against today's 133, the farthest 9.2 cm (tower, tick 449, pieces 1810 and 1620), 104 of them
+  under 4.25 cm. Against today it loses 73, every one a vertex-test weld between 3.05 and 13.8 cm, and adds 51
+  between 3.06 and 9.2 cm (47 under 4.25 cm: edge to edge, where no vertex test passes and GJK refuses). Net 22
+  welds fewer in 9,565.
+
+Two cheaper ways to cut the over-reach were tried in floats on top of either way and dropped: capping planes along a
+cube's 26 directions (416 new, 21 lost) and bevel planes through each edge and vertex (253 new, 66 lost, at three
+times the cost). Both ways is tighter than either and needs no new plane.
+
+**Proposed: the weld test is grown planes both ways, on the exact forms, for a pair of exact pieces.** A weld then
+means: no direction of either piece's faces separates the two by more than the margin. Margin 1,967 grid units
+(3 cm rounded up), as C3 used. A pair with a float piece (one reaching past 128 m in its body's frame, or a part
+that could not be made exact: none of the ladder's 4,252) keeps `lpShape_NearlyOverlap`, GJK and all. The test's
+validator asks the same question of an exact pair, at its wider margin.
+
+**Shared faces, measured with it.** Could `lpShape_Contact`'s tolerances go too, a shared face being two faces on
+exactly opposite integer planes? Float test against exact identity (same clip for the area):
+- *A job's cells* (the bonds stage): 31,063 pairs tried on the six rungs with such cells, 24,660 bonded (barrage
+  16,276, town 6,429, walls 1,423, track 290, yard 241, tower 1), and the two agree on every pair, with the same
+  area to the bit. Sibling cells share planes exactly, as check (c) of the validators says.
+- *Authored parts* (the ten scenes): 8,242 of 9,046 face bonds are on exactly opposite planes; 804 are not (keep
+  672, town 132). Each part is made exact on its own, so two faces authored at one float position
+  can land one grid unit apart (625213 against 625214 on the keep), and a turned part's snapped normal can differ
+  from an axis by 2^-23 (the town's roofs against their walls). C3's "exact coincidence for free" holds for 91% of
+  the faces, not all.
+- *Children against neighbours*: 24,268 of 25,276; the 1,008 others (barrage 706, town 275) are the cells of those
+  parts.
+
+So exact identity is safe inside a job and loses a tenth of the face bonds between authored parts, which would turn
+into welds with a nominal area in place of their own. Proposed: the job's bonds by exact identity (no decision
+changes: no hash should, to be shown), `lpTryBond`'s shared-face test left as it is. Making neighbouring parts'
+faces coincide when an object is made is a change to C5b1's part snapping and is put as a question.
+
+**Cost.** In `lpTryBond`, ms summed over a rung's 600 ticks and (the worst step), one worker:
+
+| rung | pairs examined | today | both ways, exact | with a float filter in front, pairs that reach the exact test |
+|---|---|---|---|---|
+| walls | 423 | 0.24 (0.05) | 1.4 (0.32) | 0.7 (0.14), 91 |
+| town | 1316 | 0.33 (0.04) | 2.3 (0.38) | 1.4 (0.19), 407 |
+| lumber | 179 | 0.19 (0.03) | 2.3 (0.42) | 1.2 (0.17), 53 |
+| tower | 2065 | 1.32 (0.09) | 8.0 (0.57) | 4.1 (0.26), 336 |
+| keep | 2334 | 1.81 (0.20) | 4.4 (0.43) | 3.7 (0.34), 895 |
+| barrage | 4317 | 1.74 (0.11) | 14.6 (1.08) | 7.7 (0.52), 1087 |
+| siege | 6219 | 4.80 (0.23) | 13.7 (0.48) | 10.6 (0.40), 2220 |
+
+(pile, ruins, yard, track, mech: under 0.5 ms a rung either way.) The exact test costs three to eight times today's,
+because it clips where today's reads vertex distances: 13 ms more over barrage's 600 ticks (0.02 ms a step on a
+6.5 ms step) and up to 1 ms more in its worst step. The filter is today's vertex arithmetic used only where it is
+certain: a vertex of a inside every grown plane of b by a slack says yes, a face of b with all of a beyond its grown
+plane by the slack says no, anything else goes to the exact test. With 0.1 mm of slack it decided 70% of the pairs
+and was never wrong in 32,382 directions; the slack needs its bound derived (float planes and vertices against the
+exact ones at 128 m) and, as in the speed pass, the exact test asserted behind it in builds with asserts. Filtered,
+the switch costs 6 ms over barrage's 600 ticks and 0.4 ms in its worst step. At creation: town 0.3 to 1.1 ms once,
+keep 0.02 to 0.2. The scratch version also converts both shapes to `lpXPoly` each time (a fifth of its time); the
+built one loads a from the shape and reads b's planes. The job's bonds by exact identity cost what the float test
+does (barrage 3.8 against 4.3 ms).
+
+**Hashes.** At creation nothing changes on any rung (the same 1,535 welds), so every scene is built as it is. In the
+step the bonds differ on walls, town, lumber, tower, ruins, keep, barrage and siege (the table's new and lost), and
+their hashes will change; pile, yard, track and mech have no pair that differs and should keep theirs. The tower's
+changes, so S5's 108 runs are run again.
+
+**Commits.**
+1. *C7a, no hash change:* the two-way test on shapes with its filter (`xpoly.h`), called by nothing in the step;
+   tests (C3's fuzz again for both ways: every pair within the margin taken, boxes exactly, the filter never
+   disagreeing with the exact test); a census of welds in the bench (`--check-welds`: every pair `lpTryBond`
+   examines by both tests, same, new and lost with the true distances; the world counts, decides as today); the
+   job's bonds by exact identity if agreed, with the digests of the recorded jobs unchanged as the proof.
+2. *C7b, the switch (eight hashes):* `lpTryBond` asks the exact test of exact pairs, the validator with it; the
+   ladder A/B at 1, 2 and 8 workers with worst ticks, potato-pc, S5's runs, contact sheets; the census then reports
+   what the float test would have said.
+
+**What C8 still has to do after it.** GJK and quickhull are then called only for float shapes (and quickhull by
+`lpMakePartShape`): C8 moves them out of the physics backend, or drops GJK with the float weld if float pieces may
+weld by the vertex tests alone. `lpShape_Contact`'s three tolerances in `lpTryBond` (and the question of parts'
+faces one unit apart). The tolerances left in fracture and the plane-shift workaround. Whose solid is weighed. The
+record, the review, the exit check.
+
+**Questions for the lead.**
+1. Both ways (proposed: 51 new and 73 lost in 9,565, nearer the rule than today) or C3's either way (nothing lost,
+   507 new, up to 16.7 cm)?
+2. The float filter in front (half the added cost, one more bound to prove and assert), or the exact test alone?
+3. The job's bonds by exact identity in C7a, given no decision changes in 24,660?
+4. Authored parts whose shared faces are one grid unit apart or tilted by 2^-23: leave `lpShape_Contact`'s float
+   test in `lpTryBond` (proposed for C7), or have C8 make neighbouring parts' faces coincide when the object is
+   made (hashes of every scene)?
+5. One for the owner, not for C7: 2,029 of the step's 9,565 welds (21%) join a child to a neighbour it does not
+   touch, across 1 mm to 3 cm of air, each with the nominal area. That is the 3 cm margin doing at run time what
+   it was written for at creation (a roof plank on a gable); whether a child should inherit its parent's weld
+   across a gap is a behaviour question the exact test neither answers nor changes.
+
 ## What is left, and the owner's decisions for it (2026-10-07; written down 2026-11-27)
 
 These decisions lived only in a session's private notes until the move to the Spark. Steps C5 to C8 are as planned
@@ -1831,7 +1991,10 @@ fallback, quickhull out of the step for exact shapes.
 
 ### C7: welds by the grown-plane test (hashes change)
 
-The grown-plane test replaces the GJK distance test when welding pieces (C3's exact coincidence).
+The grown-plane test replaces the GJK distance test when welding pieces (C3's exact coincidence). The design is
+written and waits for review ("C7: the design" above, 2026-11-28): grown planes both ways for exact pairs, measured
+against today's test on the twelve rungs (51 new and 73 lost of 9,565 welds in the step, none at creation), the
+job's bonds by exact plane identity, C7a without a hash change and C7b with eight; five questions at its end.
 
 ### C8: close-out
 
