@@ -498,12 +498,16 @@ typedef struct lpPendingBlast
 	int detonator;
 } lpPendingBlast;
 
-// An object registered for spawning by command (lpWorld_AddTemplate): its def, with its own copy of the parts and points
+// An object registered for spawning by command (lpWorld_AddTemplate): its def, with its own copy of the parts and points,
+// and each part's shape made once (NULL: the part makes none) with its half extents: a spawn, applied in the step,
+// copies them instead of building its hulls again
 typedef struct lpTemplate
 {
 	lpObjectDef def;
 	lpPartDef* parts;
 	lpVec3* points;
+	lpShape** shapes;
+	lpVec3* extents;
 } lpTemplate;
 
 typedef struct lpPull
@@ -764,6 +768,9 @@ void lpHashCategories( const lpWorld* w, uint64_t sums[lp_hashCategoryCount] );
 void lpHashTakeChanges( lpWorld* w );
 void lpHashFree( lpWorld* w );
 void lpFreeTemplates( lpWorld* w );
+// world.c: a template's shapes (after its def is copied), and lpCreateObject with them (from NULL: lpCreateObject)
+void lpBuildTemplateShapes( lpTemplate* t );
+int lpCreateObjectFrom( lpWorld* w, const lpObjectDef* def, const lpTemplate* from );
 // A limb's claw (rig.c): grabs what its reaching foot touches, lets go, or toggles; returns the grip made (-1: none)
 int lpApplyClaw( lpWorld* w, int rig, int limb, int mode, float maxForce, float maxTorque, float strength );
 void lpCollectHits( lpWorld* w );

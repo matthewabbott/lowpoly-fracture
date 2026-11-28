@@ -908,7 +908,59 @@ static int lpAddDetonator( lpWorld* w, const lpDetonatorDef* def )
 	return w->detonators.count;
 }
 
+// A part's shape as an object gets it, NULL when the part makes none; extents gets its half extents (a box's own,
+// points' bounds). poly and exact (with an lpXWork after it) are the caller's scratch.
+// The part made exact (milestone 11a, C5): a box from six snapped planes, points through the exact hull, on the
+// object frame's grid (xhull.h). Its shape is that polyhedron's, floats and all: a face lies within half a grid
+// unit (7.6 um) of where it was authored. A part that cannot be made exact (off the grid's +-128 m, or past the
+// polyhedron's limits) keeps its float shape (no planes: the world counts those).
+static lpShape* lpMakePartShape( const lpPartDef* part, lpPoly* poly, lpXPoly* exact, lpVec3* extents )
+{
+	if ( part->pointCount == 0 )
+	{
+		lpPoly_MakeBox( poly, part->halfExtents, part->transform, part->material );
+		*extents = part->halfExtents;
+	}
+	else
+	{
+		if ( lpPoly_MakeFromPoints( poly, part->points, part->pointCount, part->material ) == false )
+		{
+			return NULL;
+		}
+		lpAABB box = lpPoly_ComputeBounds( poly );
+		*extents = lpMulSV( 0.5f, lpSub( box.upperBound, box.lowerBound ) );
+	}
+	lpShape* shape = NULL;
+	if ( lpXPoly_FromPart( part, exact, (lpXWork*)( exact + 1 ), NULL ) == lp_xBuilt )
+	{
+		shape = lpShape_CreateExact( exact );
+	}
+	return shape != NULL ? shape : lpShape_Create( poly );
+}
+
+void lpBuildTemplateShapes( lpTemplate* t )
+{
+	int count = t->def.partCount > 0 ? t->def.partCount : 1;
+	t->shapes = lpAlloc( sizeof( lpShape* ) * (size_t)count );
+	t->extents = lpAlloc( sizeof( lpVec3 ) * (size_t)count );
+	lpPoly* poly = lpAlloc( sizeof( lpPoly ) );
+	lpXPoly* exact = lpAlloc( sizeof( lpXPoly ) + sizeof( lpXWork ) );
+	t->shapes[0] = NULL;
+	for ( int i = 0; i < t->def.partCount; ++i )
+	{
+		t->extents[i] = (lpVec3){ 0.5f, 0.5f, 0.5f };
+		t->shapes[i] = lpMakePartShape( t->def.parts + i, poly, exact, t->extents + i );
+	}
+	lpFree( poly );
+	lpFree( exact );
+}
+
 int lpCreateObject( lpWorld* w, const lpObjectDef* def )
+{
+	return lpCreateObjectFrom( w, def, NULL );
+}
+
+int lpCreateObjectFrom( lpWorld* w, const lpObjectDef* def, const lpTemplate* from )
 {
 	lpGuardFp( w ); // computes in float between steps, on the caller's thread
 	uint8_t kind = def->isStatic ? lp_kindStructure : lp_kindDebris;
@@ -917,54 +969,35 @@ int lpCreateObject( lpWorld* w, const lpObjectDef* def )
 	int objectDetonator = lpAddDetonator( w, &def->detonator ); // shared by the parts without one of their own
 	w->bodies.data[bodyIndex].solveStress = def->solveStress && def->isStatic == false;
 
-	lpPoly* poly = lpAlloc( sizeof( lpPoly ) );
-	lpXPoly* exact = lpAlloc( sizeof( lpXPoly ) + sizeof( lpXWork ) ); // and the room to build it in
-	lpXWork* exactWork = (lpXWork*)( exact + 1 );
+	lpPoly* poly = NULL;
+	lpXPoly* exact = NULL; // and the room to build it in
 	int first = w->bodies.data[bodyIndex].pieces.count;
 
 	for ( int i = 0; i < def->partCount; ++i )
 	{
 		const lpPartDef* part = def->parts + i;
-		bool ok;
 		lpVec3 extents = { 0.5f, 0.5f, 0.5f };
-		if ( part->pointCount == 0 )
+		lpShape* shape = NULL;
+		if ( from != NULL && from->shapes[i] != NULL )
 		{
-			lpPoly_MakeBox( poly, part->halfExtents, part->transform, part->material );
-			ok = true;
-			extents = part->halfExtents;
+			// A spawn (a command, applied in the step): the shapes its template made once, copied
+			shape = lpShape_Clone( from->shapes[i] );
+			extents = from->extents[i];
 		}
 		else
 		{
-			ok = lpPoly_MakeFromPoints( poly, part->points, part->pointCount, part->material );
-			if ( ok )
+			if ( poly == NULL )
 			{
-				lpAABB box = lpPoly_ComputeBounds( poly );
-				extents = lpMulSV( 0.5f, lpSub( box.upperBound, box.lowerBound ) );
+				poly = lpAlloc( sizeof( lpPoly ) );
+				exact = lpAlloc( sizeof( lpXPoly ) + sizeof( lpXWork ) );
 			}
-		}
-		if ( ok == false )
-		{
-			continue;
-		}
-
-		// The part made exact (milestone 11a, C5): a box from six snapped planes, points through the exact hull, on the
-		// object frame's grid (xhull.h). Its shape is that polyhedron's, floats and all: a face lies within half a grid
-		// unit (7.6 um) of where it was authored. A part that cannot be made exact (off the grid's +-128 m, or past the
-		// polyhedron's limits) keeps its float shape, and is counted.
-		lpShape* shape = NULL;
-		if ( lpXPoly_FromPart( part, exact, exactWork, NULL ) == lp_xBuilt )
-		{
-			shape = lpShape_CreateExact( exact );
-		}
-		if ( shape == NULL )
-		{
-			shape = lpShape_Create( poly );
-			w->floatParts += shape != NULL ? 1 : 0;
+			shape = lpMakePartShape( part, poly, exact, &extents );
 		}
 		if ( shape == NULL )
 		{
 			continue;
 		}
+		w->floatParts += shape->planes == NULL ? 1 : 0;
 
 		int pieceIndex = lpAllocPiece( w );
 		lpPiece* p = w->pieces.data + pieceIndex;
@@ -1047,8 +1080,11 @@ int lpCreateObject( lpWorld* w, const lpObjectDef* def )
 			lpFreePieceSlot( w, pieceIndex );
 		}
 	}
-	lpFree( poly );
-	lpFree( exact );
+	if ( poly != NULL )
+	{
+		lpFree( poly );
+		lpFree( exact );
+	}
 
 	// Each source's share of the object's sources of the same channels, by volume
 	lpBody* body = w->bodies.data + bodyIndex;

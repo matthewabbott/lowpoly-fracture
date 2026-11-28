@@ -703,6 +703,30 @@ lpShape* lpShape_CreateWithPlanes( const lpPoly* poly, const lpIPlane* planes, c
 	return shape;
 }
 
+lpShape* lpShape_Clone( const lpShape* shape )
+{
+	// The same layout as lpShape_CreateWithPlanes: one block, its arrays after the header
+	size_t header = ( sizeof( lpShape ) + 15 ) & ~(size_t)15;
+	size_t faceBytes = sizeof( lpFace ) * (size_t)shape->faceCount;
+	size_t vertexBytes = ( sizeof( lpVec3 ) * (size_t)shape->vertexCount + 7 ) & ~(size_t)7;
+	size_t indexBytes = ( (size_t)shape->indexCount + 7 ) & ~(size_t)7;
+	bool exact = shape->planes != NULL;
+	size_t planeBytes = exact ? sizeof( lpIPlane ) * (size_t)shape->faceCount : 0;
+	size_t tripleBytes = exact ? 3 * (size_t)shape->vertexCount : 0;
+	size_t bytes = header + faceBytes + vertexBytes + indexBytes + planeBytes + tripleBytes;
+	uint8_t* memory = lpAlloc( bytes );
+	const uint8_t* from = (const uint8_t*)shape;
+	LP_ASSERT( (const uint8_t*)shape->faces == from + header && (const uint8_t*)shape->indices == from + header + faceBytes + vertexBytes );
+	memcpy( memory, from, bytes );
+	lpShape* copy = (lpShape*)memory;
+	copy->faces = (lpFace*)( memory + header );
+	copy->vertices = (lpVec3*)( memory + header + faceBytes );
+	copy->indices = memory + header + faceBytes + vertexBytes;
+	copy->planes = exact ? (lpIPlane*)( memory + header + faceBytes + vertexBytes + indexBytes ) : NULL;
+	copy->triples = exact ? (uint8_t( * )[3])( memory + header + faceBytes + vertexBytes + indexBytes + planeBytes ) : NULL;
+	return copy;
+}
+
 void lpShape_Destroy( lpShape* shape )
 {
 	lpFree( shape );

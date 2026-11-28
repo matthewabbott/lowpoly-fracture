@@ -129,6 +129,8 @@ lpShape* lpShape_Create( const lpPoly* poly );
 // lpShape_Create with the exact form copied in (a plane per face and a triple per vertex; both NULL: a float shape).
 // lpShape_CreateExact (xpoly.h) is what calls it.
 lpShape* lpShape_CreateWithPlanes( const lpPoly* poly, const lpIPlane* planes, const uint8_t ( *triples )[3] );
+// A copy that owns its memory (a template's shape, copied for each object spawned from it)
+lpShape* lpShape_Clone( const lpShape* shape );
 void lpShape_Destroy( lpShape* shape );
 void lpShape_ToPoly( const lpShape* shape, lpPoly* poly );
 // Moves a float shape (an exact one stays in its object's grid: asserted)

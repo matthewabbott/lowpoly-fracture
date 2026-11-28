@@ -84,6 +84,7 @@ int lpWorld_AddTemplate( lpWorld* w, const lpObjectDef* def )
 		}
 	}
 	t.def.parts = t.parts;
+	lpBuildTemplateShapes( &t );
 	lpArray_Push( w->templates, t );
 	return w->templates.count - 1;
 }
@@ -92,6 +93,15 @@ void lpFreeTemplates( lpWorld* w )
 {
 	for ( int i = 0; i < w->templates.count; ++i )
 	{
+		for ( int k = 0; k < w->templates.data[i].def.partCount; ++k )
+		{
+			if ( w->templates.data[i].shapes[k] != NULL )
+			{
+				lpShape_Destroy( w->templates.data[i].shapes[k] );
+			}
+		}
+		lpFree( w->templates.data[i].shapes );
+		lpFree( w->templates.data[i].extents );
 		lpFree( w->templates.data[i].parts );
 		lpFree( w->templates.data[i].points );
 	}
@@ -175,7 +185,7 @@ static bool lpApplyCommand( lpWorld* w, lpCommand* c )
 			def.transform = c->spawn.transform;
 			def.linearVelocity = c->spawn.linearVelocity;
 			def.angularVelocity = c->spawn.angularVelocity;
-			c->result = lpCreateObject( w, &def );
+			c->result = lpCreateObjectFrom( w, &def, w->templates.data + c->spawn.templateIndex );
 			return true;
 		}
 		case lp_commandVehicleControl:
