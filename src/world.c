@@ -671,7 +671,7 @@ int lpAddBond( lpWorld* w, int a, int b, const lpContact* contact, uint8_t joint
 	return index;
 }
 
-static const float lp_weldMargin = 0.03f; // parts this close are welded when they share no face
+static const float lp_weldMargin = 0.03f; // parts this close are welded when they share no face (the census's bound)
 
 // ---- the weld census ----
 
@@ -773,8 +773,7 @@ void lpTryBond( lpWorld* w, int a, int b )
 	lpPiece* pa = w->pieces.data + a;
 	lpPiece* pb = w->pieces.data + b;
 	const float tolerance = 2e-3f;
-	const float weldMargin = lp_weldMargin;
-	if ( lpBoxesTouch( pa->shape->bounds, pb->shape->bounds, weldMargin ) == false )
+	if ( lpBoxesTouch( pa->shape->bounds, pb->shape->bounds, LP_WELD_FILTER ) == false )
 	{
 		return;
 	}
@@ -999,10 +998,10 @@ static void lpBondParts( lpWorld* w, int bodyIndex, int first )
 	for ( int k = 0; k < n; ++k )
 	{
 		const lpShape* a = w->pieces.data[b->pieces.data[items[k].slot]].shape;
-		for ( int m = k + 1; m < n && items[m].lo <= items[k].hi + lp_weldMargin; ++m )
+		for ( int m = k + 1; m < n && items[m].lo <= items[k].hi + LP_WELD_FILTER; ++m )
 		{
 			const lpShape* c = w->pieces.data[b->pieces.data[items[m].slot]].shape;
-			if ( lpBoxesTouch( a->bounds, c->bounds, lp_weldMargin ) )
+			if ( lpBoxesTouch( a->bounds, c->bounds, LP_WELD_FILTER ) )
 			{
 				int i = items[k].slot, j = items[m].slot;
 				lpPiecePair pair = { i < j ? i : j, i < j ? j : i };

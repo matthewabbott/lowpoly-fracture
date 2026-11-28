@@ -2641,7 +2641,7 @@ floats, the same on every machine. Lines as of this commit.
 | a bond's least area; a patch's least half extent | 1 cm^2; 1 mm | `LP_BOND_MIN_AREA`, `src/poly.h:141`; `src/poly.c:569` | rule on a measured patch |
 | the bounds filter of a job's exact face test | 1 grid unit | `LP_BOND_BOUNDS`, `src/poly.h:147` | filter, never decides |
 | the weld margin; the validator's | 1,967 and 2,294 grid units (3 and 3.5 cm) | `src/world.h:379`, `380` | rule, exact |
-| the bounds filter in front of the weld test | 3 cm | `lp_weldMargin`, `src/world.c:674` | filter |
+| the bounds filter in front of the weld test | the margin and 2 grid units (since the review's R4; 3 cm before, which decided at the margin) | `LP_WELD_FILTER`, `src/world.h` | filter |
 | **the face test between former neighbours** | **2.6 degrees, 2 mm** | **`src/poly.c:616`, `src/world.c:775`** | **the one tolerance left, in bonding ("C8d")** |
 | the physics hull's welds | 0.1 mm, 3 widths, 10 um, 1e-3 and 1e-2 of the volume, 40 points | `src/whull.h:70` to `76`, `src/whull.c:278`, `475` | the hull need not be exact; counted and measured (check h) |
 | the render mesh's weld | 0.1 mm | `LP_FACET_WELD`, `src/facet.h:20` | rendering |
@@ -2817,8 +2817,9 @@ apart. Now the call guards the control word (`lpGuardFp`, counted in `fpRepairs`
 line in the description also covers the digest of each shape it made and its extents, so two machines whose
 templates differ for any reason are refused by `template.N` before the first tick. `TestTemplateRounding`: the same
 shapes, descriptions and spawn hashes under both roundings (without the guard the test fails), and a shape that
-differed is named. A session's `template.N` values are other numbers than before; nothing else of a description
-moves.
+differed is named. A session's `template.N` values are other numbers than before, so a build from before this commit
+and one from after it refuse each other when the session has templates (as they should: machines of a session run
+one build); nothing else of a description moves.
 
 **Two Voronoi sites with no bisector** (`src/xvoronoi.c`). Two grid sites 2^23 units or more apart on an axis, in a
 piece longer than 128 m, can have a bisector whose reduced normal is past a plane's range (`geom.h`, constructor a:
@@ -2858,6 +2859,21 @@ out, and as much come loose (the number of chips differs by one: a brick's chips
 **Gates.** The 24 hashes the same (strict-solver); the 14 recordings replay to their digests on three builds;
 `check-fractures.py --all --strict` exit 0 with gcc and clang; gcc, clang, portable, asan and the asserts build
 pass; determinism at 1, 4 and 8 workers identical; the catalogue 215 tests, 119 in the contract, 0 problems.
+
+### R4: the bounds filter decided at the weld margin (a reviewer's bug 4; no hash changes)
+
+`lpTryBond` and the sweep that finds its pairs ask whether two shapes' bounds come within the weld margin before
+anything else, and asked it at `0.03f`, which is 1,966.08 grid units: a fraction of a unit under the exact test's
+margin of 1,967 (3 cm rounded up). So for faces along an axis the filter decided, not the test: two unit boxes 1,967
+units apart, which the exact test welds, got no bond (the reviewer's probe), and the record's table called the 3 cm
+of `lp_weldMargin` a filter when it was the bound. The filter is now `LP_WELD_FILTER`, the margin and two grid units
+(`src/world.h`): a shape's bounds are its exact vertices rounded to floats and the filter adds in floats, each under
+a unit off within the grid's range, so every pair the exact test would weld reaches it. `TestWeldAtMargin`: boxes
+1,965 to 1,970 units apart along each axis, 100 m out, are welded up to 1,967 and not beyond (before: not at 1,967).
+No pair of the ladder sits in the band between: the 24 hashes are the same. `lp_weldMargin` stays as the census's
+bound for "a pair this close that was refused". Gates as for R3 (the exit check's output is the same to the byte;
+`--check-welds` on walls, keep, barrage and siege exits 0; the catalogue 216 tests, 119 in the contract, 0
+problems).
 
 ## What is left, and the owner's decisions for it (2026-10-07; written down 2026-11-27)
 

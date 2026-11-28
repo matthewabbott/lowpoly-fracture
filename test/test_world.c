@@ -353,6 +353,44 @@ static int TestTemplateRounding( void )
 	return 0;
 }
 
+// The weld margin is the exact test's (LP_WELD_MARGIN_GRID): two boxes of one object that many grid units apart are
+// welded and one unit more are not. The review of 11a: the bounds filter in front of the test stopped at 0.03f, a
+// fraction of a unit under the margin, so at 1,967 units the filter decided and no bond was made.
+static int TestWeldAtMargin( void )
+{
+	for ( int units = LP_WELD_MARGIN_GRID - 2; units <= LP_WELD_MARGIN_GRID + 3; ++units )
+	{
+		for ( int axis = 0; axis < 3; ++axis )
+		{
+			lpWorldDef wd = lpDefaultWorldDef();
+			wd.workerCount = 1;
+			lpWorld* w = lpCreateWorld( &wd );
+			lpPartDef parts[2] = { lpDefaultPartDef(), lpDefaultPartDef() };
+			parts[0].halfExtents = parts[1].halfExtents = (lpVec3){ 0.5f, 0.5f, 0.5f };
+			parts[0].material = parts[1].material = lp_stone;
+			// (one row out at 100 m, where a float's step is half a grid unit)
+			float base[3] = { axis == 0 ? 100.5f : 0.5f, axis == 1 ? 100.5f : 0.5f, axis == 2 ? 100.5f : 0.5f };
+			float far[3] = { base[0], base[1], base[2] };
+			far[axis] += 1.0f + (float)units / 65536.0f;
+			parts[0].transform.p = (lpVec3){ base[0], base[1], base[2] };
+			parts[1].transform.p = (lpVec3){ far[0], far[1], far[2] };
+			lpObjectDef od = lpDefaultObjectDef();
+			od.isStatic = true;
+			od.parts = parts;
+			od.partCount = 2;
+			ENSURE( lpCreateObject( w, &od ) >= 0 );
+			int bonds = w->bondCount;
+			lpDestroyWorld( w );
+			if ( bonds != ( units <= LP_WELD_MARGIN_GRID ? 1 : 0 ) )
+			{
+				printf( "  boxes %d grid units apart along axis %d: %d bonds\n", units, axis, bonds );
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
 static int TestSessionHandshake( void )
 {
 	lpWorldDef def = lpDefaultWorldDef();
@@ -1819,6 +1857,7 @@ int WorldTest( void )
 	RUN_TEST( TestDeterminismSelfTest, DETERMINISM );
 	RUN_TEST( TestSessionHandshake, MECHANISM );
 	RUN_TEST( TestTemplateRounding, MECHANISM );
+	RUN_TEST( TestWeldAtMargin, MECHANISM );
 	RUN_TEST( TestLockstepLeave, MECHANISM );
 	RUN_TEST( TestHouseCollapse, OUTCOME );
 	RUN_TEST( TestFragmentColours, OUTCOME );

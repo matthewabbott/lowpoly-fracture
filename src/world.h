@@ -378,6 +378,10 @@ typedef struct lpBond
 // lpTryBond's weld margin (3 cm) in grid units, rounded up: the exact test's. And lpWorld_ValidateBondGeometry's 3.5 cm
 #define LP_WELD_MARGIN_GRID 1967
 #define LP_WELD_CHECK_GRID 2294
+// The bounds filter in front of the weld test, two grid units wider than the margin so that the exact test decides
+// at the margin and the filter never does: a shape's bounds are its exact vertices rounded to floats, and the filter
+// adds in floats, each under a unit off within the grid's range
+#define LP_WELD_FILTER ( (float)( LP_WELD_MARGIN_GRID + 2 ) / 65536.0f )
 
 #define LP_WELD_BINS 8 // true distances: to 0.1 mm, 1 mm, 1 cm, 3 cm, 3.5 cm, 4.25 cm, 6 cm, farther
 
