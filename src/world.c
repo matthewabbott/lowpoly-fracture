@@ -11,6 +11,7 @@
 
 #include "facet.h"
 #include "fracture.h"
+#include "geom.h"
 #include "tasks.h"
 #include "world.h"
 
@@ -989,6 +990,19 @@ int lpCreateObject( lpWorld* w, const lpObjectDef* def )
 		else
 		{
 			p->axis = lpBoxAxis( extents, q, glass == false );
+		}
+
+		{
+			int32_t g[3] = { 1, 0, 0 };
+			lpGeom_SnapAxis( p->axis, g ); // a unit axis: never refused
+#if !defined( NDEBUG ) || defined( LP_FORCE_ASSERT )
+			int32_t brute[3] = { 1, 0, 0 };
+			lpGeom_SnapAxisBrute( p->axis, brute );
+			LP_ASSERT( g[0] == brute[0] && g[1] == brute[1] && g[2] == brute[2] );
+#endif
+			p->grain[0] = (int8_t)g[0];
+			p->grain[1] = (int8_t)g[1];
+			p->grain[2] = (int8_t)g[2];
 		}
 
 		if ( part->anchored )

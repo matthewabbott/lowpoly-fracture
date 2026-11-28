@@ -168,7 +168,7 @@ static uint64_t lpHashPieceElement( const lpWorld* w, int pi )
 {
 	const lpPiece* p = w->pieces.data + pi;
 	uint64_t h = lpElementSeed( lp_hashPieces, pi, p->generation );
-	// One call for the fixed fields: the body, the shape's digest, ids, channels, axis and anchor plane
+	// One call for the fixed fields: the body, the shape's digest, ids, channels, axis, anchor plane and snapped axis
 	uint32_t fixed[26];
 	memcpy( fixed, &p->shape->digest, 8 );
 	uint32_t ids[12] = { (uint32_t)p->body, (uint32_t)p->userId, p->part,	 p->tag,	 (uint32_t)p->detonator, (uint32_t)p->pool,
@@ -181,6 +181,7 @@ static uint64_t lpHashPieceElement( const lpWorld* w, int pi )
 						  p->anchorPlane.normal.y, p->anchorPlane.normal.z, p->anchorPlane.offset, p->sourceShare };
 	memcpy( fixed + 17, geometry, sizeof( geometry ) );
 	fixed[25] = 0;
+	memcpy( fixed + 25, p->grain, 3 ); // the snapped axis (the word's last byte stays zero)
 	h = lpHashWords( h, fixed, sizeof( fixed ) );
 	h = lpHashWords( h, p->links.data, sizeof( int ) * (size_t)p->links.count );
 	h = lpHashWords( h, p->bonds.data, sizeof( int ) * (size_t)p->bonds.count );

@@ -110,13 +110,15 @@ bool lpIPlane_MakeBisector( const int32_t a[3], const int32_t b[3], lpIPlane* pl
 // what keeps |n_i| <= A for sites far apart. Any two sites at most `span` lattice steps apart on every axis get a plane
 // (span = floor(A / (2 |K|_inf)), |K|_inf the largest absolute row sum), so the job's lattice is the smallest power of
 // two that fits its extent in span steps: no bisector of the job is ever rejected.
-// Precision against the float design: the axis is at most 5.0 degrees off (at directions like (16, 1, 1); 3.6 within a
-// coordinate plane); the stretch is off by about stretch^2/1024 of itself at most (1.6% at 4; wood's 3.5 becomes
-// 16/sqrt(21) = 3.4915, -0.24%), and stretches up to 22 are taken (quantised ones reach 16). The span is 32767 steps
-// for an axis-aligned grain at 3.5 (a 4 m piece gets a lattice of 16 u, 0.24 mm) and 139 for the worst axis, (8, 8, 7)
-// (a 1 m piece gets 512 u, 7.8 mm; a 4 m one 2048 u, 3.1 cm). A finer stretch costs span in proportion (LP_GRAIN_Q).
-#define LP_GRAIN_AXIS_MAX 8
-#define LP_GRAIN_Q 256
+// Precision against the float design (the owner's choice, 2026-10-07: |g_i| <= 16 with Q = 64): the axis is within
+// 2.53 degrees (halfway from (1, 0, 0) to (16, 1, 1)); the stretch is quantised through c = t / 64 (wood's 3.5 is stored as 8 / sqrt(5) = 3.578, cells 2% longer; a
+// material can be tuned to a stored value), and stretches up to 11.3 are taken (quantised ones reach 8). The span is
+// 131071 steps for an axis-aligned grain at 3.5 (a 4 m piece gets a lattice of 4 u, 61 um) and 134 for the worst axis,
+// (15, 16, 16) (a 1 m piece gets 512 u, 7.8 mm; a 4 m one 2048 u, 3.1 cm): the lattice C1 built with |g_i| <= 8 and
+// Q = 256, whose axis was up to 5.0 degrees off. The axis is snapped once, when a piece's object is made
+// (lpGeom_SnapAxis; the piece keeps it and its fragments inherit it), and lpIMetric_MakeAxis takes it as it is.
+#define LP_GRAIN_AXIS_MAX 16
+#define LP_GRAIN_Q 64
 
 typedef struct lpIMetric
 {
@@ -129,6 +131,9 @@ typedef struct lpIMetric
 // axis: the grain's direction (any length); stretch >= 1; extent: the largest coordinate difference between two of the
 // job's sites on any axis (grid units, at most 2^24), which sets the lattice
 bool lpIMetric_Make( lpVec3 axis, float stretch, int32_t extent, lpIMetric* metric, lpGeomReject* why );
+
+// The same from an axis already snapped (primitive, |g_i| <= LP_GRAIN_AXIS_MAX: a piece's own, lpGeom_SnapAxis's)
+bool lpIMetric_MakeAxis( const int32_t g[3], float stretch, int32_t extent, lpIMetric* metric, lpGeomReject* why );
 
 // b. The metric bisector of two sites on the metric's lattice: a inside, b outside
 bool lpIPlane_MakeMetricBisector( const lpIMetric* metric, const int32_t a[3], const int32_t b[3], lpIPlane* plane,
@@ -169,8 +174,11 @@ bool lpGeom_SnapDirection( lpVec3 direction, int k, int32_t out[3] );
 bool lpGeom_SnapDirectionD( const double direction[3], int k, int32_t out[3] );
 
 // The primitive integer direction with |g_i| <= LP_GRAIN_AXIS_MAX nearest the axis (sign: first nonzero component
-// positive). False for a zero or non-finite axis.
+// positive; of two equally near, the lower (x, y, z)). False for a zero or non-finite axis. A search of 768 candidates
+// around the axis's own ratios, about 2 us; lpGeom_SnapAxisBrute scores all 18,513 and is what the search is tested
+// against (and checked against at each object's creation in assert builds).
 bool lpGeom_SnapAxis( lpVec3 axis, int32_t g[3] );
+bool lpGeom_SnapAxisBrute( lpVec3 axis, int32_t g[3] );
 
 // The grid point nearest a point given in metres (doubles), half away from zero. False outside the grid's range (or
 // not finite).

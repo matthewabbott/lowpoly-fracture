@@ -224,50 +224,122 @@ bool lpGeom_SnapDirectionD( const double v[3], int k, int32_t out[3] )
 	return true;
 }
 
-bool lpGeom_SnapAxis( lpVec3 axis, int32_t g[3] )
+// A candidate axis scored against a: cos^2 of the angle between them times |a|^2. Only primitive candidates are scored
+// (a direction has one), and a tie goes to the lower (x, y, z): one rule for the search and for the brute force.
+// Doubles without contraction: the same choice everywhere.
+static void lpAxisCandidate( const double a[3], int x, int y, int z, double* best, int32_t pick[3] )
 {
-	double a[3] = { (double)axis.x, (double)axis.y, (double)axis.z };
+	// Sign: the first nonzero component positive
+	if ( x < 0 || ( x == 0 && ( y < 0 || ( y == 0 && z < 0 ) ) ) )
+	{
+		x = -x;
+		y = -y;
+		z = -z;
+	}
+	int norm2 = x * x + y * y + z * z;
+	if ( norm2 == 0 || lpGcd64( lpGcd64( (uint64_t)x, lpAbs64( y ) ), lpAbs64( z ) ) != 1 )
+	{
+		return;
+	}
+	double dot = (double)x * a[0] + (double)y * a[1] + (double)z * a[2];
+	double score = dot * dot / (double)norm2;
+	bool lower = x < pick[0] || ( x == pick[0] && ( y < pick[1] || ( y == pick[1] && z < pick[2] ) ) );
+	if ( score > *best || ( score == *best && lower ) )
+	{
+		*best = score;
+		pick[0] = x;
+		pick[1] = y;
+		pick[2] = z;
+	}
+}
+
+static bool lpAxisDoubles( lpVec3 axis, double a[3] )
+{
+	a[0] = (double)axis.x;
+	a[1] = (double)axis.y;
+	a[2] = (double)axis.z;
 	double length2 = a[0] * a[0] + a[1] * a[1] + a[2] * a[2];
-	if ( !( length2 > 0.0 ) || !( length2 - length2 == 0.0 ) )
+	return length2 > 0.0 && length2 - length2 == 0.0;
+}
+
+bool lpGeom_SnapAxisBrute( lpVec3 axis, int32_t g[3] )
+{
+	double a[3];
+	if ( lpAxisDoubles( axis, a ) == false )
 	{
 		return false;
 	}
-	// Every candidate in a fixed order, scored by cos^2 of its angle to the axis times |axis|^2; the first best wins.
-	// Doubles without contraction: the same choice everywhere.
 	enum
 	{
 		lp_m = LP_GRAIN_AXIS_MAX
 	};
 	double best = -1.0;
-	int32_t pick[3] = { 1, 0, 0 };
+	g[0] = lp_m + 1; // above every candidate, so the first one scored is taken
+	g[1] = 0;
+	g[2] = 0;
 	for ( int x = 0; x <= lp_m; ++x )
 	{
 		for ( int y = -lp_m; y <= lp_m; ++y )
 		{
 			for ( int z = -lp_m; z <= lp_m; ++z )
 			{
-				int norm2 = x * x + y * y + z * z;
-				if ( norm2 == 0 )
-				{
-					continue;
-				}
-				double dot = (double)x * a[0] + (double)y * a[1] + (double)z * a[2];
-				double score = dot * dot / (double)norm2;
-				if ( score > best )
-				{
-					best = score;
-					pick[0] = x;
-					pick[1] = y;
-					pick[2] = z;
-				}
+				lpAxisCandidate( a, x, y, z, &best, g );
 			}
 		}
 	}
-	uint64_t gcd = lpGcd64( lpGcd64( (uint64_t)pick[0], lpAbs64( pick[1] ) ), lpAbs64( pick[2] ) );
-	int sign = pick[0] > 0 || ( pick[0] == 0 && ( pick[1] > 0 || ( pick[1] == 0 && pick[2] > 0 ) ) ) ? 1 : -1;
-	for ( int i = 0; i < 3; ++i )
+	return true;
+}
+
+// The search: the best axis has its largest component m on some coordinate j, and its other two near m a_k / a_j. For
+// every j and m, the candidates are the integers from one below to one above each of those two ratios (16 a pair, 768
+// in all against the brute force's 18,513; TestConstructors holds the two equal on 40,000 axes).
+bool lpGeom_SnapAxis( lpVec3 axis, int32_t g[3] )
+{
+	double a[3];
+	if ( lpAxisDoubles( axis, a ) == false )
 	{
-		g[i] = sign * pick[i] / (int32_t)gcd;
+		return false;
+	}
+	enum
+	{
+		lp_m = LP_GRAIN_AXIS_MAX
+	};
+	double best = -1.0;
+	g[0] = lp_m + 1;
+	g[1] = 0;
+	g[2] = 0;
+	for ( int j = 0; j < 3; ++j )
+	{
+		int k1 = ( j + 1 ) % 3, k2 = ( j + 2 ) % 3;
+		if ( a[j] == 0.0 )
+		{
+			continue; // no axis has its largest component where a has none (another j covers it)
+		}
+		for ( int m = 1; m <= lp_m; ++m )
+		{
+			// Clamped before the conversion: a ratio may be huge where a_j is small
+			double r1 = (double)m * a[k1] / a[j];
+			double r2 = (double)m * a[k2] / a[j];
+			r1 = r1 < -(double)lp_m ? -(double)lp_m : ( r1 > (double)lp_m ? (double)lp_m : r1 );
+			r2 = r2 < -(double)lp_m ? -(double)lp_m : ( r2 > (double)lp_m ? (double)lp_m : r2 );
+			int f1 = (int)floor( r1 );
+			int f2 = (int)floor( r2 );
+			for ( int d1 = -1; d1 <= 2; ++d1 )
+			{
+				for ( int d2 = -1; d2 <= 2; ++d2 )
+				{
+					int c[3];
+					c[j] = m;
+					c[k1] = f1 + d1;
+					c[k2] = f2 + d2;
+					if ( c[k1] < -lp_m || c[k1] > lp_m || c[k2] < -lp_m || c[k2] > lp_m )
+					{
+						continue;
+					}
+					lpAxisCandidate( a, c[0], c[1], c[2], &best, g );
+				}
+			}
+		}
 	}
 	return true;
 }
@@ -410,14 +482,31 @@ bool lpIPlane_MakeSupport( const double normal[3], int k, const lpIVertex* point
 
 bool lpIMetric_Make( lpVec3 axis, float stretch, int32_t extent, lpIMetric* metric, lpGeomReject* why )
 {
+	int32_t g[3];
+	if ( lpGeom_SnapAxis( axis, g ) == false )
+	{
+		// (a stretch or an extent out of range is reported first, as before the axis was split off)
+		bool params = !( stretch >= 1.0f ) || !( stretch - stretch == 0.0f ) || extent < 0 || extent > 2 * LP_GRID_RANGE;
+		return lpGeomFail( why, params ? lp_geomParamRange : lp_geomDegenerate );
+	}
+	return lpIMetric_MakeAxis( g, stretch, extent, metric, why );
+}
+
+bool lpIMetric_MakeAxis( const int32_t g[3], float stretch, int32_t extent, lpIMetric* metric, lpGeomReject* why )
+{
 	if ( !( stretch >= 1.0f ) || !( stretch - stretch == 0.0f ) || extent < 0 || extent > 2 * LP_GRID_RANGE )
 	{
 		return lpGeomFail( why, lp_geomParamRange );
 	}
-	int32_t g[3];
-	if ( lpGeom_SnapAxis( axis, g ) == false )
+	int32_t gm = 0;
+	for ( int i = 0; i < 3; ++i )
 	{
-		return lpGeomFail( why, lp_geomDegenerate );
+		int32_t c = g[i] < 0 ? -g[i] : g[i];
+		gm = c > gm ? c : gm;
+	}
+	if ( gm == 0 || gm > LP_GRAIN_AXIS_MAX )
+	{
+		return lpGeomFail( why, gm == 0 ? lp_geomDegenerate : lp_geomParamRange );
 	}
 	double sigma = (double)stretch;
 	int32_t t = lpRoundHalfAway( (double)LP_GRAIN_Q * ( 1.0 - 1.0 / ( sigma * sigma ) ) );

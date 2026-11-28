@@ -160,6 +160,7 @@ static void lpIntegrateFractureJob( lpWorld* w, lpFractureJob* job, uint32_t ser
 	uint8_t joint = piece->joint;
 	uint32_t color = piece->color;
 	lpVec3 axis = piece->axis;
+	int8_t grain[3] = { piece->grain[0], piece->grain[1], piece->grain[2] };
 	int depth = piece->depth + 1;
 	bool anchored = piece->anchored;
 	lpPlane anchorPlane = piece->anchorPlane;
@@ -235,6 +236,7 @@ static void lpIntegrateFractureJob( lpWorld* w, lpFractureJob* job, uint32_t ser
 		child->material = material;
 		child->color = color;
 		child->axis = axis;
+		memcpy( child->grain, grain, sizeof( grain ) );
 		child->joint = joint;
 		bool again = cls == lp_cellKeep && job->cellSites[i] == LP_SITE_REFRACTURE;
 		child->depth = (uint8_t)( again ? depth - 1 : ( depth > 255 ? 255 : depth ) );

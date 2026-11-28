@@ -1,5 +1,5 @@
 {
-  "commit": "1fbd7ba",
+  "commit": "cf7c61e",
   "date": "2026-11-27",
   "ticks": 600,
   "period": 12,
@@ -24,7 +24,7 @@
       "settleIterations": 44,
       "pieces": 42,
       "bonds": 75,
-      "hash": "3cd84d1df2e2734a",
+      "hash": "3cd4bbc1312c5e1f",
       "solverHash": "a6311e2ed6664882"
     },
     "town": {
@@ -47,7 +47,7 @@
       "settleIterations": 704,
       "pieces": 1150,
       "bonds": 3612,
-      "hash": "2e082428256a49f0",
+      "hash": "a1e23f655b0bd5ac",
       "solverHash": "fe3f9078dc70a83f"
     },
     "pile": {
@@ -70,7 +70,7 @@
       "settleIterations": 0,
       "pieces": 513,
       "bonds": 0,
-      "hash": "9a685e87f5d24491",
+      "hash": "a4f7574821c54ba9",
       "solverHash": "8e4edfa845ef36e7"
     },
     "lumber": {
@@ -93,7 +93,7 @@
       "settleIterations": 166,
       "pieces": 81,
       "bonds": 120,
-      "hash": "e1fe3da4db03284e",
+      "hash": "bd0c17bcf050c159",
       "solverHash": "9d14d24e5c2b8ca4"
     },
     "tower": {
@@ -116,7 +116,7 @@
       "settleIterations": 66,
       "pieces": 102,
       "bonds": 250,
-      "hash": "19e7c2ab3d8d96e7",
+      "hash": "4f0aecee7228a98a",
       "solverHash": "a13bce52bdb6ce7f"
     },
     "ruins": {
@@ -139,7 +139,7 @@
       "settleIterations": 17,
       "pieces": 22,
       "bonds": 20,
-      "hash": "218e0c8eae7ebbd0",
+      "hash": "4de2a9217d51d690",
       "solverHash": "479c397f02e55943"
     },
     "yard": {
@@ -162,7 +162,7 @@
       "settleIterations": 3,
       "pieces": 34,
       "bonds": 20,
-      "hash": "1f01701bb3b4d0dc",
+      "hash": "548dba7e6d31cfd2",
       "solverHash": "6dd13ae25b059e23"
     },
     "keep": {
@@ -185,7 +185,7 @@
       "settleIterations": 189,
       "pieces": 1973,
       "bonds": 6296,
-      "hash": "8253462fa0036e93",
+      "hash": "c9298b1f960a5e00",
       "solverHash": "70e0f31a738c0e7a"
     },
     "barrage": {
@@ -208,7 +208,7 @@
       "settleIterations": 704,
       "pieces": 1150,
       "bonds": 3612,
-      "hash": "47cb8bbd2ce2c567",
+      "hash": "0e72d5acb8cafedf",
       "solverHash": "4da218b579d1ec47"
     },
     "siege": {
@@ -231,7 +231,7 @@
       "settleIterations": 189,
       "pieces": 1973,
       "bonds": 6296,
-      "hash": "b00ae8d8bf643bd3",
+      "hash": "c8709318df7746c0",
       "solverHash": "3148a98983b2e3f3"
     },
     "track": {
@@ -254,7 +254,7 @@
       "settleIterations": 6,
       "pieces": 82,
       "bonds": 116,
-      "hash": "6a1c0268f8d400f5",
+      "hash": "3f8096b8e3009339",
       "solverHash": "b79f209c6d4dc7c4"
     },
     "mech": {
@@ -277,7 +277,7 @@
       "settleIterations": 0,
       "pieces": 81,
       "bonds": 52,
-      "hash": "cf57d002523a4f5c",
+      "hash": "d970e224f04b87ea",
       "solverHash": "7103843d35ce7d87"
     }
   }

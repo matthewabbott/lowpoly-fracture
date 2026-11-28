@@ -765,9 +765,9 @@ static int TestPredicateBudget( void )
 
 	// b. the metric's stretch (up to 22.6), extent and axis; sites on the lattice; sites a step past the span
 	lpIMetric metric;
-	ENSURE( lpIMetric_Make( (lpVec3){ 1.0f, 1.0f, 1.0f }, 22.62f, 1000, &metric, &why ) &&
-			(int64_t)metric.t * 3 * LP_GRAIN_Q == 255ll * metric.s ); // c = 255/256, the largest
-	ENSURE( lpIMetric_Make( (lpVec3){ 1.0f, 1.0f, 1.0f }, 22.63f, 1000, &metric, &why ) == false &&
+	ENSURE( lpIMetric_Make( (lpVec3){ 1.0f, 1.0f, 1.0f }, 11.31f, 1000, &metric, &why ) &&
+			(int64_t)metric.t * 3 * LP_GRAIN_Q == 63ll * metric.s ); // c = 63/64, the largest
+	ENSURE( lpIMetric_Make( (lpVec3){ 1.0f, 1.0f, 1.0f }, 11.32f, 1000, &metric, &why ) == false &&
 			why == lp_geomParamRange );
 	ENSURE( lpIMetric_Make( (lpVec3){ 1.0f, 1.0f, 1.0f }, 0.99f, 1000, &metric, &why ) == false &&
 			why == lp_geomParamRange );
@@ -776,20 +776,21 @@ static int TestPredicateBudget( void )
 			why == lp_geomParamRange );
 	ENSURE( lpIMetric_Make( (lpVec3){ 0.0f, 0.0f, 0.0f }, 3.5f, 1000, &metric, &why ) == false &&
 			why == lp_geomDegenerate );
-	ENSURE( lpIMetric_Make( (lpVec3){ 1.0f, 1.0f, 1.0f }, 3.5f, 8363, &metric, &why ) );
-	ENSURE( metric.s == 768 && metric.t == 235 && metric.span == 8363 && metric.lattice == 1 );
+	ENSURE( lpIMetric_Make( (lpVec3){ 1.0f, 1.0f, 1.0f }, 3.5f, 33420, &metric, &why ) );
+	ENSURE( metric.s == 192 && metric.t == 59 && metric.span == 33420 && metric.lattice == 1 );
 	{
-		// At the span: the row with the largest sum, 2 |v_0| = 2 (768 R + 235 (R - 1)) <= A; a step past it, beyond
-		ENSURE( lpIPlane_MakeMetricBisector( &metric, (int32_t[3]){ -4000000, 0, 0 }, (int32_t[3]){ -3991637, -8363, -8362 },
+		// At the span: the row with the largest sum, 2 |v_0| = 2 (192 R + 59 (R - 1)) <= A; past it, beyond
+		ENSURE( lpIPlane_MakeMetricBisector( &metric, (int32_t[3]){ -4000000, 0, 0 }, (int32_t[3]){ -3966580, -33420, -33419 },
 											 &plane, &why ) );
-		ENSURE( lpIPlane_MakeMetricBisector( &metric, (int32_t[3]){ -4000000, 0, 0 }, (int32_t[3]){ -3991636, -8364, -8363 },
+		// (two steps: a step past it gives an even v, which reduces back into range)
+		ENSURE( lpIPlane_MakeMetricBisector( &metric, (int32_t[3]){ -4000000, 0, 0 }, (int32_t[3]){ -3966578, -33422, -33421 },
 											 &plane, &why ) == false &&
 				why == lp_geomNormalRange );
 		ENSURE( lpIPlane_MakeMetricBisector( &metric, (int32_t[3]){ P_MAX + 1, 0, 0 }, (int32_t[3]){ 0, 0, 0 }, &plane,
 											 &why ) == false &&
 				why == lp_geomOffGrid );
 		lpIMetric coarse;
-		ENSURE( lpIMetric_Make( (lpVec3){ 1.0f, 1.0f, 1.0f }, 3.5f, 8364, &coarse, &why ) && coarse.lattice == 2 );
+		ENSURE( lpIMetric_Make( (lpVec3){ 1.0f, 1.0f, 1.0f }, 3.5f, 33421, &coarse, &why ) && coarse.lattice == 2 );
 		ENSURE( lpIPlane_MakeMetricBisector( &coarse, (int32_t[3]){ 0, 0, 0 }, (int32_t[3]){ 2, 4, -6 }, &plane, &why ) );
 		ENSURE( lpIPlane_MakeMetricBisector( &coarse, (int32_t[3]){ 0, 0, 0 }, (int32_t[3]){ 2, 4, -5 }, &plane, &why ) ==
 					false &&
@@ -1067,14 +1068,77 @@ static int TestConstructors( void )
 	ENSURE( lpGeom_SnapAxis( (lpVec3){ 3.0f, 1.0f, -2.0f }, g ) && g[0] == 3 && g[1] == 1 && g[2] == -2 );
 	ENSURE( lpGeom_SnapAxis( (lpVec3){ 0.0f, 0.0f, 0.0f }, g ) == false );
 
-	// geom.h's numbers for wood (3.5): along a box axis a span of 32767 steps, so a 4 m piece gets a lattice of 16 u;
-	// along the worst axis, (8, 8, 7), 139 steps: 512 u for a 1 m piece, 2048 u for a 4 m one
+	// geom.h's numbers for wood (3.5): along a box axis a span of 131071 steps, so a 4 m piece gets a lattice of 4 u;
+	// along the worst axis, (15, 16, 16), 134 steps: 512 u for a 1 m piece, 2048 u for a 4 m one
 	lpIMetric metric;
 	ENSURE( lpIMetric_Make( (lpVec3){ 0.0f, 0.0f, 1.0f }, 3.5f, 4 << 16, &metric, NULL ) );
-	ENSURE( metric.s == 256 && metric.t == 235 && metric.span == 32767 && metric.lattice == 16 );
-	ENSURE( lpIMetric_Make( (lpVec3){ 8.0f, 8.0f, 7.0f }, 3.5f, 1 << 16, &metric, NULL ) );
-	ENSURE( metric.g[0] == 8 && metric.g[1] == 8 && metric.g[2] == 7 && metric.span == 139 && metric.lattice == 512 );
-	ENSURE( lpIMetric_Make( (lpVec3){ 8.0f, 8.0f, 7.0f }, 3.5f, 4 << 16, &metric, NULL ) && metric.lattice == 2048 );
+	ENSURE( metric.s == 64 && metric.t == 59 && metric.span == 131071 && metric.lattice == 4 );
+	ENSURE( lpIMetric_Make( (lpVec3){ 15.0f, 16.0f, 16.0f }, 3.5f, 1 << 16, &metric, NULL ) );
+	ENSURE( metric.g[0] == 15 && metric.g[1] == 16 && metric.g[2] == 16 && metric.span == 134 && metric.lattice == 512 );
+	ENSURE( lpIMetric_Make( (lpVec3){ 15.0f, 16.0f, 16.0f }, 3.5f, 4 << 16, &metric, NULL ) && metric.lattice == 2048 );
+	// and the axis as a piece keeps it gives the same metric
+	lpIMetric cached;
+	ENSURE( lpIMetric_MakeAxis( (int32_t[3]){ 15, 16, 16 }, 3.5f, 4 << 16, &cached, NULL ) &&
+			memcmp( &cached, &metric, sizeof( metric ) ) == 0 );
+	lpGeomReject why;
+	ENSURE( lpIMetric_MakeAxis( (int32_t[3]){ 0, 0, 0 }, 3.5f, 1000, &cached, &why ) == false && why == lp_geomDegenerate );
+	ENSURE( lpIMetric_MakeAxis( (int32_t[3]){ 17, 0, 1 }, 3.5f, 1000, &cached, &why ) == false && why == lp_geomParamRange );
+
+	// The search against the brute force over every candidate: random axes, axes near a coordinate axis or a diagonal,
+	// small integer axes and the midpoints of pairs of them (the ties), and the worst angle (2.53 degrees, geom.h)
+	lpRandom_Seed( &rng, 0x6A1Du, 5 );
+	double worst = 1.0;
+	int ties = 0;
+	for ( int i = 0; i < 40000; ++i )
+	{
+		lpVec3 axis; // one draw per statement
+		axis.x = lpRandom_Range( &rng, -1.0f, 1.0f );
+		axis.y = lpRandom_Range( &rng, -1.0f, 1.0f );
+		axis.z = lpRandom_Range( &rng, -1.0f, 1.0f );
+		int kind = i % 8;
+		if ( kind == 1 )
+		{
+			axis.y *= 0.05f; // near a coordinate axis
+			axis.z *= 0.05f;
+		}
+		else if ( kind == 2 )
+		{
+			axis.y = axis.x * ( 1.0f + 0.02f * axis.y ); // near a diagonal
+		}
+		else if ( kind == 3 || kind == 4 )
+		{
+			// A small integer axis, or the midpoint of two unit directions of them
+			int32_t a[3], b[3];
+			for ( int c = 0; c < 3; ++c )
+			{
+				a[c] = (int32_t)( lpRandom_Next( &rng ) % 41u ) - 20;
+				b[c] = (int32_t)( lpRandom_Next( &rng ) % 41u ) - 20;
+			}
+			lpVec3 va = { (float)a[0], (float)a[1], (float)a[2] };
+			lpVec3 vb = { (float)b[0], (float)b[1], (float)b[2] };
+			if ( lpLengthSquared( va ) == 0.0f || lpLengthSquared( vb ) == 0.0f )
+			{
+				continue;
+			}
+			axis = kind == 3 ? va : lpAdd( lpNormalize( va ), lpNormalize( vb ) );
+		}
+		if ( lpLengthSquared( axis ) < 1e-6f )
+		{
+			continue;
+		}
+		int32_t fast[3], brute[3];
+		ENSURE( lpGeom_SnapAxis( axis, fast ) && lpGeom_SnapAxisBrute( axis, brute ) );
+		ENSURE( fast[0] == brute[0] && fast[1] == brute[1] && fast[2] == brute[2] );
+		double dot = (double)fast[0] * (double)axis.x + (double)fast[1] * (double)axis.y + (double)fast[2] * (double)axis.z;
+		double cos2 = dot * dot / ( (double)( fast[0] * fast[0] + fast[1] * fast[1] + fast[2] * fast[2] ) *
+									( (double)axis.x * (double)axis.x + (double)axis.y * (double)axis.y +
+									  (double)axis.z * (double)axis.z ) );
+		worst = cos2 < worst ? cos2 : worst;
+		ties += kind == 4 ? 1 : 0;
+	}
+	ENSURE( worst > 0.99805 ); // cos^2 of 2.53 degrees: half the angle between (1, 0, 0) and (16, 1, 1), geom.h's bound
+	ENSURE( ties > 4000 );
+	printf( "  grain axis: the search equals the brute force on 40,000 axes; worst cos^2 %.6f\n", worst );
 	return 0;
 }
 

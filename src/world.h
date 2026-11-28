@@ -298,6 +298,10 @@ typedef struct lpPiece
 	LP_ARRAY( int ) links; // links with an end on this piece
 	lpPlane anchorPlane;
 	lpVec3 axis; // grain axis (wood) or pane normal (glass), body frame
+	// The axis as exact fracture takes it (milestone 11a, C5): the primitive integer direction nearest it with
+	// |g_i| <= LP_GRAIN_AXIS_MAX (geom.h), snapped once when the piece's object is made, inherited by its fragments
+	// as it is, and hashed
+	int8_t grain[3];
 	uint32_t color;
 	uint32_t seed;
 	uint32_t generation;
