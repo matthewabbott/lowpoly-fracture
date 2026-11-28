@@ -23,6 +23,7 @@
 #include "scenes.h"
 #include "script.h"
 #include "twin.h"
+#include "unattended.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -328,6 +329,7 @@ static Result RunOnce( int scene, int workers, int ticks, int period, float frag
 
 int main( int argc, char** argv )
 {
+	lpUnattended(); // a crash on an unattended test machine exits, never waits at a dialog
 	int scene = lp_sceneTown;
 	int workers[8] = { 1, 4, 8 };
 	int workerCount = 3;

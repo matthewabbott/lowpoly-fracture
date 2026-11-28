@@ -27,6 +27,7 @@
 #include "lpf/lplab.h"
 #include "scenes.h"
 #include "script.h"
+#include "unattended.h"
 
 #include "imgui.h"
 #include "sokol_app.h"
@@ -1986,6 +1987,7 @@ void Cleanup()
 
 int main( int argc, char** argv )
 {
+	lpUnattended(); // a crash on an unattended test machine exits, never waits at a dialog
 	Options& o = app.opt;
 	for ( int i = 1; i < argc; ++i )
 	{

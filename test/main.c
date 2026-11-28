@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "test_macros.h"
+#include "unattended.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -131,6 +132,7 @@ static int Usage( void )
 
 int main( int argc, char** argv )
 {
+	lpUnattended(); // a crash on an unattended test machine exits, never waits at a dialog
 	const char* only = NULL;
 	const char* catalogue = NULL;
 	bool list = false;
