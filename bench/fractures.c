@@ -102,6 +102,10 @@ static void lpBenchFractures_Take( lpBenchFractures* bf, const lpFractureJob* jo
 static void lpBenchFractureHook( void* context, const lpFractureJob* job )
 {
 	lpBenchFractures* bf = context;
+	if ( bf->nextHook != NULL )
+	{
+		bf->nextHook( bf->nextContext, job );
+	}
 	int index = bf->jobs;
 	lpBenchFractures_Take( bf, job, index );
 	if ( bf->record != NULL )
@@ -139,13 +143,15 @@ lpBenchFractures* lpBenchFractures_Begin( lpWorld* world, bool check, const char
 		lpWorld_CensusParts( world, &bf->parts );
 		bf->haveParts = true;
 	}
+	bf->nextHook = world->fractureHook;
+	bf->nextContext = world->fractureHookContext;
 	lpWorld_SetFractureHook( world, lpBenchFractureHook, bf );
 	return bf;
 }
 
 void lpBenchFractures_End( lpBenchFractures* bf, lpWorld* world )
 {
-	lpWorld_SetFractureHook( world, NULL, NULL );
+	lpWorld_SetFractureHook( world, bf->nextHook, bf->nextContext );
 	if ( bf->record != NULL )
 	{
 		fclose( bf->record );

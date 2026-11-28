@@ -364,16 +364,9 @@ typedef struct lpBond
 	uint32_t generation; // of the slot: bumped when it is reused
 	int nextFree;
 	bool alive;
-	// For the weld census; nothing decides on it and it is not hashed: 0 across a shared face, 1 made by lpTryBond's
-	// weld test, 2 the same across more than 0.1 mm (known only while a census runs)
-	uint8_t weld;
 } lpBond;
 
-// ---- the weld census (milestone 11a, C7; lpf_bench --check-welds) ----
-//
-// Every pair lpTryBond tries: bonded by a shared face, or asked the weld test (lpShape_NearlyOverlapExact), with the
-// pair's true distance (the tool's GJK) and the test's time. It counts and never decides: a world with a census steps
-// as one without. (C7 counted the float weld test beside the exact one; it went with the float pieces in C8.)
+// ---- welds ----
 
 // lpTryBond's weld margin (3 cm) in grid units, rounded up: the exact test's. And lpWorld_ValidateBondGeometry's 3.5 cm
 #define LP_WELD_MARGIN_GRID 1967
@@ -383,71 +376,19 @@ typedef struct lpBond
 // adds in floats, each under a unit off within the grid's range
 #define LP_WELD_FILTER ( (float)( LP_WELD_MARGIN_GRID + 2 ) / 65536.0f )
 
-#define LP_WELD_BINS 8 // true distances: to 0.1 mm, 1 mm, 1 cm, 3 cm, 3.5 cm, 4.25 cm, 6 cm, farther
-
-typedef struct lpWeldPair
+// What lpTryBond did with a pair whose bounds come within the filter, for a tool's hook (lpWorld_SetBondHook)
+typedef struct lpBondTry
 {
-	uint64_t tick;
-	int a, b;
-	float distance; // metres
-} lpWeldPair;
+	int a, b;	// the pieces
+	int parent; // in the step: the fractured piece that a is a cell of and b was a neighbour of; -1: an object being made
+	int bond;	// the bond made, or -1
+	// Bonded by a shared face (the float face test, at this tolerance, found this contact); else a bond is a weld
+	bool byFace;
+	float tolerance;
+	const lpContact* contact;
+} lpBondTry;
 
-// How the two faces of a shared-face bond lie by their exact planes. lpTryBond's face test is in floats
-// (lpShape_Contact: normals opposite within 2.6 degrees, the planes within 2 mm where the faces overlap), so it also
-// takes faces that are not on one plane: the census counts which.
-typedef enum lpFaceKind
-{
-	lp_faceExact,	 // on exactly opposite planes: what lpShape_ContactExact takes
-	lp_faceUnit,	 // exactly antiparallel, a grid unit apart: two authored parts, each rounded to the grid on its own
-	lp_faceApart,	 // exactly antiparallel, farther apart: across a sliver that became dust
-	lp_faceTurned,	 // tilted by under 1e-6 rad: an authored quarter turn whose quaternion is rounded in floats
-	lp_faceTilted,	 // tilted by more: a face a keeper merge bridged, against a neighbour's own
-	LP_FACE_KINDS
-} lpFaceKind;
-
-typedef struct lpWeldTally
-{
-	int64_t tried;	  // pairs whose bounds come within the margin
-	int64_t byFace;	  // bonded by a shared face
-	// The shared faces by the exact planes of the two faces with the largest patch (lpWeldCensus.faceKind; all zero
-	// without it): on exactly opposite planes, or how they miss that (lpFaceKind)
-	int64_t faceKinds[LP_FACE_KINDS];
-	int64_t examined; // the rest, asked the weld test
-	int64_t welds;	  // of them, welded
-	int64_t bins[LP_WELD_BINS]; // the welds by true distance
-	lpWeldPair farthest;
-	int64_t missed; // within the margin by the true distance (less 0.1 mm) and refused: none, by proof
-	lpWeldPair firstMissed;
-	// Pairs whose GJK distance differs by more than 0.1 mm with the two shapes exchanged (Box3D's GJK is not symmetric:
-	// PATCHES.md); the census takes the larger for the true distance
-	int64_t gjkTwoAnswers;
-	// Welds across more than 0.1 mm of air in the step: [the fractured parent was bonded to this neighbour by a face,
-	// by a weld where they touch, by a weld across more than 0.1 mm][to 1 mm, to 1 cm, to 3 cm, farther]
-	int64_t gaps[3][4];
-	lpWeldStats stats; // the weld test's: what decided each direction
-	uint64_t ticks;
-	uint64_t worstTicks, worstClipTicks; // in one step
-	uint64_t worstTick;					 // the step of worstTicks
-} lpWeldTally;
-
-typedef struct lpWeldCensus
-{
-	// The distance between the hulls of two point sets, for the bins of true distance: the tool's (Box3D's GJK, from
-	// the backend's extras). NULL: every pair counts as touching.
-	float ( *distance )( const lpVec3* a, int countA, const lpVec3* b, int countB );
-	// The kind (lpFaceKind) of a bond the float face test just made between two shapes, by their exact planes: the
-	// tool's. NULL: not counted.
-	int ( *faceKind )( const lpShape* a, const lpShape* b, float tolerance, const lpContact* contact );
-	lpWeldTally at[2]; // when an object is made, and in the step (a fractured piece's children against its neighbours)
-	// Set by the step around its calls: 0 outside it, else 1 + how the parent was bonded to the neighbour (lpBond.weld)
-	int parent;
-	bool gap; // the pair just examined is more than 0.1 mm apart
-	uint64_t tick; // of the step being summed
-	uint64_t stepTicks, stepClipTicks;
-} lpWeldCensus;
-
-// The last step's times folded into the worst (call before reading them)
-void lpWeldCensus_Finish( lpWeldCensus* census );
+typedef void lpBondHook( void* context, const lpWorld* world, const lpBondTry* tried );
 
 // A body named for good: its slot index plus the generation of that slot (indices are reused)
 typedef struct lpBodyRef
@@ -769,8 +710,9 @@ struct lpWorld
 	lpFractureWork* fractureWork[LP_MAX_WORKERS];
 	lpFractureHook* fractureHook; // lpWorld_SetFractureHook
 	void* fractureHookContext;
-	lpWeldCensus* weldCensus; // lpWorld_SetWeldCensus
-	lpWeldWork* weldWork;	  // room for the exact weld test, made when first needed
+	lpBondHook* bondHook; // lpWorld_SetBondHook
+	void* bondHookContext;
+	lpWeldWork* weldWork; // room for the exact weld test, made when first needed
 	lpObjectHook* objectHook; // lpWorld_SetObjectHook
 	void* objectHookContext;
 
@@ -844,7 +786,9 @@ int lpCompareBodyRef( const void* a, const void* b ); // by body, then generatio
 // bonds and dirty bodies (world.c)
 void lpBreakBond( lpWorld* w, int bondIndex );
 int lpAddBond( lpWorld* w, int a, int b, const lpContact* contact, uint8_t joint );
-void lpTryBond( lpWorld* w, int a, int b );
+// Bonds two pieces of one body if they share a face or come within the weld margin. parent: the fractured piece a is a
+// cell of (b was its neighbour), or -1 when an object is made; only a bond hook reads it.
+void lpTryBond( lpWorld* w, int a, int b, int parent );
 void lpMarkDirty( lpWorld* w, int bodyIndex );
 
 // impacts (impact.c), connectivity (split.c)
@@ -863,10 +807,10 @@ void lpApplyForces( lpWorld* w );
 // simulation: the job is const, and its output digest is checked unchanged after the call (a hard failure, in every
 // build). Not in lpf.h: the job is an internal type.
 void lpWorld_SetFractureHook( lpWorld* world, lpFractureHook* fn, void* context );
-// For tools (lpf_bench --check-welds; world.c): the census (zeroed by the caller, who owns it and sets its distance
-// function) counts every pair lpTryBond tries from now on; NULL removes it. It cannot change the simulation: it only
-// reads.
-void lpWorld_SetWeldCensus( lpWorld* world, lpWeldCensus* census );
+// For tools (the weld census, check/wcensus.h: lpf_bench --check-welds; world.c): fn( context, world, tried ) sees
+// every pair lpTryBond tries from now on, once it is decided; NULL removes it. It cannot change the simulation: the
+// world is const.
+void lpWorld_SetBondHook( lpWorld* world, lpBondHook* fn, void* context );
 // For tools (tests of milestone 11a's authored parts; world.c): fn( context, world, def, body, first ) sees every object
 // lpCreateObject makes, once its pieces are attached and bonded: the def as given (its parts in the object frame), its
 // body, and where its pieces start in that body's piece list (each from there on names its part, lpPiece.part; a part

@@ -2,78 +2,18 @@
 
 #include "welds.h"
 
-#include "phys_extra.h"
-
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 
-// The kind of a shared-face bond by the exact planes of its two faces: the face of a that the contact's normal is
-// (the one with the largest patch), and of b's faces that the float test pairs with it (opposite within its angle, and
-// within its tolerance at the patch: measured here at the contact's centroid) the most opposite one.
-static int FaceKind( const lpShape* a, const lpShape* b, float tolerance, const lpContact* contact )
-{
-	lpContact exact;
-	if ( lpShape_ContactExact( a, b, &exact ) && exact.area >= LP_BOND_MIN_AREA )
-	{
-		return lp_faceExact;
-	}
-	int fa = 0;
-	lpVec3 n = contact->normal;
-	while ( fa < a->faceCount - 1 && ( a->faces[fa].plane.normal.x != n.x || a->faces[fa].plane.normal.y != n.y ||
-									   a->faces[fa].plane.normal.z != n.z ) )
-	{
-		fa += 1;
-	}
-	lpPlane planeA = a->faces[fa].plane;
-	int fb = -1;
-	float most = 0.0f;
-	for ( int f = 0; f < b->faceCount; ++f )
-	{
-		lpPlane planeB = b->faces[f].plane;
-		float dot = lpDot( planeA.normal, planeB.normal );
-		float gap = lpAbsFloat( lpDot( planeB.normal, contact->centroid ) - planeB.offset );
-		if ( dot <= -0.999f && gap <= tolerance && ( fb < 0 || dot < most ) )
-		{
-			fb = f;
-			most = dot;
-		}
-	}
-	if ( fb < 0 )
-	{
-		return lp_faceTilted;
-	}
-	const lpIPlane* p = a->planes + fa;
-	const lpIPlane* q = b->planes + fb;
-	if ( p->n[0] == -q->n[0] && p->n[1] == -q->n[1] && p->n[2] == -q->n[2] )
-	{
-		// A grid unit along the normal's largest component is that component in d
-		int64_t gap = llabs( (long long)( p->d + q->d ) );
-		int64_t unit = llabs( (long long)p->n[0] );
-		unit = llabs( (long long)p->n[1] ) > unit ? llabs( (long long)p->n[1] ) : unit;
-		unit = llabs( (long long)p->n[2] ) > unit ? llabs( (long long)p->n[2] ) : unit;
-		return gap <= unit ? lp_faceUnit : lp_faceApart;
-	}
-	double u[3] = { (double)p->n[0], (double)p->n[1], (double)p->n[2] };
-	double m[3] = { (double)q->n[0], (double)q->n[1], (double)q->n[2] };
-	double c[3] = { u[1] * m[2] - u[2] * m[1], u[2] * m[0] - u[0] * m[2], u[0] * m[1] - u[1] * m[0] };
-	double sin2 = ( c[0] * c[0] + c[1] * c[1] + c[2] * c[2] ) /
-				  ( ( u[0] * u[0] + u[1] * u[1] + u[2] * u[2] ) * ( m[0] * m[0] + m[1] * m[1] + m[2] * m[2] ) );
-	return sin2 < 1e-12 ? lp_faceTurned : lp_faceTilted;
-}
-
 lpWeldCensus* lpBenchWelds_Begin( lpWorld* world )
 {
-	lpWeldCensus* census = calloc( 1, sizeof( lpWeldCensus ) );
-	census->distance = lpPhys_HullDistance;
-	census->faceKind = FaceKind;
-	lpWorld_SetWeldCensus( world, census );
-	return census;
+	return lpWeldCensus_Create( world );
 }
 
 int lpBenchWelds_Violations( const lpWeldCensus* census )
 {
-	return (int)( census->at[0].missed + census->at[1].missed );
+	return (int)( census->at[0].missed + census->at[1].missed + census->at[0].disagreed + census->at[1].disagreed );
 }
 
 static void PrintTally( const lpWeldTally* t, const char* when, bool inStep )

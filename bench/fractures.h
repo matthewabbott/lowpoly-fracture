@@ -13,6 +13,8 @@ typedef struct lpBenchFractures
 {
 	bool check;
 	FILE* record;
+	lpFractureHook* nextHook; // the fracture hook that was set before this one (the weld census's): called first
+	void* nextContext;
 	int tick;
 	int jobs;		   // every job, those that left their piece whole too; a job's index here is its record's
 	int patterns[5];   // jobs by pattern: impact, grain, radial, masonry, snap

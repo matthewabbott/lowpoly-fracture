@@ -3180,6 +3180,19 @@ recordings' digests are the same after each. The core's size is `tools/size.py`'
   still make float shapes (`lpShape_Create`, 16 places: hulls of quickhull's polyhedra against ours, and the float
   face test).
 
+- **The weld census leaves the engine.** It was in `world.c` (its tallies, its own run of the weld test, its
+  timers), with a byte on every bond (`lpBond.weld`, whose value depended on whether a census was attached) and an
+  array in the fracture integration that only it read. The engine now has a hook (`lpWorld_SetBondHook`: what
+  `lpTryBond` did with each pair it tried: the pieces, the bond, a shared face with its contact or a weld, and
+  whether the pair is a broken piece's cell and neighbour), and `lpTryBond` reads as what it decides. The census is
+  `check/wcensus.c/.h` in `lpf_check`, where the test that runs it (`TestWeldCensus`) reaches it as the bench does:
+  it asks Box3D's GJK and names the shared faces' kinds itself (no callbacks), remembers how each bond was made by
+  the bond's slot and generation, and takes how a breaking piece holds its neighbours in the fracture hook, before
+  the piece goes (`lpf_bench`'s own fracture hook calls the one set before it). It also counts where its own run of
+  the weld test and the engine's disagree: none. Its counts on the twelve rungs are the same number for number as
+  before the move, at creation and in the step, and the hashes are the runs' without it. The core: 29,700 lines to
+  29,540.
+
 ## What is left, and the owner's decisions for it (2026-10-07; written down 2026-11-27)
 
 These decisions lived only in a session's private notes until the move to the Spark. Steps C5 to C8 are as planned

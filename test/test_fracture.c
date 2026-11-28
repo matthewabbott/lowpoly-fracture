@@ -6,6 +6,7 @@
 #include "test_pattern.h"
 #include "test_quick.h"
 #include "test_sim.h"
+#include "wcensus.h"
 #include "whull.h"
 #include "xmerge.h"
 #include "xpattern.h"
@@ -1428,9 +1429,7 @@ static int TestCellHulls( void )
 static int TestWeldCensus( void )
 {
 	uint64_t hashes[2];
-	static lpWeldCensus census;
-	memset( &census, 0, sizeof( census ) );
-	census.distance = lpPhys_HullDistance;
+	lpWeldCensus* census = NULL;
 	for ( int k = 0; k < 2; ++k )
 	{
 		lpWorldDef def = lpDefaultWorldDef();
@@ -1438,7 +1437,7 @@ static int TestWeldCensus( void )
 		lpWorld* world = lpCreateWorld( &def );
 		if ( k == 1 )
 		{
-			lpWorld_SetWeldCensus( world, &census ); // before the scene, for its own welds
+			census = lpWeldCensus_Create( world ); // before the scene, for its own welds
 		}
 		lpBuildScene( world, lp_sceneKeep );
 		for ( int tick = 0; tick < 240; ++tick )
@@ -1449,9 +1448,9 @@ static int TestWeldCensus( void )
 		hashes[k] = lpWorld_Hash( world );
 		lpDestroyWorld( world );
 	}
-	lpWeldCensus_Finish( &census );
-	const lpWeldTally* made = census.at;
-	const lpWeldTally* step = census.at + 1;
+	lpWeldCensus_Finish( census );
+	const lpWeldTally* made = census->at;
+	const lpWeldTally* step = census->at + 1;
 	printf( "  the keep's own welds: %lld pairs examined, %lld welded (farthest %.2f cm); in 240 steps: %lld examined, %lld "
 			"welded (farthest %.2f cm); within the margin and refused %lld\n",
 			(long long)made->examined, (long long)made->welds, 100.0 * (double)made->farthest.distance, (long long)step->examined,
@@ -1459,12 +1458,13 @@ static int TestWeldCensus( void )
 	ENSURE( hashes[0] == hashes[1] );
 	ENSURE( made->examined > 100 && made->welds > 100 );
 	ENSURE( step->examined > 500 && step->welds > 200 );
-	ENSURE( made->missed == 0 && step->missed == 0 );
+	ENSURE( made->missed == 0 && step->missed == 0 && made->disagreed == 0 && step->disagreed == 0 );
 	// Bins 0 to 3 are within 3 cm; the last is beyond 6 cm
 	ENSURE( made->bins[0] + made->bins[1] + made->bins[2] + made->bins[3] == made->welds );
 	ENSURE( step->bins[LP_WELD_BINS - 1] == 0 );
 	const lpWeldStats* did = &step->stats;
 	ENSURE( did->directions[lp_weldCheckedYes] > 0 && did->directions[lp_weldCheckedNo] > 0 && did->overflows == 0 );
+	lpWeldCensus_Destroy( census );
 	return 0;
 }
 
