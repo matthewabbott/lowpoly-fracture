@@ -316,7 +316,10 @@ static int TestTemplateRounding( void )
 	int ta = lpWorld_AddTemplate( a, &def );
 	fesetround( FE_DOWNWARD );
 	int tb = lpWorld_AddTemplate( b, &def );
-	bool repaired = fegetround() == FE_TONEAREST;
+	// Whether the control word the simulation computes with is clean after the call: the guard itself is asked, not
+	// fegetround, which on x86-64 reads the x87 word (fesetround sets that and MXCSR; the simulation is SSE, and the
+	// guard rightly puts back MXCSR alone)
+	bool repaired = lpFpGuard() == false;
 	fesetround( FE_TONEAREST );
 	ENSURE( ta == 0 && tb == 0 );
 	ENSURE( repaired && b->fpRepairs == 1 && a->fpRepairs == 0 );
