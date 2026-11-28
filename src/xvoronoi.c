@@ -2,8 +2,6 @@
 
 #include "xvoronoi.h"
 
-#include "fcheck.h"
-
 #include <math.h>
 
 // Keys are unique (the site index is in the low bits), so any correct sort gives the same order (as fracture.c's)

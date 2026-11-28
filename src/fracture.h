@@ -267,10 +267,19 @@ int lpFracture_RunPattern( const lpFractureJob* job, lpFractureWork* work, lpSha
 // Frees the cells and hulls a job still owns
 void lpFracture_FreeJob( lpFractureJob* job );
 
+// The digest of a finished job's output, exact bits in job order: every cell (vertices, faces with planes, tags and
+// materials, loops, volume, centroid, radius, bounds, and its exact form: integer planes and triples), its site, and
+// with two cells or more its class and its physics hull's points, planes and face loops; then every bond with its
+// contact. A replay compares it with the recorded one (lpf_bench --replay-fractures).
+uint64_t lpFractureJob_Digest( const lpFractureJob* job );
+// The digest of what a job was given: everything its snapshot holds, which is all its run and its integration read
+// beside its output. The world asks both before and after a fracture hook (a hook may change nothing of a job).
+uint64_t lpFractureJob_InputDigest( const lpFractureJob* job );
+
 // What sees each finished job (lpWorld_SetFractureHook, world.h)
 typedef void lpFractureHook( void* context, const lpFractureJob* job );
 
-// The stages of lpFracture_RunJob that the validators (fcheck.h) run again on their own copies:
+// The stages of lpFracture_RunJob that the validators (check/fcheck.h) run again on their own copies:
 // a pattern cell's fate before the merge, once it is in the body frame (ejecta inside the break radius go by volume,
 // slivers outside it turn to dust, the rest stay; a masonry cell's site says which it is);
 uint8_t lpFracture_ClassifyCell( const lpFractureJob* job, const lpShape* cell, int site );

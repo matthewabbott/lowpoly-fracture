@@ -2,7 +2,7 @@
 // Impacts: which pieces a blast, shot or hard collision reaches, fracturing them in three phases (see "fracture
 // jobs"), damaging bonds, detonators, blast forces on debris, and turning physics hit events into impacts.
 
-#include "fcheck.h"
+#include "fracture.h"
 #include "tasks.h"
 #include "world.h"
 

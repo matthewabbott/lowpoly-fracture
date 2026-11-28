@@ -1053,3 +1053,199 @@ void lpFracture_FreeJob( lpFractureJob* job )
 	}
 	job->cellCount = 0;
 }
+
+// ---- digests ----
+
+static uint32_t lpBitsOf( float x )
+{
+	uint32_t u;
+	memcpy( &u, &x, 4 );
+	return u;
+}
+
+static uint64_t lpDigestU32( uint64_t h, uint32_t v )
+{
+	return lpHashWords( h, &v, sizeof( v ) );
+}
+
+static uint64_t lpDigestFloat( uint64_t h, float x )
+{
+	return lpDigestU32( h, lpBitsOf( x ) );
+}
+
+static uint64_t lpDigestVec3( uint64_t h, lpVec3 v )
+{
+	h = lpDigestFloat( h, v.x );
+	h = lpDigestFloat( h, v.y );
+	return lpDigestFloat( h, v.z );
+}
+
+static uint64_t lpDigestPlane( uint64_t h, const lpIPlane* plane )
+{
+	for ( int k = 0; k < 3; ++k )
+	{
+		h = lpDigestU32( h, (uint32_t)plane->n[k] );
+	}
+	h = lpDigestU32( h, (uint32_t)( (uint64_t)plane->d & 0xFFFFFFFFu ) );
+	return lpDigestU32( h, (uint32_t)( (uint64_t)plane->d >> 32 ) );
+}
+
+static uint64_t lpDigestShape( uint64_t h, const lpShape* s )
+{
+	h = lpDigestU32( h, (uint32_t)s->vertexCount );
+	h = lpDigestU32( h, (uint32_t)s->faceCount );
+	h = lpDigestU32( h, (uint32_t)s->indexCount );
+	for ( int i = 0; i < s->vertexCount; ++i )
+	{
+		h = lpDigestVec3( h, s->vertices[i] );
+	}
+	for ( int f = 0; f < s->faceCount; ++f )
+	{
+		const lpFace* face = s->faces + f;
+		h = lpDigestVec3( h, face->plane.normal );
+		h = lpDigestFloat( h, face->plane.offset );
+		h = lpDigestU32( h, face->first );
+		h = lpDigestU32( h, face->count );
+		h = lpDigestU32( h, face->material );
+		h = lpDigestU32( h, (uint32_t)face->tag );
+	}
+	h = lpHashWords( h, s->indices, (size_t)s->indexCount );
+	h = lpDigestFloat( h, s->volume );
+	h = lpDigestVec3( h, s->centroid );
+	h = lpDigestFloat( h, s->radius );
+	h = lpDigestVec3( h, s->bounds.lowerBound );
+	h = lpDigestVec3( h, s->bounds.upperBound );
+	// The exact form, which the next cut, the anchor and the welds read: a plane per face, a triple per vertex
+	h = lpDigestU32( h, s->planes != NULL ? 1u : 0u );
+	for ( int f = 0; f < s->faceCount && s->planes != NULL; ++f )
+	{
+		h = lpDigestPlane( h, s->planes + f );
+	}
+	if ( s->triples != NULL )
+	{
+		h = lpHashWords( h, s->triples, 3 * (size_t)s->vertexCount );
+	}
+	return h;
+}
+
+// What the job was given, field by field (everything its snapshot holds: lpFractureJob_Write, check/fcheck.h)
+uint64_t lpFractureJob_InputDigest( const lpFractureJob* job )
+{
+	uint64_t h = LP_HASH_INIT;
+	h = lpDigestU32( h, (uint32_t)job->piece );
+	h = lpDigestVec3( h, job->localImpact );
+	h = lpDigestVec3( h, job->center );
+	h = lpHashWords( h, &job->impact.point, sizeof( job->impact.point ) );
+	h = lpDigestVec3( h, job->impact.direction );
+	h = lpDigestFloat( h, job->impact.radius );
+	h = lpDigestFloat( h, job->impact.energy );
+	h = lpDigestFloat( h, job->impact.impulse );
+	h = lpDigestU32( h, job->impact.explosion ? 1u : 0u );
+	h = lpDigestFloat( h, job->particleVolume );
+	h = lpDigestFloat( h, job->ghostVolume );
+	h = lpDigestFloat( h, job->lightVolume );
+	h = lpDigestFloat( h, job->mergeSlack );
+	h = lpDigestU32( h, (uint32_t)job->chipSplits );
+	h = lpDigestU32( h, job->underLoad ? 1u : 0u );
+	const lpFractureInput* in = &job->input;
+	h = lpDigestVec3( h, in->impact );
+	h = lpDigestFloat( h, in->radius );
+	h = lpDigestFloat( h, in->fragmentSize );
+	h = lpDigestFloat( h, in->plateSize );
+	h = lpDigestU32( h, (uint32_t)in->maxCells );
+	h = lpDigestFloat( h, in->absorbVolume );
+	h = lpDigestU32( h, (uint32_t)in->pattern );
+	h = lpDigestVec3( h, in->axis );
+	h = lpDigestFloat( h, in->stretch );
+	h = lpDigestU32( h, in->interiorMaterial );
+	h = lpHashWords( h, &in->seed, sizeof( in->seed ) );
+	h = lpDigestU32( h, in->snap ? 1u : 0u );
+	h = lpDigestFloat( h, in->courseHeight );
+	h = lpDigestFloat( h, in->brickLength );
+	h = lpDigestVec3( h, in->gridOrigin );
+	h = lpDigestVec3( h, in->gridImpact );
+	h = lpDigestFloat( h, in->outerRadius );
+	h = lpHashWords( h, &in->planSeed, sizeof( in->planSeed ) );
+	const lpPoly* poly = &job->poly;
+	h = lpDigestU32( h, (uint32_t)poly->vertexCount );
+	h = lpDigestU32( h, (uint32_t)poly->faceCount );
+	h = lpDigestU32( h, (uint32_t)poly->indexCount );
+	for ( int i = 0; i < poly->vertexCount; ++i )
+	{
+		h = lpDigestVec3( h, poly->vertices[i] );
+	}
+	for ( int f = 0; f < poly->faceCount; ++f )
+	{
+		const lpFace* face = poly->faces + f;
+		h = lpDigestVec3( h, face->plane.normal );
+		h = lpDigestFloat( h, face->plane.offset );
+		h = lpDigestU32( h, face->first );
+		h = lpDigestU32( h, face->count );
+		h = lpDigestU32( h, face->material );
+		h = lpDigestU32( h, (uint32_t)face->tag );
+		h = lpDigestPlane( h, job->planes + f );
+	}
+	h = lpHashWords( h, poly->indices, (size_t)poly->indexCount );
+	h = lpHashWords( h, job->triples, 3 * (size_t)poly->vertexCount );
+	for ( int k = 0; k < 3; ++k )
+	{
+		h = lpDigestU32( h, (uint32_t)job->grain[k] );
+	}
+	return lpMix64( h );
+}
+
+uint64_t lpFractureJob_Digest( const lpFractureJob* job )
+{
+	uint64_t h = LP_HASH_INIT;
+	h = lpDigestU32( h, (uint32_t)job->cellCount );
+	h = lpDigestU32( h, (uint32_t)job->bondCount );
+	h = lpDigestU32( h, job->leftWhole ? 1u : 0u );
+	bool classified = job->cellCount >= 2; // below that the job stopped after the pattern: classes and hulls are unset
+	for ( int i = 0; i < job->cellCount; ++i )
+	{
+		h = lpDigestShape( h, job->cells[i] );
+		h = lpDigestU32( h, (uint32_t)job->cellSites[i] );
+		if ( classified == false )
+		{
+			continue;
+		}
+		h = lpDigestU32( h, job->cellClass[i] );
+		const lpPhysHull* hull = job->hulls[i];
+		if ( hull == NULL )
+		{
+			h = lpDigestU32( h, 0xFFFFFFFFu );
+			continue;
+		}
+		int vertices = lpPhys_GetHullVertexCount( hull );
+		int faces = lpPhys_GetHullFaceCount( hull );
+		h = lpDigestU32( h, (uint32_t)vertices );
+		h = lpDigestU32( h, (uint32_t)faces );
+		for ( int k = 0; k < vertices; ++k )
+		{
+			h = lpDigestVec3( h, lpPhys_GetHullPoint( hull, k ) );
+		}
+		for ( int k = 0; k < faces; ++k )
+		{
+			lpPlane plane = lpPhys_GetHullPlane( hull, k );
+			h = lpDigestVec3( h, plane.normal );
+			h = lpDigestFloat( h, plane.offset );
+			// and the face's loop: the hull's features are what collision reads
+			uint8_t loop[LP_PHYS_MAX_POINTS];
+			int count = lpPhys_GetHullFace( hull, k, loop, LP_PHYS_MAX_POINTS );
+			h = lpDigestU32( h, (uint32_t)count );
+			h = lpHashWords( h, loop, (size_t)( count > 0 ? count : 0 ) );
+		}
+	}
+	for ( int i = 0; i < job->bondCount; ++i )
+	{
+		const lpCellBond* b = job->bonds + i;
+		h = lpDigestU32( h, (uint32_t)b->a );
+		h = lpDigestU32( h, (uint32_t)b->b );
+		h = lpDigestFloat( h, b->contact.area );
+		h = lpDigestVec3( h, b->contact.centroid );
+		h = lpDigestVec3( h, b->contact.normal );
+		h = lpDigestFloat( h, b->contact.h1 );
+		h = lpDigestFloat( h, b->contact.h2 );
+	}
+	return lpMix64( h );
+}

@@ -6,7 +6,7 @@
 // and is no fault: what a hull holds is asked of the hulls themselves (after their welds).
 //   lpf_bench --growth stone:6,3,3 [--hit 0.6,14000] [--lineages 200] [--generations 10] [--workers 1,8]
 //     [--check-fractures]
-// With --check-fractures every job is validated (src/fcheck.h: "fractures exactly", and each cell's hull from its own
+// With --check-fractures every job is validated (check/fcheck.h: "fractures exactly", and each cell's hull from its own
 // faces); with several worker counts the jobs' digests must agree.
 #pragma once
 

@@ -3153,6 +3153,18 @@ no pair bonded twice in a job, 245 live bonds at the end, one a pair. With the f
 first shot (18 pairs bonded twice in the first job). The reviewer's probe: no pair bonded more than once on any
 rung. The exit check passes (`check-fractures.py --all --strict`, gcc and clang).
 
+### The simplifications (both reviewers; no hash changes)
+
+Each is its own commit, and none changes a hash or a count: the 24 hashes, the exit check's output and the
+recordings' digests are the same after each. The core's size is `tools/size.py`'s (`src/` and `include/lpf/`).
+
+- **The fracture checks leave the engine.** `fcheck.c/.h` (2,409 lines: job snapshots, the validators, the census of
+  parts) was compiled into the core, which used two functions of it, the digests asked around a fracture hook. It is
+  now `check/`, a library of its own (`lpf_check`) that `lpf_test` and `lpf_bench` link (2,213 lines); `src/`,
+  `scenes/` and `app/` do not have its directory to include from. The digests (`lpFractureJob_Digest`,
+  `_InputDigest`) are beside the job in `src/fracture.c` (190 lines), and `xvoronoi.c`'s include of `fcheck.h`,
+  which it needed for nothing, is gone. The core: 53 files and 31,908 lines before, 51 and 29,700 after.
+
 ## What is left, and the owner's decisions for it (2026-10-07; written down 2026-11-27)
 
 These decisions lived only in a session's private notes until the move to the Spark. Steps C5 to C8 are as planned

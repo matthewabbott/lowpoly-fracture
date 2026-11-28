@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Milestone 11a's fracture check: lpf_bench --check-fractures on four rungs at 1 and 8 workers (src/fcheck.h).
+"""Milestone 11a's fracture check: lpf_bench --check-fractures on four rungs at 1 and 8 workers (check/fcheck.h).
 
   python3 tools/check-fractures.py               # keep, barrage, siege, town: two tables; JSON in build/fractures/
   python3 tools/check-fractures.py --record      # also each rung's recording, build/fractures/<rung>.lpfr

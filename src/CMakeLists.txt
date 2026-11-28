@@ -5,8 +5,6 @@ add_library(lpf_core OBJECT
 	debris.c
 	facet.c
 	facet.h
-	fcheck.c
-	fcheck.h
 	fracture.c
 	fracture.h
 	gait.c
@@ -66,7 +64,8 @@ lpf_warnings(lpf_core)
 # A relative path would get round that, so every configure (CI configures afresh) also scans our sources for one.
 file(GLOB lpf_seam_sources
 	${PROJECT_SOURCE_DIR}/src/*.[ch] ${PROJECT_SOURCE_DIR}/include/lpf/*.h ${PROJECT_SOURCE_DIR}/scenes/*.[ch]
-	${PROJECT_SOURCE_DIR}/test/*.[ch] ${PROJECT_SOURCE_DIR}/bench/*.c ${PROJECT_SOURCE_DIR}/app/sandbox/*.cpp
+	${PROJECT_SOURCE_DIR}/test/*.[ch] ${PROJECT_SOURCE_DIR}/bench/*.c ${PROJECT_SOURCE_DIR}/check/*.[ch]
+	${PROJECT_SOURCE_DIR}/app/sandbox/*.cpp
 	${PROJECT_SOURCE_DIR}/app/sandbox/*.h)
 foreach(source ${lpf_seam_sources})
 	if(NOT source MATCHES "phys_box3d[.]c$")

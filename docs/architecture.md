@@ -5,6 +5,7 @@ app/sandbox  (C++20, sokol D3D11 + Dear ImGui)   tools, camera, record/replay, r
 scenes/      (C17)  procedural low-poly kit: walls, houses, trees, fences, tower, pile, lumber, ruins, yard, keep, track, mech yard;
                     the car, crane and hexapod kits; scripted bombardment and drivers
 src/         (C17)  lpf: the destruction core               include/lpf/lpf.h is the whole public API
+check/       (C17)  lpf_check: fracture jobs checked, for the tests and the bench; the engine does not link it
 extern/box3d (C17)  physics, pinned (extern/box3d/PATCHES.md)
 ```
 

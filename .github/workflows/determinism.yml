@@ -141,7 +141,7 @@ jobs:
           [ "$codes" = " 6 6 0" ] && grep -q "peer [12] left" out/leave_host.txt && grep -q "peer [12] left" out/leave_peer.txt
 
       # One leg runs milestone 11a's exit check on four rungs (keep, barrage, siege, town) at 1 and 8 workers: every
-      # fracture job of the runs validated (src/fcheck.h: the cells tile their piece, overlap nowhere, share exact
+      # fracture job of the runs validated (check/fcheck.h: the cells tile their piece, overlap nowhere, share exact
       # planes with their siblings; every physics hull from its cell's own faces), and the same counts at both worker
       # counts. About 40 s; the tables go into the leg's artifact.
       - name: Fractures exactly

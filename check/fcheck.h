@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
-// Fracture jobs checked (milestone 11a): a job's snapshot to and from bytes, the digest of what it produced, and the
-// validators that say what "fractures exactly" means, with the census of coordinates and edges the exact grid needs.
+// Fracture jobs checked (milestone 11a): a job's snapshot to and from bytes and the validators that say what
+// "fractures exactly" means, with the census of coordinates and edges the exact grid needs. A library of its own
+// (lpf_check) for the tests and the bench: the engine does not link it (a job's digests, which the engine asks around
+// a fracture hook, are beside the job in src/fracture.h).
 // Pure (the validators re-run a job's pattern and stages on their own copies), but for the census of a world's parts.
 // No file I/O: lpf_bench --check-fractures, --record-fractures and --replay-fractures do that (bench/fractures.c).
 // Validators run sequentially (in phase 3, or in a replay); nothing they compute reaches the simulation. A cell with
@@ -10,7 +12,7 @@
 
 #include "fracture.h"
 
-// ---- snapshots and digests ----
+// ---- snapshots ----
 
 // 2: the masonry plan's impact, outer radius and seed; 3: the piece's exact form; 4: whether the job is under load;
 // 5: no float clip's tolerance and no flag for a job without its exact form (milestone 11a's C8: there is none);
@@ -33,15 +35,6 @@ bool lpFractureJob_Read( lpFractureJob* job, const uint8_t* bytes, int size );
 // A job for replays and checks, with its bonds array and no cells; destroying it frees its cells and hulls too
 lpFractureJob* lpFractureJob_Create( void );
 void lpFractureJob_Destroy( lpFractureJob* job );
-
-// The digest of a finished job's output, exact bits in job order: every cell (vertices, faces with planes, tags and
-// materials, loops, volume, centroid, radius, bounds, and its exact form: integer planes and triples), its site, and
-// with two cells or more its class and its physics hull's points, planes and face loops; then every bond with its
-// contact. A replay compares it with the recorded one.
-uint64_t lpFractureJob_Digest( const lpFractureJob* job );
-// The digest of what a job was given: everything its snapshot holds, which is all its run and its integration read
-// beside its output. The world asks both before and after a fracture hook (a hook may change nothing of a job).
-uint64_t lpFractureJob_InputDigest( const lpFractureJob* job );
 
 // Sums one job's stats into a total (counts and times added, maxima kept)
 void lpFractureStats_Add( lpFractureStats* total, const lpFractureStats* one );

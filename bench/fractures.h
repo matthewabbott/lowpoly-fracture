@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// lpf_bench's fracture tools (milestone 11a), through the core's fracture hook (src/fcheck.h does the work):
+// lpf_bench's fracture tools (milestone 11a), through the core's fracture hook (check/fcheck.h does the work):
 //   --check-fractures         validate every fracture job of a run, and count what the jobs did
 //   --record-fractures path   every job's snapshot and output digest, from the first worker count's run
 //   --replay-fractures path   run recorded jobs alone, compare their digests, time their stages (--job k, --repeat n)

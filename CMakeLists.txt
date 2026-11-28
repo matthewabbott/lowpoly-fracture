@@ -99,6 +99,10 @@ add_subdirectory(src)
 add_subdirectory(scenes)
 add_subdirectory(app/net)
 
+if(LPF_TESTS OR LPF_BENCH)
+	add_subdirectory(check)
+endif()
+
 if(LPF_TESTS)
 	enable_testing()
 	add_subdirectory(test)

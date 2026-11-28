@@ -825,6 +825,11 @@ design:
   face to face on one exact plane are known since 11a), or ghost-edge handling between static hulls (a contact
   normal against a face that a neighbour's face covers is refused, which the exact planes decide without a
   tolerance). `TestSeamLikeParts` measures it.
+- A bond over a bent contact. Two pieces hold one bond (milestone 11a's review), and where a keeper merge gave one
+  of them several facets against the other the bond is one patch with the facets' areas summed and the largest
+  facet's normal. Measured on 5,500 such bonds the area vectors sum to 93% of the areas, and to under 70% for 3%
+  of them. A question for the new core's stress model, not built: a bond that carries each facet's normal, or its
+  area as a vector.
 - Global keys for runtime objects (deferred from milestone 10): an index with its generation names an object only while
   every machine steps every unit; stepping units in isolation needs keys that do not depend on allocation order.
 - The world-wide budgets that couple units unseen today (milestone 10's E3): fracture jobs per step, the stress share,
