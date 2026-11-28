@@ -881,6 +881,17 @@ because that run keeps 42% more contacts awake, and 1.97 to 2.37 across the seve
   from the faces as they are would fail for them, and a failed hull is dust: C6 must weld the clusters (or C7's welds
   must remove them first), not just measure them.
 - 9 merges in all were not tried for having more than 128 vertices together (walls 2, barrage 6, siege 1).
+- **One such cell has already turned to dust.** On the felled tower with its shots moved (S5's perturbed runs;
+  `tools/perturb-script.py scripts/tower_topple.txt 49`, at the commit that removed `lpShove`'s spin term), tick 159: a
+  keeper cell of 122 vertices and 63 faces (183 edges), 0.23 m^3 of stone, whose quickhull still had 129 edges after
+  its welding (Box3D: "hull final half edge count of 258 exceeds limit of 256"). No hull, so dust: volume lost by no
+  rule (`hullFailsLarge`, `hullFailVolume`). 1 cell in 108 runs; none on the ladder.
+- **C6's exit, added:** `hullFailVolume` is 0 on the ladder and on S5's 108 perturbed runs. A cell over the limit must
+  never become dust (the lead, 2026-11-28): the physics hull need not be exact. It may be made from the cell's
+  canonical floats with vertices welded in a fixed order within a fraction of Box3D's linear slop, and what is still
+  over the limit gets a reduced hull that keeps its volume within a stated tolerance, counted. The exact form stays as
+  it is for fracture and the validators. A cheap first step for the list: on NULL, quickhull again on the points
+  welded to a 0.1 mm grid (it may not bring a 183-edge cell under 128, so it is not the whole answer).
 - The render mesh drops a face's vertices within 0.1 mm of the one before (`LP_FACET_WELD`): a log's end drew 76
   triangles for 40 vertices and draws 48 (40 in floats).
 

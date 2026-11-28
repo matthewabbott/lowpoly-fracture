@@ -1030,6 +1030,15 @@ the creatures milestone.
 A dry-laid tower struck with a felling cut comes down, but not reliably toward the cut (catalogue S5; ten blocks to a
 ring do not hinge the same way twice). What would make it hinge: a mortared or bonded tower, or a felling rule.
 
+### A block squeezed out from under a collapse
+
+On the felled tower (catalogue S5), one perturbed run in 108 shoots a 44 t arc of six blocks out from under the
+falling tower at 31 m/s: born of a split at 0.2 m/s, it gains up to 12.6 m/s a tick for 8 ticks with nothing but
+contacts on it, more energy than the fall above it has. A contact-solver defect (Box3D's, with deep overlap right
+after a split), recorded and not tuned away; the core of milestone 12 must not inherit it. To see it:
+`python3 tools/perturb-script.py scripts/tower_topple.txt 46`, at the commit that removed `lpShove`'s spin term, body
+914 from tick 105.
+
 ### Mining NVIDIA Blast for ideas
 
 Informs milestone 11b (cutting) and the fracture work after it; deferred out of milestone 11 by the owner

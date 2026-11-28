@@ -1300,18 +1300,66 @@ static int BodiesFasterThan( const lpWorld* world, float speed )
 	return count;
 }
 
+// The fastest body above the ground (its centre no lower than 1 m under the ground's top: a fragment that leaves the
+// scene's ground slab falls until the kill depth takes it, 50 m down and past 30 m/s, and is nobody's concern), and
+// the largest gain in speed any body older than three ticks made since the step before (lastSpeed and lastSeen: the
+// caller's, a slot per body, zeroed at the start)
+#define TOWER_BODIES 8192
+static float FastestAboveGround( const lpWorld* world, float* lastSpeed, uint32_t* lastSeen, int tick, float* kick, int* fell )
+{
+	float fastest = 0.0f;
+	*kick = 0.0f;
+	for ( int i = 0; i < world->bodies.count && i < TOWER_BODIES; ++i )
+	{
+		const lpBody* body = world->bodies.data + i;
+		if ( body->alive == false || ( body->kind != lp_kindDebris && body->kind != lp_kindGhost ) )
+		{
+			lastSeen[i] = 0;
+			continue;
+		}
+		bool loose = body->kind == lp_kindGhost;
+		float y = (float)( loose ? body->com.y : lpPhys_GetWorldCenter( world->phys, body->id ).y );
+		float speed = lpLength( loose ? body->v : lpPhys_GetLinearVelocity( world->phys, body->id ) );
+		bool known = lastSeen[i] == body->generation + 1;
+		bool old = (uint64_t)tick > body->createdTick + 3;
+		if ( y < -1.0f )
+		{
+			*fell += known && lastSpeed[i] >= 0.0f ? 1 : 0;
+			lastSpeed[i] = -1.0f; // counted once
+		}
+		else
+		{
+			fastest = speed > fastest ? speed : fastest;
+			float gain = known && old && lastSpeed[i] >= 0.0f ? speed - lastSpeed[i] : 0.0f;
+			*kick = gain > *kick ? gain : *kick;
+			lastSpeed[i] = speed;
+		}
+		lastSeen[i] = body->generation + 1;
+	}
+	return fastest;
+}
+
 // Struck with a felling cut (scripts/tower_topple.txt: ten cannon shots, a notch round the front half of its second
 // course and up the front to its fifth), the 13 m stone tower comes down: after 15 s no stone is left above 8 m, the
-// fall is over (a handful of fragments at most still roll), and no fragment went faster than a fall and a shove can
-// throw it (a spinning body's fragments once left at hundreds of m/s). Dry-laid, it falls as a shower of blocks rather
-// than as one column. Which way it goes is measured and not promised: ten dry-laid blocks to a ring do not hinge the
-// same way twice.
-// The limits are set from 108 runs with each shot moved up to 4 cm (54 before exact fracture went into the engine, 54
-// after; the catalogue's rule for an outcome a centimetre can flip), and held in all of them: the highest stone at
-// 15 s was 5.6 m (under 5 m in 105), the fastest body 46 m/s, the most still moving at 0.5 m/s six. The fastest are
-// light rubble that a falling block flings aside (lpShove gives it 1.1 times the mover's speed where it stands, and a
-// block that fell 13 m and spins passes 30 m/s at its edge): 25 m/s, this test's limit until then, was passed in two
-// runs of three, by rubble that had lain still for seconds, in every build back to before 11a.
+// fall is over (a handful of fragments at most still roll), and no fragment above the ground went faster than the
+// cannon's blast can throw it, nor gained more in one step, once the shots are over, than a falling block's shove gives
+// (a spinning body's fragments once left at hundreds of m/s). Dry-laid, it falls as a shower of blocks rather than as
+// one column. Which way it goes is measured and not promised: ten dry-laid blocks to a ring do not hinge the same way
+// twice.
+// The limits are set from runs with each shot moved up to 4 cm (the catalogue's rule for an outcome a centimetre can
+// flip; tools/perturb-script.py makes them): 108 before lpShove lost its spin term (half of them before exact fracture
+// went into the engine) and 108 after it, seeds 0 to 107, which the numbers here are from:
+// - the highest stone at 15 s: 5.6 m (over 5 m in 4 runs). The limit is 8 m.
+// - bodies still over 0.5 m/s as the 15th second ends: none in 103 runs, 11 in one (a heap still settling, still by
+//   the 20th second), 3 at most in the rest. The limit is 16.
+// - the fastest body above the ground: 33.4 m/s, and it is the cannon's own doing (a fragment in flight, or born in a
+//   blast, when the next shot lands: over 25 m/s in 61 runs). Nothing else passed 24.1 m/s but one body in one run, a
+//   44 t arc of six blocks squeezed out from under the falling tower at 31 m/s (a defect of the contact solver, in the
+//   catalogue's row). The limit is 40 m/s: it covers blast debris.
+// - the largest gain in a step after the shots (from tick 125): 15.1 m/s, where rubble shoved by a falling block got
+//   up to 37.5 while lpShove gave it the speed of the block's surface where the rubble lay. The limit is 25.
+// - bodies that left the ground slab and fell: 8 at most a run (37 runs had any), at up to 43 m/s before the kill
+//   depth took them, which is why the speed is taken above the ground.
 static int TestTowerFelled( void )
 {
 	Sim s = CreateSimWorkers( lp_sceneTower, 1 );
@@ -1319,14 +1367,21 @@ static int TestTowerFelled( void )
 	ENSURE( LoadRepoScript( &script, "tower_topple.txt" ) );
 	int next = 0;
 	lpVec3 start = MaterialCentroid( s.world, lp_stone );
-	float fastest = 0.0f;
+	float* lastSpeed = calloc( TOWER_BODIES, sizeof( float ) );
+	uint32_t* lastSeen = calloc( TOWER_BODIES, sizeof( uint32_t ) );
+	float fastest = 0.0f, fastestAny = 0.0f, worstKick = 0.0f;
 	float restless = 0.0f;
+	int fell = 0;
 	for ( int tick = 0; tick < 900; ++tick )
 	{
 		next = lpScriptPlay( s.world, &script, next );
 		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
-		float speed = MaxBodySpeed( s.world );
+		float any = MaxBodySpeed( s.world );
+		float kick = 0.0f;
+		float speed = FastestAboveGround( s.world, lastSpeed, lastSeen, tick, &kick, &fell );
 		fastest = speed > fastest ? speed : fastest;
+		fastestAny = any > fastestAny ? any : fastestAny;
+		worstKick = tick >= 125 && kick > worstKick ? kick : worstKick;
 		restless = tick >= 840 && speed > restless ? speed : restless;
 		if ( tick == 600 )
 		{
@@ -1340,13 +1395,18 @@ static int TestTowerFelled( void )
 	}
 	float top = StoneTop( s.world );
 	int moving = BodiesFasterThan( s.world, 0.5f );
-	printf( "  after 15 s: the stone's top at %.2f m, %d bodies over 0.5 m/s (the fastest in the last second %.2f m/s); the fastest "
-			"body all along %.1f m/s\n",
-			(double)top, moving, (double)restless, (double)fastest );
+	printf( "  after 15 s: the stone's top at %.2f m, %d bodies over 0.5 m/s (the fastest in the last second %.2f m/s)\n",
+			(double)top, moving, (double)restless );
+	printf( "  the fastest body above the ground %.1f m/s (%.1f counting the %d that fell off the ground slab); the largest gain "
+			"in a step after the shots %.1f m/s\n",
+			(double)fastest, (double)fastestAny, fell, (double)worstKick );
 	ENSURE( top < 8.0f );
-	ENSURE( moving <= 8 );
-	ENSURE( fastest < 60.0f );
+	ENSURE( moving <= 16 );
+	ENSURE( fastest < 40.0f );
+	ENSURE( worstKick < 25.0f );
 	ENSURE( lpWorld_Validate( s.world ) );
+	free( lastSpeed );
+	free( lastSeen );
 	lpScriptFree( &script );
 	DestroySim( &s );
 	return 0;

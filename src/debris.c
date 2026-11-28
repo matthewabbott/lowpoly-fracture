@@ -549,6 +549,38 @@ void lpApplyLooseForce( lpWorld* w, const lpForce* force )
 
 // Heavy, fast bodies plough through small rubble: light rubble and scrap in their path are flung aside without
 // pushing back (one-way "styrofoam"), and fragile full rubble is woken so real physics handles the collision.
+// Light debris has no contacts with a mover, so this stands in for them, and it must not hand out more speed than a
+// contact could:
+// - the push is the mover's own velocity (its centre of mass's), not its surface's. The spin term (the velocity of
+//   the mover's point where the rubble lies) batted rubble away at up to 37 m/s from blocks falling at under 16: a
+//   block that lands on an end spins at 10 to 35 rad/s for a moment, and the rubble's centre lies farther from the
+//   mover's than the mover reaches (it is found by the mover's swept bounds), so the arm was longer than any contact's.
+// - rubble of half the mover's mass or more leaves no faster than the mover (LP_SHOVE_HEAVY); lighter rubble at 1.1
+//   times its speed, the little a light thing gains off a heavy one.
+// - it leaves tumbling: about the axis its push would roll it on, slower the larger it is, never over
+//   LP_SHOVE_TUMBLE. (It used to slide away without turning.)
+#define LP_SHOVE_LIGHT 1.1f
+#define LP_SHOVE_HEAVY 1.0f
+#define LP_SHOVE_TUMBLE 12.0f // rad/s
+
+static lpVec3 lpShovePush( lpVec3 moverV, float moverMass, float mass, lpVec3 out )
+{
+	float gain = 2.0f * mass >= moverMass ? LP_SHOVE_HEAVY : LP_SHOVE_LIGHT;
+	lpVec3 push = lpAdd( lpMulSV( gain, moverV ), lpMulSV( 1.5f, out ) );
+	push.y += 1.0f;
+	return push;
+}
+
+// The spin a shoved body of this volume leaves with: push x out (rolling outward, and turning when the push is not
+// straight out) over twice its size
+static lpVec3 lpShoveTumble( lpVec3 push, lpVec3 out, float volume )
+{
+	float size = lpMaxFloat( lpCbrt( volume ), 0.1f );
+	lpVec3 spin = lpMulSV( 0.5f / size, lpCross( push, out ) );
+	float rate = lpLength( spin );
+	return rate > LP_SHOVE_TUMBLE ? lpMulSV( LP_SHOVE_TUMBLE / rate, spin ) : spin;
+}
+
 void lpShove( lpWorld* w, float timeStep )
 {
 	int movers = 0;
@@ -561,7 +593,8 @@ void lpShove( lpWorld* w, float timeStep )
 		}
 		lpVec3 v = lpPhys_GetLinearVelocity( w->phys, mover->id );
 		float speed = lpLength( v );
-		if ( speed < 2.0f || lpPhys_GetMass( w->phys, mover->id ) < 60.0f )
+		float moverMass = lpPhys_GetMass( w->phys, mover->id );
+		if ( speed < 2.0f || moverMass < 60.0f )
 		{
 			continue;
 		}
@@ -592,9 +625,9 @@ void lpShove( lpWorld* w, float timeStep )
 				lpVec3 out = lpSub( lpToVec3( c ), moverCenter );
 				out.y = 0.0f;
 				out = lpNormalize( out );
-				lpVec3 push = lpAdd( lpMulSV( 1.1f, lpPhys_GetPointVelocity( w->phys, mover->id, c ) ), lpMulSV( 1.5f, out ) );
-				push.y += 1.0f;
+				lpVec3 push = lpShovePush( v, moverMass, lpPhys_GetMass( w->phys, b->id ), out );
 				lpPhys_SetLinearVelocity( w->phys, b->id, push );
+				lpPhys_SetAngularVelocity( w->phys, b->id, lpShoveTumble( push, out, b->volume ) );
 			}
 		}
 
@@ -607,8 +640,8 @@ void lpShove( lpWorld* w, float timeStep )
 			out = lpNormalize( out );
 			lpHashMark( w, w->scratchLoose.data[k] );
 			lpLoosen( b );
-			b->v = lpAdd( lpMulSV( 1.1f, lpPhys_GetPointVelocity( w->phys, mover->id, b->com ) ), lpMulSV( 1.5f, out ) );
-			b->v.y += 1.0f;
+			b->v = lpShovePush( v, moverMass, lpLooseMass( w, b ), out );
+			b->omega = lpShoveTumble( b->v, out, b->volume );
 		}
 	}
 }

@@ -1,10 +1,10 @@
 # Felling cut: cannon shots around the front and sides of the tower's second course (scene "tower"), one more low at
 # the front into the rubble those leave, and four up the front (three into the fourth course, one into the fifth): a
 # notch two courses high round the front half and four courses high at its middle.
-# Checked under perturbation (11a C5; each shot's origin moved up to 4 cm, 53 variants and this one, before exact
-# fracture went into the engine and after: 108 runs). With these ten shots no stone is left above 8 m after 15 s in any
-# run (above 5 m in 3), nothing goes faster than 46 m/s, and at most 6 bodies still move at 0.5 m/s as the 15th second
-# ends. With the first six alone the tower came down in about three runs of four, in every build back to before 11a
+# Checked under perturbation (11a C5; each shot's origin moved up to 4 cm: tools/perturb-script.py, seeds 0 to 107).
+# With these ten shots no stone is left above 8 m after 15 s in any run (above 5 m in 4), nothing above the ground goes
+# faster than 34 m/s (blast debris), and at most 11 bodies still move at 0.5 m/s as the 15th second ends (none in 103
+# runs). With the first six alone the tower came down in about three runs of four, in every build back to before 11a
 # (40 of 54, 89 of 108, 76 of 108), and stood whole on its cut in most of the rest. Which way it goes is not promised
 # (S5): ten dry-laid blocks to a ring do not hinge the same way twice.
 # Watch from the side: --camera -20,7,-3,76,0

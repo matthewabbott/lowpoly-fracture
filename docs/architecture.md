@@ -41,7 +41,8 @@ differs.
   filter lets a moving light piece touch structures and rubble but never moving full debris.
 - Ghost flight plans cast the chord of the next 8 ticks against static bodies (structures and rubble), capped per
   step. Loose ghosts and scrap live in a hashed 2 m grid for blasts and shoves.
-- Rest and promotion: fast heavy full bodies shove light rubble and scrap aside one way (styrofoam) and wake full
+- Rest and promotion: fast heavy full bodies shove light rubble and scrap aside one way (styrofoam: at the mover's own
+  velocity, no faster for rubble half its mass or more, and tumbling) and wake full
   rubble so Box3D resolves the collision; hit events wake rubble above `wakeSpeed`; `lpWorld_Pull`,
   `lpWorld_PromoteBody` and blasts give pieces full physics back.
 - Budgets form a ladder: full over its cap becomes light, light becomes ghost, ghosts end as particles, rubble over
