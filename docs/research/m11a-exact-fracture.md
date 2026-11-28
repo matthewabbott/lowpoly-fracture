@@ -746,7 +746,8 @@ The fix the owner asked for before C5 (below, "The masonry fix"), in `lpFracture
 
 The switch, in commits that each say which hashes they change: C5a the grain's axis, C5b1 exact shapes on the pieces,
 C5b2 the exact job, then the early outs: C5c the site draws that give up and C5d fracture under load (both below),
-a speed pass that changes no hash, and the merge's bound on a piece's edges.
+a speed pass that changes no hash, and the merge's bound on a piece's edges. "C5 closed" below has the whole against
+where it started.
 
 ### What was built
 
@@ -1157,6 +1158,89 @@ most 128 vertices together). Stone 6 x 3 x 3 m, by generation, before the bound 
   (`TestMergedPiecesBounded`) holds the outcome: stone hit eight generations deep, no cell past the bound, none
   without a hull.
 
+### C5 closed: the whole against where it started (2026-11-28)
+
+Head is 9e3f0b0 (the merge's bound, the last commit that changes a hash); base is c897ee8, floats throughout, where C5
+started; C0 is 4e52fbe, where 11a started, built again for this (it needs `-Wno-error=maybe-uninitialized` under today's
+gcc). C0 is not the same simulation as base: the masonry fix lies between them (walls records 148 jobs at C0 and 237 at
+base), so read it as where the milestone began, not as a like-for-like build.
+
+Step ms on the Spark (gcc 13, 600 ticks), medians of seven runs at fragment scales within 3e-5 of 1, avg (worst tick):
+
+| rung | 1 worker: C0 / base / head | 2 workers: base / head | 8 workers: C0 / base / head |
+|---|---|---|---|
+| walls | 0.38 / 0.51 / 0.57 (2.5 / 3.2 / 5.4) | 0.50 / 0.57 (3.0 / 4.0) | 0.34 / 0.46 / 0.50 (2.6 / 3.2 / 3.7) |
+| keep | 3.58 / 3.59 / 3.31 (17.4 / 17.7 / 14.5) | 3.23 / 3.10 (12.5 / 11.6) | 3.02 / 2.91 / 2.85 (10.8 / 10.0 / 9.2) |
+| barrage | 5.81 / 6.89 / 6.54 (15.3 / 15.4 / 13.4) | 5.26 / 4.80 (11.6 / 10.9) | 3.98 / 4.24 / 3.98 (10.2 / 10.2 / 10.1) |
+| siege | 11.01 / 10.10 / 7.64 (37.3 / 33.8 / 19.3) | 7.84 / 6.65 (26.0 / 15.6) | 6.20 / 6.27 / 5.15 (20.6 / 20.0 / 12.8) |
+| town | 1.78 / 2.06 / 1.81 (7.7 / 8.4 / 6.4) | 1.99 / 1.74 (6.9 / 5.7) | 1.46 / 1.69 / 1.57 (5.9 / 6.6 / 5.5) |
+
+Recorded jobs replayed alone, each build on its own recording (job CPU ms summed, best of 3 rounds of `--repeat 5`):
+
+| rung | jobs C0 / base / head | pattern | merge | hulls | total | head against base |
+|---|---|---|---|---|---|---|
+| walls | 148 / 237 / 342 | 1.7 / 1.9 / 3.3 | 3.9 / 3.0 / 5.3 | 1.6 / 2.0 / 3.0 | 7.6 / 7.4 / 12.2 | +65% (a job +14%) |
+| keep | 626 / 626 / 574 | 10.1 / 9.7 / 10.8 | 45.9 / 46.5 / 22.9 | 8.3 / 8.2 / 8.6 | 65.0 / 65.0 / 42.9 | -34% |
+| barrage | 2853 / 3165 / 3099 | 24.6 / 22.6 / 30.7 | 58.6 / 51.4 / 44.1 | 21.1 / 21.2 / 25.2 | 108.6 / 100.2 / 106.2 | +6% |
+| siege | 2427 / 2427 / 2001 | 32.3 / 30.4 / 28.5 | 137.5 / 138.0 / 48.8 | 25.0 / 24.2 / 20.3 | 196.6 / 194.3 / 99.0 | -49% |
+| town | 1040 / 850 / 768 | 10.4 / 6.5 / 6.7 | 21.1 / 14.1 / 9.2 | 9.0 / 6.7 / 6.1 | 42.6 / 29.7 / 24.7 | -17% |
+
+- **Every rung but walls is at or below base**, at every worker count: the stone rungs by a twelfth to a quarter on
+  average (siege 10.1 to 7.6 ms) and by a fifth to two fifths in their worst tick (siege 33.8 to 19.3 ms, keep 17.7
+  to 14.5), the town's rungs by 5 to 12%.
+- **Walls is slower: +12% on average (0.06 ms) and a worst tick of 5.4 ms against 3.2 at one worker.** Its fracture
+  time is base's (0.13 ms a step against 0.12); the difference is physics (0.35 to 0.40 ms: more pieces awake after
+  a blast, 1665 at its peak against 1492) and one blast on the stone wall that fractures 14 to 18 pieces in a step
+  where base's fractured 10. Explained under "The speed pass"; it is the price C5 leaves on the ladder.
+- **The exact job is dearer where the merge does not dominate**: the pattern on town's rungs (barrage 22.6 to 30.7
+  ms: the exact clip of masonry and grain, on parents with more vertices) and quickhull on clustered cells (21.2 to
+  25.2 ms), which is C6's to take back. Where the merge dominates (stone), the refusal memo and the load switch halve
+  the job time.
+- **The floor machine** (potato-pc, i5-4670, clang-cl; `tools/remote.py bench`, best of 3; hashes equal the Spark's
+  on all twelve rungs at 1, 2 and 4 workers), step ms avg (worst tick), base's tree (56a4b01) / head:
+
+| rung | 1 worker | 2 workers | 4 workers |
+|---|---|---|---|
+| walls | 0.85 / 1.16 (3.9 / 8.3) | 0.65 / 0.86 (3.9 / 5.8) | 0.58 / 0.75 (4.9 / 5.5) |
+| keep | 6.78 / 6.34 (29.4 / 24.5) | 5.38 / 5.11 (20.5 / 17.5) | 4.77 / 4.67 (16.9 / 14.7) |
+| barrage | 13.04 / 12.40 (24.6 / 24.4) | 8.70 / 8.10 (17.1 / 17.7) | 6.67 / 6.16 (13.1 / 14.9) |
+| siege | 19.37 / 15.55 (58.2 / 36.9) | 14.14 / 11.49 (42.1 / 26.9) | 11.67 / 9.47 (35.0 / 22.6) |
+| town | 3.70 / 3.47 (16.3 / 10.8) | 2.62 / 2.51 (10.2 / 7.7) | 2.27 / 2.16 (8.2 / 7.1) |
+| tower | 3.70 / 1.84 (17.5 / 9.0) | 2.44 / 1.29 (11.4 / 6.2) | 1.82 / 1.03 (9.4 / 5.3) |
+| pile | 2.25 / 2.25 (11.2 / 9.5) | 1.46 / 1.46 (6.8 / 6.0) | 1.02 / 1.02 (4.5 / 4.3) |
+| lumber | 0.21 / 0.17 (1.6 / 2.7) | 0.19 / 0.14 (1.3 / 2.1) | 0.21 / 0.18 (1.3 / 2.3) |
+
+  One run at scale 1 a build, so a rung's row is one sample of its spread. The same shape as on the Spark: walls up
+  (a third on average there, its worst tick 8.3 ms at one worker: the sample of 342 jobs against base's 237), the
+  siege's worst tick down from 58 to 37 ms at one worker and from 35 to 23 at four, which leaves it the only rung past
+  a 60 Hz frame at four workers. The barrage's worst tick is up at four workers (13.1 to 14.9 ms) while its average is
+  down 8%. The tower's rung halves, but its collapse is a different one since the strain floor and `lpShove`'s fix, so
+  that is not like for like. Lumber's worst tick rises by a millisecond (1.6 to 2.7): its grain jobs on logs with
+  the most clustered cells of any rung.
+- **The checks at head** (`tools/check-fractures.py`, 1 and 8 workers agree): 0 violations on keep, barrage, siege and
+  town (574, 3099, 2001 and 768 jobs; 2324, 18069, 5434 and 6914 cells); tiling within 1.6e-15 of the parent; no
+  overlap; siblings twinned by exact plane 16094, 45246, 36054 and 12304 (covered 0, 13515, 0, 5716; none near, none
+  unmatched); no float clip, plane shift or float job; no cell without a hull and none thin. One failure is counted,
+  on town at tick 227: a snap (an overloaded beam's one cut) whose plane did not pass through its piece, which stays
+  whole, as the float snap left it.
+- **S5's two findings, restated.** Over the three sets of 108 perturbed runs (after `lpShove`'s fix, after C5c, after
+  C5d; the speed pass and the merge's bound do not change the tower's hash, so no fourth set):
+  *The fast block*: once, seed 46 of the first set, a 44 t arc of six blocks born of a split at rest under the falling
+  tower reaches 31 m/s in 8 ticks with nothing but contacts on it. A contact-solver defect with deep overlap right
+  after a split, recorded on the roadmap and not tuned away; it has not recurred in the 216 runs since (nothing but
+  blast debris over 24.1 m/s). C6's hulls sit inside their cells, so C6b measures the kicks again.
+  *The standing tower*: the tower comes down in 322 of 324. In seed 43 of the second set it stands on its cut
+  (13.0 m); in seed 56 of the third a stump of 8.8 m is left. Never three in a set, so no eleventh shot. The highest
+  stone otherwise is 5.6, 7.0 and 6.1 m against the limit of 8, never over 7.5.
+- **Corner cuts proposed to the owner, none built** (what C5 took is above: rule D, the load switch at N = 16):
+  1. *Coarser fracture under load*: rule A (a loop gives up after 32 refused draws in a row) for the jobs past N.
+     Measured on recorded jobs: -46 to -69% job CPU for 10 to 57% fewer cells; larger pieces at a blast's rim, the
+     same at its centre; a quiet scene never shows it.
+  2. *A lower default N* (8, 4 or 0): the table under "C5d". At 0 the keep's worst tick falls a third and every
+     contract test passes; the rim of a crater is stronger and the keep sheds visibly less rubble.
+  3. *A weakened piece's bonds weaken too* (the owner's own option, not built, not measured): it would cost nothing
+     and would undo part of what 2 changes, since a piece left whole would come off at the next hit or stress check.
+
 ### For C6
 
 - **Vertex clusters compound.** C3 measured the exact merge's pieces at a tenth more vertices than the float merge's,
@@ -1326,7 +1410,7 @@ fix is the band approach:
   bit-identical) and a contact sheet. This is about geometry, the blast's cuts and bonds. It promises nothing about
   independence from load elsewhere, which the owner allows (goals.md, "The aims"); the test runs in a calm world.
 
-### C5: the switch to exact fracture (hashes change)
+### C5: the switch to exact fracture (hashes change): done 2026-11-28 (above, "C5: exact fracture in the engine")
 
 The exact Voronoi, grain and merge stages replace the float ones in the engine. The early-out options are listed under
 C2b above.
@@ -1357,6 +1441,7 @@ C2b above.
 - **Grain** lands here: |g_i| <= 16, Q = 64, the axis snapped once per piece at object creation (C1's section).
 - **Range:** grounds reach 120 m from the origin, near the ±128 m limit; test there.
 - **Speed gate:** an interleaved A/B against the C0 build (4e52fbe) on the same machine, not the stale bench baseline.
+  Done against c897ee8 (where C5 started) and 4e52fbe both: "C5 closed" above.
 - The brief also proposes further behaviour-changing corner cuts, each with what changes and how it would look. Since
   2026-11-27 these are welcome by default (goals.md, "The aims").
 - C3's notes apply: point parts carry +87% vertices (clusters, micro-edges of about 1e-10 m: weld or measure them

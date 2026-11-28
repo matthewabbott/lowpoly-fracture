@@ -1223,3 +1223,23 @@ refuses 1 merge on the keep, 16 on the barrage and 25 on lumber in 600 ticks, an
   (the tree's crown and the logs stay in more pieces), on a rung whose whole step is a tenth of a millisecond.
 - `bench/hashes.json` and `bench/timings/spark-d683.json` updated: lumber, keep and barrage change, state and solver;
   the other nine rungs do not.
+
+## 2026-11-28 milestone 11a C5 closed: the whole against where it started
+
+Head 9e3f0b0 against c897ee8 (floats throughout, where C5 started) and 4e52fbe (C0, where 11a started; not the same
+simulation, the masonry fix lies between). The tables, the replayed stages and the reading are in
+`docs/research/m11a-exact-fracture.md`, "C5 closed".
+
+- Spark, step ms at 1 worker, medians of seven fragment scales, C0 / base / head, avg (worst tick): walls 0.38 / 0.51 /
+  0.57 (2.5 / 3.2 / 5.4), keep 3.58 / 3.59 / 3.31 (17.4 / 17.7 / 14.5), barrage 5.81 / 6.89 / 6.54 (15.3 / 15.4 /
+  13.4), siege 11.01 / 10.10 / 7.64 (37.3 / 33.8 / 19.3), town 1.78 / 2.06 / 1.81 (7.7 / 8.4 / 6.4). At 8 workers:
+  walls 0.34 / 0.46 / 0.50 (2.6 / 3.2 / 3.7), keep 3.02 / 2.91 / 2.85 (10.8 / 10.0 / 9.2), barrage 3.98 / 4.24 / 3.98
+  (10.2 / 10.2 / 10.1), siege 6.20 / 6.27 / 5.15 (20.6 / 20.0 / 12.8), town 1.46 / 1.69 / 1.57 (5.9 / 6.6 / 5.5).
+- Replayed job CPU ms, base / head: walls 7.4 / 12.2 (237 / 342 jobs), keep 65.0 / 42.9, barrage 100.2 / 106.2, siege
+  194.3 / 99.0, town 29.7 / 24.7.
+- Every rung but walls is at or below base. Walls is +12% on average and its worst tick 5.4 ms against 3.2 at one
+  worker: physics after a blast and one step that fractures 14 to 18 pieces against 10, not dearer jobs.
+- potato-pc (`bench/timings/potato-pc.json` updated at 9e3f0b0, workers 1, 2 and 4, best of 3; all 36 hashes equal the
+  Spark's), step ms avg (worst tick) at 4 workers, base's tree / head: walls 0.58 / 0.75 (4.9 / 5.5), keep 4.77 / 4.67
+  (16.9 / 14.7), barrage 6.67 / 6.16 (13.1 / 14.9), siege 11.67 / 9.47 (35.0 / 22.6), town 2.27 / 2.16 (8.2 / 7.1). At
+  one worker the siege's worst tick is 36.9 ms against 58.2 and walls' 8.3 against 3.9.
