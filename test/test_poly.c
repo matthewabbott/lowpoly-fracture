@@ -607,6 +607,232 @@ static int TestHullFromFaces( void )
 	return 0;
 }
 
+// 10^x for x in [-7.2, -2.8], by repeated multiplication (no libm: the same shapes everywhere)
+static float ThinPow10( float x )
+{
+	float r = 1.0f;
+	float steps = -x * 32.0f; // 10^(-1/32) a step
+	int n = (int)steps;
+	for ( int i = 0; i < n; ++i )
+	{
+		r *= 0.93057204f;
+	}
+	return r;
+}
+
+// the least reach behind any face (the shape's width)
+static float ThinWidthOf( const lpPoly* poly )
+{
+	float width = 1e30f;
+	for ( int f = 0; f < poly->faceCount; ++f )
+	{
+		float reach = 0.0f;
+		for ( int v = 0; v < poly->vertexCount; ++v )
+		{
+			float d = poly->faces[f].plane.offset - lpDot( poly->faces[f].plane.normal, poly->vertices[v] );
+			reach = d > reach ? d : reach;
+		}
+		width = reach < width ? reach : width;
+	}
+	return width;
+}
+
+static lpQuat ThinRandomQuat( lpRandom* rng )
+{
+	float x = lpRandom_Range( rng, -1.0f, 1.0f );
+	float y = lpRandom_Range( rng, -1.0f, 1.0f );
+	float z = lpRandom_Range( rng, -1.0f, 1.0f );
+	float a = lpRandom_Range( rng, 0.0f, 3.1f );
+	lpVec3 axis = { x, y, z };
+	if ( lpLength( axis ) < 0.1f )
+	{
+		axis = (lpVec3){ 0.0f, 1.0f, 0.0f };
+	}
+	return lpMakeQuatFromAxisAngle( lpNormalize( axis ), a );
+}
+
+// A thin shape from a seed: its points (the count is returned, 0 for none), its kind and its width. Plates (0), plates
+// cut by up to five planes (1) and wedges (2) are convex solids a given thickness through; the clouds are points on a
+// plane (3), on a line (4), or a box's corners several times over (5), each moved by up to the width. A quarter are
+// axis-aligned, half lie out to 120 m.
+static int ThinShape( uint64_t seed, lpVec3* points, int* kindOut, float* widthOut )
+{
+	lpRandom rng;
+	lpRandom_Seed( &rng, seed, 77 );
+	float t = ThinPow10( lpRandom_Range( &rng, -7.2f, -2.8f ) );
+	float hx = lpRandom_Range( &rng, 0.02f, 2.0f );
+	float hy = lpRandom_Range( &rng, 0.02f, 2.0f );
+	float aligned = lpRandom_Float( &rng );
+	lpQuat q = ThinRandomQuat( &rng );
+	if ( aligned < 0.25f )
+	{
+		q = lpQuat_identity;
+	}
+	float range = lpRandom_Float( &rng ) < 0.5f ? 4.0f : 120.0f;
+	float px = lpRandom_Range( &rng, -range, range );
+	float py = lpRandom_Range( &rng, 0.0f, 0.25f * range );
+	float pz = lpRandom_Range( &rng, -range, range );
+	lpVec3 p = { px, py, pz };
+	int kind = (int)( lpRandom_Float( &rng ) * 10.0f );
+	kind = kind < 3 ? 0 : kind < 6 ? 1 : kind < 7 ? 2 : kind - 4; // 30% plates, 30% cut, 10% wedges, 10% each cloud
+
+	int count = 0;
+	float width = t;
+
+	if ( kind <= 2 )
+	{
+		lpPoly poly;
+		lpPoly_MakeBox( &poly, (lpVec3){ hx, hy, 0.5f * t }, (lpTransform){ p, q }, 0 );
+		int cuts = kind == 0 ? 0 : 1 + (int)( lpRandom_Float( &rng ) * 5.0f );
+		for ( int c = 0; c < cuts; ++c )
+		{
+			float nx = lpRandom_Range( &rng, -1.0f, 1.0f );
+			float ny = lpRandom_Range( &rng, -1.0f, 1.0f );
+			float nz = lpRandom_Range( &rng, -1.0f, 1.0f );
+			float tilt = lpRandom_Float( &rng );
+			float depth = lpRandom_Range( &rng, 0.0f, 0.6f );
+			lpVec3 local;
+			float off;
+			if ( kind == 2 )
+			{
+				// a wedge: a plane almost along the plate, through it, so the thickness tapers to nothing
+				float slope = t / ( hx + hy ) * lpRandom_Range( &rng, 0.2f, 3.0f );
+				local = lpNormalize( (lpVec3){ nx * slope, ny * slope, 1.0f } );
+				off = lpRandom_Range( &rng, -0.5f, 0.5f ) * t;
+			}
+			else
+			{
+				nz *= tilt < 0.4f ? 0.0f : tilt < 0.7f ? 1e-3f : 1.0f;
+				local = (lpVec3){ nx, ny, nz };
+				local = lpLength( local ) < 1e-3f ? (lpVec3){ 1.0f, 0.0f, 0.0f } : lpNormalize( local );
+				off = depth * ( hx < hy ? hx : hy );
+			}
+			lpVec3 n = lpRotateVector( q, local );
+			lpPoly next;
+			lpClipResult r = lpPoly_Clip( &poly, (lpPlane){ n, lpDot( n, p ) + off }, 0, LP_TAG_CUT, 0.0f, &next );
+			if ( r == lp_clipCut )
+			{
+				poly = next;
+			}
+		}
+		if ( poly.vertexCount > LP_PHYS_MAX_POINTS )
+		{
+			return 0;
+		}
+		count = poly.vertexCount;
+		for ( int i = 0; i < count; ++i )
+		{
+			points[i] = poly.vertices[i];
+		}
+		width = ThinWidthOf( &poly );
+	}
+	else
+	{
+		// clouds: points on a plane, on a line, or a box's corners several times over, each off by up to t
+		count = 6 + (int)( lpRandom_Float( &rng ) * 40.0f );
+		float exact = lpRandom_Float( &rng ); // a third of the clouds have no jitter at all
+		for ( int i = 0; i < count; ++i )
+		{
+			float u = lpRandom_Range( &rng, -1.0f, 1.0f );
+			float v = lpRandom_Range( &rng, -1.0f, 1.0f );
+			float jx = lpRandom_Range( &rng, -0.5f, 0.5f );
+			float jy = lpRandom_Range( &rng, -0.5f, 0.5f );
+			float jz = lpRandom_Range( &rng, -0.5f, 0.5f );
+			float pick = lpRandom_Float( &rng );
+			lpVec3 local;
+			if ( kind == 3 )
+			{
+				local = (lpVec3){ u * hx, v * hy, 0.0f };
+			}
+			else if ( kind == 4 )
+			{
+				local = (lpVec3){ u * hx, 0.0f, 0.0f };
+			}
+			else
+			{
+				int corner = (int)( pick * 8.0f ) & 7;
+				local = (lpVec3){ ( corner & 1 ) ? hx : -hx, ( corner & 2 ) ? hy : -hy, ( corner & 4 ) ? 0.3f : -0.3f };
+			}
+			if ( exact >= 0.33f )
+			{
+				local = lpAdd( local, (lpVec3){ jx * t, jy * t, jz * t } );
+			}
+			points[i] = lpAdd( p, lpRotateVector( q, local ) );
+		}
+		width = exact < 0.33f && kind != 5 ? 0.0f : t;
+	}
+
+	*kindOut = kind;
+	*widthOut = width;
+	return count;
+}
+
+// Quickhull must return for any points: a hull, or NULL (which fracture counts as a failed hull). Box3D's went round
+// for ever, or walked into freed edges, on hulls that collapse as they are built (extern/box3d/PATCHES.md): slabs
+// micrometres thick, needles, flat clouds. The plate here is the one exact fracture met (milestone 11a's C5), and of
+// the first 1600 seeds 196 never returned and 5 crashed before the patch. Those 1600 are this test; the whole fuzz is
+// the same test with more seeds (lpf_test --fuzz 4000000 poly TestQuickhullThin, on a build with asserts and ASan).
+static int TestQuickhullThin( void )
+{
+	float t = 1.953125e-06f;
+	lpVec3 plate[8] = { { 3.98670959f, 0.600006104f, 0.600006104f }, { 3.68670654f, 0.600006104f, 0.600006104f },
+						{ 3.98670959f, 0.75f, 0.600006104f },		 { 3.68670654f, 0.75f, 0.600006104f },
+						{ 3.68670654f, 0.75f, 0.600006104f - t },	 { 3.68670654f, 0.600006104f, 0.600006104f - t },
+						{ 3.98670959f, 0.75f, 0.600006104f - t },	 { 3.98670959f, 0.600006104f, 0.600006104f - t } };
+	ENSURE( lpPhys_CreateHull( plate, 8, LP_PHYS_MAX_POINTS ) == NULL );
+
+	static const char* names[6] = { "plates", "cut plates", "wedges", "coplanar clouds", "collinear clouds", "duplicated points" };
+	static const char* bands[9] = { "under 0.1 um", "0.1 to 0.32 um", "0.32 to 1 um",	"1 to 3.2 um",	 "3.2 to 10 um",
+									"10 to 32 um",	"32 um to 0.1 mm", "0.1 to 0.32 mm", "0.32 mm and over" };
+	static const float edges[8] = { 1e-7f, 3.1622777e-7f, 1e-6f, 3.1622777e-6f, 1e-5f, 3.1622777e-5f, 1e-4f, 3.1622777e-4f };
+	int shapes[6] = { 0 }, hulls[6] = { 0 };
+	int bandShapes[9][2] = { { 0 } }, bandHulls[9][2] = { { 0 } }; // solids, clouds
+	int solidWide = 0, solidWideHulls = 0;
+	int seeds = lp_testFuzz > 0 ? lp_testFuzz : 1600;
+	for ( int seed = 0; seed < seeds; ++seed )
+	{
+		lpVec3 points[LP_PHYS_MAX_POINTS];
+		int kind = 0;
+		float width = 0.0f;
+		int count = ThinShape( (uint64_t)seed, points, &kind, &width );
+		if ( count == 0 )
+		{
+			continue;
+		}
+		lpPhysHull* hull = lpPhys_CreateHull( points, count, LP_PHYS_MAX_POINTS );
+		shapes[kind] += 1;
+		hulls[kind] += hull != NULL ? 1 : 0;
+		int band = 0;
+		while ( band < 8 && width >= edges[band] )
+		{
+			band += 1;
+		}
+		bandShapes[band][kind <= 2 ? 0 : 1] += 1;
+		bandHulls[band][kind <= 2 ? 0 : 1] += hull != NULL ? 1 : 0;
+		bool solidAndWide = kind <= 2 && width >= LP_HULL_MIN_WIDTH;
+		solidWide += solidAndWide ? 1 : 0;
+		solidWideHulls += solidAndWide && hull != NULL ? 1 : 0;
+		if ( hull != NULL )
+		{
+			ENSURE( lpPhys_IsValidHull( hull ) );
+			lpPhys_DestroyHull( hull );
+		}
+	}
+	for ( int k = 0; k < 6; ++k )
+	{
+		printf( "  %-18s %3d, %3d with a hull\n", names[k], shapes[k], hulls[k] );
+	}
+	for ( int b = 0; b < 9; ++b )
+	{
+		printf( "  %-17s solids %d, %d with no hull; clouds %d, %d with no hull\n", bands[b], bandShapes[b][0],
+				bandShapes[b][0] - bandHulls[b][0], bandShapes[b][1], bandShapes[b][1] - bandHulls[b][1] );
+	}
+	printf( "  solids %.1f mm wide or more: %d, %d with a hull\n", (double)LP_HULL_MIN_WIDTH * 1e3, solidWide, solidWideHulls );
+	// what lpShape_CreateHull's guard leaves to quickhull (LP_HULL_MIN_WIDTH), quickhull builds
+	ENSURE( solidWide > 200 && solidWideHulls == solidWide );
+	return 0;
+}
+
 // What C6 is for: building physics hulls from the faces costs less than quickhull on the same shapes (printed)
 static int TestHullFromFacesCost( void )
 {
@@ -674,6 +900,7 @@ int PolyTest( void )
 	RUN_TEST( TestClipFuzz, MECHANISM );
 	RUN_TEST( TestContactArea, MECHANISM );
 	RUN_TEST( TestHullFromFaces, MECHANISM );
+	RUN_TEST( TestQuickhullThin, MECHANISM );
 	RUN_TEST( TestHullFromFacesCost, TIMING );
 	return 0;
 }

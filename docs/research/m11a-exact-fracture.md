@@ -795,8 +795,12 @@ C5b2 the exact job (this section so far), then the early outs (C5c, C5d, below w
   piece's vertices). The plan puts joints where a wall ends, in floats; the float clip's 20 um tolerance took such a
   joint for the face, and the exact clip shaved a slab half a micrometre thick off the wall.
 
-Both came from one hang: Box3D's quickhull never returns for some slabs 0.5 to 10 um thick (`extern/box3d/PATCHES.md`;
-29 of 334 random thin plates in a scratch fuzz, none of 0.1 mm or more).
+Both came from one hang: Box3D's quickhull never returned for slabs micrometres thick, or crashed (an eighth of the
+thin shapes of a fuzz). It is patched since (`extern/box3d/PATCHES.md`: it returns NULL), and the fuzz
+(`lpf_test --fuzz 4000000 poly TestQuickhullThin`) gives the guard's margin: of solids 32 um to 0.1 mm wide 1.1% get
+no hull, of 746,834 solids of 0.1 mm or more, none. A cell of 0.1 mm or more whose hull fails all the same is dust by
+no rule: counted apart (`hullFailsLarge`, `hullFailsOther`, `hullFailVolume`; `--check-fractures` prints them) and 0 on
+every rung.
 
 ### The checks (`tools/check-fractures.py`, 600 ticks, 1 and 8 workers agree)
 

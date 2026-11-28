@@ -102,7 +102,8 @@ def main():
     print('what the jobs did (clips: exact+float; shifts: float clips that pushed their plane; fails: clips or planes '
           'not made;')
     print(' float: jobs on a piece with no exact form; merges: tried/accepted; bonds: by tag/by contact; hullX: cells '
-          'with no hull, of them thin: under 0.1 mm)')
+          'whose hull failed')
+    print(' and their volume in m^3, lost by no rule (must be 0), then cells under 0.1 mm, dust by rule)')
     row = '{:<8} {:>2} | {:>6} {:>7} | {:>14} {:<17} {:>5} {:>5} | {:<13} {:>6} | {:<13} {:<7} {:<11} | {}'
     print(row.format('rung', 'w', 'jobs', 'cells', 'clips', 'shifts (%, mm)', 'fails', 'float', 'merges', 'qhulls',
                      'bonds', 'hullX', 'chips', 'hash'))
@@ -117,7 +118,7 @@ def main():
                              f"{shifts} ({share:.2f}, {1000.0 * f['maxShift']:.3f})", f['failureCount'],
                              f.get('floatJobs', 0), f"{f['mergeTried']}/{f['mergeAccepted']}", f['mergeHulls'],
                              f"{f['bondsByTag']}/{f['bondsByContact']}",
-                             f"{f['hullFailsLarge'] + f['hullFailsOther'] + thin} ({thin})",
+                             f"{f['hullFailsLarge'] + f['hullFailsOther']} ({f.get('hullFailVolume', 0.0):.3g}) {thin}",
                              f"{f['ghostsChipped']}->{f['chipsMade']}", run['hash']))
     print()
     print('what the checks found (violations; siblings: exact/covered/near/unmatched; census of the cells out)')

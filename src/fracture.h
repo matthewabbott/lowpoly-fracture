@@ -96,6 +96,8 @@ typedef struct lpFractureStats
 	float dustVolume;	 // ejecta below the particle volume: a puff of particles
 	float sliverVolume;	 // cells left on the piece below the absorb volume: dust
 	float noHullVolume;	 // cells that needed a physics hull and got none: dust (impact.c)
+	float hullFailVolume; // of it, cells whose hull was asked for and failed (hullFailsLarge, hullFailsOther): volume lost
+						  // by no rule, which must stay 0 (the rest is thinVolume, a rule's)
 	float droppedVolume; // pattern cells that came out degenerate (cellsDropped of the masonry pattern)
 
 	// The keeper merge (lpMergeCells)
@@ -115,7 +117,7 @@ typedef struct lpFractureStats
 	// Physics hulls of the cells that need one; a cell that gets none turns to dust
 	int hullsBuilt;
 	int hullFailsLarge; // the cell had more edges than Box3D's hull holds (128)
-	int hullFailsOther; // degenerate
+	int hullFailsOther; // quickhull returned none for a cell that is neither (a needle, a collapsed hull)
 	int hullFailsThin;	// thinner than 0.1 mm (lpShape_IsThin): no hull is asked for
 	float thinVolume;	// their volume, m^3 (in noHullVolume too)
 

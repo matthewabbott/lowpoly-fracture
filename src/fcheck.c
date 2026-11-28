@@ -543,6 +543,7 @@ void lpFractureStats_Add( lpFractureStats* total, const lpFractureStats* one )
 	total->dustVolume += one->dustVolume;
 	total->sliverVolume += one->sliverVolume;
 	total->noHullVolume += one->noHullVolume;
+	total->hullFailVolume += one->hullFailVolume;
 	total->droppedVolume += one->droppedVolume;
 	total->mergeTried += one->mergeTried;
 	total->mergeTooBig += one->mergeTooBig;

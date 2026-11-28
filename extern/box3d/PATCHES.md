@@ -60,6 +60,57 @@
   instead (`B3_VALIDATE( hull != NULL )`). And `b3IsValidHull`'s checks are compiled in every build as
   `b3ValidateHull` (new, declared in `collision.h`), which `b3IsValidHull` calls with validation on as before, so tests
   check hulls in release builds (`lpPhys_IsValidHull`). Milestone 11a's C4; physics hulls switch to it at C6.
+- `hull.c`, quickhull (`b3CreateHull`) on hulls that collapse as they are built: it went round for ever, or walked
+  into freed edges, where it now returns NULL. The inputs are slabs a few micrometres thick (thinner than the builder's
+  own tolerances make faces of), needles and flat clouds: the face merges after a vertex is added
+  (`b3HullBuilder_MergeFaces`) then meet faces that no longer bound a volume, which `b3HullBuilder_ConnectFaces` and
+  `b3HullBuilder_ConnectEdges` took for granted. Exact fracture met it (milestone 11a's C5: eight points of a 0.30 x
+  0.15 m plate 1.95 um thick, axis-aligned, a masonry joint half a micrometre off its wall's face). The builder has a
+  `failed` flag (`b3HullBuilder`); each check below sets it before anything is rewired, the merge loops and
+  `b3HullBuilder_AddVertexToHull` unwind, and `b3HullBuilder_Construct` returns false, so `b3CreateHull` frees its
+  work and returns NULL as it does for any hull it cannot build. Six checks, each marked `lowpoly-fracture` in the
+  source:
+  1. **The hang.** `b3HullBuilder_ConnectFaces( edge )` walks back from `edge` while the edges of its face border the
+     face being absorbed (`while ( edgePrev->twin->face == twin->face )`, and the same forward). When the two faces
+     share every edge (the hull is a two-sided polygon: a plate whose two sides are all that is left), the walk never
+     ends. Trigger: the plate above. Now: each walk counts its steps, and more steps than the builder's edge pool
+     holds (`b->edgeCapacity`, a count: a ring cannot be longer) fails the builder. Returns NULL.
+  2. **A second shared edge** (first crash: `b3NewellPlane` read through a retired edge, SEGV at address 0x10). The
+     two faces share the chain the walks found and, apart from it, another edge. Once they are one face that edge is
+     twinned with an edge of its own face, and the next `b3HullBuilder_ConnectEdges` rewires through it. Trigger: a cut
+     plate 18 um thick (eight points). Now: before the merge, each edge the absorbed face brings is checked not to
+     border the absorbing face (bounded by the same count). Returns NULL.
+  3. **A single edge that the first corner drops** (second crash, the same read). The absorbed face brings one edge
+     (`twinNext == twinPrev`) and the first `b3HullBuilder_ConnectEdges( edgePrev, twinNext )` finds it redundant (its
+     neighbour is `edgePrev`'s neighbour too): it drops the edge and goes on from the edge's old `next`, which is in
+     the chain just destroyed, and the second corner is then made with the dropped edge. Trigger: a cut plate 10 um
+     thick (ten points). Now: that case fails the builder before anything is rewired. Returns NULL. (A fix that keeps
+     the hull would link the second corner first; a hull that has come to this has no volume worth keeping.)
+  4. **`b3HullBuilder_ConnectEdges`, the neighbour's edges out of order.** When `prev` and `next` border the same
+     face the code takes that face's two edges to follow one another (`next->twin->next == prev->twin`), and the face
+     not to be `prev`'s own. Neither holds on a face that touches a vertex twice. Now checked. Returns NULL.
+  5. **`b3HullBuilder_ConnectEdges`, a dead triangle inside its neighbour.** When the shared face is a triangle its
+     third edge's twin becomes `prev`'s twin; if that twin is in `prev`'s own face (the triangle has the one face on
+     all three sides) or in the triangle, the face is twinned with itself. Now checked. Returns NULL. (4 and 5 are
+     what 2 and 3 lead to one merge later; they are checked where they would do the damage.)
+  6. **Fewer than three horizon edges** (`b3HullBuilder_AddVertexToHull`): upstream asserts `horizonCount >= 3` and,
+     without asserts, builds a cone of one or two faces that ends as NULL. Trigger: points within 0.1 um to 0.25 mm of
+     a line (a needle). Now: it fails the builder, so a build with asserts returns NULL as a release build did, in
+     place of aborting. No release result changes (4,000,000 shapes, the counts the same before and after).
+  A hull with volume never meets any of them: every `lpf_bench` hash is unchanged (24 of 24, state and solver). The
+  fuzz is `lpf_test`'s `TestQuickhullThin` with more seeds: `build/gcc-asan/bin/lpf_test --fuzz 4000000 poly
+  TestQuickhullThin` (ASan and UBSan, Box3D's asserts on; 112 s on the Spark). Seeded shapes: plates, plates cut by up
+  to five planes, wedges, points on a plane, on a line, and a box's corners repeated, 0.1 um to 1.6 mm wide, a quarter
+  axis-aligned, half out to 120 m. Result: 0 hangs, 0 crashes, 0 sanitizer errors, 0 aborts, every hull returned valid
+  (`b3ValidateHull`); the same on a build with ASan and no asserts. Before the patch, of the first 1600 seeds 196
+  never returned and 5 crashed (those 1600 run in every `lpf_test`). Without a hull, by width, solids (plates, cut
+  plates, wedges): under 0.1 um 99.5%, 0.1 to 0.32 um 99.4%, 0.32 to 1 um 96%, 1 to 3.2 um 84%, 3.2 to 10 um 71%, 10
+  to 32 um 42%, 32 um to 0.1 mm 1.1% (3303 of 311,589), 0.1 mm and over 0 of 746,834. That last number is the margin
+  of `lpShape_CreateHull`'s guard, which gives no hull to a shape under 0.1 mm wide (`LP_HULL_MIN_WIDTH`, dust by
+  rule, counted): what the guard lets through, quickhull builds. The exact masonry pattern also does not cut within 30
+  um of a piece's surface (`LP_XPATTERN_THIN`), which is where the slab came from. Clouds can fail at any width (a
+  needle, four corners of one face) and NULL is their answer. Physics hulls leave quickhull at C6
+  (`b3CreateHullFromFaces`).
 
 ## Known issues at this commit (found in a code audit; not patched, avoided instead)
 
@@ -88,11 +139,3 @@
   link uses a prismatic joint yet.
 - The custom filter callback runs only at pair creation, and both callbacks run on worker threads (they must be
   pure).
-- `hull.c`, `b3CreateHull` (quickhull) never returns for some slabs between about 0.5 and 2 um thick: eight points of
-  a 0.30 x 0.15 m plate 1.95 um thick, axis-aligned, loop for ever in `b3HullBuilder_ConnectFaces` (the walk
-  `while ( edgePrev->twin->face == twin->face )` goes round a face whose every edge borders the face being merged into
-  it: the hull has collapsed to a two-sided polygon). Thicker, it builds the box; thinner, it welds the plate to four
-  points or returns NULL. Exact fracture met it (milestone 11a's C5: a masonry joint 0.5 um off its wall's face cut
-  such a slab). Avoided twice over: the exact masonry pattern does not cut within 30 um of a piece's surface
-  (`LP_XPATTERN_THIN`), and `lpShape_CreateHull` gives no hull to a shape under 0.1 mm wide (`LP_HULL_MIN_WIDTH`), fifty
-  times the thickest slab that hung. Physics hulls leave quickhull at C6 (`b3CreateHullFromFaces`).

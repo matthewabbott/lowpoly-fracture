@@ -25,6 +25,7 @@ int lp_testOracleJoints = 0;
 
 const char* lp_testKindNames[LP_TEST_KINDS] = { "outcome", "determinism", "mechanism", "timing" };
 int lp_testKinds = ( 1 << LP_TEST_KINDS ) - 1;
+int lp_testFuzz = 0;
 bool lp_testListing = false;
 
 #define MAX_TESTS 512
@@ -123,6 +124,7 @@ static int Usage( void )
 {
 	printf( "usage: lpf_test [--kind outcome|determinism|mechanism|timing] [--contract] [suite [TestName]]\n"
 			"       lpf_test --list | --check-catalogue docs/catalogue.md\n"
+			"       lpf_test --fuzz n poly TestQuickhullThin   (n seeded shapes in place of the test's slice)\n"
 			"suites: poly fracture world debris stress links vehicles systems rigs\n" );
 	return 2;
 }
@@ -142,6 +144,10 @@ int main( int argc, char** argv )
 		else if ( strcmp( a, "--check-catalogue" ) == 0 && i + 1 < argc )
 		{
 			catalogue = argv[++i];
+		}
+		else if ( strcmp( a, "--fuzz" ) == 0 && i + 1 < argc )
+		{
+			lp_testFuzz = atoi( argv[++i] );
 		}
 		else if ( strcmp( a, "--contract" ) == 0 )
 		{

@@ -1884,6 +1884,7 @@ void lpFracture_RunJobIn( lpFractureJob* job, lpFractureWork* work )
 			job->stats.hullFailsThin += thin ? 1 : 0;
 			job->stats.thinVolume += thin ? cell->volume : 0.0f;
 			job->stats.noHullVolume += job->hulls[i] == NULL ? cell->volume : 0.0f;
+			job->stats.hullFailVolume += job->hulls[i] == NULL && thin == false ? cell->volume : 0.0f;
 		}
 		else if ( cls == lp_cellPuff )
 		{

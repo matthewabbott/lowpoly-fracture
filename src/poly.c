@@ -844,8 +844,9 @@ bool lpShape_IsThin( const lpShape* shape )
 
 lpPhysHull* lpShape_CreateHull( const lpShape* shape )
 {
-	// No hull for a thin shape: Box3D's quickhull does not return for some slabs a micrometre or two thick
-	// (extern/box3d/PATCHES.md), and a body a fiftieth of Box3D's own contact slop thick is no use to physics
+	// No hull for a thin shape: Box3D's quickhull builds none for most slabs under 30 um thick and for one in a hundred
+	// up to 0.1 mm (it collapses them; extern/box3d/PATCHES.md), and for none of 746,834 solids of 0.1 mm or more
+	// (TestQuickhullThin). A body a fiftieth of Box3D's own contact slop thick is no use to physics either
 	if ( lpShape_IsThin( shape ) )
 	{
 		return NULL;

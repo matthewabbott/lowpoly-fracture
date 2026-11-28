@@ -25,6 +25,7 @@ enum
 };
 extern const char* lp_testKindNames[LP_TEST_KINDS];
 extern int lp_testKinds;	// bit per kind to run (lpf_test --kind, --contract)
+extern int lp_testFuzz;	// how many cases a fuzz test runs in place of its own slice (lpf_test --fuzz n; 0: the slice)
 extern bool lp_testListing; // lpf_test --list, --check-catalogue: tests are recorded, not run
 void lpRecordTest( const char* name, int kind );
 

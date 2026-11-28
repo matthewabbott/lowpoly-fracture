@@ -154,6 +154,10 @@ typedef struct b3HullBuilder
 	int finalVertexCount;
 	int finalHalfEdgeCount;
 	int finalFaceCount;
+
+	// lowpoly-fracture: a merge met faces that share more than one chain of edges (PATCHES.md). The builder stops and
+	// there is no hull.
+	bool failed;
 } b3HullBuilder;
 
 static inline void b3QHList_Init( b3QHListNode* head )
@@ -915,6 +919,11 @@ static void b3HullBuilder_DestroyEdges( b3HullBuilder* b, b3QHHalfEdge* begin, b
 	}
 }
 
+// lowpoly-fracture: two checks before anything is rewired (PATCHES.md, quickhull, checks 4 and 5). The rewiring takes the neighbour's two edges
+// to follow one another, and a dead triangle's third edge to border some other face. When the hull has collapsed (a
+// slab micrometres thick) neither need hold, and the rewiring then twinned an edge with one of its own face, or left
+// a ring running through retired edges, which b3NewellPlane walked into freed slots (a crash). The builder is marked
+// failed instead and its callers unwind: b3CreateHull returns NULL.
 static void b3HullBuilder_ConnectEdges( b3HullBuilder* b, b3QHHalfEdge* prev, b3QHHalfEdge* next )
 {
 	B3_ASSERT( prev != next );
@@ -923,6 +932,12 @@ static void b3HullBuilder_ConnectEdges( b3HullBuilder* b, b3QHHalfEdge* prev, b3
 	// If both shared neighbors are the same face, prev and next together would orphan that face.
 	if ( prev->twin->face == next->twin->face )
 	{
+		if ( next->twin->next != prev->twin || prev->twin->face == prev->face )
+		{
+			b->failed = true;
+			return;
+		}
+
 		// next is redundant.
 		if ( next->face->edge == next )
 		{
@@ -938,6 +953,11 @@ static void b3HullBuilder_ConnectEdges( b3HullBuilder* b, b3QHHalfEdge* prev, b3
 			b3QHHalfEdge* deadEdge2 = next->twin->prev; // third edge of the dead triangle
 
 			twin = deadEdge2->twin;
+			if ( twin->face == prev->face || twin->face == prev->twin->face )
+			{
+				b->failed = true;
+				return;
+			}
 			B3_ASSERT( twin->face->mark != B3_MARK_DELETE );
 
 			b3QHFace* opposingFace = prev->twin->face;
@@ -1034,6 +1054,14 @@ static void b3HullBuilder_AbsorbFaces( b3HullBuilder* b, b3QHFace* face )
 	}
 }
 
+// lowpoly-fracture: the two walks below are bounded (PATCHES.md, quickhull, checks 1 to 3). A ring has no more half-edges than the pool, so a
+// walk that takes more steps than that goes round for ever: the two faces share every edge (the hull has collapsed to
+// a two-sided polygon, or its rings are no longer rings). And the faces must share that one chain of edges only: a
+// second shared edge would be twinned with an edge of its own face once the faces are one. And when the absorbed face
+// brings a single edge, the first corner must not find it redundant: b3HullBuilder_ConnectEdges would drop it and go
+// on from its old next, an edge of the chain just destroyed, and the second corner would be made with the dropped
+// edge. In each case nothing is changed, the builder is marked failed and its callers unwind: b3CreateHull returns
+// NULL. Any other merge, which is every merge of a hull that has volume, is what it was.
 static void b3HullBuilder_ConnectFaces( b3HullBuilder* b, b3QHHalfEdge* edge )
 {
 	b3QHFace* face = edge->face;
@@ -1045,8 +1073,15 @@ static void b3HullBuilder_ConnectFaces( b3HullBuilder* b, b3QHHalfEdge* edge )
 	b3QHHalfEdge* twinPrev = twin->prev;
 	b3QHHalfEdge* twinNext = twin->next;
 
+	int steps = 0;
 	while ( edgePrev->twin->face == twin->face )
 	{
+		if ( ++steps > b->edgeCapacity )
+		{
+			b->failed = true;
+			return;
+		}
+
 		B3_ASSERT( edgePrev->twin == twinNext );
 		B3_ASSERT( twinNext->twin == edgePrev );
 
@@ -1055,8 +1090,15 @@ static void b3HullBuilder_ConnectFaces( b3HullBuilder* b, b3QHHalfEdge* edge )
 	}
 	B3_ASSERT( edgePrev->face != twinNext->face );
 
+	steps = 0;
 	while ( edgeNext->twin->face == twin->face )
 	{
+		if ( ++steps > b->edgeCapacity )
+		{
+			b->failed = true;
+			return;
+		}
+
 		B3_ASSERT( edgeNext->twin == twinPrev );
 		B3_ASSERT( twinPrev->twin == edgeNext );
 
@@ -1064,6 +1106,26 @@ static void b3HullBuilder_ConnectFaces( b3HullBuilder* b, b3QHHalfEdge* edge )
 		twinPrev = twinPrev->prev;
 	}
 	B3_ASSERT( edgeNext->face != twinPrev->face );
+
+	steps = 0;
+	for ( b3QHHalfEdge* rest = twinNext;; rest = rest->next )
+	{
+		if ( rest->twin->face == face || ++steps > b->edgeCapacity )
+		{
+			b->failed = true;
+			return;
+		}
+		if ( rest == twinPrev )
+		{
+			break;
+		}
+	}
+
+	if ( twinNext == twinPrev && edgePrev->twin->face == twinNext->twin->face )
+	{
+		b->failed = true;
+		return;
+	}
 
 	face->edge = edgePrev;
 
@@ -1083,7 +1145,15 @@ static void b3HullBuilder_ConnectFaces( b3HullBuilder* b, b3QHHalfEdge* edge )
 	b3HullBuilder_DestroyEdges( b, twinPrev->next, twinNext );
 
 	b3HullBuilder_ConnectEdges( b, edgePrev, twinNext );
+	if ( b->failed )
+	{
+		return;
+	}
 	b3HullBuilder_ConnectEdges( b, twinPrev, edgeNext );
+	if ( b->failed )
+	{
+		return;
+	}
 
 	b3NewellPlane( face );
 	// Existing conflicts now have stale distances under the new plane; AbsorbFaces will then
@@ -1107,7 +1177,7 @@ static bool b3HullBuilder_MergeConcave( b3HullBuilder* b, b3QHFace* face )
 		if ( b3IsEdgeConcave( edge, b->minRadius ) || b3IsEdgeConcave( twin, b->minRadius ) )
 		{
 			b3HullBuilder_ConnectFaces( b, edge );
-			return true;
+			return b->failed == false;
 		}
 
 		edge = edge->next;
@@ -1128,7 +1198,7 @@ static bool b3HullBuilder_MergeCoplanar( b3HullBuilder* b, b3QHFace* face )
 		if ( !b3IsEdgeConvex( edge, b->minRadius ) || !b3IsEdgeConvex( twin, b->minRadius ) )
 		{
 			b3HullBuilder_ConnectFaces( b, edge );
-			return true;
+			return b->failed == false;
 		}
 
 		edge = edge->next;
@@ -1167,6 +1237,10 @@ static void b3HullBuilder_MergeFaces( b3HullBuilder* b )
 
 			B3_ASSERT( bestEdge != NULL );
 			b3HullBuilder_ConnectFaces( b, bestEdge );
+			if ( b->failed )
+			{
+				return;
+			}
 		}
 	}
 
@@ -1178,6 +1252,10 @@ static void b3HullBuilder_MergeFaces( b3HullBuilder* b )
 			while ( b3HullBuilder_MergeConcave( b, face ) )
 			{
 			}
+			if ( b->failed )
+			{
+				return;
+			}
 		}
 	}
 
@@ -1188,6 +1266,10 @@ static void b3HullBuilder_MergeFaces( b3HullBuilder* b )
 		{
 			while ( b3HullBuilder_MergeCoplanar( b, face ) )
 			{
+			}
+			if ( b->failed )
+			{
+				return;
 			}
 		}
 	}
@@ -1286,13 +1368,23 @@ static void b3HullBuilder_AddVertexToHull( b3HullBuilder* b, b3QHVertex* vertex 
 
 	b->horizonCount = 0;
 	b3HullBuilder_BuildHorizon( b, vertex, face );
-	B3_ASSERT( b->horizonCount >= 3 );
+	if ( b->horizonCount < 3 )
+	{
+		// lowpoly-fracture: no cone can be built on fewer than three horizon edges: a needle (PATCHES.md, quickhull,
+		// check 6; upstream asserts here and, without asserts, goes on to a hull that ends as NULL)
+		b->failed = true;
+		return;
+	}
 
 	b->coneCount = 0;
 	b3HullBuilder_BuildCone( b, vertex );
 	B3_ASSERT( b->coneCount >= 3 );
 
 	b3HullBuilder_MergeFaces( b );
+	if ( b->failed )
+	{
+		return;
+	}
 	b3HullBuilder_ResolveVertices( b );
 	b3HullBuilder_ResolveFaces( b );
 }
@@ -1453,6 +1545,10 @@ static bool b3HullBuilder_Construct( b3HullBuilder* b, const b3Vec3* points, int
 	while ( vertex && budget > 0 )
 	{
 		b3HullBuilder_AddVertexToHull( b, vertex );
+		if ( b->failed )
+		{
+			return false;
+		}
 		vertex = b3HullBuilder_NextConflictVertex( b );
 		budget -= 1;
 	}

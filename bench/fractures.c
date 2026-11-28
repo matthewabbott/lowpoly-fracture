@@ -221,10 +221,10 @@ void lpBenchFractures_Print( const lpBenchFractures* bf )
 	}
 	printf( "); pattern cells %d (sites %d, slivers absorbed %d, dropped %d, left for refracturing %d), cells out %d\n",
 			s->patternCells, s->sitesDrawn, s->sliversAbsorbed, s->cellsDropped, s->cellsRefractured, s->outputCells );
-	printf( "        volume to dust by rule (m^3): ejecta under the particle volume %.4g, slivers %.4g, no physics hull %.4g "
-			"(of it %.4g in %d cells thinner than 0.1 mm), degenerate cells %.4g\n",
-			(double)s->dustVolume, (double)s->sliverVolume, (double)s->noHullVolume, (double)s->thinVolume, s->hullFailsThin,
-			(double)s->droppedVolume );
+	printf( "        volume to dust by rule (m^3): ejecta under the particle volume %.4g, slivers %.4g, cells thinner than "
+			"0.1 mm %.4g (%d), degenerate cells %.4g; by no rule: a hull that failed %.4g (%d too large, %d other)\n",
+			(double)s->dustVolume, (double)s->sliverVolume, (double)s->thinVolume, s->hullFailsThin, (double)s->droppedVolume,
+			(double)s->hullFailVolume, s->hullFailsLarge, s->hullFailsOther );
 	int clips = lpClipTotal( s, 0 );
 	int shifts = lpClipTotal( s, 1 );
 	printf( "        float clips %d (", clips );
@@ -369,9 +369,9 @@ int lpBenchFractures_Counts( const lpBenchFractures* bf, char* text, int size )
 			  s->mergeBridges, s->bondsByTag, s->bondsByContact, s->hullsBuilt, s->hullFailsLarge, s->hullFailsOther,
 			  s->ghostsChipped, s->chipsMade, s->maxFaces, s->maxVertices );
 	lpAppend( &t,
-			  "\"hullFailsThin\": %d, \"thinVolume\": %.9g, \"floatJobs\": %d, \"exactClips\": %d, \"clipOverflows\": %d, "
+			  "\"hullFailsThin\": %d, \"thinVolume\": %.9g, \"hullFailVolume\": %.9g, \"floatJobs\": %d, \"exactClips\": %d, \"clipOverflows\": %d, "
 			  "\"siteDuplicates\": %d, \"sitesOutside\": %d, \"planeRejects\": %d, ",
-			  s->hullFailsThin, (double)s->thinVolume, s->floatJobs, s->exactClips, s->clipOverflows, s->siteDuplicates,
+			  s->hullFailsThin, (double)s->thinVolume, (double)s->hullFailVolume, s->floatJobs, s->exactClips, s->clipOverflows, s->siteDuplicates,
 			  s->sitesOutside, s->planeRejects );
 	lpAppendInts( &t, "faceBins", s->faceBins, LP_CELL_BINS, 1 );
 	lpAppendInts( &t, "vertexBins", s->vertexBins, LP_CELL_BINS, 1 );
