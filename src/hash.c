@@ -760,7 +760,10 @@ static void lpHashFlush( const lpWorld* w )
 			c->sums[1] += slot[1];
 			c->sums[2] += slot[2];
 		}
-		memset( c->marked.data, 0, (size_t)n );
+		if ( n > 0 ) // no bodies: marked.data may be NULL, which memset may not take even for no bytes
+		{
+			memset( c->marked.data, 0, (size_t)n );
+		}
 		c->changed.count = 0;
 		lpPhys_ClearTouched( w->phys );
 		int pieces = w->pieces.count;

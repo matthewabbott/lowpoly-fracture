@@ -655,7 +655,10 @@ void lpProcessImpact( lpWorld* w, const lpImpactDef* impact )
 	// Copy: fracturing reuses the scratch query array
 	int candidateCount = w->scratchPieces.count;
 	int* candidates = lpAlloc( sizeof( int ) * (size_t)( candidateCount > 0 ? candidateCount : 1 ) );
-	memcpy( candidates, w->scratchPieces.data, sizeof( int ) * (size_t)candidateCount );
+	if ( candidateCount > 0 ) // an empty query's data may be NULL, which memcpy may not take even for no bytes
+	{
+		memcpy( candidates, w->scratchPieces.data, sizeof( int ) * (size_t)candidateCount );
+	}
 
 	// Anything frozen nearby comes back to life; volatile things caught in the blast go off (next step)
 	for ( int i = 0; i < candidateCount; ++i )

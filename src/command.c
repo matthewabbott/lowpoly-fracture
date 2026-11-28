@@ -331,6 +331,9 @@ void lpApplyCommands( lpWorld* w )
 		w->stats.commandsDropped += c->dropped ? 1 : 0;
 		lpArray_Push( w->applied, *c );
 	}
-	memmove( w->commands.data, w->commands.data + due, sizeof( lpCommand ) * (size_t)( w->commands.count - due ) );
-	w->commands.count -= due;
+	if ( due > 0 ) // an empty queue's data is NULL, which memmove may not take even for no bytes
+	{
+		memmove( w->commands.data, w->commands.data + due, sizeof( lpCommand ) * (size_t)( w->commands.count - due ) );
+		w->commands.count -= due;
+	}
 }
