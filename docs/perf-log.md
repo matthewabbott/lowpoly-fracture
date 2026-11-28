@@ -1295,7 +1295,25 @@ vertices of a cluster stand, and its planes.
   6.1), tower 1.10 / 1.09 (6.0 / 5.4), pile 0.84 / 0.85 (3.1 / 3.8), lumber 0.16 / 0.14 (2.3 / 1.6). Two workers in
   the research note. Nothing moved beyond the rungs' own spread: the hulls are quickhull's size, so collision costs
   what it did, and the hull stage's saving is a few hundredths of a millisecond a step.
-- Walls' worst tick at one worker is still over 4.5 ms (4.9, the seven scales 4.8 to 5.6; base c897ee8 had 3.2):
-  to be looked into, as the lead asked.
+- Walls' worst tick at one worker is still over 4.5 ms (4.9, the seven scales 4.8 to 5.6; base c897ee8 had 3.2).
+  Looked into after the commit: it is where one shot lands, not what a job costs. In all seven scales it is tick 90,
+  the 250 kJ blast of every fourth shot arriving where six untouched 1.6 m^3 blocks of the stone wall meet (in base's
+  run, and on an untouched scene in both builds, that shot stops at the brick wall in front; by tick 90 of this run
+  the bricks there are gone). Six jobs of 19 or 20 sites, 99 cells: 2.8 ms of jobs on one worker (pattern 0.6, the
+  keeper merge 1.9 with 6 to 147 pairs tried a job, hulls 0.2), physics 1.1, stress 0.3 to 1.0. The same blast put
+  on the untouched wall in both builds (same six blocks, same sites, 99 cells): base 5.55 ms a step (jobs 3.99: the
+  merge 2.97), C6b 4.37 (jobs 2.73: the merge 1.85). Base's seven runs never have more than four untouched blocks in
+  a step, and then with few sites. A stone block with 19 sites or more costs 0.38 ms in base's runs (40 jobs) and
+  0.44 here (49 jobs, more pairs tried on average: other blocks, other hits). Nothing to fix in C6; what the step
+  costs is the keeper merge on large blocks (the corner cuts that are with the owner would cut it).
 - No hull reduced or refused anywhere: the four checked rungs at 1 and 8 workers (24,781 cells), `--growth` on five
   materials (225,763 cells), S5's 108 perturbed towers.
+- potato-pc at 98c20f4 (workers 1, 2, 4, best of 3; all 36 hashes equal the Spark's; `bench/timings/potato-pc.json`),
+  step average ms (worst tick), against its ladder at C5's close (9e3f0b0), which was taken before the machine's
+  update to Windows 10 22H2 and so is a rough before. One worker: walls 1.16 -> 0.97 (8.3 -> 8.0), keep 6.34 -> 6.18
+  (24.5 -> 23.4), barrage 12.40 -> 12.54 (24.4 -> 24.9), siege 15.55 -> 16.10 (36.9 -> 38.8), town 3.47 -> 3.31
+  (10.8 -> 10.8), pile 2.25 -> 2.38 (9.5 -> 9.8), lumber 0.17 -> 0.18 (2.7 -> 1.9). Four workers: walls 0.75 -> 0.63
+  (5.5 -> 4.4), keep 4.67 -> 4.46 (14.7 -> 14.4), barrage 6.16 -> 6.26 (14.9 -> 14.3), siege 9.47 -> 9.85 (22.6 ->
+  23.4), town 2.16 -> 2.06 (7.1 -> 6.4), pile 1.02 -> 1.07 (4.5 -> 4.9), lumber 0.18 -> 0.17 (2.3 -> 1.8). The tower
+  rung is another run since the double sums (1180 -> 2358 pieces at its peak): 1.84 -> 3.67 (9.0 -> 14.1) at one
+  worker, 1.03 -> 1.81 (5.3 -> 7.0) at four. `lpf_test` passes there at e146965 and at 98c20f4.
