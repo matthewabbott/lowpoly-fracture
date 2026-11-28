@@ -8,6 +8,7 @@
 #include "lpf/lplab.h"
 #include "script.h"
 
+#include <fenv.h>
 #include <stdlib.h>
 
 // lpDeterminismSelfTest's hash on every platform (set from the reference build; CI checks every leg against it)
@@ -296,6 +297,62 @@ static char* Describe( const lpWorld* world )
 
 // Two machines' sessions agree only when every setting, material, joint and template does: a peer whose world differs
 // in one is refused by the key that names it
+// A template registered while the thread rounds downward (a library's doing) is the template every other machine
+// has: lpWorld_AddTemplate puts the control word back before it makes the parts' shapes, and the session's description
+// covers those shapes. The review of 11a: one face of this box came out a grid unit away, the two descriptions agreed,
+// and the first spawn's hashes did not.
+static int TestTemplateRounding( void )
+{
+	lpWorldDef wd = lpDefaultWorldDef();
+	lpWorld* a = lpCreateWorld( &wd );
+	lpWorld* b = lpCreateWorld( &wd );
+	lpPartDef part = lpDefaultPartDef();
+	part.halfExtents = (lpVec3){ 0.5f, 0.5f, 0.5f };
+	part.transform.p.x = 511.0f / 67108864.0f; // 0x1.ffp-18: its faces lie near half a grid unit
+	lpObjectDef def = lpDefaultObjectDef();
+	def.isStatic = false;
+	def.parts = &part;
+	def.partCount = 1;
+	int ta = lpWorld_AddTemplate( a, &def );
+	fesetround( FE_DOWNWARD );
+	int tb = lpWorld_AddTemplate( b, &def );
+	bool repaired = fegetround() == FE_TONEAREST;
+	fesetround( FE_TONEAREST );
+	ENSURE( ta == 0 && tb == 0 );
+	ENSURE( repaired && b->fpRepairs == 1 && a->fpRepairs == 0 );
+	lpShape* sa = a->templates.data[0].shapes[0];
+	lpShape* sb = b->templates.data[0].shapes[0];
+	printf( "  registered rounding to nearest and downward: upper x %.9g and %.9g, digests %016llx and %016llx\n",
+			(double)sa->bounds.upperBound.x, (double)sb->bounds.upperBound.x, (unsigned long long)sa->digest,
+			(unsigned long long)sb->digest );
+	ENSURE( sa->digest == sb->digest );
+
+	char* textA = Describe( a );
+	char* textB = Describe( b );
+	char key[64];
+	ENSURE( textA != NULL && textB != NULL && lpSessionCompare( textA, textB, key, sizeof( key ) ) && key[0] == 0 );
+	// and the description is of the shapes too: a shape that differed would be named
+	sb->digest ^= 1u;
+	char* textOther = Describe( b );
+	sb->digest ^= 1u;
+	ENSURE( textOther != NULL && lpSessionCompare( textA, textOther, key, sizeof( key ) ) == false && strcmp( key, "template.0" ) == 0 );
+	free( textA );
+	free( textB );
+	free( textOther );
+
+	lpCommand spawn = { 0 };
+	spawn.kind = lp_commandSpawn;
+	spawn.spawn.templateIndex = 0;
+	spawn.spawn.transform = def.transform;
+	ENSURE( lpWorld_Submit( a, &spawn ) && lpWorld_Submit( b, &spawn ) );
+	lpWorld_Step( a, 1.0f / 60.0f, 4 );
+	lpWorld_Step( b, 1.0f / 60.0f, 4 );
+	ENSURE( lpWorld_GetStats( a ).pieceCount == 1 && lpWorld_Hash( a ) == lpWorld_Hash( b ) );
+	lpDestroyWorld( a );
+	lpDestroyWorld( b );
+	return 0;
+}
+
 static int TestSessionHandshake( void )
 {
 	lpWorldDef def = lpDefaultWorldDef();
@@ -1761,6 +1818,7 @@ int WorldTest( void )
 	RUN_TEST( TestFpGuard, DETERMINISM );
 	RUN_TEST( TestDeterminismSelfTest, DETERMINISM );
 	RUN_TEST( TestSessionHandshake, MECHANISM );
+	RUN_TEST( TestTemplateRounding, MECHANISM );
 	RUN_TEST( TestLockstepLeave, MECHANISM );
 	RUN_TEST( TestHouseCollapse, OUTCOME );
 	RUN_TEST( TestFragmentColours, OUTCOME );

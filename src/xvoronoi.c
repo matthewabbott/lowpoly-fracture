@@ -143,6 +143,48 @@ static bool lpXVoronoiCell( const lpXCell* parent, const int32_t ( *sites )[3], 
 	return true;
 }
 
+// Every two sites that stay get a bisector. Two grid sites 2^23 units or more apart on an axis (a piece longer than
+// 128 m) can have one past a plane's range (geom.h, constructor a), and a cell cut by some of its bisectors and not by
+// others overlaps its neighbours: the review of 11a had two sites in a box 254 m long come out as two cells, each the
+// whole box. So the later site of such a pair goes before any cell is made (counted). Nothing to do, and one pass over
+// the sites, when they lie within 2^23 of each other on every axis: on every piece under 128 m long.
+static int lpXDropUnbisected( int32_t ( *sites )[3], int siteCount, lpXVoronoiStats* stats )
+{
+	bool near = true;
+	for ( int k = 0; k < 3 && siteCount > 0; ++k )
+	{
+		int32_t lo = sites[0][k], hi = lo;
+		for ( int i = 1; i < siteCount; ++i )
+		{
+			lo = sites[i][k] < lo ? sites[i][k] : lo;
+			hi = sites[i][k] > hi ? sites[i][k] : hi;
+		}
+		near = near && (int64_t)hi - (int64_t)lo < LP_GRID_RANGE;
+	}
+	if ( near )
+	{
+		return siteCount;
+	}
+	int kept = 0;
+	for ( int j = 0; j < siteCount; ++j )
+	{
+		bool made = true;
+		for ( int i = 0; i < kept && made; ++i )
+		{
+			lpIPlane plane;
+			made = lpIPlane_MakeBisector( sites[i], sites[j], &plane, NULL );
+		}
+		if ( made == false )
+		{
+			stats->sitesUnbisected += 1;
+			continue;
+		}
+		memmove( sites[kept], sites[j], sizeof( sites[j] ) );
+		kept += 1;
+	}
+	return kept;
+}
+
 int lpXVoronoi_Run( const lpXPoly* parent, const lpFractureInput* input, lpVec3 origin, const int8_t* grain,
 					lpXVoronoiWork* work, lpShape** cells, int* cellSites, int capacity, lpXVoronoiStats* stats )
 {
@@ -223,6 +265,10 @@ int lpXVoronoi_Run( const lpXPoly* parent, const lpFractureInput* input, lpVec3 
 		}
 		siteCount += 1;
 	}
+	if ( metric == NULL )
+	{
+		siteCount = lpXDropUnbisected( work->sites, siteCount, stats ); // (the metric's lattice was sized for this)
+	}
 	if ( stats->profile )
 	{
 		stats->sitesMs += lpGetMillisecondsAndReset( &ticks );
@@ -237,6 +283,8 @@ int lpXVoronoi_Run( const lpXPoly* parent, const lpFractureInput* input, lpVec3 
 	// The parent's vertices, the pool's base for every cell: loaded only once two sites are known (a fifth to a third of
 	// the jobs draw fewer: C2b)
 	bool loaded = siteCount >= 2;
+	int rejectsBefore = stats->planeRejects;
+	int64_t overflowsBefore = stats->clip.overflows;
 	if ( loaded )
 	{
 		lpXPool_Load( &work->clip.pool, parent, &work->parent );
@@ -320,6 +368,17 @@ int lpXVoronoi_Run( const lpXPoly* parent, const lpFractureInput* input, lpVec3 
 	}
 	work->siteCount = siteCount;
 	stats->poolMoves += loaded ? work->clip.pool.compactions : 0;
+	// A cut that was not made on one side of it (a bisector refused, a clip out of room: both counted, neither seen)
+	// leaves cells that overlap, so the partition is not used: the piece stays whole
+	if ( stats->planeRejects != rejectsBefore || stats->clip.overflows != overflowsBefore )
+	{
+		for ( int c = 0; c < count; ++c )
+		{
+			lpShape_Destroy( cells[c] );
+		}
+		stats->partitionsDiscarded += 1;
+		return 0;
+	}
 
 	for ( int c = 0; c < count; ++c )
 	{

@@ -2804,6 +2804,61 @@ the two outputs the same; gcc, clang, portable, asan and the asserts build pass;
 identical; the catalogue 211 tests, 119 in the contract, 0 problems. The checks of barrage's 2,039 jobs take 290 ms
 before and after.
 
+### R3: four faults at the edges of the range (the other reviewer's bugs 1 to 4; no hash changes)
+
+None of these is reached by a stock scene; each is reached by an input the engine accepts, and each has its test.
+
+**A template made under the caller's rounding** (`src/command.c`, `src/session.c`). `lpWorld_AddTemplate` makes its
+parts' shapes when it is called (since C5: a spawn copies them), in floats, on the caller's thread, and unlike
+`lpCreateObject` it did not put the floating-point control word back first; and the session's description hashed
+what was authored, not what was made. The reviewer registered one box with the thread rounding to nearest and again
+rounding downward: one face a grid unit away, two descriptions the same to the byte, and the first spawn's hashes
+apart. Now the call guards the control word (`lpGuardFp`, counted in `fpRepairs` like the others), and a template's
+line in the description also covers the digest of each shape it made and its extents, so two machines whose
+templates differ for any reason are refused by `template.N` before the first tick. `TestTemplateRounding`: the same
+shapes, descriptions and spawn hashes under both roundings (without the guard the test fails), and a shape that
+differed is named. A session's `template.N` values are other numbers than before; nothing else of a description
+moves.
+
+**Two Voronoi sites with no bisector** (`src/xvoronoi.c`). Two grid sites 2^23 units or more apart on an axis, in a
+piece longer than 128 m, can have a bisector whose reduced normal is past a plane's range (`geom.h`, constructor a:
+only sites under 2^23 apart on every axis always get one). The cell loop skipped such a cut on both sides, so each
+of the two cells kept what the other had: the reviewer's box 254 m long with two sites came out as two cells that
+were each the whole box (4,064 m^3 twice). The fix is the simpler of the two proposed: before any cell is made, the
+later site of a pair with no bisector is dropped (`lpXDropUnbisected`, counted in `sitesUnbisected`), so every two
+sites that stay have their plane. It costs one pass over the sites (their extent) on every piece under 128 m long
+and the pairs only beyond. Behind it a guard for what should not happen: a partition in which a cut was not made on
+one side of it (a bisector refused all the same, a clip out of room; both were counted and skipped before) is not
+used, and the piece stays whole (`partitionsDiscarded`; never seen: on the rungs and S5 no site is dropped and no
+partition discarded). `TestLongPieceSites`: 100 jobs on the 254 m box, 93 split and 7 left whole, 22 sites dropped,
+no plane refused, tiling within 2.2e-16 and no overlap; the reviewer's job (seed 3) drops one of its two sites and
+leaves the box whole.
+
+**The masonry plan's integers** (`src/fracture.c`). The plan counts courses and bricks in `int`, from positions over
+the course height and the brick length through `lpFloatToInt`, which clamps; the arithmetic after the clamp could
+overflow (the reviewer's sanitizer run: `INT_MIN - 1` for a course height of 1e-8 m on a piece 100 m below its
+grid's origin), and a row was walked brick by brick however long. Now the ranges are checked first: the eight
+quotients every index comes from (the piece's extent and the zone's, over the course height and the brick length)
+must be under `LP_MASONRY_INDEX_MAX` (2^20; a piece within the grid's range on a grid of a millimetre is at 2^17),
+and no course's row may be longer than `LP_MASONRY_ROW_MAX` (4,096 bricks); otherwise the plan answers -1, which
+already meant "the impact pattern instead". `TestMasonryPlanBounds` (the reviewer's case and six more, a
+not-a-number among them, and a plan just inside the range that is still made); the sanitizer builds run it.
+
+**A masonry joint whose point is off the grid** (`src/xpattern.c`). A joint n.x = d was made through the grid point
+nearest n d, its point nearest the origin, and refused when that point lay outside the grid's cube, although a joint
+across a diagonal run can cross the cube's corner region with that point outside (165 bricks along (0.8, 0, 0.6) is
+the point (132, 0, 99)). The reviewer's wall, moved by (120, 0, 115), had four joints refused and made 8 cells where
+the same wall at the origin made 45. Now `lpXJointPoint` keeps the old point when it fits (so every job that worked
+is cut by the same planes: no hash changes) and otherwise puts the coordinate that is out on the cube's face and
+solves another from the joint, which finds a point whenever a joint with a normal in a coordinate plane crosses the
+cube; the point is a function of the joint alone, so every piece of a wall is still cut by one exact plane.
+`TestMasonryFarJoint`: no joint refused, the same 16 bonded cells with the same volume at the origin and 165 bricks
+out, and as much come loose (the number of chips differs by one: a brick's chips are drawn by its index).
+
+**Gates.** The 24 hashes the same (strict-solver); the 14 recordings replay to their digests on three builds;
+`check-fractures.py --all --strict` exit 0 with gcc and clang; gcc, clang, portable, asan and the asserts build
+pass; determinism at 1, 4 and 8 workers identical; the catalogue 215 tests, 119 in the contract, 0 problems.
+
 ## What is left, and the owner's decisions for it (2026-10-07; written down 2026-11-27)
 
 These decisions lived only in a session's private notes until the move to the Spark. Steps C5 to C8 are as planned

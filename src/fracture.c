@@ -491,6 +491,20 @@ int lpMasonryPlan_Make( const lpFractureInput* input, int capacity, lpMasonryPla
 		u0 = u < u0 ? u : u0;
 		u1 = u > u1 ? u : u1;
 	}
+	// The ranges first (the review of 11a): every course and brick index below comes from one of these quotients, a
+	// few bricks either way. Past the limit (a grid finer than the range can count, an impact or a radius out of this
+	// world; not a number), the integers would overflow, so: the impact pattern. A piece within the grid's range on a
+	// grid of a millimetre or more is far inside it (128 m / 1 mm is 2^17).
+	const float limit = (float)LP_MASONRY_INDEX_MAX;
+	float quotients[8] = { y0 / h, y1 / h, ( p->yi - p->ry ) / h, ( p->yi + p->ry ) / h,
+						   u0 / l, u1 / l, ( p->ui - p->ru ) / l, ( p->ui + p->ru ) / l };
+	for ( int i = 0; i < 8; ++i )
+	{
+		if ( ( lpAbsFloat( quotients[i] ) < limit ) == false )
+		{
+			return -1;
+		}
+	}
 	int k0 = lpFloatToInt( floorf( y0 / h + 1e-4f ) );
 	int k1 = lpFloatToInt( ceilf( y1 / h - 1e-4f ) ) - 1;
 
@@ -510,6 +524,13 @@ int lpMasonryPlan_Make( const lpFractureInput* input, int capacity, lpMasonryPla
 	if ( p->count == 0 )
 	{
 		return 0; // the zone misses this piece: it stays whole
+	}
+	for ( int i = 0; i < p->count; ++i )
+	{
+		if ( p->courses[i].right - p->courses[i].left > LP_MASONRY_ROW_MAX )
+		{
+			return -1; // a row no wall has (the rows are walked brick by brick below): the impact pattern
+		}
 	}
 	int kz0 = p->courses[0].k, kz1 = p->courses[p->count - 1].k;
 

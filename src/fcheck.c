@@ -654,6 +654,8 @@ void lpFractureStats_Add( lpFractureStats* total, const lpFractureStats* one )
 	total->clipOverflows += one->clipOverflows;
 	total->siteDuplicates += one->siteDuplicates;
 	total->sitesOutside += one->sitesOutside;
+	total->sitesUnbisected += one->sitesUnbisected;
+	total->partitionsDiscarded += one->partitionsDiscarded;
 	total->planeRejects += one->planeRejects;
 	total->outputCells += one->outputCells;
 	total->maxFaces = one->maxFaces > total->maxFaces ? one->maxFaces : total->maxFaces;

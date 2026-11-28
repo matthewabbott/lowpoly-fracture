@@ -1987,6 +1987,175 @@ static int MissingFarWall( const lpWorld* w )
 // second on. Two seconds on, when the stress checks have judged what the blasts left, every cut face of the wall still
 // lies within 4 m of a blast along it, and the wall beyond stands whole. It promises nothing about the load the wall
 // carries.
+// Two Voronoi sites more than 128 m apart on an axis can have a bisector past a plane's range. The review of 11a: a
+// box 254 m long, two sites, and the cut skipped on both sides, so the job made two cells that were each the whole box
+// (seed 3). Now the later site of such a pair goes before any cell is made, so whatever the sites, the cells tile the
+// box and share no volume; with one site left the box stays whole.
+static int TestLongPieceSites( void )
+{
+	lpPoly box;
+	lpPoly_MakeBox( &box, (lpVec3){ 127.0f, 2.0f, 2.0f }, lpTransform_identity, 0 );
+	lpXPoly* exact = malloc( sizeof( lpXPoly ) );
+	ENSURE( exact != NULL );
+	lpFractureCheck check;
+	lpFractureCheck_Init( &check );
+	int split = 0, whole = 0, unbisected = 0, rejects = 0;
+	for ( int seed = 0; seed < 100; ++seed )
+	{
+		lpFractureInput input = { 0 };
+		input.parent = &box;
+		input.radius = 300.0f;
+		input.fragmentSize = 1.0f;
+		input.maxCells = seed < 50 ? 2 : 12;
+		input.pattern = lp_breakImpact;
+		input.axis = (lpVec3){ 1.0f, 0.0f, 0.0f };
+		input.seed = (uint64_t)seed;
+		lpShape* cells[LP_MAX_SITES];
+		int sites[LP_MAX_SITES];
+		lpFractureStats stats = { 0 };
+		lpFractureJob* job = PatternJob( &input, NULL );
+		ENSURE( job != NULL );
+		lpFractureWork* work = lpFractureWork_Create();
+		int count = lpFracture_RunPattern( job, work, cells, sites, &stats, NULL );
+		lpXPoly_FromForm( job->poly.faces, job->poly.faceCount, job->poly.indices, job->poly.indexCount, job->poly.vertexCount,
+						  job->planes, (const uint8_t( * )[3])job->triples, exact );
+		lpFractureWork_Destroy( work );
+		lpFractureJob_Destroy( job );
+		unbisected += stats.sitesUnbisected;
+		rejects += stats.planeRejects + stats.partitionsDiscarded;
+		split += count >= 2 ? 1 : 0;
+		whole += count < 2 ? 1 : 0;
+		if ( count >= 2 )
+		{
+			lpFractureCheck_TilingExact( &check, exact, cells, count );
+			lpFractureCheck_Overlap( &check, cells, count );
+		}
+		if ( seed == 3 )
+		{
+			ENSURE( stats.sitesUnbisected == 1 && count < 2 ); // the reviewer's job: two sites, one left
+		}
+		FreeCells( cells, count );
+	}
+	free( exact );
+	printf( "  a box 254 m long, 100 jobs: %d split, %d left whole; %d sites dropped for a bisector that cannot be made, %d "
+			"planes refused; %d violations (tiling within %.2g, overlap %.3g m^3)\n",
+			split, whole, unbisected, rejects, lpFractureCheck_Violations( &check ), check.tilingMaxError, check.overlapMax );
+	ENSURE( unbisected >= 1 && rejects == 0 && split >= 20 );
+	ENSURE( lpFractureCheck_Violations( &check ) == 0 );
+	return 0;
+}
+
+// The plan counts courses and bricks in integers, so it checks its ranges first (the review of 11a): a grid, an impact
+// or a radius past them gets the impact pattern (-1), with no integer overflowing on the way (the sanitizer builds
+// fail on one). The first case is the reviewer's: a course height of 1e-8 m on a piece 100 m below its grid's origin.
+static int TestMasonryPlanBounds( void )
+{
+	lpPoly box;
+	lpPoly_MakeBox( &box, (lpVec3){ 1.0f, 1.0f, 1.0f }, lpTransform_identity, 0 );
+	lpFractureInput sane = { 0 };
+	sane.parent = &box;
+	sane.axis = (lpVec3){ 1.0f, 0.0f, 0.0f };
+	sane.radius = 1.0f;
+	sane.outerRadius = 2.0f;
+	sane.courseHeight = 0.25f;
+	sane.brickLength = 0.5f;
+	lpMasonryPlan* plan = lpAlloc( sizeof( lpMasonryPlan ) );
+	ENSURE( lpMasonryPlan_Make( &sane, LP_MAX_SITES, plan ) == 1 );
+
+	lpFractureInput in = sane;
+	in.gridOrigin.y = 100.0f;
+	in.gridImpact.y = -100.0f;
+	in.courseHeight = 1e-8f;
+	in.brickLength = 1.0f;
+	ENSURE( lpMasonryPlan_Make( &in, LP_MAX_SITES, plan ) == -1 );
+	in = sane;
+	in.brickLength = 1e-8f;
+	ENSURE( lpMasonryPlan_Make( &in, LP_MAX_SITES, plan ) == -1 );
+	in = sane;
+	in.radius = 1e9f;
+	ENSURE( lpMasonryPlan_Make( &in, LP_MAX_SITES, plan ) == -1 );
+	in = sane;
+	in.gridImpact = (lpVec3){ 3e9f, -3e9f, 0.0f };
+	ENSURE( lpMasonryPlan_Make( &in, LP_MAX_SITES, plan ) == -1 );
+	in = sane;
+	in.gridOrigin.x = 1e30f;
+	ENSURE( lpMasonryPlan_Make( &in, LP_MAX_SITES, plan ) == -1 );
+	in = sane;
+	in.radius = (float)NAN;
+	ENSURE( lpMasonryPlan_Make( &in, LP_MAX_SITES, plan ) == -1 );
+	// A zone whose rows no wall has: within the index range, past the row's
+	in = sane;
+	in.radius = 3000.0f;
+	in.outerRadius = 6000.0f;
+	in.courseHeight = 400.0f;
+	ENSURE( lpMasonryPlan_Make( &in, LP_MAX_SITES, plan ) == -1 );
+	// Just inside the index range (a course index near 2^20), the plan is still made
+	in = sane;
+	in.gridOrigin.y = -100.0f;
+	in.gridImpact.y = 100.0f;
+	in.courseHeight = 1.0f / 8192.0f;
+	in.brickLength = 0.01f;
+	in.radius = 0.002f;
+	in.outerRadius = 0.004f;
+	int verdict = lpMasonryPlan_Make( &in, LP_MAX_SITES, plan );
+	printf( "  courses of 1/8192 m, 100 m up: verdict %d, %d courses from %d\n", verdict, plan->count, plan->count > 0 ? plan->courses[0].k : 0 );
+	ENSURE( verdict == 1 && plan->courses[0].k > 800000 );
+	lpFree( plan );
+	return 0;
+}
+
+// A joint across a diagonal run crosses the grid's cube where its own point nearest the origin lies outside it (the
+// review of 11a: 165 bricks along (0.8, 0, 0.6) is the point (132, 0, 99)). The joint is then made through another of
+// its points, and a wall there is cut as the same wall at the origin is: no joint refused, the same bonded cells (the
+// blocks, plates and bands, by count and volume) and as much come loose (a loose brick's chips are drawn by the
+// brick's own index, which is another 165 bricks out, so their number may differ).
+static int TestMasonryFarJoint( void )
+{
+	int counts[2] = { 0, 0 }, rejects[2] = { 0, 0 }, kept[2] = { 0, 0 };
+	double keptVolume[2] = { 0.0, 0.0 }, looseVolume[2] = { 0.0, 0.0 };
+	for ( int far = 0; far < 2; ++far )
+	{
+		lpVec3 shift = far == 1 ? (lpVec3){ 120.0f, 0.0f, 115.0f } : lpVec3_zero; // 165 bricks along the run, to the bit
+		lpPoly box;
+		lpPoly_MakeBox( &box, (lpVec3){ 5.25f, 2.0f, 4.75f }, (lpTransform){ shift, lpQuat_identity }, 0 );
+		lpFractureInput input = { 0 };
+		input.parent = &box;
+		input.impact = shift;
+		input.radius = 3.0f;
+		input.outerRadius = 4.0f;
+		input.fragmentSize = 1.0f;
+		input.maxCells = 32;
+		input.pattern = lp_breakMasonry;
+		input.axis = (lpVec3){ 0.8f, 0.0f, 0.6f };
+		input.courseHeight = 1.0f;
+		input.brickLength = 1.0f;
+		input.planSeed = 1;
+		lpShape* cells[LP_MAX_SITES];
+		int sites[LP_MAX_SITES];
+		lpFractureStats stats = { 0 };
+		lpPoly made;
+		counts[far] = PatternCells( &input, cells, sites, &stats, &made );
+		ENSURE( counts[far] > 0 );
+		rejects[far] = stats.planeRejects;
+		ENSURE( CheckTiling( &made, cells, counts[far], 1e-5f ) == 0 );
+		for ( int i = 0; i < counts[far]; ++i )
+		{
+			kept[far] += sites[i] == LP_SITE_KEEP ? 1 : 0;
+			keptVolume[far] += sites[i] == LP_SITE_KEEP ? (double)cells[i]->volume : 0.0;
+			looseVolume[far] += sites[i] == LP_SITE_LOOSE ? (double)cells[i]->volume : 0.0;
+			lpShape_Destroy( cells[i] );
+		}
+	}
+	printf( "  a wall at the origin and 165 bricks out: %d and %d cells, %d and %d bonded (%.4f and %.4f m^3), loose %.4f and %.4f "
+			"m^3, joints refused %d and %d\n",
+			counts[0], counts[1], kept[0], kept[1], keptVolume[0], keptVolume[1], looseVolume[0], looseVolume[1], rejects[0],
+			rejects[1] );
+	ENSURE( rejects[0] == 0 && rejects[1] == 0 );
+	ENSURE( kept[0] >= 8 && kept[0] == kept[1] && fabs( keptVolume[0] - keptVolume[1] ) < 1e-4 * keptVolume[0] );
+	ENSURE( looseVolume[0] > 1.0 && fabs( looseVolume[0] - looseVolume[1] ) < 1e-4 * looseVolume[0] );
+	return 0;
+}
+
 static int TestBlastStaysLocal( void )
 {
 	Sim control = LongWall();
@@ -2082,6 +2251,9 @@ int FractureTest( void )
 	RUN_TEST( TestFractureFuzz, MECHANISM );
 	RUN_TEST( TestChipCell, MECHANISM );
 	RUN_TEST( TestMasonryGrid, OUTCOME );
+	RUN_TEST( TestLongPieceSites, MECHANISM );
+	RUN_TEST( TestMasonryPlanBounds, MECHANISM );
+	RUN_TEST( TestMasonryFarJoint, MECHANISM );
 	RUN_TEST( TestBlastStaysLocal, OUTCOME );
 	RUN_TEST( TestFractureAtRange, MECHANISM );
 	RUN_TEST( TestGroundOfTwoObjects, OUTCOME );

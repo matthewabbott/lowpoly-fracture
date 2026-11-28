@@ -219,7 +219,15 @@ int lpWorld_DescribeSession( const lpWorld* w, char* buffer, int size )
 	}
 	for ( int i = 0; i < w->templates.count; ++i )
 	{
-		snprintf( line, sizeof( line ), "template.%d %016llx\n", i, (unsigned long long)lpTemplateDigest( &w->templates.data[i].def ) );
+		// What was authored, and what registration made of it: the shapes every spawn copies
+		const lpTemplate* made = w->templates.data + i;
+		uint64_t h = lpTemplateDigest( &made->def );
+		for ( int k = 0; k < made->def.partCount; ++k )
+		{
+			h = lpHashWords( h, &made->shapes[k]->digest, sizeof( uint64_t ) );
+			h = lpHashFloats( h, made->extents + k, sizeof( lpVec3 ) );
+		}
+		snprintf( line, sizeof( line ), "template.%d %016llx\n", i, (unsigned long long)lpMix64( h ) );
 		lpAppend( &t, line );
 	}
 	snprintf( line, sizeof( line ), "selftest %016llx\n", (unsigned long long)lpDeterminismSelfTest( NULL ) );

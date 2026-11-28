@@ -126,7 +126,9 @@ typedef struct lpFractureStats
 	int clipOverflows;	// of those, out of room for the result (the cut was not made; in failureCount too)
 	int siteDuplicates; // Voronoi sites rounded onto an earlier one
 	int sitesOutside;	// and not strictly inside the exact parent
+	int sitesUnbisected; // and dropped for a bisector with an earlier site that cannot be made (a piece over 128 m long)
 	int planeRejects;	// planes a constructor refused (a cut not made; in failureCount too)
+	int partitionsDiscarded; // Voronoi partitions not used for a cut not made on one side of it: the piece stays whole
 
 	// Output cells
 	int outputCells;
@@ -332,8 +334,14 @@ typedef struct lpMasonrySpan
 	bool chip;
 } lpMasonrySpan;
 
+// What the plan counts with, checked before it counts: a course or brick index (a position over the course height or
+// the brick length) stays under LP_MASONRY_INDEX_MAX, and a course's row (its zone, in bricks) under LP_MASONRY_ROW_MAX
+#define LP_MASONRY_INDEX_MAX ( 1 << 20 )
+#define LP_MASONRY_ROW_MAX 4096
+
 // The plan for input's parent with room for `capacity` cells. 1: made. 0: the zone misses the piece, which stays
-// whole. -1: a zone too tall or too long for the plan (the impact pattern instead).
+// whole. -1: a zone too tall or too long for the plan, or a grid, an impact or a radius past what it counts with (the
+// impact pattern instead).
 int lpMasonryPlan_Make( const lpFractureInput* input, int capacity, lpMasonryPlan* plan );
 
 // Course c's row, left to right, as the plan cuts it: writes the spans (lp_masonryMaxSpans of room) and returns how

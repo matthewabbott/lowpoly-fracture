@@ -29,7 +29,9 @@ typedef struct lpXVoronoiStats
 	int siteGiveUps;
 	int siteDuplicates; // rounded onto an earlier site
 	int sitesOutside;	// not strictly inside the exact parent
-	int planeRejects;	// bisectors the constructor refused (never within an object)
+	int sitesUnbisected; // dropped for a bisector with an earlier site that cannot be made (a piece longer than 128 m)
+	int planeRejects;	// bisectors the constructor refused all the same (never), and the partitions not used for one
+	int partitionsDiscarded; // or for a clip out of room: the piece stays whole
 	int metricRejects;	// grain jobs whose stretch the metric refused (past 11.3): cut with plain bisectors
 	int sliversAbsorbed;
 	int cellsEmpty;	  // never, for a site strictly inside

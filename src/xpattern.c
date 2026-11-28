@@ -521,15 +521,53 @@ static int lpXRadial( lpXCut* cut, const lpXPoly* parent, const int8_t* grain, l
 
 // ---- masonry ----
 
-// `in` cut by the plane n.x = d of the body frame (n a unit vector, d in metres), through the grid point nearest n d: the
-// part behind it and the part in front. A plane past the grid's range has all of the piece on one side.
+// The grid point a joint n.x = d is made through, a function of the joint alone, so that every piece it crosses is
+// cut by one exact plane: the point nearest n d, the joint's own point nearest the origin. A joint across the run can
+// have that point outside the grid's cube and still cross the cube (a diagonal run, a wall near the cube's corner:
+// the review of 11a). Then the coordinate of n d that is out is put on the cube's face and another is solved from the
+// joint; with a normal in a coordinate plane, as a joint's is, that finds a point whenever the joint crosses the
+// cube. False when it finds none: the joint is past the grid's range.
+static bool lpXJointPoint( lpVec3 n, float d, int32_t p[3] )
+{
+	const double range = (double)LP_GRID_RANGE / 65536.0;
+	double v[3] = { (double)n.x, (double)n.y, (double)n.z };
+	double q[3] = { v[0] * (double)d, v[1] * (double)d, v[2] * (double)d };
+	if ( lpGeom_GridPoint( q[0], q[1], q[2], p ) )
+	{
+		return true;
+	}
+	double c[3];
+	for ( int i = 0; i < 3; ++i )
+	{
+		c[i] = q[i] > range ? range : ( q[i] < -range ? -range : q[i] );
+	}
+	for ( int i = 0; i < 3; ++i )
+	{
+		int j = ( i + 1 ) % 3, k = ( i + 2 ) % 3;
+		if ( v[i] == 0.0 )
+		{
+			continue;
+		}
+		double x = ( (double)d - v[j] * c[j] - v[k] * c[k] ) / v[i];
+		if ( x >= -range && x <= range )
+		{
+			double r[3] = { c[0], c[1], c[2] };
+			r[i] = x;
+			return lpGeom_GridPoint( r[0], r[1], r[2], p );
+		}
+	}
+	return false;
+}
+
+// `in` cut by the plane n.x = d of the body frame (n a unit vector, d in metres), through its grid point
+// (lpXJointPoint): the part behind it and the part in front. A plane past the grid's range has all of the piece on one
+// side.
 static void lpXSplit( lpXCut* cut, const lpXPoly* in, lpVec3 n, float d, lpXPoly* behind, bool* hasBehind, lpXPoly* front,
 					  bool* hasFront )
 {
 	int32_t p[3];
 	lpIPlane plane;
-	if ( lpGeom_GridPoint( (double)n.x * (double)d, (double)n.y * (double)d, (double)n.z * (double)d, p ) == false ||
-		 lpIPlane_MakeSnapped( n, LP_XPOLY_SNAP_BITS, p, &plane, NULL ) == false )
+	if ( lpXJointPoint( n, d, p ) == false || lpIPlane_MakeSnapped( n, LP_XPOLY_SNAP_BITS, p, &plane, NULL ) == false )
 	{
 		cut->stats->planeRejects += 1;
 		bool below = d > 0.0f;
@@ -762,6 +800,8 @@ int lpXFracture( const lpFractureJob* job, const lpFractureInput* input, lpFract
 	stats->cellsDropped += voronoi.cellsEmpty + voronoi.cellsDropped;
 	stats->siteDuplicates += voronoi.siteDuplicates;
 	stats->sitesOutside += voronoi.sitesOutside;
+	stats->sitesUnbisected += voronoi.sitesUnbisected;
+	stats->partitionsDiscarded += voronoi.partitionsDiscarded;
 	stats->planeRejects += voronoi.planeRejects + voronoi.metricRejects;
 	stats->exactClips += (int)voronoi.clip.clips;
 	stats->clipOverflows += (int)voronoi.clip.overflows;

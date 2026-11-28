@@ -207,8 +207,9 @@ void lpBenchFractures_Print( const lpBenchFractures* bf )
 			(double)s->dustVolume, (double)s->sliverVolume, (double)s->thinVolume, s->hullFailsThin, (double)s->droppedVolume,
 			(double)s->hullFailVolume, s->hullFailsOther );
 	printf( "        clips %d, all exact (out of room %d; cuts not made %d); sites rounded onto another %d, not inside the "
-			"piece %d; planes a constructor refused %d\n",
-			s->exactClips, s->clipOverflows, s->failureCount, s->siteDuplicates, s->sitesOutside, s->planeRejects );
+			"piece %d, with no bisector %d; planes a constructor refused %d; partitions not used %d\n",
+			s->exactClips, s->clipOverflows, s->failureCount, s->siteDuplicates, s->sitesOutside, s->sitesUnbisected,
+			s->planeRejects, s->partitionsDiscarded );
 	printf( "        radial jobs cut as a tree of splits, to lose no sliver: %d (cuts refused for a part that is no cell %d)\n",
 			s->radialTrees, s->cutsRefused );
 	printf( "        merge: %d tried, %d too big, %d past %d edges, %d pre-rejected, %d hulls, %d accepted (own faces kept "
@@ -348,9 +349,10 @@ int lpBenchFractures_Counts( const lpBenchFractures* bf, char* text, int size )
 			  s->ghostsChipped, s->chipsMade, s->maxFaces, s->maxVertices );
 	lpAppend( &t,
 			  "\"hullFailsThin\": %d, \"thinVolume\": %.9g, \"hullFailVolume\": %.9g, \"exactClips\": %d, "
-			  "\"clipOverflows\": %d, \"siteDuplicates\": %d, \"sitesOutside\": %d, \"planeRejects\": %d, ",
+			  "\"clipOverflows\": %d, \"siteDuplicates\": %d, \"sitesOutside\": %d, \"planeRejects\": %d, "
+			  "\"sitesUnbisected\": %d, \"partitionsDiscarded\": %d, ",
 			  s->hullFailsThin, (double)s->thinVolume, (double)s->hullFailVolume, s->exactClips, s->clipOverflows,
-			  s->siteDuplicates, s->sitesOutside, s->planeRejects );
+			  s->siteDuplicates, s->sitesOutside, s->planeRejects, s->sitesUnbisected, s->partitionsDiscarded );
 	lpAppend( &t, "\"hullsFaces\": %d, \"hullsWelded\": %d, \"hullsReduced\": %d, \"reducedVolume\": %.9g, ", s->hullsFaces,
 			  s->hullsWelded, s->hullsReduced, (double)s->reducedVolume );
 	lpAppendInts( &t, "faceBins", s->faceBins, LP_CELL_BINS, 1 );

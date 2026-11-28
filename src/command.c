@@ -63,6 +63,7 @@ const lpCommand* lpWorld_GetAppliedCommands( const lpWorld* w, int* count )
 
 int lpWorld_AddTemplate( lpWorld* w, const lpObjectDef* def )
 {
+	lpGuardFp( w ); // the parts' shapes are made here, in floats, on the caller's thread
 	lpTemplate t = { 0 };
 	t.def = *def;
 	int points = 0;
