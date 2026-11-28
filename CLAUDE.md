@@ -76,7 +76,7 @@ Development happens on Linux (the Spark, `spark-d683`); Windows machines are tes
 binaries over ssh. On Windows the same Python tools work (`python tools/build.py` builds `msvc-release`, `.exe` paths).
 
 ```bash
-python3 tools/build.py --test                   # build gcc-release, run all tests (presets: gcc-debug, clang-release, gcc-portable)
+python3 tools/build.py --test                   # build gcc-release, run all tests (presets: gcc-debug, clang-release, gcc-portable, gcc-assert)
 python3 tools/build.py --preset gcc-asan --test # ASan + UBSan (UB fails the test), lpf asserts on; clang-asan too
 python3 tools/shaders.py                        # after editing app/sandbox/shaders/scene.glsl (or build.py --shaders)
 python3 tools/check-determinism.py --scene walls --script scripts/walls_demo.txt   # 1/4/8 workers must match (headless)
