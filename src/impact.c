@@ -944,12 +944,8 @@ void lpCollectHits( lpWorld* w )
 				lpWakeRubble( w, bodyB );
 			}
 		}
-		if ( e->speed < w->def.hitSpeed )
-		{
-			continue;
-		}
-
-		// Volatile objects go off on a hard enough knock
+		// Volatile objects go off on a hard enough knock: at their own trigger speed, which may be below the speed
+		// where collisions start to damage (a hit is reported from the lower of hitSpeed and wakeSpeed)
 		for ( int k = 0; k < 2; ++k )
 		{
 			int detonator = pieces[k] >= 0 ? w->pieces.data[pieces[k]].detonator : 0;
@@ -958,6 +954,10 @@ void lpCollectHits( lpWorld* w )
 			{
 				lpDetonate( w, pieces[k] );
 			}
+		}
+		if ( e->speed < w->def.hitSpeed )
+		{
+			continue;
 		}
 
 		float ma = lpPieceMass( w, pieces[0] );

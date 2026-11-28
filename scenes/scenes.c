@@ -951,7 +951,10 @@ static void lpAddCartOnRamp( lpWorld* world, float z )
 		lpBegin();
 		lpBox( lpVec3_zero, (lpVec3){ 0.2f, 0.2f, 0.2f }, lpQuat_identity, lp_wood, LP_PLANK, false );
 		lpObjectDef def = lpDynamicDef();
-		def.detonator = (lpDetonatorDef){ 3.5f, 1.6f, 70000.0f, 10.0f };
+		// The cart reaches the wall at 3.9 m/s and a crate slides a hand's width of the bed before it meets the boards,
+		// at 3.5 m/s: a trigger of 3 m/s leaves a margin, under the 4 m/s where collisions start to damage. Checked
+		// with the crates, the wall and the cart each moved a few centimetres: both crates go off in 9 runs of 9
+		def.detonator = (lpDetonatorDef){ 3.0f, 1.6f, 70000.0f, 10.0f };
 		lpCommitDef( world, lpAdd( origin, lpRotateVector( tilt, (lpVec3){ k == 0 ? -0.35f : 0.3f, 0.26f, 0.0f } ) ), tilt, def );
 	}
 
@@ -1608,7 +1611,7 @@ static void lpAddContraption( lpWorld* world )
 	lpQuat facing = lpYaw( lpAtan2( -travel.z, travel.x ) );
 	lpBegin();
 	lpPartDef* vial = lpBox( lpVec3_zero, (lpVec3){ 0.07f, 0.09f, 0.07f }, lpQuat_identity, lp_glass, 0x6FD68Au, false );
-	vial->detonator.triggerSpeed = 4.0f; // where collisions start to register (lpWorldDef.hitSpeed)
+	vial->detonator.triggerSpeed = 4.0f; // where collisions start to damage (lpWorldDef.hitSpeed)
 	vial->detonator.radius = 1.8f;
 	vial->detonator.energy = 120000.0f;
 	vial->detonator.speed = 12.0f;

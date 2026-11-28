@@ -227,9 +227,12 @@ const lpJointDef* lpWorld_GetJoint( const lpWorld* world, int joint );
 
 // Makes a part or an object explode: when it hits something at triggerSpeed or faster, or when a nearby blast reaches
 // it. A thrown alchemical flask, a gas can, volatile cargo, a car's fuel tank. Zero radius means inert.
+// The trigger is honoured as given down to the slowest hit the world reports, the lower of lpWorldDef.hitSpeed and
+// wakeSpeed (1.5 m/s by default): it may be below hitSpeed, where collisions start to damage. A lower one is raised
+// to that floor when the object is made, and the raised value is what the world keeps and hashes.
 typedef struct lpDetonatorDef
 {
-	float triggerSpeed; // m/s approach speed (at least lpWorldDef.hitSpeed, where collisions start to register)
+	float triggerSpeed; // m/s approach speed; at least the lower of lpWorldDef.hitSpeed and wakeSpeed
 	float radius;
 	float energy;
 	float speed; // blast push, m/s at the center

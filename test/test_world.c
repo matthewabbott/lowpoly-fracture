@@ -437,6 +437,53 @@ static int TestDetonator( void )
 	return 0;
 }
 
+// A detonator goes off at its own trigger speed, also below the speed where collisions start to damage: of two steel
+// crates dropped to land at 3 m/s, the one that triggers at 2.5 m/s goes off and the one at 3.5 m/s does not. A
+// trigger below the slowest hit the world reports is raised to it when the object is made.
+static int TestDetonatorTrigger( void )
+{
+	Sim s = CreateSimWorkers( -1, 1 );
+	lpAddGround( s.world, 40.0f );
+	float hitSpeed = s.world->def.hitSpeed;
+	float floor = lpMinFloat( hitSpeed, s.world->def.wakeSpeed );
+	ENSURE( hitSpeed == 4.0f && floor == 1.5f );
+	lpPartDef part = lpDefaultPartDef();
+	part.halfExtents = (lpVec3){ 0.2f, 0.2f, 0.2f };
+	part.material = lp_metal; // does not fracture
+	lpObjectDef def = lpDefaultObjectDef();
+	def.isStatic = false;
+	def.parts = &part;
+	def.partCount = 1;
+	const float triggers[3] = { 2.5f, 3.5f, 0.5f };
+	int crates[3];
+	for ( int k = 0; k < 3; ++k )
+	{
+		// 0.46 m of fall: 3 m/s. The crates are far enough apart that one's blast (radius 1 m) does not reach the next
+		def.transform.p = (lpPos){ -8.0f + 8.0f * (float)k, 0.2f + 0.46f, 0.0f };
+		def.detonator = (lpDetonatorDef){ triggers[k], 1.0f, 20000.0f, 4.0f };
+		crates[k] = lpCreateObject( s.world, &def );
+	}
+	float kept[3] = { 0 };
+	for ( int k = 0; k < 3; ++k )
+	{
+		ENSURE( BodyArmed( s.world, crates[k], kept + k ) );
+	}
+	printf( "  triggers asked 2.5, 3.5, 0.5 m/s: kept %.1f, %.1f, %.1f\n", (double)kept[0], (double)kept[1], (double)kept[2] );
+	ENSURE( kept[0] == 2.5f && kept[1] == 3.5f && kept[2] == floor );
+	Run( &s, 60 );
+	ENSURE( lpWorld_Validate( s.world ) );
+	bool armed[3];
+	for ( int k = 0; k < 3; ++k )
+	{
+		armed[k] = BodyArmed( s.world, crates[k], NULL );
+	}
+	printf( "  after a 3 m/s landing: %s, %s, %s\n", armed[0] ? "armed" : "went off", armed[1] ? "armed" : "went off",
+			armed[2] ? "armed" : "went off" );
+	ENSURE( armed[0] == false && armed[1] == true && armed[2] == false );
+	DestroySim( &s );
+	return 0;
+}
+
 // A detonated body whose slot is freed and reused before its blast step must not take the new body with it
 static int TestDetonatorIndexReuse( void )
 {
@@ -1652,6 +1699,7 @@ int WorldTest( void )
 {
 	RUN_TEST( TestRefractureBonds, MECHANISM );
 	RUN_TEST( TestDetonator, OUTCOME );
+	RUN_TEST( TestDetonatorTrigger, OUTCOME );
 	RUN_TEST( TestDetonatorIndexReuse, MECHANISM );
 	RUN_TEST( TestPull, OUTCOME );
 	RUN_TEST( TestPullSkipsReusedSlot, MECHANISM );

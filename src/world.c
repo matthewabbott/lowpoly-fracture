@@ -900,6 +900,9 @@ static int lpAddDetonator( lpWorld* w, const lpDetonatorDef* def )
 		return 0;
 	}
 	lpDetonator d = { *def, true, false, 0.0f };
+	// No hit slower than this is reported (lpCreateWorld), so no trigger is lower: kept as it acts, where the hash,
+	// the session and a dump show it
+	d.def.triggerSpeed = lpMaxFloat( def->triggerSpeed, lpMinFloat( w->def.hitSpeed, w->def.wakeSpeed ) );
 	lpArray_Push( w->detonators, d );
 	return w->detonators.count;
 }
