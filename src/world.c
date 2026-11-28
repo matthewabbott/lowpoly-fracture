@@ -1843,6 +1843,18 @@ bool lpWorld_ValidateBondGeometry( const lpWorld* w )
 		{
 			continue;
 		}
+		// One bond a pair: two pieces touch in one contact, and a second bond would count its patch twice (twice the
+		// strength and the stiffness; and each cell of a later fracture bonded to the neighbour once per bond)
+		const lpPiece* pa = w->pieces.data + bond->a;
+		for ( int k = 0; k < pa->bonds.count; ++k )
+		{
+			const lpBond* other = w->bonds.data + pa->bonds.data[k];
+			if ( pa->bonds.data[k] > i && other->alive && other->a == bond->a && other->b == bond->b )
+			{
+				lpFree( work );
+				return lpFail( "bond %d joins pieces %d and %d, which have a bond already", pa->bonds.data[k], bond->a, bond->b );
+			}
+		}
 		const lpShape* a = w->pieces.data[bond->a].shape;
 		const lpShape* b = w->pieces.data[bond->b].shape;
 		// lpTryBond's question for a weld, with half a centimetre to spare. A bond by a shared face passes it too: its

@@ -182,7 +182,15 @@ static void lpIntegrateFractureJob( lpWorld* w, lpFractureJob* job, uint32_t ser
 		int bondIndex = piece->bonds.data[piece->bonds.count - 1];
 		lpBond* bond = w->bonds.data + bondIndex;
 		int other = bond->a == pieceIndex ? bond->b : bond->a;
-		if ( neighborCount < 256 )
+		// Each neighbour once: every cell is tried against it once, for the one contact they can have. (A piece has
+		// one bond with a neighbour, lpWorld_ValidateBondGeometry; were there two, the cells would otherwise be bonded
+		// to it twice over the same patch: the review of 11a.)
+		bool seen = false;
+		for ( int k = 0; k < neighborCount && seen == false; ++k )
+		{
+			seen = neighbors[k] == other;
+		}
+		if ( seen == false && neighborCount < 256 )
 		{
 			neighborWeld[neighborCount] = bond->weld;
 			neighbors[neighborCount++] = other;

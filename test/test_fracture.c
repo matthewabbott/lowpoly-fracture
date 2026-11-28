@@ -2054,6 +2054,54 @@ static int TestLongPieceSites( void )
 	return 0;
 }
 
+// An object's largest piece struck on a face drawn from rng, `count` times over (hits of 0.6 m and 14 kJ and of 1.3 m
+// and 70 kJ by turns, three steps after each), the world's bonds validated after every shot. Returns the shots made
+// (fewer when nothing is left to strike), -1 when the bonds were not valid.
+static int StrikeLargest( lpWorld* w, lpRandom* rng, uint32_t userId, int count )
+{
+	int shots = 0;
+	for ( int shot = 0; shot < count; ++shot )
+	{
+		int best = -1;
+		for ( int i = 0; i < w->pieces.count; ++i )
+		{
+			const lpPiece* p = w->pieces.data + i;
+			if ( p->shape == NULL || p->body < 0 || p->userId != userId || w->bodies.data[p->body].kind != lp_kindStructure )
+			{
+				continue;
+			}
+			best = best < 0 || p->shape->volume > w->pieces.data[best].shape->volume ? i : best;
+		}
+		if ( best < 0 )
+		{
+			break;
+		}
+		const lpPiece* piece = w->pieces.data + best;
+		const lpShape* shape = piece->shape;
+		int face = (int)( lpRandom_Range( rng, 0.0f, 0.999f ) * (float)shape->faceCount );
+		lpVec3 at = lpVec3_zero;
+		lpShape_FaceArea( shape, face, &at );
+		lpWorldTransform xf = lpPhys_GetTransform( w->phys, w->bodies.data[piece->body].id );
+		lpImpactDef impact = { 0 };
+		impact.point = lpTransformWorldPoint( xf, at );
+		impact.direction = lpRotateVector( xf.q, lpNeg( shape->faces[face].plane.normal ) );
+		impact.radius = ( shot & 1 ) != 0 ? 1.3f : 0.6f;
+		impact.energy = ( shot & 1 ) != 0 ? 70000.0f : 14000.0f;
+		impact.impulse = 6.0f;
+		lpWorld_AddImpact( w, &impact );
+		for ( int step = 0; step < 3; ++step )
+		{
+			lpWorld_Step( w, 1.0f / 60.0f, 4 );
+		}
+		shots += 1;
+		if ( lpWorld_ValidateBondGeometry( w ) == false )
+		{
+			return -1;
+		}
+	}
+	return shots;
+}
+
 // A bond by a shared face joins pieces that touch (the review of 11a). The reviewer's world: a wood block 2 m from its
 // object's origin, broken fourteen times, each time its largest piece struck on a face. With the face test measuring
 // at the origin, two faces 2.2 degrees from opposite were bonded across 6 cm of air there and the engine's own
@@ -2081,45 +2129,71 @@ static int TestFaceBondIsNear( void )
 	od.partCount = 1;
 	od.userId = 9u;
 	ENSURE( lpCreateObject( w, &od ) >= 0 );
-	int shots = 0;
-	for ( int shot = 0; shot < 14; ++shot )
-	{
-		int best = -1;
-		for ( int i = 0; i < w->pieces.count; ++i )
-		{
-			const lpPiece* p = w->pieces.data + i;
-			if ( p->shape == NULL || p->body < 0 || p->userId != 9u || w->bodies.data[p->body].kind != lp_kindStructure )
-			{
-				continue;
-			}
-			best = best < 0 || p->shape->volume > w->pieces.data[best].shape->volume ? i : best;
-		}
-		if ( best < 0 )
-		{
-			break;
-		}
-		const lpPiece* piece = w->pieces.data + best;
-		const lpShape* shape = piece->shape;
-		int face = (int)( lpRandom_Range( &rng, 0.0f, 0.999f ) * (float)shape->faceCount );
-		lpVec3 at = lpVec3_zero;
-		lpShape_FaceArea( shape, face, &at );
-		lpWorldTransform xf = lpPhys_GetTransform( w->phys, w->bodies.data[piece->body].id );
-		lpImpactDef impact = { 0 };
-		impact.point = lpTransformWorldPoint( xf, at );
-		impact.direction = lpRotateVector( xf.q, lpNeg( shape->faces[face].plane.normal ) );
-		impact.radius = ( shot & 1 ) != 0 ? 1.3f : 0.6f;
-		impact.energy = ( shot & 1 ) != 0 ? 70000.0f : 14000.0f;
-		impact.impulse = 6.0f;
-		lpWorld_AddImpact( w, &impact );
-		for ( int step = 0; step < 3; ++step )
-		{
-			lpWorld_Step( w, 1.0f / 60.0f, 4 );
-		}
-		shots += 1;
-		ENSURE( lpWorld_ValidateBondGeometry( w ) );
-	}
+	int shots = StrikeLargest( w, &rng, 9u, 14 );
 	printf( "  %d shots, %d pieces, %d bonds: every bond's pieces touch\n", shots, lpWorld_GetStats( w ).pieceCount, w->bondCount );
 	ENSURE( shots >= 10 && w->bondCount > 20 && lpWorld_Validate( w ) );
+	lpDestroyWorld( w );
+	return 0;
+}
+
+// What a run's jobs bonded: pairs of cells bonded more than once in one job, and the facets joined into one bond
+typedef struct PairBonds
+{
+	int jobs, bonds, repeated, facetsJoined, merges;
+} PairBonds;
+
+static void PairBondsHook( void* context, const lpFractureJob* job )
+{
+	PairBonds* run = context;
+	run->jobs += 1;
+	run->bonds += job->bondCount;
+	run->facetsJoined += job->stats.bondFacetsJoined;
+	run->merges += job->stats.mergeAccepted;
+	for ( int i = 0; i < job->bondCount; ++i )
+	{
+		for ( int k = i + 1; k < job->bondCount; ++k )
+		{
+			run->repeated += job->bonds[i].a == job->bonds[k].a && job->bonds[i].b == job->bonds[k].b ? 1 : 0;
+		}
+	}
+}
+
+// Two pieces have one bond (the review of 11a). A piece the keeper merge made of several cells has a facet from each
+// against a neighbour of them all, and the job bonded the pair once per facet; when one of the two broke again, each
+// of its cells was tried against the other once per bond and bonded each time over the same patch: joints several
+// times as strong and as stiff as their contact (435 of the tower rung's 1,983 bonds were such copies). A job joins a
+// pair's facets into one bond now, and a broken piece's neighbours are each tried once. A stone block struck again
+// and again on its largest piece: no job bonds a pair twice, and the world's validator (one live bond a pair) holds
+// after every shot.
+static int TestOneBondPerPair( void )
+{
+	lpRandom rng;
+	lpRandom_Seed( &rng, 0xB02Dull, 7 );
+	lpWorldDef wd = lpDefaultWorldDef();
+	wd.workerCount = 1;
+	wd.maxDepth = 64;
+	wd.fullFractureJobsPerStep = wd.maxFractureJobsPerStep;
+	lpWorld* w = lpCreateWorld( &wd );
+	PairBonds run = { 0 };
+	lpWorld_SetFractureHook( w, PairBondsHook, &run );
+	lpPartDef part = lpDefaultPartDef();
+	part.material = lp_stone;
+	part.halfExtents = (lpVec3){ 3.0f, 1.5f, 1.5f };
+	part.transform.p = (lpVec3){ 0.0f, 1.5f, 0.0f };
+	part.anchored = true;
+	lpObjectDef od = lpDefaultObjectDef();
+	od.isStatic = true;
+	od.parts = &part;
+	od.partCount = 1;
+	od.userId = 9u;
+	ENSURE( lpCreateObject( w, &od ) >= 0 );
+	int shots = StrikeLargest( w, &rng, 9u, 12 );
+	printf( "  %d shots, %d jobs with %d merges: %d bonds between their cells, %d facets joined into them, %d pairs bonded "
+			"twice in a job; %d live bonds, one a pair\n",
+			shots, run.jobs, run.merges, run.bonds, run.facetsJoined, run.repeated, w->bondCount );
+	ENSURE( shots >= 8 && lpWorld_Validate( w ) );
+	ENSURE( run.merges > 0 && run.facetsJoined > 0 ); // the case is there
+	ENSURE( run.repeated == 0 );
 	lpDestroyWorld( w );
 	return 0;
 }
@@ -2331,6 +2405,7 @@ int FractureTest( void )
 	RUN_TEST( TestChipCell, MECHANISM );
 	RUN_TEST( TestMasonryGrid, OUTCOME );
 	RUN_TEST( TestFaceBondIsNear, MECHANISM );
+	RUN_TEST( TestOneBondPerPair, MECHANISM );
 	RUN_TEST( TestLongPieceSites, MECHANISM );
 	RUN_TEST( TestMasonryPlanBounds, MECHANISM );
 	RUN_TEST( TestMasonryFarJoint, MECHANISM );

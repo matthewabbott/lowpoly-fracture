@@ -584,6 +584,51 @@ void lpShape_FaceContact( const lpShape* shape, int faceIndex, lpContact* contac
 	lpContactExtents( contact, points, count );
 }
 
+void lpShape_FacesContact( const lpShape* shape, const int* faces, int count, lpContact* contact )
+{
+	if ( count == 1 )
+	{
+		lpShape_FaceContact( shape, faces[0], contact );
+		return;
+	}
+	float total = 0.0f;
+	lpVec3 weighted = lpVec3_zero;
+	float largest = 0.0f;
+	lpVec3 normal = lpVec3_zero;
+	lpVec3 points[LP_POLY_MAX_VERTICES];
+	int pointCount = 0;
+	for ( int i = 0; i < count; ++i )
+	{
+		const lpFace* face = shape->faces + faces[i];
+		lpVec3 centroid;
+		float area = lpShape_FaceArea( shape, faces[i], &centroid );
+		if ( area <= 0.0f )
+		{
+			continue;
+		}
+		total += area;
+		weighted = lpAdd( weighted, lpMulSV( area, centroid ) );
+		if ( area > largest )
+		{
+			largest = area;
+			normal = face->plane.normal;
+		}
+		for ( int k = 0; k < face->count && pointCount < LP_POLY_MAX_VERTICES; ++k )
+		{
+			points[pointCount++] = shape->vertices[shape->indices[face->first + k]];
+		}
+	}
+	*contact = (lpContact){ 0 };
+	contact->area = total;
+	if ( total <= 0.0f )
+	{
+		return;
+	}
+	contact->centroid = lpMulSV( 1.0f / total, weighted );
+	contact->normal = normal;
+	lpContactExtents( contact, points, pointCount );
+}
+
 // lpShape_Contact, or lpShape_ContactExact when `exact`: only which pairs of faces count differs
 static bool lpShapeContact( const lpShape* a, const lpShape* b, float tolerance, bool exact, lpContact* contact )
 {

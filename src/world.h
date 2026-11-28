@@ -1109,5 +1109,6 @@ bool lpPairFilter( int pieceA, int pieceB, void* context );
 // Full invariant check. Returns false and prints the first violation.
 bool lpWorld_Validate( const lpWorld* world );
 
-// Every live bond joins two pieces that touch (within the weld margin). Slower; for tests.
+// Every live bond joins two pieces that touch (within the weld margin), and no two bonds join one pair. Slower; for
+// tests.
 bool lpWorld_ValidateBondGeometry( const lpWorld* world );

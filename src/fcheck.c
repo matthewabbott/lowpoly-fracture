@@ -639,6 +639,7 @@ void lpFractureStats_Add( lpFractureStats* total, const lpFractureStats* one )
 	total->mergeRetagged += one->mergeRetagged;
 	total->mergeBridges += one->mergeBridges;
 	total->bondsByTag += one->bondsByTag;
+	total->bondFacetsJoined += one->bondFacetsJoined;
 	total->bondsByContact += one->bondsByContact;
 	total->hullsBuilt += one->hullsBuilt;
 	total->hullsFaces += one->hullsFaces;

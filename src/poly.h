@@ -178,3 +178,9 @@ bool lpShape_ContactExact( const lpShape* a, const lpShape* b, lpContact* contac
 
 // The contact a face of `shape` makes with whatever lies on it (Voronoi siblings share whole faces)
 void lpShape_FaceContact( const lpShape* shape, int faceIndex, lpContact* contact );
+
+// Several faces of one shape as one patch, measured as lpShape_Contact measures several patches: the areas summed, the
+// centroid weighted by them, the normal of the largest face and the extents of every face's vertices. One face is
+// lpShape_FaceContact of it, to the bit. (The facets a cell shares with one neighbour that a keeper merge made of
+// several cells: one contact, bent where the facets meet.)
+void lpShape_FacesContact( const lpShape* shape, const int* faces, int count, lpContact* contact );

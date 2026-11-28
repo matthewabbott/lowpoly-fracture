@@ -620,6 +620,48 @@ uint64_t lpMasonryPlan_BrickSeed( const lpMasonryPlan* plan, int k, int brick )
 	return plan->seed ^ lpMix64( ( (uint64_t)(uint32_t)k << 32 ) | (uint32_t)brick );
 }
 
+// The cell at the other side of face f of a Voronoi cell, or -1
+static int lpFaceCell( const lpShape* shape, const int* siteToCell, int f )
+{
+	int tag = shape->faces[f].tag;
+	return tag >= 0 && tag < LP_MAX_SITES ? siteToCell[tag] : -1;
+}
+
+// Whether an earlier face of the shape than f lies against cell b too: the pair's bond was made at that face
+static bool lpFacetsSeen( const lpShape* shape, const int* siteToCell, int f, int b )
+{
+	for ( int g = 0; g < f; ++g )
+	{
+		if ( lpFaceCell( shape, siteToCell, g ) == b )
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+// Two cells of one fracture touch in one contact and get one bond, whatever the number of faces it runs over. A cell
+// has one face against each neighbour until the keeper merge joins cells: the piece made of two has a facet against a
+// neighbour of both from each, on different planes, and the neighbour has its two faces against the piece. Bonded
+// facet by facet, as it was, the pair held several bonds, and every later fracture of one of the two bonded each of
+// its cells to the other once per bond, each time over the whole patch (the review of 11a: joints up to five times as
+// strong as their patch). So: every face of the shape against cell b, from f on, as one patch (lpShape_FacesContact).
+// Returns the faces joined past the first.
+static int lpFacetsContact( const lpShape* shape, const int* siteToCell, int f, int b, lpContact* contact )
+{
+	int faces[LP_POLY_MAX_FACES];
+	int count = 0;
+	for ( int g = f; g < shape->faceCount && count < LP_POLY_MAX_FACES; ++g )
+	{
+		if ( lpFaceCell( shape, siteToCell, g ) == b )
+		{
+			faces[count++] = g;
+		}
+	}
+	lpShape_FacesContact( shape, faces, count, contact );
+	return count - 1;
+}
+
 int lpFindCellBonds( lpShape* const* cells, const int* cellSites, int count, lpCellBond* bonds, int capacity,
 					 lpFractureStats* stats )
 {
@@ -638,6 +680,7 @@ int lpFindCellBonds( lpShape* const* cells, const int* cellSites, int count, lpC
 
 	int n = 0;
 	int byContact = 0;
+	int facets = 0;
 	for ( int a = 0; a < count; ++a )
 	{
 		bool voronoi = cellSites != NULL && cellSites[a] >= 0;
@@ -652,12 +695,12 @@ int lpFindCellBonds( lpShape* const* cells, const int* cellSites, int count, lpC
 					continue;
 				}
 				int b = siteToCell[tag];
-				if ( b <= a )
+				if ( b <= a || lpFacetsSeen( shape, siteToCell, f, b ) )
 				{
 					continue;
 				}
 				lpCellBond bond = { a, b };
-				lpShape_FaceContact( shape, f, &bond.contact );
+				facets += lpFacetsContact( shape, siteToCell, f, b, &bond.contact );
 				if ( bond.contact.area > LP_BOND_MIN_AREA )
 				{
 					bonds[n++] = bond;
@@ -710,12 +753,12 @@ int lpFindCellBonds( lpShape* const* cells, const int* cellSites, int count, lpC
 			{
 				known = bonds[k].a == b && bonds[k].b == a;
 			}
-			if ( known )
+			if ( known || lpFacetsSeen( shape, siteToCell, f, b ) )
 			{
 				continue;
 			}
 			lpCellBond bond = { b, a };
-			lpShape_FaceContact( shape, f, &bond.contact );
+			facets += lpFacetsContact( shape, siteToCell, f, b, &bond.contact );
 			bond.contact.normal = lpNeg( bond.contact.normal ); // the face is a's; the bond runs from b to a
 			if ( bond.contact.area > LP_BOND_MIN_AREA )
 			{
@@ -727,6 +770,7 @@ int lpFindCellBonds( lpShape* const* cells, const int* cellSites, int count, lpC
 	{
 		stats->bondsByContact += byContact;
 		stats->bondsByTag += n - byContact;
+		stats->bondFacetsJoined += facets;
 	}
 	return n;
 }

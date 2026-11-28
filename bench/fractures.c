@@ -213,10 +213,10 @@ void lpBenchFractures_Print( const lpBenchFractures* bf )
 	printf( "        radial jobs cut as a tree of splits, to lose no sliver: %d (cuts refused for a part that is no cell %d)\n",
 			s->radialTrees, s->cutsRefused );
 	printf( "        merge: %d tried, %d too big, %d past %d edges, %d pre-rejected, %d hulls, %d accepted (own faces kept "
-			"%d, bridges %d) | bonds: %d by tag, %d by contact | chips: %d ghosts into %d\n",
+			"%d, bridges %d) | bonds: %d by tag (%d more facets in them), %d by contact | chips: %d ghosts into %d\n",
 			s->mergeTried, s->mergeTooBig, s->mergeTooManyEdges, LP_MERGE_MAX_EDGES, s->mergePrerejected, s->mergeHulls,
-			s->mergeAccepted, s->mergeRetagged, s->mergeBridges, s->bondsByTag, s->bondsByContact, s->ghostsChipped,
-			s->chipsMade );
+			s->mergeAccepted, s->mergeRetagged, s->mergeBridges, s->bondsByTag, s->bondFacetsJoined, s->bondsByContact,
+			s->ghostsChipped, s->chipsMade );
 	printf( "        hulls: %d built: %d from their cell's faces (%d welded), %d reduced (%.4g m^3 left out); none for %d "
 			"thin cells, %d failed\n",
 			s->hullsBuilt, s->hullsFaces, s->hullsWelded, s->hullsReduced, (double)s->reducedVolume, s->hullFailsThin,
@@ -340,12 +340,13 @@ int lpBenchFractures_Counts( const lpBenchFractures* bf, char* text, int size )
 	lpAppend( &t,
 			  "\"mergeTried\": %d, \"mergeTooBig\": %d, \"mergeTooManyEdges\": %d, \"mergePrerejected\": %d, "
 			  "\"mergeHulls\": %d, \"mergeAccepted\": %d, "
-			  "\"mergeRetagged\": %d, \"mergeBridges\": %d, \"bondsByTag\": %d, \"bondsByContact\": %d, \"hullsBuilt\": %d, "
+			  "\"mergeRetagged\": %d, \"mergeBridges\": %d, \"bondsByTag\": %d, \"bondFacetsJoined\": %d, \"bondsByContact\": %d, "
+			  "\"hullsBuilt\": %d, "
 			  "\"hullFailsOther\": %d, \"ghostsChipped\": %d, \"chipsMade\": %d, \"maxFaces\": %d, "
 			  "\"maxVertices\": %d, ",
 			  s->mergeTried, s->mergeTooBig, s->mergeTooManyEdges, s->mergePrerejected, s->mergeHulls, s->mergeAccepted,
 			  s->mergeRetagged,
-			  s->mergeBridges, s->bondsByTag, s->bondsByContact, s->hullsBuilt, s->hullFailsOther,
+			  s->mergeBridges, s->bondsByTag, s->bondFacetsJoined, s->bondsByContact, s->hullsBuilt, s->hullFailsOther,
 			  s->ghostsChipped, s->chipsMade, s->maxFaces, s->maxVertices );
 	lpAppend( &t,
 			  "\"hullFailsThin\": %d, \"thinVolume\": %.9g, \"hullFailVolume\": %.9g, \"exactClips\": %d, "

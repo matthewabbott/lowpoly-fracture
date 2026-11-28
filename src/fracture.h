@@ -104,6 +104,7 @@ typedef struct lpFractureStats
 
 	// Bonds between the cells (lpFindCellBonds)
 	int bondsByTag;		// through Voronoi face tags
+	int bondFacetsJoined; // faces a pair of cells shares past its first (a merged piece's facets): in the pair's one bond
 	int bondsByContact; // by the faces two cells hold on one plane (lpShape_ContactExact): patterns without sites
 
 	// Physics hulls of the cells that need one (lpShape_CreateHull, whull.h); a cell that gets none turns to dust

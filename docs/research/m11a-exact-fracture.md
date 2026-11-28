@@ -2010,8 +2010,9 @@ barrage, siege, town, yard and track recorded at C6b, at 1 and at 8 workers (14 
 to their recorded digests, which hash every bond's cells, area, centre, normal and extents; and the 24 hashes. The
 bonds stage costs what it did (barrage 3.0 ms of its jobs' 96, town 1.0, walls 0.5).
 
-**The welds across a gap, for the owner's question.** Of the step's 9,565 welds by the float test, 2,231 join two
-pieces more than 0.1 mm apart. By how the fractured parent was bonded to that neighbour:
+**The welds across a gap, for the owner's question.** (Counted with pairs bonded several times, as bonds then were;
+recounted each pair once in the review's B2, below: the shares hold.) Of the step's 9,565 welds by the float test,
+2,231 join two pieces more than 0.1 mm apart. By how the fractured parent was bonded to that neighbour:
 
 | the parent held the neighbour by | welds across a gap | to 1 mm | to 1 cm | to 3 cm | farther |
 |---|---|---|---|---|---|
@@ -2997,8 +2998,8 @@ numbers still held):
 At creation nothing changes (the same 17,617 shared faces of the twelve rungs' scenes, none tilted). The tilted face
 bonds are four times as many because the pairs the old measure refused are counted where they belong: faces that
 meet within 2 mm at an angle, which were welds before. What C8d found of the 41 (each a face the keeper merge
-bridged, against a neighbour's own) was not measured again for the 161; that each would be welded if the face test
-refused it holds for all of them now, since they are within 2 mm of each other at a point.
+bridged, against a neighbour's own) holds for the 161 too: measured with B2, below. Each would be welded if the face
+test refused it, since they are within 2 mm of each other at a point.
 
 **The tests.** `TestContactAtOverlap` (two boxes, one tilted 2 degrees, its face 0, 1, 5 and 68 mm from the other's
 where they overlap, at the origin, at (2, 2, 2) and 100 m out: a shared face at 0 and 1 mm and nowhere else; the old
@@ -3014,6 +3015,143 @@ bonding; in the runs B1 makes one cell of the twelve `--growth` cases passes the
 the 132 edges of the section above, the largest hull 114 edges), and step times do not move (medians of seven
 fragment scales at one worker, before / after, ms: walls 0.52 / 0.55, keep 3.27 / 3.30, barrage 6.65 / 6.64, siege
 8.63 / 8.90 inside one range of 7.7 to 9.1, town 1.95 / 1.95, tower 1.66 / 1.64).
+
+### B2: one bond for a pair of pieces (a reviewer's bug 3, older than 11a; ten hashes change)
+
+**The fault.** Two pieces could hold several bonds, and one contact was then counted several times. It began in a
+job with a keeper merge: a piece the merge makes of two cells has, against a neighbour of both, a facet from each,
+on different planes, and `lpFindCellBonds` bonded the pair once per facet (through the faces' tags). Those were
+parts of one contact, each with its own area. The copies came after: when one of the two pieces broke again,
+`lpIntegrateFractureJob` listed its neighbour once per bond and tried each of its cells against the neighbour once
+per entry, and every try that found the contact bonded it again over the whole patch, same area and centroid to the
+bit. A joint grew to as many times its patch's strength and stiffness as its parent had bonds, up to five. It is
+older than 11a (the reviewer found it at a46ceea, before the milestone), but 11a's counts of bonds and welds per
+pair included the copies.
+
+**How much** (the reviewer's probe on the twelve rungs at 600 ticks, the tree at B1; live bonds at the end, those in
+a pair bonded more than once, and those with a twin identical in pair, area and centroid):
+
+| rung | live bonds | in pairs bonded more than once | with an identical twin | most copies | after: live bonds, repeats |
+|---|---|---|---|---|---|
+| tower | 1,983 | 609 | 451 | 4 | 1,315, 0 |
+| barrage | 6,333 | 594 | 305 | 5 | 6,230, 0 |
+| siege | 10,597 | 422 | 223 | 4 | 10,172, 0 |
+| keep | 9,269 | 315 | 69 | 3 | 9,082, 0 |
+| town | 4,483 | 150 | 52 | 2 | 4,294, 0 |
+| walls | 378 | 97 | 57 | 4 | 325, 0 |
+| pile | 96 | 50 | 12 | 5 | 58, 0 |
+| lumber | 141 | 18 | 12 | 2 | 128, 0 |
+| ruins | 27 | 12 | 10 | 2 | 17, 0 |
+| yard | 64 | 6 | 2 | 2 | 81, 0 |
+| track, mech | 85, 44 | 0 | 0 | 1 | 85 and 44, 0 |
+
+("After" is another run of the rung wherever its hash changes, so its bonds are not the same bonds less the copies.)
+
+**The fix, in two places and a check.** (1) A job bonds a pair of its cells once: every face of a cell that lies
+against one neighbour is one patch (`lpFacetsContact` in `src/fracture.c`, measured by `lpShape_FacesContact`,
+`src/poly.c`: the areas summed, the centroid weighted by them, the normal of the largest facet, the extents of all
+their vertices, which is how `lpShape_Contact` has always measured a contact of several patches; one face alone is
+measured as before, to the bit). The least area of a bond (1 cm^2) is asked of the sum. The facets are counted
+(`bondFacetsJoined`, printed by `--check-fractures`). (2) `lpIntegrateFractureJob` lists each neighbour of the
+broken piece once. With (1) in place (2) finds nothing to skip, since no pair has two bonds any more: the test below
+passes with (1) alone and fails with (2) alone; it stays as the guard at the place the copies were made. (3)
+`lpWorld_ValidateBondGeometry` fails on two live bonds of one pair: the new invariant, checked after every shot of
+the tests that call it.
+
+**The joined facets are one bent patch.** The facets of one pair lie on different planes, so the patch is bent where
+they meet, and it is given one area (the sum), one centroid and one normal (the largest facet's), as a contact of
+several patches always was. Measured on eight rungs (walls, town, pile, lumber, tower, keep, barrage, siege; 5,500
+bonds joined of two facets or more, 87% of them of two): the sum of the facets' areas is 860 m^2 and the length of
+the sum of their area vectors 797 m^2, so the one normal overstates the patch by 7% over all. By bond, the vector is
+within 1% of the sum for 1,331 (24%), within 10% for 3,022 more (55%), within 30% for 970 (18%), and under 70% of it
+for 177 (3%); in 294 (5%) a facet lies more than 90 degrees from the largest. The sum is what the pair's bonds held
+together before the copies, so joining them does not itself weaken or strengthen a pair; a bond that carried each
+facet's own normal, or the area as a vector, would be another model of a bent contact, and is not built.
+
+**The hashes.** Ten rungs change, state and solver hashes both; track and mech keep theirs (no job of theirs has a
+pair with two facets: their 47 and 5 recorded jobs replay to the old digests, and no pair of theirs was ever bonded
+twice).
+
+| rung | state hash before (B1) | after | fractures | cells | most pieces | stress solves |
+|---|---|---|---|---|---|---|
+| walls | c6b1a0e92135da2e | f065af3af54909a7 | 159 to 178 | 1,581 to 1,629 | 1,464 to 1,493 | 144 to 137 |
+| town | 50587ccfe684fb30 | 966fa9560f6876fb | 580 to 607 | 6,608 to 6,729 | 7,178 to 7,272 | 635 to 697 |
+| pile | 8aa121a58991f0a5 | f8a63699ab4abb0f | 312 to 311 | 1,768 to 1,811 | 1,969 to 2,013 | 0 |
+| lumber | 87873e4f8d219acf | 3e1974f0da22026c | 50 to 48 | 199 to 194 | 230 to 227 | 9 |
+| tower | 5ac80bcc114cdea6 | b110ee62cc292f73 | 372 to 342 | 2,670 to 2,552 | 2,400 to 2,312 | 131 to 109 |
+| ruins | fe458fc0706c4acb | ce006f575147a391 | 20 | 144 | 146 | 28 to 29 |
+| yard | 80f5c3f35193739a | 3611ea9fd1c29f0c | 69 | 349 to 363 | 310 to 324 | 33 to 37 |
+| keep | ccd08f737e0d7a7b | 000577bdf9575fcb | 253 to 264 | 2,195 to 2,219 | 3,915 to 3,928 | 580 to 581 |
+| barrage | 157f44c77a426507 | 626c39e744565438 | 2,039 to 2,042 | 18,180 to 18,582 | 16,615 to 16,605 | 3,125 to 2,943 |
+| siege | 637db8d2200c8675 | 668ff1c61d64aee1 | 680 to 682 | 5,249 to 5,246 | 6,542 to 6,537 | 597 to 596 |
+
+The jobs themselves change where a pair had two facets: of the jobs recorded before, 36 of 254 on walls, 168 of 584
+on keep, 489 of 3,231 on barrage (the reviewer's 489 jobs with a repeated pair), 366 of 2,035 on siege, 111 of 766
+on town and 11 of 95 on yard give another digest (their bonds), none of track's 47. The 14 recordings were made
+again.
+
+**The weld census without the copies** (`--check-welds`, twelve rungs, 600 ticks, in the step; before is B1's table
+above). The copies were nearly all welds where the pieces touch: a fifth of the welds go, and the welds across a gap
+hardly move.
+
+| in the step | before (B1) | after |
+|---|---|---|
+| pairs tried | 41,609 | 39,618 |
+| bonded by a shared face | 25,048 | 25,089 |
+| of those, on exactly opposite planes | 23,917 | 24,116 |
+| a grid unit apart; farther apart; turned by 2^-23 | 192; 0; 778 | 171; 1; 698 |
+| tilted | 161 | 103 (walls 7, town 2, pile 1, tower 38, yard 1, keep 1, barrage 19, siege 34) |
+| examined by the weld test | 16,561 | 14,529 |
+| welded | 9,275 | 7,586 |
+| welded, by rung | walls 248, town 1,075, pile 68, lumber 159, tower 1,148, ruins 24, yard 7, keep 837, barrage 3,274, siege 2,432, track 2, mech 1 | walls 205, town 1,045, pile 33, lumber 131, tower 623, ruins 16, yard 10, keep 773, barrage 2,704, siege 2,043, track 2, mech 1 |
+| within the margin and refused | 0 | 0 |
+| welds across more than 0.1 mm | 2,194 | 2,088 |
+
+**The welds across a gap, recounted for the owner's question** (C7a's table, each pair once; `lpTryBond` tries a
+cell against a neighbour once now, so the parent's hold is the pair's one bond):
+
+| the parent held the neighbour by | welds across a gap | to 1 mm | to 1 cm | to 3 cm | farther |
+|---|---|---|---|---|---|
+| a shared face | 1,335 (64%) | 50 | 361 | 849 | 75 |
+| a weld where they touch (within 0.1 mm) | 147 (7%) | 5 | 28 | 104 | 10 |
+| a weld across more than 0.1 mm | 606 (29%) | 16 | 167 | 397 | 26 |
+
+2,088 of the step's 7,586 welds join pieces more than 0.1 mm apart (2,231 of 9,565 at C7a, copies counted). The
+shares are what they were, 64 / 7 / 29% against 63 / 8 / 29%: "a child welds across a gap only where its parent was
+welded across one" keeps 606 of them, 753 (36%) if any weld of the parent counts. By rung, face / touching weld /
+weld across a gap: walls 19 / 4 / 3, town 72 / 18 / 46, lumber 0 / 2 / 32, tower 65 / 13 / 17, ruins 2 / 1 / 1, yard
+5 / 0 / 0, keep 280 / 17 / 106, barrage 215 / 51 / 99, siege 675 / 41 / 302, track 2 / 0 / 0. The question is as
+open as it was; only its numbers are these now.
+
+**The tilted face bonds are the merge's bridges, measured again** (C8d found it of 41; B1 made them 161 and this
+commit 103). On the tree at B1 and on this one, every tilted pair the census can name by its two planes (160 of B1's
+161, 99 of the 103; for the rest the float test pairs no single face of the neighbour) has on one side a face whose
+normal is a snapped one, its largest component a power of two (both sides for one pair on pile): a plane made by
+`lpIPlane_MakeSupport`, the merge's bridge, against a neighbour's own bisector. The angles run from 0.001 to 2.53
+degrees. And with the merge switched off in a scratch build no tilted pair is left on any of walls, town, pile,
+tower, yard, keep, barrage or siege, at B1 and here. So C8d's finding holds for all of them: no tilted face bond
+without the merge.
+
+**The structures are weaker by the copies, and the contract holds.** The four oracle tests of the stress solver pass
+and the 119 contract tests pass as they are, nothing retuned. The tower rung shows it most (a third of its bonds
+were in repeated pairs): over seven fragment scales it breaks into more (fractures 292 to 375 before, 342 to 425
+after; most pieces 1,943 to 2,490 before, 2,312 to 2,741 after) and its step costs more for it, 1.60 to 2.02 ms at
+one worker (the worst tick 7.5 to 9.2). Pile rises 1.24 to 1.32 the same way, keep falls 3.23 to 2.95, walls,
+barrage, siege, town and lumber do not move (`docs/perf-log.md`). On the contact sheets (tower and barrage rungs and
+S5's script, the same frames before and after) the tower rung's tower is hollowed at its foot and drops where it
+stood instead of leaning over as a slab, S5's falls the same way to the same heap with smaller blocks, and on the
+barrage a roof that hung on at tick 600 slides off its walls; nothing floats and nothing hangs by a bond.
+
+**S5** (the eighth set of 108 perturbed runs): down in 108 of 108. Highest stone 7.18 m (seed 3), none over 7.5 m
+(seed 99's stump of the last two sets is gone), seven over 5 m; fastest 32.5 m/s; largest gain in a step 14.9 m/s.
+At 20 s nothing moves in 107 runs, and in one (seed 6) four bodies do, which is the limit: flagged, the limit not
+changed.
+
+**The test.** `TestOneBondPerPair`: a 6 x 3 x 3 m stone block struck twelve times on its largest piece, the
+validator after every shot: 44 jobs with 76 merges, 985 bonds between their cells with 168 facets joined into them,
+no pair bonded twice in a job, 245 live bonds at the end, one a pair. With the facets not joined it fails at the
+first shot (18 pairs bonded twice in the first job). The reviewer's probe: no pair bonded more than once on any
+rung. The exit check passes (`check-fractures.py --all --strict`, gcc and clang).
 
 ## What is left, and the owner's decisions for it (2026-10-07; written down 2026-11-27)
 
@@ -3131,6 +3269,9 @@ reviewed 2026-11-28 ("C7: the design" above, with the lead's five answers at its
 - **For the owner, counted in C7a and not changed:** 2,231 of the step's 9,565 welds join pieces more than 0.1 mm
   apart; the fractured parent held that neighbour by a face for 1,404 of them, by a touching weld for 185, by a weld
   across a gap for 642. A rule "a child welds across a gap only where its parent was welded across one" keeps 29%.
+  Recounted after the review's B2, each pair once (C7a's counts included pairs bonded several times): 2,088 of the
+  step's 7,586 welds; by a face 1,335 (64%), by a touching weld 147 (7%), by a weld across a gap 606 (29%). The rule
+  keeps 29% as before.
 
 ### C8: close-out
 
