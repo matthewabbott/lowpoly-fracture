@@ -3,14 +3,22 @@
 if(NOT WIN32)
 	# sokol_app on X11 with GLX. Without the dev packages the sandbox is skipped, not the build (the headless tools
 	# need none of them): apt install libx11-dev libxi-dev libxcursor-dev libgl-dev
+	# OpenGL::GL is GLVND's libOpenGL + libGLX when libopengl-dev is there too, else libGL (GL and GLX in one): libgl-dev
+	# alone does not bring libOpenGL.so, and FindOpenGL then makes no OpenGL::OpenGL or OpenGL::GLX target.
 	set(OpenGL_GL_PREFERENCE GLVND)
-	find_package(OpenGL COMPONENTS OpenGL GLX)
+	find_package(OpenGL COMPONENTS GLX)
 	find_package(X11)
 	find_package(Threads REQUIRED)
-	if(NOT TARGET OpenGL::OpenGL OR NOT TARGET OpenGL::GLX OR NOT TARGET X11::X11 OR NOT TARGET X11::Xi
-			OR NOT TARGET X11::Xcursor)
-		message(WARNING "The sandbox is skipped: it wants X11, Xi, Xcursor and GL "
-			"(apt install libx11-dev libxi-dev libxcursor-dev libgl-dev), or configure with -DLPF_SANDBOX=OFF")
+	set(LPF_SANDBOX_MISSING)
+	foreach(target OpenGL::GL X11::X11 X11::Xi X11::Xcursor)
+		if(NOT TARGET ${target})
+			list(APPEND LPF_SANDBOX_MISSING ${target})
+		endif()
+	endforeach()
+	if(LPF_SANDBOX_MISSING)
+		list(JOIN LPF_SANDBOX_MISSING ", " LPF_SANDBOX_MISSING)
+		message(WARNING "The sandbox is skipped: no CMake target ${LPF_SANDBOX_MISSING}. It wants X11, Xi, Xcursor and "
+			"GL with GLX (apt install libx11-dev libxi-dev libxcursor-dev libgl-dev), or configure with -DLPF_SANDBOX=OFF")
 		return()
 	endif()
 endif()
@@ -50,7 +58,7 @@ if(WIN32)
 	target_link_libraries(sandbox PRIVATE d3d11 dxgi dxguid user32 gdi32 shell32 ole32)
 	target_compile_definitions(sandbox PRIVATE SOKOL_D3D11 NOMINMAX _CRT_SECURE_NO_WARNINGS)
 else()
-	target_link_libraries(sandbox PRIVATE OpenGL::OpenGL OpenGL::GLX X11::X11 X11::Xi X11::Xcursor Threads::Threads
+	target_link_libraries(sandbox PRIVATE OpenGL::GL X11::X11 X11::Xi X11::Xcursor Threads::Threads
 		${CMAKE_DL_LIBS} m)
 	target_compile_definitions(sandbox PRIVATE SOKOL_GLCORE)
 endif()
