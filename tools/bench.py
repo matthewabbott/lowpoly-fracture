@@ -7,6 +7,7 @@
   python3 tools/bench.py --repeat 3         # best of 3 runs per scene (timings are noisy, about +-10% run to run)
   python3 tools/bench.py --strict-solver    # also exit 3 if a stress solver hash changed (for refactors of the solver)
   python3 tools/bench.py --results DIR --machine potato-pc --commit REV   # lpf_bench --json files run elsewhere
+  python3 tools/bench.py --results DIR --hashes-only --strict-solver      # their hashes only (tools/check.py)
   python3 tools/bench.py --print-commands   # the lpf_bench command line of each rung (to run them elsewhere)
 
 Running the ladder is a timing run: it holds the machine's timing lock exclusive (lpftools.timing_lock: tools/check.py
@@ -167,12 +168,13 @@ def delta(now, was):
     return f'{now:7.2f} ({pct:+.0f}%)'
 
 
-def compare(current, machine, ticks, period, strict_solver=False, accept_hashes=False, host=None):
+def compare(current, machine, ticks, period, strict_solver=False, accept_hashes=False, host=None, hashes_only=False):
     """Prints the table against bench/hashes.json and bench/timings/<machine>.json; returns 0, or 3 when a hash
     changed (and not accept_hashes). host: what the run's machine was set up as (tools/remote.py: the OS build and
-    whether test-box mode was on), said when it differs from what the recorded timings were taken with."""
+    whether test-box mode was on), said when it differs from what the recorded timings were taken with. hashes_only:
+    no times at all (runs that shared the machine, tools/check.py's)."""
     hashes = read_json(HASHES) or {'scenes': {}}
-    timings = read_json(timings_path(machine))
+    timings = {'scenes': {}} if hashes_only else read_json(timings_path(machine))
     if host and timings:
         for k, v in host.items():
             was = timings.get('host', {}).get(k, 'not recorded')
@@ -185,12 +187,16 @@ def compare(current, machine, ticks, period, strict_solver=False, accept_hashes=
     if timings is None:
         print(f'no timings for machine {machine!r} yet (--update records them)')
         timings = {'scenes': {}}
-    elif timings.get('ticks') != ticks or timings.get('period') != period:
+    elif not hashes_only and (timings.get('ticks') != ticks or timings.get('period') != period):
         print(f"{machine}'s timings are for {timings.get('ticks')} ticks, period {timings.get('period')}: not compared")
         timings = {'scenes': {}}
-    print(f"vs hashes {hashes.get('commit', '-')} ({hashes.get('date', '-')}), {machine}'s timings "
-          f"{timings.get('commit', '-')} ({timings.get('date', '-')}); ms per step, change in brackets")
-    print(f"{'scene':<7} {'w':>3} | {'avg':<17} {'p95':<17} {'max':<17} | {'pieces':<8} {'contacts':<15} | hash")
+    if hashes_only:
+        print(f"vs hashes {hashes.get('commit', '-')} ({hashes.get('date', '-')}); no times (--hashes-only)")
+        print(f"{'scene':<7} {'w':>3} | {'pieces':<8} {'contacts':<15} | hash")
+    else:
+        print(f"vs hashes {hashes.get('commit', '-')} ({hashes.get('date', '-')}), {machine}'s timings "
+              f"{timings.get('commit', '-')} ({timings.get('date', '-')}); ms per step, change in brackets")
+        print(f"{'scene':<7} {'w':>3} | {'avg':<17} {'p95':<17} {'max':<17} | {'pieces':<8} {'contacts':<15} | hash")
     changed = False
     for rung, runs in current.items():
         base = hashes['scenes'].get(rung) if same_setup else None
@@ -209,9 +215,10 @@ def compare(current, machine, ticks, period, strict_solver=False, accept_hashes=
                 changed = changed or strict_solver
             contacts = run.get('awakeContactsAvg')
             contacts = delta(contacts, (base or {}).get('awakeContactsAvg')) if contacts is not None else '-'
-            print(f"{rung:<7} {run['workers']:>3} | {delta(run['stepAvgMs'], old.get('stepAvgMs')):<17} "
-                  f"{delta(run['stepP95Ms'], old.get('stepP95Ms')):<17} {delta(run['stepMaxMs'], old.get('stepMaxMs')):<17} | "
-                  f"{run['maxPieces']:<8} {contacts:<15} | {run['hash']} {mark}")
+            cols = '' if hashes_only else (f"{delta(run['stepAvgMs'], old.get('stepAvgMs')):<17} "
+                                            f"{delta(run['stepP95Ms'], old.get('stepP95Ms')):<17} "
+                                            f"{delta(run['stepMaxMs'], old.get('stepMaxMs')):<17} | ")
+            print(f"{rung:<7} {run['workers']:>3} | {cols}{run['maxPieces']:<8} {contacts:<15} | {run['hash']} {mark}")
     if changed and not accept_hashes:
         print('simulation hashes changed: behaviour differs from the baseline (use --accept-hashes if intended, '
               'then --update)')
@@ -301,7 +308,10 @@ def main():
     p.add_argument('--update', action='store_true')
     p.add_argument('--accept-hashes', action='store_true')
     p.add_argument('--strict-solver', action='store_true')
+    p.add_argument('--hashes-only', action='store_true', help='with --results: no times (runs that shared the machine)')
     a = p.parse_args()
+    if a.hashes_only and (a.update or not a.results):
+        sys.exit('--hashes-only is for --results without --update')
     scenes = [s for s in a.scenes.split(',') if s]
     if a.print_commands:
         for rung, args in commands(scenes, a.workers, a.ticks, a.period):
@@ -318,7 +328,8 @@ def main():
             current = run_ladder(exe, scenes, a.workers, a.ticks, a.period, a.repeat,
                                  os.path.join(lpftools.ROOT, 'build', 'bench'))
         host = {'pinned': lpftools.cores_text(cores)}
-    code = compare(current, a.machine, a.ticks, a.period, a.strict_solver, a.accept_hashes, host=host)
+    code = compare(current, a.machine, a.ticks, a.period, a.strict_solver, a.accept_hashes, host=host,
+                   hashes_only=a.hashes_only)
     if a.update:
         if code:
             print('nothing written')

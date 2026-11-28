@@ -1,4 +1,4 @@
-"""Shared helpers for the tools in tools/ (stdlib only; Linux, macOS and Windows).
+"""Shared helpers for the tools in tools/ (stdlib only, Python 3.10 or later; Linux, macOS and Windows).
 
 The repo root, the default preset (gcc-release on Linux, msvc-release on Windows), a preset's binaries (.exe on
 Windows), on Windows the MSVC developer environment (vswhere + vcvars64.bat) for the presets that need cl or clang-cl,
