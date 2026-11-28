@@ -15,7 +15,14 @@ build/remote/<host>/<commit>/.
   python3 tools/remote.py fetch potato-pc [-c REV] out\\x                # C:\\lpf\\<commit>\\out\\x -> build/remote/...
   python3 tools/remote.py shot potato-pc [-c REV] [--scene town] [--frames 120] [-- sandbox args]
   python3 tools/remote.py info potato-pc             # hardware, driver, Vulkan, power plan, what is running
+  python3 tools/remote.py quiet potato-pc [--status | --undo] [--only services,apps,display,wu]   # test-box mode
   python3 tools/remote.py hosts                      # the names below; any user@host works too
+
+Test-box mode (quiet; tools/remote-quiet.ps1, copied to C:\\lpf\\quiet\\ on the host) makes the machine as headless as
+a desktop can be for unattended runs and none of it outlives a restart: services stopped without touching their start
+types, tray apps ended, the display asleep (class A, runtime only); and two Windows Update settings that keep it from
+restarting itself while a user is logged on, their originals saved first and put back by a one-shot task at the next
+startup or by --undo (class B). bench and shot say when it is off; bench records it with the OS build.
 
 A host is a name from HOSTS or any ssh destination (user@host). The remote shell is Windows PowerShell 5.1: `run`
 takes a PowerShell command, run in the commit's directory. REV defaults to HEAD; every result names its commit.
@@ -37,6 +44,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import threading
 from typing import Any, NoReturn
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -245,9 +253,10 @@ def host_of(name):
 SSH = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=30']
 
 
-def ps(host, script, capture=False, check=True, timeout=None):
+def ps(host, script, capture=False, check=True, timeout=None, kill_on_timeout=False):
     """Run a PowerShell script on the host (Windows PowerShell 5.1 via ssh), encoded so no quoting survives the trip.
-    Errors come back as plain text on stderr and the script's exit code as ours."""
+    Errors come back as plain text on stderr and the script's exit code as ours. kill_on_timeout: when the timeout
+    passes, our programs still running on the host are ended before we give up (kill_ours)."""
     body = ("$ProgressPreference = 'SilentlyContinue'\n"
             f"try {{\n{script}\n}} catch {{ [Console]::Error.WriteLine(($_ | Out-String)); exit 1 }}\n"
             "exit $LASTEXITCODE")
@@ -256,6 +265,8 @@ def ps(host, script, capture=False, check=True, timeout=None):
     try:
         r = subprocess.run(cmd, capture_output=capture, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
+        if kill_on_timeout:
+            kill_ours(host)
         die(11, f'{host["ssh"]}: timed out after {timeout} s')
     if r.returncode == 255:
         die(11, f'ssh to {host["ssh"]} failed' + (f': {r.stderr.strip()}' if capture else ''))
@@ -264,6 +275,21 @@ def ps(host, script, capture=False, check=True, timeout=None):
             sys.stderr.write(r.stderr)
         die(11, f'remote command failed on {host["ssh"]} (exit {r.returncode})')
     return r
+
+
+def kill_ours(host):
+    """Ends lpf_bench, lpf_test and sandbox processes started from our directory on the host (a run that timed out:
+    closing ssh does not always end what it started) and the shot's task, if one is left."""
+    ours = psq(host['root'] + '\\*')
+    r = ps(host, "$ours = @(Get-Process lpf_bench, lpf_test, sandbox -ErrorAction SilentlyContinue | "
+                 f"Where-Object {{ $_.Path -like {ours} }})\n"
+                 "$ours | ForEach-Object { \"$($_.Name) $($_.Id)\" }\n"
+                 "$ours | Stop-Process -Force -ErrorAction SilentlyContinue\n"
+                 "schtasks /Query /TN lpf-shot 2>$null | Out-Null\n"
+                 "if ($LASTEXITCODE -eq 0) { schtasks /End /TN lpf-shot | Out-Null; schtasks /Delete /F /TN lpf-shot | Out-Null; 'task lpf-shot' }\n"
+                 "exit 0", capture=True, check=False, timeout=60)
+    if r.stdout.strip():
+        say(f'ended on {host["ssh"]}: ' + ', '.join(r.stdout.split('\n')).strip(', '))
 
 
 def psq(s):
@@ -346,7 +372,8 @@ def cmd_fetch(args):
 
 
 def run_logged(host, rdir, command, logpath, timeout=None):
-    """Run a PowerShell command in the commit's directory; its output streams here and into logpath."""
+    """Run a PowerShell command in the commit's directory; its output streams here and into logpath. After timeout
+    seconds the run is cut off, our programs on the host are ended (kill_ours) and the exit code is 124."""
     body = ("$ProgressPreference = 'SilentlyContinue'\n"
             f"Set-Location {psq(rdir)}\n"
             # objects formatted as text before the exit, which would otherwise drop them
@@ -356,11 +383,29 @@ def run_logged(host, rdir, command, logpath, timeout=None):
     with open(logpath, 'w') as log:
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         assert p.stdout is not None
-        for raw in p.stdout:
-            line = raw.decode('utf-8', 'replace').replace('\r', '')
-            sys.stdout.write(line)
-            log.write(line)
-        code = p.wait(timeout=timeout)
+        cut = threading.Event()
+
+        def cut_off():
+            cut.set()
+            p.kill()
+        timer = threading.Timer(timeout, cut_off) if timeout else None
+        if timer:
+            timer.start()
+        try:
+            for raw in p.stdout:
+                line = raw.decode('utf-8', 'replace').replace('\r', '')
+                sys.stdout.write(line)
+                log.write(line)
+            code = p.wait()
+        finally:
+            if timer:
+                timer.cancel()
+        if cut.is_set():
+            msg = f'timed out after {timeout} s: cut off'
+            log.write(msg + '\n')
+            say(msg)
+            kill_ours(host)
+            return 124
     if code == 255:
         die(11, f'ssh to {host["ssh"]} failed')
     return code
@@ -371,7 +416,7 @@ def cmd_run(args):
     short, host, rdir = deploy(args.host, sha, args)
     command = ' '.join(args.command)
     log = os.path.join(local_results(short, sha), 'run.log')
-    code = run_logged(host, rdir, command, log)
+    code = run_logged(host, rdir, command, log, timeout=args.timeout)
     say(f'[{short} {tag(sha)}] exit {code}; log {os.path.relpath(log, ROOT)}')
     sys.exit(code)
 
@@ -384,22 +429,35 @@ def cmd_test(args):
     res = local_results(short, sha)
     extra = ' '.join(args.args)
     log = os.path.join(res, 'test.log')
-    code = run_logged(host, rdir, f'.\\bin\\lpf_test.exe {extra}', log)
+    code = run_logged(host, rdir, f'.\\bin\\lpf_test.exe {extra}', log, timeout=args.timeout)
     if not args.args:
         code2 = run_logged(host, rdir, '.\\bin\\lpf_test.exe --check-catalogue docs/catalogue.md',
-                           os.path.join(res, 'catalogue.log'))
+                           os.path.join(res, 'catalogue.log'), timeout=args.timeout)
         code = code or code2
     say(f'[{short} {tag(sha)}] lpf_test {extra or "(all suites, then the catalogue)"}: '
         f'{"passed" if code == 0 else f"FAILED, exit {code}"}; log {os.path.relpath(log, ROOT)}')
     sys.exit(code)
 
 
-QUIET_PS = r"""
+HOST_PS = r"""
 $cpu = Get-CimInstance Win32_Processor
 $top = Get-Process | Sort-Object CPU -Descending | Select-Object -First 8 Name, Id, @{n='cpuS';e={[math]::Round($_.CPU,1)}}, @{n='wsMB';e={[math]::Round($_.WorkingSet64/1MB)}}
 $plan = (powercfg /getactivescheme) -join ' '
 $s1 = Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'"
-[ordered]@{ loadPercent = $s1.PercentProcessorTime; powerPlan = $plan.Trim(); topByCpuTime = $top } | ConvertTo-Json -Depth 3 -Compress
+$v = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+$boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().ToString('s')
+$q = 'C:\lpf\quiet\runtime.json'
+$quiet = 'off'
+if (Test-Path $q) {
+  $rt = Get-Content -Raw $q | ConvertFrom-Json
+  if ($rt.boot -eq $boot) { $quiet = if ($rt.items -eq 'all') { 'on' } else { "partial ($($rt.items))" } }
+}
+# Windows' own background work that can share the machine with a run: servicing, scans, telemetry, indexing
+$bg = @(Get-Process TiWorker, TrustedInstaller, MpCmdRun, CompatTelRunner, MoUsoCoreWorker, SearchProtocolHost, defrag, WerFault, MusNotification -ErrorAction SilentlyContinue | ForEach-Object { $_.Name } | Sort-Object -Unique)
+[ordered]@{ loadPercent = $s1.PercentProcessorTime; powerPlan = $plan.Trim(); topByCpuTime = $top
+  os = "$($v.ProductName) $($v.DisplayVersion) (build $($v.CurrentBuild).$($v.UBR))"; quiet = $quiet
+  rebootPending = (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired')
+  background = $bg } | ConvertTo-Json -Depth 3 -Compress
 """
 
 
@@ -412,13 +470,51 @@ def not_busy(host):
                 'never share the machine)')
 
 
+def host_state(host):
+    """CPU load now (percent), the processes by CPU time, the OS build, whether test-box mode is on (remote.py quiet),
+    a Windows Update restart pending, and Windows' own background work running now."""
+    out = ps(host, HOST_PS, capture=True).stdout
+    try:
+        state = json.loads(out)
+    except json.JSONDecodeError:
+        die(11, f'unreadable host state from {host["ssh"]}: {out.strip()[:400]}')
+    say(f'host: {state["os"]}; load {state.get("loadPercent") or 0}%; power plan: {state["powerPlan"]}'
+        + (f'; running: {" ".join(state["background"])}' if state.get('background') else '')
+        + ('; a Windows Update restart is pending' if state.get('rebootPending') else ''))
+    if state.get('quiet') != 'on':
+        say(f'quiet mode is {state.get("quiet", "off").upper()} on {host["ssh"]} (python3 tools/remote.py quiet HOST): '
+            'timings taken in and out of it are not comparable')
+    return state
+
+
+REASSERT_PS = r"""
+$q = 'C:\lpf\quiet\runtime.json'
+if (-not (Test-Path $q) -or -not (Test-Path 'C:\lpf\quiet\quiet.ps1')) { exit 0 }
+$boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().ToString('s')
+$rt = Get-Content -Raw $q | ConvertFrom-Json
+if ($rt.boot -ne $boot -or $rt.items -ne 'all') { exit 0 }
+$back = @($rt.services | Where-Object { $_ -and (Get-Service $_ -ErrorAction SilentlyContinue).Status -eq 'Running' })
+if ($back.Count -eq 0) { exit 0 }
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+& 'C:\lpf\quiet\quiet.ps1' -Mode apply -Items services | Out-Null
+"quiet mode: stopped again what had come back: $($back -join ', ')"
+"""
+
+
+def quiet_reassert(host):
+    """In quiet mode, a service it stopped that Windows started again (on a trigger, or another program asking for it)
+    is stopped again before a run."""
+    r = ps(host, REASSERT_PS, capture=True, check=False, timeout=120)
+    if r.stdout.strip():
+        say(r.stdout.strip())
+
+
 def quiet_check(host, limit):
-    """What the host is doing: CPU load now (percent) and the processes by CPU time; refuses above limit."""
+    """host_state, refused when the CPU is busier than limit (percent) or one of ours runs there."""
     not_busy(host)
-    r = ps(host, QUIET_PS, capture=True)
-    state = json.loads(r.stdout)
+    quiet_reassert(host)
+    state = host_state(host)
     load = state.get('loadPercent') or 0
-    say(f'host load {load}%; power plan: {state["powerPlan"]}')
     if load > limit:
         top = ', '.join(f'{p["Name"]} {p["cpuS"]}s' for p in state['topByCpuTime'][:5])
         die(11, f'the host is busy ({load}% CPU > {limit}%; by CPU time: {top}): --max-load to override')
@@ -456,7 +552,8 @@ def cmd_bench(args):
             say(f'[{short}] {rung} run {k + 1}/{args.repeat}')
             out = f'out\\{label}\\{rung}.{k}'
             cmd = f'.\\bin\\lpf_bench.exe {" ".join(bargs)} --json {out}.json > {out}.txt'
-            code = ps(host, f'Set-Location {psq(rdir)}\n{cmd}\nexit $LASTEXITCODE', check=False).returncode
+            code = ps(host, f'Set-Location {psq(rdir)}\n{cmd}\nexit $LASTEXITCODE', check=False,
+                      timeout=args.timeout, kill_on_timeout=True).returncode
             if code == 2:
                 fetch(short, host, sha, f'out\\{label}')
                 die(2, f'NONDETERMINISTIC: {rung} differs across worker counts ({args.workers}) on {short}')
@@ -468,15 +565,19 @@ def cmd_bench(args):
     with open(os.path.join(res, f'{label}-host.json'), 'w') as f:
         json.dump(state, f, indent=1)
     current = bench.load_results(raw, scenes)
+    setup = {'os': state.get('os'), 'quiet': state.get('quiet', 'off')}
     buf = io.StringIO()
     stdout, sys.stdout = sys.stdout, buf
     try:
-        code = bench.compare(current, short, args.ticks, args.period, args.strict_solver, args.accept_hashes)
+        code = bench.compare(current, short, args.ticks, args.period, args.strict_solver, args.accept_hashes,
+                             host=setup)
         if args.update and code == 0:
-            bench.update(current, short, args.ticks, args.period, args.repeat, cpu=state.get('cpu'), commit=sha)
+            bench.update(current, short, args.ticks, args.period, args.repeat, cpu=state.get('cpu'), commit=sha,
+                         host=setup)
     finally:
         sys.stdout = stdout
-    table = f'{short}, commit {tag(sha)} (cross clang-cl), best of {args.repeat}\n' + buf.getvalue()
+    table = (f'{short}, commit {tag(sha)} (cross clang-cl), best of {args.repeat}; {setup["os"]}, quiet mode '
+             f'{setup["quiet"]}\n' + buf.getvalue())
     with open(os.path.join(res, f'{label}.txt'), 'w') as f:
         f.write(table)
     say(table.rstrip())
@@ -497,8 +598,15 @@ if ($LASTEXITCODE -ne 0) { exit 21 }
 schtasks /Run /TN $name | Out-Null
 $t = 0
 while (-not (Test-Path out\shot\exit.txt) -and $t -lt __TIMEOUT__) { Start-Sleep 1; $t++ }
+if (-not (Test-Path out\shot\exit.txt)) {
+  # cut off: the task ended and the sandbox it started with it, so nothing is left running in the user's session
+  schtasks /End /TN $name | Out-Null
+  $here = (Get-Location).Path + '\*'
+  Get-Process sandbox -ErrorAction SilentlyContinue | Where-Object { $_.Path -like $here } | Stop-Process -Force -ErrorAction SilentlyContinue
+  schtasks /Delete /F /TN $name | Out-Null
+  [Console]::Error.WriteLine("the sandbox did not finish in __TIMEOUT__ s: ended"); exit 22
+}
 schtasks /Delete /F /TN $name | Out-Null
-if (-not (Test-Path out\shot\exit.txt)) { [Console]::Error.WriteLine('the sandbox did not finish in time'); exit 22 }
 Get-Content out\shot\sandbox.txt
 exit [int](Get-Content out\shot\exit.txt)
 """
@@ -511,6 +619,8 @@ def cmd_shot(args):
     sha = resolve(args.commit)
     short, host, rdir = deploy(args.host, sha, args)
     not_busy(host)
+    quiet_reassert(host)
+    host_state(host)
     extra = ' '.join(args.args)
     sandbox = (f'bin\\sandbox.exe --scene {args.scene} --frames {args.frames} --screenshot out\\shot\\shot.png '
                f'--hide-ui {extra}')
@@ -518,7 +628,7 @@ def cmd_shot(args):
              "New-Item -ItemType Directory -Force out\\shot | Out-Null")
     log = os.path.join(local_results(short, sha), 'shot.log')
     script = TASK_PS.replace('__CMD__', psq(sandbox)).replace('__TIMEOUT__', str(args.timeout))
-    code = run_logged(host, rdir, script, log)
+    code = run_logged(host, rdir, script, log, timeout=args.timeout + 120)
     try:
         png = fetch(short, host, sha, 'out\\shot')
     except SystemExit:
@@ -572,6 +682,29 @@ def cmd_info(args):
     say(f'saved {os.path.relpath(path, ROOT)}')
 
 
+QUIET_SCRIPT = os.path.join(ROOT, 'tools', 'remote-quiet.ps1')
+
+
+def cmd_quiet(args):
+    """Test-box mode on the host (tools/remote-quiet.ps1 says item by item what it does): apply (idempotent),
+    --status, --undo. Nothing it does outlives a restart."""
+    short, host = host_of(args.host)
+    qdir = host['root'] + '\\quiet'
+    ps(host, f"New-Item -ItemType Directory -Force {psq(qdir)} | Out-Null")
+    scp(QUIET_SCRIPT, to_scp(host, qdir + '\\quiet.ps1'))
+    mode = 'undo' if args.undo else 'status' if args.status else 'apply'
+    if mode == 'apply' and set((args.only or 'services,display,wu').split(',')) - {'wu'}:
+        not_busy(host)  # stopping services or putting the display to sleep never happens under a run; wu alone may
+    items = f' -Items {psq(args.only)}' if args.only else ''
+    script = psq(qdir + '\\quiet.ps1')
+    # The host's execution policy refuses script files: this one process runs with Bypass (nothing persisted)
+    r = ps(host, "Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force\n"
+                 f"& {script} -Mode {mode}{items}{' -Json' if args.json else ''}", capture=True, timeout=180)
+    say(r.stdout.rstrip())
+    if mode == 'apply':
+        say(f'{short} is in test-box mode until it restarts or: python3 tools/remote.py quiet {args.host} --undo')
+
+
 def cmd_hosts(args):
     for name, h in HOSTS.items():
         say(f'{name:12} {h["ssh"]:28} {h["root"]:10} {h.get("note", "")}')
@@ -598,11 +731,13 @@ def main():
     p.set_defaults(fn=cmd_build)
     with_commit(sub.add_parser('deploy', help='copy a build to the host')).set_defaults(fn=cmd_deploy)
     p = with_commit(sub.add_parser('run', help='a PowerShell command (after --) in the commit\'s directory on the host'))
+    p.add_argument('--timeout', type=int, help='seconds before the run is cut off and its programs ended')
     p.set_defaults(fn=cmd_run)
     p = with_commit(sub.add_parser('fetch', help='copy paths of the commit\'s directory back'))
     p.add_argument('paths', nargs='+')
     p.set_defaults(fn=cmd_fetch)
     p = with_commit(sub.add_parser('test', help='lpf_test on the host; its arguments after --, none: every suite'))
+    p.add_argument('--timeout', type=int, default=1200, help='seconds per lpf_test run before it is ended')
     p.set_defaults(fn=cmd_test)
     p = with_commit(sub.add_parser('bench', help='the bench ladder on the host, hashes against the baseline'))
     p.add_argument('--scenes', help='comma-separated rungs (default: tools/bench.py\'s twelve)')
@@ -615,12 +750,21 @@ def main():
     p.add_argument('--update', action='store_true', help='record the timings as bench/timings/<host>.json')
     p.add_argument('--accept-hashes', action='store_true')
     p.add_argument('--strict-solver', action='store_true', help='also exit 3 when a stress solver hash changed')
+    p.add_argument('--timeout', type=int, default=900, help='seconds per lpf_bench run before it is ended')
     p.set_defaults(fn=cmd_bench)
     p = with_commit(sub.add_parser('shot', help='a sandbox screenshot taken on the host'))
     p.add_argument('--scene', default='town')
     p.add_argument('--frames', type=int, default=120)
     p.add_argument('--timeout', type=int, default=120)
     p.set_defaults(fn=cmd_shot)
+    p = sub.add_parser('quiet', help='test-box mode on the host until it restarts (apply; --status; --undo)')
+    p.add_argument('host')
+    g = p.add_mutually_exclusive_group()
+    g.add_argument('--status', action='store_true', help='what is on, item by item')
+    g.add_argument('--undo', action='store_true', help='put everything back now')
+    p.add_argument('--only', help='apply or undo only these items: services,apps,display (class A), wu (class B)')
+    p.add_argument('--json', action='store_true', help='the status as JSON')
+    p.set_defaults(fn=cmd_quiet)
     p = sub.add_parser('info', help='hardware facts of the host')
     p.add_argument('host')
     p.set_defaults(fn=cmd_info)

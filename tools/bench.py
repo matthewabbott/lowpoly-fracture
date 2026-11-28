@@ -159,11 +159,17 @@ def delta(now, was):
     return f'{now:7.2f} ({pct:+.0f}%)'
 
 
-def compare(current, machine, ticks, period, strict_solver=False, accept_hashes=False):
+def compare(current, machine, ticks, period, strict_solver=False, accept_hashes=False, host=None):
     """Prints the table against bench/hashes.json and bench/timings/<machine>.json; returns 0, or 3 when a hash
-    changed (and not accept_hashes)."""
+    changed (and not accept_hashes). host: what the run's machine was set up as (tools/remote.py: the OS build and
+    whether test-box mode was on), said when it differs from what the recorded timings were taken with."""
     hashes = read_json(HASHES) or {'scenes': {}}
     timings = read_json(timings_path(machine))
+    if host and timings:
+        for k, v in host.items():
+            if k in timings.get('host', {}) and timings['host'][k] != v:
+                print(f"note: {machine}'s timings were taken with {k} = {timings['host'][k]}, this run has {v}: "
+                      'the times are not comparable')
     same_setup = hashes.get('ticks', ticks) == ticks and hashes.get('period', period) == period
     if not same_setup:
         print(f"baseline hashes are for {hashes['ticks']} ticks, period {hashes['period']}: not compared")
@@ -217,10 +223,12 @@ def cpu_name():
     return platform.processor() or platform.machine()
 
 
-def update(current, machine, ticks, period, repeat, cpu=None, commit='HEAD'):
+def update(current, machine, ticks, period, repeat, cpu=None, commit='HEAD', host=None):
     """Records the runs' timings as <machine>'s (merged by rung and worker count) and their outcomes as the hashes of
     their rungs, both stamped with commit (any revision; default HEAD): the commit the measured binaries were built
-    from, which for results from another machine need not be the local HEAD."""
+    from, which for results from another machine need not be the local HEAD. host (a dict: the OS build, test-box
+    mode on or off) is recorded beside them; when it differs from what is recorded, the old timings are dropped
+    rather than merged, as times taken under another setup are not comparable."""
     commit = lpftools.git('rev-parse', '--short', commit).strip()
     today = datetime.date.today().isoformat()
     hashes = read_json(HASHES) or {'commit': commit, 'date': today, 'ticks': ticks, 'period': period, 'scenes': {}}
@@ -239,6 +247,12 @@ def update(current, machine, ticks, period, repeat, cpu=None, commit='HEAD'):
     doc = read_json(path) or {'machine': machine, 'cpu': cpu or cpu_name(), 'cores': None}
     if doc.get('ticks', ticks) != ticks or doc.get('period', period) != period:
         doc['scenes'] = {}
+    if host is not None:
+        if doc.get('host') != host and doc.get('scenes'):
+            print(f"{machine}'s setup changed ({doc.get('host', 'not recorded')} -> {host}): its earlier timings "
+                  'are dropped')
+            doc['scenes'] = {}
+        doc['host'] = host
     if cpu:
         doc['cpu'] = cpu
     if machine == socket.gethostname():
