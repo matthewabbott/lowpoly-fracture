@@ -107,6 +107,7 @@ typedef struct lpFractureStats
 	// The keeper merge (lpMergeCells)
 	int mergeTried;		  // pairs tried
 	int mergeTooBig;	  // with more vertices together than a polyhedron holds
+	int mergeTooManyEdges; // the merged piece would have more edges than LP_MERGE_MAX_EDGES (xmerge.h): left as two
 	int mergePrerejected; // rejected by the hull volume's lower bound, without a quickhull
 	int mergeHulls;		  // quickhulls built
 	int mergeAccepted;

@@ -1205,3 +1205,21 @@ hashes of the ladder are identical (`tools/bench.py --strict-solver`), and every
   off its average), a quarter off the town's worst tick at one worker, and nothing off the keep's (a blast there makes
   fewer than 16 jobs). Walls at 16 is another run than walls never under load (342 jobs against 290; see above). Only
   the siege's worst ticks pass a 60 Hz frame at four workers.
+
+## 2026-11-28 milestone 11a C5: the merge's bound on a piece's edges
+
+The keeper merge refuses a piece of more than 128 edges (`LP_MERGE_MAX_EDGES`; the growth by generation that asked for
+it, and the stone that was lost without it, are in `docs/research/m11a-exact-fracture.md`, "The merge's bound"). It
+refuses 1 merge on the keep, 16 on the barrage and 25 on lumber in 600 ticks, and none on the other rungs.
+
+- Step ms at 1 worker, medians of seven runs at fragment scales within 3e-5 of 1, no bound / 128 / 96 edges, avg
+  (worst tick): keep 3.33 / 3.32 / 3.31 (14.5 / 14.4 / 14.2), barrage 6.70 / 6.53 / 6.67 (13.9 / 13.2 / 13.9), siege
+  8.48 / 8.51 / 8.40 (21.3 / 21.2 / 21.7), town 1.92 / 1.88 / 1.87 (6.5 / 6.5 / 6.6). Neither bound moves a rung by
+  2%, so 128 (the hull's own limit, the fewest merges refused) was taken; 96 would have needed 5%.
+- `lpf_bench --growth stone:6,3,3` (200 lineages, ten generations): the job's mean time per generation is what it was
+  (0.37 to 0.47 ms for the first five, falling with the piece's size); the largest cell 84 vertices where it reached
+  122.
+- Lumber's step reads +28% in the recorded ladder (0.07 to 0.09 ms): it has 253 pieces at its peak where it had 215
+  (the tree's crown and the logs stay in more pieces), on a rung whose whole step is a tenth of a millisecond.
+- `bench/hashes.json` and `bench/timings/spark-d683.json` updated: lumber, keep and barrage change, state and solver;
+  the other nine rungs do not.

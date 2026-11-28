@@ -242,9 +242,11 @@ void lpBenchFractures_Print( const lpBenchFractures* bf )
 	printf( "        exact clips %d (out of room %d); jobs in floats %d; sites rounded onto another %d, not inside the piece %d; "
 			"planes a constructor refused %d\n",
 			s->exactClips, s->clipOverflows, s->floatJobs, s->siteDuplicates, s->sitesOutside, s->planeRejects );
-	printf( "        merge: %d tried, %d too big, %d pre-rejected, %d quickhulls, %d accepted (faces retagged %d, bridges %d) | "
-			"bonds: %d by tag, %d by contact | hulls: %d built, %d failed large, %d thin, %d failed other | chips: %d ghosts into %d\n",
-			s->mergeTried, s->mergeTooBig, s->mergePrerejected, s->mergeHulls, s->mergeAccepted, s->mergeRetagged,
+	printf( "        merge: %d tried, %d too big, %d past %d edges, %d pre-rejected, %d quickhulls, %d accepted (faces retagged "
+			"%d, bridges %d) | bonds: %d by tag, %d by contact | hulls: %d built, %d failed large, %d thin, %d failed other | "
+			"chips: %d ghosts into %d\n",
+			s->mergeTried, s->mergeTooBig, s->mergeTooManyEdges, LP_MERGE_MAX_EDGES, s->mergePrerejected, s->mergeHulls,
+			s->mergeAccepted, s->mergeRetagged,
 			s->mergeBridges, s->bondsByTag, s->bondsByContact, s->hullsBuilt, s->hullFailsLarge, s->hullFailsThin,
 			s->hullFailsOther, s->ghostsChipped, s->chipsMade );
 	printf( "        cells out: " );
@@ -367,11 +369,13 @@ int lpBenchFractures_Counts( const lpBenchFractures* bf, char* text, int size )
 	lpAppendInts( &t, "clipFailures", failures, lp_clipCallerCount, 1 );
 	lpAppend( &t, "\"maxShift\": %.9g, \"failureCount\": %d, ", (double)lpMaxShift( s ), s->failureCount );
 	lpAppend( &t,
-			  "\"mergeTried\": %d, \"mergeTooBig\": %d, \"mergePrerejected\": %d, \"mergeHulls\": %d, \"mergeAccepted\": %d, "
+			  "\"mergeTried\": %d, \"mergeTooBig\": %d, \"mergeTooManyEdges\": %d, \"mergePrerejected\": %d, "
+			  "\"mergeHulls\": %d, \"mergeAccepted\": %d, "
 			  "\"mergeRetagged\": %d, \"mergeBridges\": %d, \"bondsByTag\": %d, \"bondsByContact\": %d, \"hullsBuilt\": %d, "
 			  "\"hullFailsLarge\": %d, \"hullFailsOther\": %d, \"ghostsChipped\": %d, \"chipsMade\": %d, \"maxFaces\": %d, "
 			  "\"maxVertices\": %d, ",
-			  s->mergeTried, s->mergeTooBig, s->mergePrerejected, s->mergeHulls, s->mergeAccepted, s->mergeRetagged,
+			  s->mergeTried, s->mergeTooBig, s->mergeTooManyEdges, s->mergePrerejected, s->mergeHulls, s->mergeAccepted,
+			  s->mergeRetagged,
 			  s->mergeBridges, s->bondsByTag, s->bondsByContact, s->hullsBuilt, s->hullFailsLarge, s->hullFailsOther,
 			  s->ghostsChipped, s->chipsMade, s->maxFaces, s->maxVertices );
 	lpAppend( &t,
@@ -1733,6 +1737,7 @@ int lpBenchExactMerge( const char* path, int onlyJob, int repeat )
 				xstats.keptOut += one.keptOut;
 				firstOverflow = firstOverflow < 0 && one.overflows > 0 ? index : firstOverflow;
 				xstats.overflows += one.overflows;
+				xstats.tooManyEdges += one.tooManyEdges;
 				xstats.unbounded += one.unbounded;
 				xstats.accepted += one.accepted;
 				xstats.planesKept += one.planesKept;
@@ -1788,12 +1793,14 @@ int lpBenchExactMerge( const char* path, int onlyJob, int repeat )
 			floatMaxVertices, floatMs );
 	printf( "  exact merge: tried %d, too big %d, refused before %d, pre-rejected %d, exact hulls %d (flat %d), too full %d, "
 			"kept out %d, "
-			"overflows %d, unbounded %d, accepted %d (faces kept %d, bridges %d of %d made; accepted pieces up to %d faces, %d "
+			"overflows %d, past %d edges %d, unbounded %d, accepted %d (faces kept %d, bridges %d of %d made; accepted pieces up "
+			"to %d faces, %d "
 			"vertices); cells out %d: faces %lld (max %d), vertices %lld (max %d); %.2f ms (each job's best, summed): ratio "
 			"%.2f\n",
 			xstats.tried, xstats.tooBig, xstats.repeated, xstats.prerejected, xstats.hulls, xstats.flat, xstats.tooFull,
 			xstats.keptOut,
-			xstats.overflows, xstats.unbounded, xstats.accepted, xstats.planesKept, xstats.bridges, xstats.bridgesMade,
+			xstats.overflows, LP_MERGE_MAX_EDGES, xstats.tooManyEdges, xstats.unbounded, xstats.accepted, xstats.planesKept,
+			xstats.bridges, xstats.bridgesMade,
 			xstats.maxFaces, xstats.maxVertices, outExact, (long long)exactFaces, exactMaxFaces, (long long)exactVertices,
 			exactMaxVertices, exactMs, floatMs > 0.0 ? exactMs / floatMs : 0.0 );
 	printf( "  exact merge's time (a run with timers): hulls and decisions %.2f ms, building accepted pieces %.2f ms; the "

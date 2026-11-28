@@ -10,6 +10,7 @@
 //   lpf_bench --replay-fractures build/fractures/keep.lpfr --exact-voronoi --repeat 3   (exact against float: C2's go/no-go)
 //   lpf_bench --replay-fractures build/fractures/keep.lpfr --exact-merge --repeat 3   (the merge on exact cells: C3)
 //   lpf_bench --replay-fractures build/fractures/keep.lpfr --whole-jobs --repeat 3   (the jobs that split nothing: C2b)
+//   lpf_bench --growth stone:6,3,3 --lineages 200 --generations 10   (a block broken generation after generation: growth.c)
 //
 // Also checks determinism: the final state hash must be the same for every worker count. Exit codes: 2 when worker
 // counts (or a replayed job) differ, 4 when --check-hash fails, 6 when the fracture checks differ between worker
@@ -17,6 +18,7 @@
 
 #include "dump.h"
 #include "fractures.h"
+#include "growth.h"
 #include "pair.h"
 #include "scenes.h"
 #include "script.h"
@@ -350,6 +352,9 @@ int main( int argc, char** argv )
 	bool exactVoronoi = false; // --replay-fractures path --exact-voronoi (milestone 11a, C2)
 	bool exactMerge = false;   // --replay-fractures path --exact-merge (milestone 11a, C3)
 	bool wholeJobs = false;	   // --replay-fractures path --whole-jobs (milestone 11a, C2b)
+	const char* growth = NULL; // --growth material:x,y,z [--hit radius,energy] [--lineages n] [--generations n]
+	float growthRadius = 0.6f, growthEnergy = 14000.0f;
+	int growthLineages = 200, growthGenerations = 10;
 
 	for ( int i = 1; i < argc; ++i )
 	{
@@ -427,6 +432,28 @@ int main( int argc, char** argv )
 		else if ( strcmp( a, "--replay-fractures" ) == 0 )
 		{
 			replayPath = v;
+			++i;
+		}
+		else if ( strcmp( a, "--growth" ) == 0 )
+		{
+			growth = v;
+			++i;
+		}
+		else if ( strcmp( a, "--hit" ) == 0 )
+		{
+			const char* comma = strchr( v, ',' );
+			growthRadius = (float)atof( v );
+			growthEnergy = comma != NULL ? (float)atof( comma + 1 ) : growthEnergy;
+			++i;
+		}
+		else if ( strcmp( a, "--lineages" ) == 0 )
+		{
+			growthLineages = atoi( v );
+			++i;
+		}
+		else if ( strcmp( a, "--generations" ) == 0 )
+		{
+			growthGenerations = atoi( v );
 			++i;
 		}
 		else if ( strcmp( a, "--exact-voronoi" ) == 0 )
@@ -566,7 +593,8 @@ int main( int argc, char** argv )
 					"                 [--host [127.0.0.1:]port [--peers N] | --join host:port] [--input-delay N] [--inject-desync tick]\n"
 					"                 [--net-delay ms[,jitter]] [--net-stall tick,ms] [--leave-at tick]\n"
 					"                 [--check-fractures] [--record-fractures path.lpfr]\n"
-					"       lpf_bench --replay-fractures path.lpfr [--job k] [--repeat n] [--check-fractures | --exact-voronoi | --exact-merge | --whole-jobs]\n" );
+					"       lpf_bench --replay-fractures path.lpfr [--job k] [--repeat n] [--check-fractures | --exact-voronoi | --exact-merge | --whole-jobs]\n"
+					"       lpf_bench --growth material:x,y,z [--hit radius,energy] [--lineages n] [--generations n]\n" );
 			return 1;
 		}
 	}
@@ -576,6 +604,10 @@ int main( int argc, char** argv )
 		return 1;
 	}
 
+	if ( growth != NULL )
+	{
+		return lpBenchGrowth( growth, growthRadius, growthEnergy, growthLineages, growthGenerations );
+	}
 	if ( replayPath != NULL && exactVoronoi )
 	{
 		return lpBenchExactVoronoi( replayPath, replayJob, replayRepeat );

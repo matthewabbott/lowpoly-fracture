@@ -560,6 +560,7 @@ void lpFractureStats_Add( lpFractureStats* total, const lpFractureStats* one )
 	total->droppedVolume += one->droppedVolume;
 	total->mergeTried += one->mergeTried;
 	total->mergeTooBig += one->mergeTooBig;
+	total->mergeTooManyEdges += one->mergeTooManyEdges;
 	total->mergePrerejected += one->mergePrerejected;
 	total->mergeHulls += one->mergeHulls;
 	total->mergeAccepted += one->mergeAccepted;

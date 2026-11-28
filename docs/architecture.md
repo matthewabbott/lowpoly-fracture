@@ -74,6 +74,8 @@ differs.
   the material's `mergeSlack` of their true volume and covers no ejecta centroid. Fewer, chunkier pieces for the
   same look: a shot log leaves two ends of about 40 triangles each. Before any quickhull, an exact lower bound on
   the hull volume (the solid spanned by the other cell's most distant vertex) rejects pairs that cannot fit.
+  A merged piece of more than 128 edges is refused (`LP_MERGE_MAX_EDGES`): it is what a physics hull holds, and
+  without it a piece broken again and again grew past it and was lost.
 - Ejecta chipping (`lpChipCell`): ghost-sized ejecta are split by the material's `chipSplits` random planes into
   real chips (along the grain for wood, across the pane for glass), so a blast leaves a dirty spray of real
   fragments that land as scrap. Only chips smaller than about 1.5 cm become particles; a sliver left on the piece

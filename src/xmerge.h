@@ -21,11 +21,23 @@
 // vertices the merge is refused (counted). A bridge misses the cells' vertices by a fraction of a unit (they are not grid
 // points, and its normal is snapped), so where it meets kept faces at a hull vertex the vertex splits into a cluster, as
 // authored parts' do: pieces have about a tenth more vertices than the float merge's (the four rungs).
+//
+// The clusters compound: a merged piece that breaks again hands them to its cells, whose merges add more. So a merge
+// whose piece would have more than LP_MERGE_MAX_EDGES edges is refused too, and the two cells stay two pieces.
 
 #pragma once
 
 #include "fracture.h"
 #include "xhull.h"
+
+// The most edges (V + F - 2) a merged piece may have: what a physics hull holds (Box3D's 128), so that the merge never
+// makes a piece that cannot have one. Measured on a 6 x 3 x 3 m stone block whose largest piece is hit again for ten
+// generations, 200 lineages (lpf_bench --growth): without this bound the largest cell grows 52, 82, 100, 106, 116,
+// 120, 122 vertices by generation (183 edges; the ceiling is only LP_HULL_MAX_POINTS on the merge's input), and 4 cells
+// in 90,867 jobs got no hull and turned to dust, 1.64 m^3 of stone lost by no rule. With it no cell passes 84 vertices
+// and 126 edges at any generation and nothing is lost; the mean cell and the job's time are what they were. A limit on
+// the two cells' vertices together does not do it (at 96, 64 or 48 clusters still carry cells past 100 vertices).
+#define LP_MERGE_MAX_EDGES 128
 
 typedef struct lpXMergeStats
 {
@@ -39,6 +51,7 @@ typedef struct lpXMergeStats
 	int tooFull;	 // the hull's volume past the allowance
 	int keptOut;	 // a keep-out point strictly inside the hull
 	int overflows;	 // the piece past xpoly's limits
+	int tooManyEdges; // the piece past LP_MERGE_MAX_EDGES
 	int unbounded;	 // the planes left the piece unbounded (never: counted)
 	int accepted;
 	int planesKept;	 // the cells' faces whose planes hold both, over the accepted merges

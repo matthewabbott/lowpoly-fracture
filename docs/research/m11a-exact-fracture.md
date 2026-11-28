@@ -746,7 +746,7 @@ The fix the owner asked for before C5 (below, "The masonry fix"), in `lpFracture
 
 The switch, in commits that each say which hashes they change: C5a the grain's axis, C5b1 exact shapes on the pieces,
 C5b2 the exact job, then the early outs: C5c the site draws that give up and C5d fracture under load (both below),
-and a speed pass that changes no hash.
+a speed pass that changes no hash, and the merge's bound on a piece's edges.
 
 ### What was built
 
@@ -1091,6 +1091,72 @@ physics (0.35 to 0.39 ms): more pieces awake after a blast, not dearer jobs. Its
 one blast on the stone wall, 3.6 to 4.6 ms at one worker against base's 2.1: 14 to 18 fractures in that step against
 base's 10, their cells 0.6 to 2.9 ms of it and the rest splitting bodies and making their shapes.
 
+### The merge's bound: growth by generation (2026-11-28)
+
+C5b2 found that vertex clusters compound ("For C6" below) and one cell of the perturbed tower turned to dust for it.
+Measured on its own: one block, its largest remaining piece hit again, ten generations deep, 200 lineages a case,
+never under load (`lpf_bench --growth stone:6,3,3 [--hit 1.3,70000]`; a hit of 0.6 m and 14 kJ unless said).
+
+Brick, wood and a concrete panel do not grow. Largest cell at any generation, and the mean cell's vertices:
+
+| block | pattern | vertices max | mean | edges max | cells with no hull |
+|---|---|---|---|---|---|
+| brick wall 3 x 2.8 x 0.3 m | masonry | 14 | 8.1 to 8.6 | 21 | 0 in 9,542 jobs |
+| wood plank 7 x 0.2 x 0.8 m | grain | 44 | 12.4 to 14.9 | 66 | 0 in 29,784 |
+| wood beam 4 x 0.3 x 0.3 m | grain | 32 | 10.1 to 13.6 | 48 | 0 in 21,736 |
+| concrete panel 7 x 0.2 x 6 m | pane | 50 | 12.9 to 13.9 | 75 | 0 in 2,832 |
+
+Stone and plaster, whose keepers the merge joins, grow until the merge's own input limit stops them (two cells of at
+most 128 vertices together). Stone 6 x 3 x 3 m, by generation, before the bound and with it:
+
+| generation | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| lineages that got there | 200 | 200 | 200 | 200 | 200 | 200 | 200 | 195 | 132 | 50 |
+| largest cell, vertices: before | 52 | 82 | 100 | 106 | 116 | 120 | 122 | 118 | 80 | 114 |
+| with the bound | 52 | 82 | 80 | 84 | 84 | 84 | 84 | 78 | 54 | 40 |
+| largest cell, edges: before | 78 | 123 | 150 | 159 | 174 | 180 | 183 | 177 | 120 | 171 |
+| with the bound | 78 | 123 | 120 | 126 | 126 | 126 | 126 | 117 | 81 | 60 |
+| cells past 128 edges: before | 0 | 0 | 1 | 5 | 13 | 13 | 10 | 4 | 0 | 1 |
+| mean cell, vertices: before | 19.8 | 20.2 | 21.8 | 22.1 | 22.7 | 23.4 | 23.7 | 22.5 | 21.7 | 22.0 |
+| with the bound | 19.8 | 20.2 | 21.8 | 22.0 | 22.6 | 22.9 | 22.8 | 21.7 | 20.9 | 19.5 |
+| piece kept (hit next), mean vertices: before | 20.9 | 26.5 | 32.8 | 40.5 | 47.0 | 47.0 | 37.1 | 27.9 | 24.6 | 25.1 |
+| with the bound | 20.9 | 26.5 | 32.7 | 39.6 | 45.5 | 43.5 | 35.2 | 27.0 | 22.8 | 20.6 |
+| the job, ms mean: before | 0.38 | 0.42 | 0.48 | 0.43 | 0.38 | 0.30 | 0.19 | 0.09 | 0.06 | 0.05 |
+| with the bound | 0.37 | 0.42 | 0.47 | 0.42 | 0.37 | 0.30 | 0.18 | 0.08 | 0.05 | 0.03 |
+
+- The mean cell hardly grows (20 to 24 vertices) and the job's time does not (it falls with the piece's size; the
+  dearest job is 0.94 ms before and 0.86 with the bound): what grows is the largest piece, a merged keeper.
+- Without the merge at all (its slack set to 0) the largest cell is 42 vertices and the mean 15 to 17 at every
+  generation: the merge's bridges and the clusters they make are the whole growth.
+- **Before the bound, stone was lost.** 4 cells in 90,867 jobs (the 6 x 3 x 3 m block at both hit sizes) had no hull
+  because quickhull's result passed Box3D's 256 half-edges: 1.06 and 0.58 m^3 of stone to dust, one of them a cubic
+  metre, by no rule.
+- **The bound** (`LP_MERGE_MAX_EDGES`, 128, xmerge.h): a merge whose built piece has more than 128 edges (V + F - 2,
+  what a Box3D hull holds and what C6's `b3CreateHullFromFaces` takes) is refused, and the two cells stay two pieces
+  of the body with their bond. With it, on the same runs: no cell past 84 vertices and 126 edges at any generation, 0
+  of 77,646 cells past 128 edges, 0 without a hull in 92,383 jobs (127 and 292 merges refused, at the small and the
+  large hit). Plaster (a 3 x 2.8 x 0.3 m wall): largest cell 124 vertices and 186 edges at the sixth generation before,
+  82 and 123 with the bound (32 merges refused in 46,943 jobs); none lost either way.
+- A limit on the merge's input instead does not do it: with the two cells held to 96, 64 or 48 vertices together the
+  largest cell is still 120, 98 and 74 vertices (a piece has more vertices than the points its hull was made of, and
+  the next generation's cells inherit them).
+- **96 edges was measured as the alternative** and not taken: it holds every cell to 64 vertices, but the ladder does
+  not get faster for it. Step ms at 1 worker, medians of seven fragment scales, no bound / 128 / 96, avg (worst tick):
+  keep 3.33 / 3.32 / 3.31 (14.5 / 14.4 / 14.2), barrage 6.70 / 6.53 / 6.67 (13.9 / 13.2 / 13.9), siege 8.48 / 8.51 /
+  8.40 (21.3 / 21.2 / 21.7), town 1.92 / 1.88 / 1.87 (6.5 / 6.5 / 6.6): all inside 2%, against the 5% that would have
+  chosen it. At 96 the ladder refuses 4, 70, 17 and 7 merges (keep, barrage, siege, town) where 128 refuses 1, 16, 0
+  and 0, so it would also change what more blasts look like.
+- **On the ladder** the bound refuses 1 merge on the keep, 16 on the barrage and 25 on lumber (the tree's crown and
+  the logs: lumber's largest cell goes from 118 vertices and 61 faces to 80 and 44, and it peaks at 253 pieces
+  where it had 215); those three rungs' hashes change, state and solver. Walls, town, pile, tower, ruins, yard, siege,
+  track and mech make no such piece and keep theirs, so S5's perturbed tower runs were not run again. Side by side
+  after 600 ticks of bombardment lumber shows the same kinds of pieces (crown chunks, split logs, planks); a merged
+  piece that is now two reads as one more crack in a chunk.
+- A clipped cell can still have more edges than its parent in principle (none did, in 300,000 jobs of these runs), and
+  quickhull can still fail for another reason, so C6 keeps a fallback that never loses volume. Catalogue F22
+  (`TestMergedPiecesBounded`) holds the outcome: stone hit eight generations deep, no cell past the bound, none
+  without a hull.
+
 ### For C6
 
 - **Vertex clusters compound.** C3 measured the exact merge's pieces at a tenth more vertices than the float merge's,
@@ -1098,10 +1164,10 @@ base's 10, their cells 0.6 to 2.9 ms of it and the rest splitting bodies and mak
   9.3 to 10.0). But a merged piece that breaks again hands its clusters to its cells, and their merges add more: the
   largest cell went from 36 to 121 vertices on walls, 38 to 92 on keep, 48 to 114 on barrage, 46 to 88 on siege and 32
   to 90 on town, and cells over 64 vertices from none to 6, 3, 27, 11 and 3.
-- **Cells past C6's limit exist now**: V + F - 2 > 128 for 2 cells on walls (9.3 m^3 of wall), 2 on keep, 6 on barrage
-  (36.6 m^3), 1 on siege, 1 on town; the most edges 183. Quickhull welds them today (every one has its hull). A hull
-  from the faces as they are would fail for them, and a failed hull is dust: C6 must weld the clusters (or C7's welds
-  must remove them first), not just measure them.
+- **Cells past C6's limit existed at C5b2** (the merge's bound above ended them): V + F - 2 > 128 for 2 cells on
+  walls (9.3 m^3 of wall), 2 on keep, 6 on barrage (36.6 m^3), 1 on siege, 1 on town; the most edges 183. Quickhull
+  welded them (every one had its hull). A hull from the faces as they are would fail for them, and a failed hull is
+  dust: C6 must weld the clusters (or C7's welds must remove them first), not just measure them.
 - 9 merges in all were not tried for having more than 128 vertices together (walls 2, barrage 6, siege 1).
 - **One such cell has already turned to dust.** On the felled tower with its shots moved (S5's perturbed runs;
   `tools/perturb-script.py scripts/tower_topple.txt 49`, at the commit that removed `lpShove`'s spin term), tick 159: a

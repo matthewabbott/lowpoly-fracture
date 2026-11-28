@@ -286,6 +286,11 @@ bool lpXMerge_PairSorted( const lpXPoly* a, const int32_t ( *gridA )[3], const u
 		stats->unbounded += built == lp_xOverflow ? 0 : 1;
 		return false;
 	}
+	if ( work->piece.vertexCount + work->piece.faceCount - 2 > LP_MERGE_MAX_EDGES )
+	{
+		stats->tooManyEdges += 1;
+		return false;
+	}
 	const lpXPoly* piece = &work->piece;
 	stats->accepted += 1;
 	stats->bridgesMade += made;
@@ -428,7 +433,8 @@ int lpXMerge_Cells( lpXPoly* cells, lpShape** shapes, int* cellSites, uint8_t* c
 	// of grid points, sorted before it is built). A cell changes only when another merges into it, so each cell has a
 	// state number, new at every merge, and a refusal is kept with the two states it was made on: the same pair asked
 	// again from the other cell's side (every pair that never merges is) costs neither a bound nor a hull. A piece
-	// that passes the hull and overflows xpoly's limits is not kept (its planes come in the cells' order).
+	// that passes the hull and overflows xpoly's limits, or has too many edges, is not kept (its planes come in the
+	// cells' order).
 	uint16_t state[LP_MAX_SITES];
 	uint16_t nextState = 1;
 	for ( int i = 0; i < count; ++i )

@@ -1903,6 +1903,7 @@ void lpFracture_RunJobIn( lpFractureJob* job, lpFractureWork* work )
 										 &merge );
 		job->stats.mergeTried += merge.tried;
 		job->stats.mergeTooBig += merge.tooBig + merge.overflows;
+		job->stats.mergeTooManyEdges += merge.tooManyEdges;
 		job->stats.mergePrerejected += merge.prerejected;
 		job->stats.mergeHulls += merge.hulls;
 		job->stats.mergeAccepted += merge.accepted;
@@ -1950,7 +1951,7 @@ void lpFracture_RunJobIn( lpFractureJob* job, lpFractureWork* work )
 		if ( needsHull )
 		{
 			const lpShape* cell = job->cells[i];
-			bool large = cell->vertexCount + cell->faceCount - 2 > 128; // edges, against Box3D's B3_MAX_HULL_EDGES
+			bool large = cell->vertexCount + cell->faceCount - 2 > LP_MERGE_MAX_EDGES; // Box3D's B3_MAX_HULL_EDGES
 			job->stats.hullsBuilt += job->hulls[i] != NULL ? 1 : 0;
 			job->stats.hullFailsLarge += job->hulls[i] == NULL && large ? 1 : 0;
 			bool thin = job->hulls[i] == NULL && large == false && lpShape_IsThin( cell );

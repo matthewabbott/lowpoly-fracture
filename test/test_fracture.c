@@ -4,6 +4,7 @@
 #include "fracture.h"
 #include "test_macros.h"
 #include "test_sim.h"
+#include "xmerge.h"
 
 #include <limits.h>
 #include <string.h>
@@ -948,6 +949,181 @@ static int TestFullJobsShared( void )
 	return 0;
 }
 
+// What the jobs of a block's lineages made (the hook sees every job, the neighbours' too)
+typedef struct GrowthRun
+{
+	int jobs, cells;
+	int maxEdges, maxVertices;
+	int mergeRefusals; // merges refused for their piece's edges (LP_MERGE_MAX_EDGES)
+	int hullFails;
+	float hullFailVolume;
+	int floatJobs;
+	int target;	   // the piece being hit
+	bool split;	   // it broke
+	int generation; // being made
+	int cellsAt[16];
+	int64_t verticesAt[16];
+} GrowthRun;
+
+static void GrowthHook( void* context, const lpFractureJob* job )
+{
+	GrowthRun* run = context;
+	run->jobs += 1;
+	run->mergeRefusals += job->stats.mergeTooManyEdges;
+	run->hullFails += job->stats.hullFailsLarge + job->stats.hullFailsOther;
+	run->hullFailVolume += job->stats.hullFailVolume;
+	run->floatJobs += job->stats.floatJobs;
+	for ( int i = 0; i < job->cellCount && job->cellCount >= 2; ++i )
+	{
+		const lpShape* cell = job->cells[i];
+		int edges = cell->vertexCount + cell->faceCount - 2;
+		run->cells += 1;
+		run->maxEdges = edges > run->maxEdges ? edges : run->maxEdges;
+		run->maxVertices = cell->vertexCount > run->maxVertices ? cell->vertexCount : run->maxVertices;
+		if ( job->piece == run->target )
+		{
+			run->cellsAt[run->generation] += 1;
+			run->verticesAt[run->generation] += cell->vertexCount;
+		}
+	}
+	run->split = run->split || ( job->piece == run->target && job->cellCount >= 2 );
+}
+
+// The largest piece of generation depth that still has its body, or -1
+static int LargestPiece( const lpWorld* w, uint32_t userId, int depth )
+{
+	int best = -1;
+	for ( int i = 0; i < w->pieces.count; ++i )
+	{
+		const lpPiece* p = w->pieces.data + i;
+		if ( p->shape == NULL || p->body < 0 || p->userId != userId || p->depth != depth || LP_PHYS_NULL( p->shapeId ) )
+		{
+			continue;
+		}
+		if ( best < 0 || p->shape->volume > w->pieces.data[best].shape->volume )
+		{
+			best = i;
+		}
+	}
+	return best;
+}
+
+// A stone block broken generation after generation: its largest piece is hit again, eight times over. The keeper merge
+// would let the pieces grow without end (a merged piece's vertex clusters go to its cells, whose merges add more: 122
+// vertices and 183 edges by the seventh generation), past what a physics hull holds, and such a piece turned to dust:
+// stone lost by no rule. The merge refuses a piece of more than LP_MERGE_MAX_EDGES edges, so none is made and none is
+// lost. (lpf_bench --growth measures the same on 200 lineages.)
+static int TestMergedPiecesBounded( void )
+{
+	enum
+	{
+		lineages = 16,
+		generations = 8,
+		blockUser = 77
+	};
+	GrowthRun run = { 0 };
+	int reached[generations + 1] = { 0 };
+	for ( int lineage = 0; lineage < lineages; ++lineage )
+	{
+		lpWorldDef ld = lpDefaultWorldDef();
+		ld.maxDepth = 64;
+		ld.fullFractureJobsPerStep = ld.maxFractureJobsPerStep; // every job in full
+		Sim s = CreateSimDef( ld, -1 );
+		lpWorld* w = s.world;
+		lpWorld_SetFractureHook( w, GrowthHook, &run );
+		lpPartDef part = lpDefaultPartDef();
+		part.halfExtents = (lpVec3){ 3.0f, 1.5f, 1.5f };
+		part.material = lp_stone;
+		part.anchored = true;
+		lpObjectDef def = lpDefaultObjectDef();
+		def.isStatic = true;
+		def.parts = &part;
+		def.partCount = 1;
+		def.userId = blockUser;
+		def.transform.p = (lpVec3){ 1.3f + 0.01f * (float)lineage, 1.637f, -2.1f }; // off the grid's lines
+		lpCreateObject( w, &def );
+		lpRandom rng;
+		lpRandom_Seed( &rng, 0x6E0ull + (uint64_t)lineage, 3 );
+
+		int depth = 0;
+		for ( int generation = 1; generation <= generations; ++generation )
+		{
+			run.generation = generation;
+			run.split = false;
+			for ( int attempt = 0; attempt < 12 && run.split == false; ++attempt )
+			{
+				run.target = LargestPiece( w, blockUser, generation - 1 );
+				if ( run.target < 0 )
+				{
+					break;
+				}
+				// A face chosen by area, hit at its centroid from outside
+				const lpPiece* piece = w->pieces.data + run.target;
+				const lpShape* shape = piece->shape;
+				float total = 0.0f;
+				for ( int f = 0; f < shape->faceCount; ++f )
+				{
+					total += lpShape_FaceArea( shape, f, NULL );
+				}
+				float pick = lpRandom_Range( &rng, 0.0f, total );
+				int face = 0;
+				lpVec3 at = lpVec3_zero;
+				for ( int f = 0; f < shape->faceCount; ++f )
+				{
+					float area = lpShape_FaceArea( shape, f, &at );
+					face = f;
+					if ( pick < area )
+					{
+						break;
+					}
+					pick -= area;
+				}
+				lpWorldTransform xf = lpPhys_GetTransform( w->phys, w->bodies.data[piece->body].id );
+				lpImpactDef impact = { 0 };
+				impact.point = lpTransformWorldPoint( xf, at );
+				impact.direction = lpRotateVector( xf.q, lpNeg( shape->faces[face].plane.normal ) );
+				impact.radius = 0.6f;
+				impact.energy = 14000.0f;
+				impact.impulse = 6.0f;
+				lpWorld_AddImpact( w, &impact );
+				Run( &s, 3 );
+			}
+			if ( run.split == false )
+			{
+				break;
+			}
+			depth = generation;
+		}
+		reached[depth] += 1;
+		ENSURE( lpWorld_Validate( w ) );
+		DestroySim( &s );
+	}
+
+	int deep = 0;
+	for ( int generation = 6; generation <= generations; ++generation )
+	{
+		deep += reached[generation];
+	}
+	printf( "    %d lineages of %d generations (%d reached the sixth, %d the eighth): %d jobs, %d cells; the largest %d vertices "
+			"and %d edges (the bound %d); %d merges refused for their edges; %d cells without a hull, %.4f m^3; mean cell "
+			"vertices by generation",
+			lineages, generations, deep, reached[generations], run.jobs, run.cells, run.maxVertices, run.maxEdges,
+			LP_MERGE_MAX_EDGES, run.mergeRefusals, run.hullFails, (double)run.hullFailVolume );
+	for ( int generation = 1; generation <= generations; ++generation )
+	{
+		printf( " %.1f", run.cellsAt[generation] > 0 ? (double)run.verticesAt[generation] / run.cellsAt[generation] : 0.0 );
+	}
+	printf( "\n" );
+	// The lineages go deep, and the rule had work to do
+	ENSURE( deep >= lineages * 3 / 4 );
+	ENSURE( run.floatJobs == 0 );
+	ENSURE( run.mergeRefusals >= 1 );
+	// No piece of more edges than a physics hull holds, and no stone lost for want of a hull
+	ENSURE( run.maxEdges <= LP_MERGE_MAX_EDGES );
+	ENSURE( run.hullFails == 0 && run.hullFailVolume == 0.0f );
+	return 0;
+}
+
 static int TestFractureStatsWorkers( void )
 {
 	enum
@@ -1241,6 +1417,7 @@ int FractureTest( void )
 	RUN_TEST( TestSiteDrawsGiveUp, MECHANISM );
 	RUN_TEST( TestBlastUnderLoad, OUTCOME );
 	RUN_TEST( TestFullJobsShared, MECHANISM );
+	RUN_TEST( TestMergedPiecesBounded, OUTCOME );
 	RUN_TEST( TestFractureStatsWorkers, MECHANISM );
 	return 0;
 }
