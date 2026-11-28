@@ -2,11 +2,10 @@
 # at the front into the rubble the first five leave (without it the tower can sit down on that rubble instead: which
 # way it goes after five shots turns on a bond or two).
 # More than half the ring goes, the centre of mass passes the remaining support, and the tower hinges over.
-# Checked under perturbation (11a C5; each shot's origin moved up to 4 cm, 8 variants and this one): the
-# tower comes down in 8 of 9 and goes over toward the cut as TestTowerFelled asks in 4 of 9. The five shots this script
-# had before: 7 of 9 and 2 of 9. Ten dry-laid blocks to a ring do not hinge the same way twice: which blocks a shot
-# breaks decides it, and five other cuts tried (front half only, deeper, two volleys) did no better (0 to 3 of 9).
-# So this script is tuned to the build, and a change to fracture can ask for it to be tuned again.
+# Checked under perturbation (11a C5; each shot's origin moved up to 4 cm, 8 variants and this one): the tower comes
+# down in 8 of 9 and goes over toward the cut in 4 of 9 (the five shots this script had before: 7 and 2 of 9). Ten
+# dry-laid blocks to a ring do not hinge the same way twice, and five other cuts tried (front half only, deeper, two
+# volleys) did no better, so the catalogue (S5) promises that it comes down, not which way.
 # Watch from the side: --camera -20,7,-3,76,0
 # tick tool origin(xyz) direction(xyz)
 5 cannon 0.00 3.30 -1.40   0.00 -1.20 -4.00

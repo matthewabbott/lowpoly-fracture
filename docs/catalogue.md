@@ -5,6 +5,13 @@ or by reference frames. This is the contract a redesign or a new physics core mu
 with an integer core whose numbers will differ): the outcomes, not the bench hashes. The bench hashes still pin exact
 behaviour for refactors that mean to change nothing.
 
+**An outcome must hold under small perturbation.** What follows a blast or a crash is chaotic: positions moved by a
+few centimetres, or sizes by 1e-5, change which bond breaks first. An outcome that holds for one such run and not for
+its neighbours is luck, and a new physics core will not have the same luck. So when a contract test flips, it is run
+about nine times with such changes before anything is tuned; an outcome that does not hold in nearly all of them is
+reworded to what does, and a number set from perturbed runs says so in its entry. (The rule dates from 11a's C5, which
+moved every authored box by micrometres; it is applied to tests as they flip, not swept over the catalogue.)
+
 **The words are the contract; the tests are its gauge.** A test's tolerance is what a different but plausible
 simulation should also meet. Where today's number is tighter than the outcome needs, the entry says so ("tight"), and
 when a redesign or a new core fails such a test while the outcome in words still holds, the tolerance is re-judged
@@ -65,7 +72,7 @@ Serves: "Breaking in the right place", "Weight and material", "Big events".
 | S2 | A cantilever's root carries it: short stands, long snaps, long in low gravity stands | `TestCantileverRoot` | 0.8 m stands, 2 m snaps, 2 m at 0.1 g stands |
 | S3 | A plank stands alone and snaps under a stone, which falls | `TestBeamMidspan` | as stated |
 | S4 | A tower with a felling cut topples toward the cut | `TestTowerTopples` | the stone's centroid drifts over 1.5 m within 8 s; the same hash at 1 and 4 workers |
-| S5 | A stone tower struck with a felling cut goes over toward the cut and comes down; nothing is left creeping or perched, and nothing is thrown faster than the blasts and the fall can throw it | `TestTowerFelled`; sheet [S5](catalogue/S5.png) | its stone's centroid moves over 2.5 m toward the cut within 10 s, less than 0.6 of that sideways; its top under 5 m (of 13); no body over 25 m/s; under 0.5 m/s in its 15th second. Dry-laid, it falls as a shower of blocks, not as one column |
+| S5 | A stone tower struck with a felling cut comes down; nothing is left creeping or perched, and nothing is thrown faster than the blasts and the fall can throw it | `TestTowerFelled`; sheet [S5](catalogue/S5.png) | its top under 5 m (of 13) within 10 s; no body over 25 m/s; under 0.5 m/s in its 15th second. Dry-laid, it falls as a shower of blocks, not as one column. Which way it goes is not promised (it was, until 11a's C5): ten dry-laid blocks to a ring do not hinge the same way twice. With each shot moved up to 4 cm it came down in 8 runs of 9 and went over toward the cut in 4 (the test prints which); the test as it stands passed 7 of the 9 (one tower stood, one threw a block at 31 m/s) |
 | S6 | A wall shot up settles and stops creaking | `TestDamagedWallSettles` | no stress breaks and nothing unsettled over 2 s of calm |
 | S7 | A dry arch stands by compression; without its keystone the span falls and the piers stay | `TestArchKeystone` | stands; under half left without the keystone |
 | S8 | A colonnade drops the lintels a lost column carried, and only those | `TestColonnade` | what stands is 3 columns and 1 lintel (to 1e-3 of the volume) |
@@ -155,7 +162,7 @@ Serves: "Creatures and machines. They adapt on their own" and "Bodies taken down
 | R6 | It steps up onto a 0.4 m step and down again | `TestRigStepsUpAndDown` | as stated |
 | R7 | Stopped from full speed it pulls up, tidies its feet and sleeps | `TestRigStops` | within 1.5 m; asleep within 4 s (tight: the sleep timer) |
 | R8 | The mech yard's patrol: round the loop, every leg on | `TestRigPatrols` | reaches the four corners in order; 6 legs able |
-| R9 | It walks on five legs, four, and drags itself on three | `TestRigLosesLegs` | on five legs at least a quarter of its pace, drifting under 2 m in 10 s; on four it still gains ground (over 0.02 m/s: a gait this lame stalls for seconds); on three it crawls (over 0.05 m/s) |
+| R9 | It walks on five legs, four, and drags itself on three | `TestRigLosesLegs` | on five legs at least a quarter of its pace, drifting under 2 m in 10 s; on four it still gains ground (over 0.02 m/s); on three it crawls (over 0.05 m/s). Known defect: on four legs the gait stalls for seconds at a time (0.04 m/s in 4 runs of 16, 0.25 at best): a weakness of the free gait, not chaos |
 | R10 | A leg shot below the knee walks on its peg; one without a tibia is held up | `TestRigWalksOnAPeg` | the peg at least half speed, level |
 | R11 | A weak leg walks lower; a limp leg hangs and the others walk on | `TestRigWeakAndLimpLegs` | as stated |
 | R12 | A leg shot off leaks until its valves close; with them stuck open it bleeds dry and slumps | `TestRigBleedsOut` | fluid kept, or drained, slowed and sunk |

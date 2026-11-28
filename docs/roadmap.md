@@ -1025,6 +1025,11 @@ A scripted, seeded headless run, so the score is repeatable.
 **Output:** a report in the style of milestone 7's (`docs/research/`), with a recommendation and a prototype plan for
 the creatures milestone.
 
+### A tower that falls toward its cut
+
+A dry-laid tower struck with a felling cut comes down, but not reliably toward the cut (catalogue S5; ten blocks to a
+ring do not hinge the same way twice). What would make it hinge: a mortared or bonded tower, or a felling rule.
+
 ### Mining NVIDIA Blast for ideas
 
 Informs milestone 11b (cutting) and the fracture work after it; deferred out of milestone 11 by the owner
