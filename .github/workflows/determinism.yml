@@ -6,7 +6,7 @@ name: determinism
 
 on:
   push:
-    branches: [sandbox, master]
+    branches: [sandbox, master, 'm*-wip']
   workflow_dispatch:
 
 permissions:
@@ -243,14 +243,61 @@ jobs:
           name: emu-bin-${{ matrix.bin }}
           path: emu
 
-      - name: Build box64
+      # box64 at one pinned commit (its tag v0.4.4), never its HEAD. Built once per runner image and kept in the cache
+      # (keyed by the commit, the arch, the image and the build flags), installed into a staging directory and copied
+      # into / on every run; the restored box64 must name the pinned commit, or the leg fails.
+      - name: Pin box64
         if: matrix.emu == 'box64'
+        id: box64
+        env:
+          BOX64_TAG: v0.4.4
+          BOX64_COMMIT: 2f130fab1d6e1a4ee8a71dc60cfdfcc839ad192a
+          BOX64_FLAGS: -DARM_DYNAREC=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo
         run: |
-          git clone --depth 1 --branch v0.4.4 https://github.com/ptitSeb/box64 box64-src || git clone --depth 1 https://github.com/ptitSeb/box64 box64-src
-          cmake -S box64-src -B box64-build -DARM_DYNAREC=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          flags=$(echo "$BOX64_FLAGS" | sha256sum | cut -c1-12)
+          {
+            echo "tag=$BOX64_TAG"; echo "commit=$BOX64_COMMIT"; echo "flags=$BOX64_FLAGS"
+            echo "key=box64-$BOX64_COMMIT-$RUNNER_ARCH-$ImageOS-$ImageVersion-$flags"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Restore box64
+        if: matrix.emu == 'box64'
+        id: box64-cache
+        uses: actions/cache@v4
+        with:
+          path: box64-install
+          key: ${{ steps.box64.outputs.key }}
+
+      - name: Build box64
+        if: matrix.emu == 'box64' && steps.box64-cache.outputs.cache-hit != 'true'
+        env:
+          BOX64_TAG: ${{ steps.box64.outputs.tag }}
+          BOX64_COMMIT: ${{ steps.box64.outputs.commit }}
+          BOX64_FLAGS: ${{ steps.box64.outputs.flags }}
+        run: |
+          git clone --depth 1 --branch "$BOX64_TAG" https://github.com/ptitSeb/box64 box64-src
+          got=$(git -C box64-src rev-parse HEAD)
+          [ "$got" = "$BOX64_COMMIT" ] || { echo "box64 $BOX64_TAG is $got, not the pinned $BOX64_COMMIT"; exit 1; }
+          cmake -S box64-src -B box64-build $BOX64_FLAGS
           cmake --build box64-build --parallel 4
-          sudo cmake --install box64-build || true
-          (cd box64-src && git log -1 --format='box64 %H %cd')
+          DESTDIR=$PWD/box64-install cmake --install box64-build
+
+      - name: Install box64
+        if: matrix.emu == 'box64'
+        env:
+          BOX64_COMMIT: ${{ steps.box64.outputs.commit }}
+          CACHE_HIT: ${{ steps.box64-cache.outputs.cache-hit }}
+        run: |
+          echo "box64 from the cache: ${CACHE_HIT:-false}"
+          # -r, not -a: new files root's with their modes, links kept, directories already there (/, /usr, /etc) left
+          # as they are. The binfmt.d file comes in unloaded, as with the old `sudo cmake --install` (box64's install
+          # loads nothing either): no step here runs an x86 binary by itself, the Run step puts box64 in front of
+          # lpf_bench and the probes, and neither of them starts another program
+          sudo cp -r box64-install/. /
+          short=$(echo "$BOX64_COMMIT" | cut -c1-7)
+          version=$(box64 --version 2>&1 | head -n 1)
+          echo "$version"
+          case "$version" in *"$short"*) ;; *) echo "box64 is not the pinned commit $short"; exit 1;; esac
 
       - name: Run
         shell: bash
@@ -260,7 +307,7 @@ jobs:
           if [ "${{ matrix.emu }}" = "box64" ]; then
             chmod +x emu/lpf_bench emu/libm_probe
             export ${{ matrix.env }} BOX64_LOG=0 BOX64_NOBANNER=1
-            run=$(command -v box64 || echo box64-build/box64)
+            run=$(command -v box64)
             exe=
             what="box64 $($run --version 2>&1 | head -n 1) env: ${{ matrix.env }}"
           else
