@@ -14,6 +14,7 @@
 #include "geom.h"
 #include "tasks.h"
 #include "world.h"
+#include "xhull.h"
 
 #include <float.h>
 #include <math.h>
@@ -917,6 +918,8 @@ int lpCreateObject( lpWorld* w, const lpObjectDef* def )
 	w->bodies.data[bodyIndex].solveStress = def->solveStress && def->isStatic == false;
 
 	lpPoly* poly = lpAlloc( sizeof( lpPoly ) );
+	lpXPoly* exact = lpAlloc( sizeof( lpXPoly ) + sizeof( lpXWork ) ); // and the room to build it in
+	lpXWork* exactWork = (lpXWork*)( exact + 1 );
 	int first = w->bodies.data[bodyIndex].pieces.count;
 
 	for ( int i = 0; i < def->partCount; ++i )
@@ -944,7 +947,20 @@ int lpCreateObject( lpWorld* w, const lpObjectDef* def )
 			continue;
 		}
 
-		lpShape* shape = lpShape_Create( poly );
+		// The part made exact (milestone 11a, C5): a box from six snapped planes, points through the exact hull, on the
+		// object frame's grid (xhull.h). Its shape is that polyhedron's, floats and all: a face lies within half a grid
+		// unit (7.6 um) of where it was authored. A part that cannot be made exact (off the grid's +-128 m, or past the
+		// polyhedron's limits) keeps its float shape, and is counted.
+		lpShape* shape = NULL;
+		if ( lpXPoly_FromPart( part, exact, exactWork, NULL ) == lp_xBuilt )
+		{
+			shape = lpShape_CreateExact( exact );
+		}
+		if ( shape == NULL )
+		{
+			shape = lpShape_Create( poly );
+			w->floatParts += shape != NULL ? 1 : 0;
+		}
 		if ( shape == NULL )
 		{
 			continue;
@@ -1032,6 +1048,7 @@ int lpCreateObject( lpWorld* w, const lpObjectDef* def )
 		}
 	}
 	lpFree( poly );
+	lpFree( exact );
 
 	// Each source's share of the object's sources of the same channels, by volume
 	lpBody* body = w->bodies.data + bodyIndex;

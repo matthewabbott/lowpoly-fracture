@@ -5,6 +5,7 @@
 #pragma once
 
 #include "core.h"
+#include "geom.h"
 
 #include "lpf/lpmath.h"
 #include "phys.h"
@@ -111,13 +112,26 @@ typedef struct lpShape
 	lpVec3 centroid;
 	float volume;
 	float radius; // max distance from centroid to a vertex
-	uint64_t digest; // of its geometry (vertices, faces, indices, volume, centroid), for the state hash
+	uint64_t digest; // of its geometry (vertices, faces, indices, volume, centroid, the exact form), for the state hash
+
+	// The exact form (milestone 11a, C5), in the object frame's grid (geom.h), or both NULL for a float shape: each
+	// face's integer plane, and for each vertex three of its faces whose planes meet only there. The floats above are
+	// then derived from it and never the other way: a vertex is the float nearest its exact point, a face's plane the
+	// integer one's unit normal and offset in metres (lpShape_CreateExact, xpoly.h; lpShape_ToXPoly gives the exact
+	// polyhedron back, value for value). Fracture cuts the exact form, so a piece's cells tile it exactly.
+	lpIPlane* planes;
+	uint8_t ( *triples )[3];
 } lpShape;
 
-// Returns NULL for a degenerate polyhedron (non-positive volume).
+// Returns NULL for a degenerate polyhedron (non-positive volume). A float shape (no exact form).
 lpShape* lpShape_Create( const lpPoly* poly );
+
+// lpShape_Create with the exact form copied in (a plane per face and a triple per vertex; both NULL: a float shape).
+// lpShape_CreateExact (xpoly.h) is what calls it.
+lpShape* lpShape_CreateWithPlanes( const lpPoly* poly, const lpIPlane* planes, const uint8_t ( *triples )[3] );
 void lpShape_Destroy( lpShape* shape );
 void lpShape_ToPoly( const lpShape* shape, lpPoly* poly );
+// Moves a float shape (an exact one stays in its object's grid: asserted)
 void lpShape_Translate( lpShape* shape, lpVec3 translation );
 
 // True if the shape has a face lying on the plane (same normal and offset within tolerance).

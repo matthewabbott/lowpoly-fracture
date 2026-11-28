@@ -621,11 +621,33 @@ static uint64_t lpShapeDigest( const lpShape* shape )
 		h = lpHashWords( h, loop, sizeof( loop ) );
 	}
 	h = lpHashWords( h, shape->indices, (size_t)shape->indexCount );
+	if ( shape->planes != NULL )
+	{
+		// The exact form: planes field by field (they have padding), then the triples padded to words
+		for ( int i = 0; i < shape->faceCount; ++i )
+		{
+			const lpIPlane* plane = shape->planes + i;
+			int32_t words[5] = { plane->n[0], plane->n[1], plane->n[2], (int32_t)(uint32_t)( (uint64_t)plane->d & 0xFFFFFFFFu ),
+								 (int32_t)(uint32_t)( (uint64_t)plane->d >> 32 ) };
+			h = lpHashWords( h, words, sizeof( words ) );
+		}
+		for ( int i = 0; i < shape->vertexCount; ++i )
+		{
+			uint32_t triple = (uint32_t)shape->triples[i][0] | (uint32_t)shape->triples[i][1] << 8 |
+							  (uint32_t)shape->triples[i][2] << 16;
+			h = lpHashWords( h, &triple, sizeof( triple ) );
+		}
+	}
 	float mass[4] = { shape->volume, shape->centroid.x, shape->centroid.y, shape->centroid.z };
 	return lpMix64( lpHashWords( h, mass, sizeof( mass ) ) );
 }
 
 lpShape* lpShape_Create( const lpPoly* poly )
+{
+	return lpShape_CreateWithPlanes( poly, NULL, NULL );
+}
+
+lpShape* lpShape_CreateWithPlanes( const lpPoly* poly, const lpIPlane* planes, const uint8_t ( *triples )[3] )
 {
 	float volume;
 	lpVec3 centroid;
@@ -638,8 +660,12 @@ lpShape* lpShape_Create( const lpPoly* poly )
 	size_t header = ( sizeof( lpShape ) + 15 ) & ~(size_t)15;
 	size_t vertexBytes = sizeof( lpVec3 ) * (size_t)poly->vertexCount;
 	size_t faceBytes = sizeof( lpFace ) * (size_t)poly->faceCount;
-	size_t indexBytes = (size_t)poly->indexCount;
-	uint8_t* memory = lpAlloc( header + vertexBytes + faceBytes + indexBytes );
+	size_t indexBytes = ( (size_t)poly->indexCount + 7 ) & ~(size_t)7; // the planes after them hold 64-bit offsets
+	bool exact = planes != NULL && triples != NULL;
+	size_t planeBytes = exact ? sizeof( lpIPlane ) * (size_t)poly->faceCount : 0;
+	size_t tripleBytes = exact ? 3 * (size_t)poly->vertexCount : 0;
+	vertexBytes = ( vertexBytes + 7 ) & ~(size_t)7;
+	uint8_t* memory = lpAlloc( header + faceBytes + vertexBytes + indexBytes + planeBytes + tripleBytes );
 
 	lpShape* shape = (lpShape*)memory;
 	shape->faces = (lpFace*)( memory + header );
@@ -648,9 +674,26 @@ lpShape* lpShape_Create( const lpPoly* poly )
 	shape->vertexCount = poly->vertexCount;
 	shape->faceCount = poly->faceCount;
 	shape->indexCount = poly->indexCount;
-	memcpy( shape->vertices, poly->vertices, vertexBytes );
+	memcpy( shape->vertices, poly->vertices, sizeof( lpVec3 ) * (size_t)poly->vertexCount );
 	memcpy( shape->faces, poly->faces, faceBytes );
-	memcpy( shape->indices, poly->indices, indexBytes );
+	memcpy( shape->indices, poly->indices, (size_t)poly->indexCount );
+	shape->planes = NULL;
+	shape->triples = NULL;
+	if ( exact )
+	{
+		shape->planes = (lpIPlane*)( memory + header + faceBytes + vertexBytes + indexBytes );
+		shape->triples = (uint8_t( * )[3])( memory + header + faceBytes + vertexBytes + indexBytes + planeBytes );
+		for ( int i = 0; i < poly->faceCount; ++i )
+		{
+			// Field by field: the padding of a copied plane would be whatever was on the stack
+			memset( shape->planes + i, 0, sizeof( lpIPlane ) );
+			shape->planes[i].n[0] = planes[i].n[0];
+			shape->planes[i].n[1] = planes[i].n[1];
+			shape->planes[i].n[2] = planes[i].n[2];
+			shape->planes[i].d = planes[i].d;
+		}
+		memcpy( shape->triples, triples, tripleBytes );
+	}
 
 	shape->bounds = lpPoly_ComputeBounds( poly );
 	shape->centroid = centroid;
@@ -677,6 +720,7 @@ void lpShape_ToPoly( const lpShape* shape, lpPoly* poly )
 
 void lpShape_Translate( lpShape* shape, lpVec3 translation )
 {
+	LP_ASSERT( shape->planes == NULL );
 	for ( int i = 0; i < shape->vertexCount; ++i )
 	{
 		shape->vertices[i] = lpAdd( shape->vertices[i], translation );

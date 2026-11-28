@@ -925,6 +925,53 @@ void lpXPoly_ToPoly( const lpXPoly* poly, const lpVec3* rounded, lpPoly* out )
 	}
 }
 
+// ---- the exact form on a shape ----
+
+lpShape* lpShape_CreateExact( const lpXPoly* poly )
+{
+	lpPoly rounded; // about 4 KB
+	lpIPlane planes[LP_XPOLY_MAX_FACES];
+	lpXPoly_Round( poly, rounded.vertices );
+	lpXPoly_ToPoly( poly, rounded.vertices, &rounded );
+	for ( int f = 0; f < poly->faceCount; ++f )
+	{
+		planes[f] = poly->faces[f].plane;
+	}
+	return lpShape_CreateWithPlanes( &rounded, planes, poly->triples );
+}
+
+bool lpShape_ToXPoly( const lpShape* shape, lpXPoly* out )
+{
+	if ( shape->planes == NULL || shape->triples == NULL )
+	{
+		return false;
+	}
+	out->vertexCount = shape->vertexCount;
+	out->faceCount = shape->faceCount;
+	out->indexCount = shape->indexCount;
+	for ( int f = 0; f < shape->faceCount; ++f )
+	{
+		const lpFace* face = shape->faces + f;
+		lpXFace* x = out->faces + f;
+		x->plane = shape->planes[f];
+		x->first = face->first;
+		x->count = face->count;
+		x->material = face->material;
+		x->tag = face->tag;
+	}
+	memcpy( out->indices, shape->indices, (size_t)shape->indexCount );
+	memcpy( out->triples, shape->triples, 3 * (size_t)shape->vertexCount );
+	for ( int v = 0; v < shape->vertexCount; ++v )
+	{
+		const uint8_t* t = shape->triples[v];
+		bool met = lpIVertex_FromPlanes( shape->planes + t[0], shape->planes + t[1], shape->planes + t[2], out->vertices + v );
+		LP_ASSERT( met ); // a triple's planes meet in one point: the shape was made from a valid polyhedron
+		(void)met;
+		lpXApprox( out->vertices + v, out->approx[v] );
+	}
+	return true;
+}
+
 // ---- checks ----
 
 uint64_t lpXPoly_Digest( const lpXPoly* poly )

@@ -195,6 +195,19 @@ void lpXPoly_ComputeMassPrecise( const lpXPoly* poly, double* volume, double cen
 // same loops, materials and tags
 void lpXPoly_ToPoly( const lpXPoly* poly, const lpVec3* rounded, lpPoly* out );
 
+// ---- the exact form on a piece's shape (milestone 11a, C5) ----
+
+// The shape of an exact polyhedron (poly.h): its vertices rounded (lpXPoly_Round), its float planes from the integer
+// ones (lpXPoly_ToPoly), volume, centroid, bounds and radius from those floats as lpShape_Create computes them, and the
+// exact form beside them (each face's plane, each vertex's triple). NULL when the float volume is not positive.
+lpShape* lpShape_CreateExact( const lpXPoly* poly );
+
+// The exact polyhedron of a shape that has its exact form: the same faces, loops, materials, tags and triples, each
+// vertex the meeting point of its triple's planes again, with its doubles. The same points exactly; a vertex whose
+// triple a clip re-picked comes back in that triple's homogeneous values, not the ones it was first made with (the
+// same rational point, so every classification and rounding agrees). False for a float shape (out is not written).
+bool lpShape_ToXPoly( const lpShape* shape, lpXPoly* out );
+
 // NULL when the polyhedron is valid, else what is wrong. Topology is decided exactly: counts in range, canonical
 // planes and no two faces on one plane; faces of three vertices or more, none repeated; a closed 2-manifold, each edge
 // in two faces in opposite directions, V - E + F = 2; every vertex exactly on every face whose loop holds it and

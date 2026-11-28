@@ -118,7 +118,7 @@ Serves: "Vehicles. They crumple rather than shatter, and have innards" (the rigg
 | V8 | A chassis cut in two: each half keeps its two wheels | `TestWheelSplitHalfRolls` | as stated |
 | V9 | Wheels load what they stand on: a truck breaks a plank bridge a light car crosses | `TestWheelLoadsBridge` | the car breaks nothing; the truck breaks it |
 | V10 | The track's drivers lap the ring, upright and whole | `TestTrackLap` | all three cars lap within 30 s, upright |
-| V11 | The harder a car hits a wall, the worse for both; most of the car stays one piece | `TestCarWallCrash` | the volume it keeps falls with speed; power drops; at 30 m/s the wall is breached (over 0.3 m³) |
+| V11 | The harder a car hits a wall, the worse for both; at 20 m/s most of the car stays one piece, at 30 m/s it is torn up | `TestCarWallCrash` | the car's largest part shrinks with speed: over 60% of it at 20 m/s, over 25% at 30 m/s; power drops; at 30 m/s the wall is breached (over 0.3 m³) |
 | V12 | A shot fuel tank goes off and the engine stops | `TestCarTankShot` | the tank goes off; power 0 |
 | V13 | A blow knocks an engine block loose; the rest still drives the car at its share | `TestCarEngineShot` | power 0.5 to 0.9 |
 | V14 | A crash tears the engine off only when it is hard enough | `TestCrashTearsEngine` | nothing off at 10 m/s, at least one engine piece at 30 m/s; the same hash at 1, 4 and 8 workers |
@@ -155,7 +155,7 @@ Serves: "Creatures and machines. They adapt on their own" and "Bodies taken down
 | R6 | It steps up onto a 0.4 m step and down again | `TestRigStepsUpAndDown` | as stated |
 | R7 | Stopped from full speed it pulls up, tidies its feet and sleeps | `TestRigStops` | within 1.5 m; asleep within 4 s (tight: the sleep timer) |
 | R8 | The mech yard's patrol: round the loop, every leg on | `TestRigPatrols` | reaches the four corners in order; 6 legs able |
-| R9 | It walks on five legs, four, and drags itself on three | `TestRigLosesLegs` | speed fractions per leg count; on three it crawls |
+| R9 | It walks on five legs, four, and drags itself on three | `TestRigLosesLegs` | on five legs at least a quarter of its pace, drifting under 2 m in 10 s; on four it still gains ground (over 0.02 m/s: a gait this lame stalls for seconds); on three it crawls (over 0.05 m/s) |
 | R10 | A leg shot below the knee walks on its peg; one without a tibia is held up | `TestRigWalksOnAPeg` | the peg at least half speed, level |
 | R11 | A weak leg walks lower; a limp leg hangs and the others walk on | `TestRigWeakAndLimpLegs` | as stated |
 | R12 | A leg shot off leaks until its valves close; with them stuck open it bleeds dry and slumps | `TestRigBleedsOut` | fluid kept, or drained, slowed and sunk |

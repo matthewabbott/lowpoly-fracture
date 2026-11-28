@@ -674,6 +674,8 @@ struct lpWorld
 	uint64_t tick;
 	float lastTimeStep; // of the last physics step, to turn contact impulses into forces
 	uint64_t pieceSerial;
+	int floatParts; // authored parts that could not be made exact and kept a float shape (counted, not hashed: the
+					// shapes themselves are)
 	uint32_t impactSerial;
 	uint32_t changeSerial; // stamps pieces whose bonds or loads change (lpPiece.changed)
 	int stamp;

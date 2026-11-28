@@ -1076,6 +1076,84 @@ static int TestAuthoredHulls( void )
 	return 0;
 }
 
+// ---- the exact form on the world's pieces (milestone 11a, C5) ----
+
+// Every authored part of every scene carries its exact form: a valid exact polyhedron that the shape gives back value
+// for value (the same digest again), none left float. Measured for C6: float vertices that coincide or lie closer
+// than the grid step (the clusters of snapped point parts), what Box3D's quickhull makes of them (the piece's physics
+// hull is still quickhull's, of the rounded vertices), and what the exact form costs in memory.
+static int TestExactShapes( void )
+{
+	lpXPoly* x = malloc( sizeof( lpXPoly ) );
+	int pieces = 0, floats = 0, invalid = 0, changed = 0, noHull = 0, hullFaceDiffs = 0;
+	int64_t vertices = 0, hullVertices = 0, sameFloat = 0, underGrid = 0, floatBytes = 0, exactBytes = 0;
+	int64_t pointVertices = 0, pointHullVertices = 0;
+	for ( int scene = 0; scene < lp_sceneCount; ++scene )
+	{
+		lpWorldDef def = lpDefaultWorldDef();
+		lpWorld* world = lpCreateWorld( &def );
+		lpBuildScene( world, scene );
+		floats += world->floatParts;
+		for ( int i = 0; i < world->pieces.count; ++i )
+		{
+			const lpPiece* piece = world->pieces.data + i;
+			const lpShape* shape = piece->shape;
+			if ( piece->body < 0 || shape == NULL )
+			{
+				continue;
+			}
+			pieces += 1;
+			if ( lpShape_ToXPoly( shape, x ) == false )
+			{
+				continue;
+			}
+			invalid += lpXPoly_Validate( x ) == NULL ? 0 : 1;
+			lpShape* again = lpShape_CreateExact( x );
+			changed += again != NULL && again->digest == shape->digest ? 0 : 1;
+			lpShape_Destroy( again );
+			int same = 0, close = 0;
+			for ( int a = 0; a < shape->vertexCount; ++a )
+			{
+				for ( int b = a + 1; b < shape->vertexCount; ++b )
+				{
+					float d = lpDistance( shape->vertices[a], shape->vertices[b] );
+					same += d == 0.0f ? 1 : 0;
+					close += d < 1.0f / 65536.0f ? 1 : 0;
+				}
+			}
+			sameFloat += same;
+			underGrid += close;
+			vertices += shape->vertexCount;
+			floatBytes += (int64_t)( sizeof( lpShape ) + sizeof( lpVec3 ) * (size_t)shape->vertexCount +
+									 sizeof( lpFace ) * (size_t)shape->faceCount + (size_t)shape->indexCount );
+			exactBytes += (int64_t)( sizeof( lpIPlane ) * (size_t)shape->faceCount + 3 * (size_t)shape->vertexCount );
+			noHull += piece->hull == NULL ? 1 : 0;
+			int hv = piece->hull != NULL ? lpPhys_GetHullVertexCount( piece->hull ) : 0;
+			hullVertices += hv;
+			if ( shape->vertexCount != 8 || shape->faceCount != 6 )
+			{
+				pointVertices += shape->vertexCount;
+				pointHullVertices += hv;
+			}
+			hullFaceDiffs += piece->hull != NULL && lpPhys_GetHullFaceCount( piece->hull ) != shape->faceCount ? 1 : 0;
+		}
+		ENSURE( lpWorld_Validate( world ) );
+		lpDestroyWorld( world );
+	}
+	printf( "  %d authored pieces: %d float, %d invalid, %d changed by a round trip, %d without a physics hull\n", pieces, floats,
+			invalid, changed, noHull );
+	printf( "  %lld vertices, %lld on Box3D's hulls (parts that are not boxes: %lld, %lld); %lld pairs of one shape on the same "
+			"float, %lld closer than the grid step\n",
+			(long long)vertices, (long long)hullVertices, (long long)pointVertices, (long long)pointHullVertices,
+			(long long)sameFloat, (long long)underGrid );
+	printf( "  %d pieces whose physics hull has another number of faces than the shape\n", hullFaceDiffs );
+	printf( "  a shape's memory: %.0f bytes before, %.0f with its exact form (+%.0f%%)\n", (double)floatBytes / pieces,
+			(double)( floatBytes + exactBytes ) / pieces, 100.0 * (double)exactBytes / (double)floatBytes );
+	free( x );
+	ENSURE( pieces > 4000 && floats == 0 && invalid == 0 && changed == 0 && noHull == 0 );
+	return 0;
+}
+
 // ---- the grown-plane test against known distances ----
 
 // The float shape of an exact polyhedron (its vertices rounded: grid points round exactly)
@@ -1498,6 +1576,7 @@ int XHullTest( void )
 	RUN_TEST( TestHullFuzz, MECHANISM );
 	RUN_TEST( TestHullBudget, MECHANISM );
 	RUN_TEST( TestAuthoredHulls, MECHANISM );
+	RUN_TEST( TestExactShapes, MECHANISM );
 	RUN_TEST( TestGrownFuzz, MECHANISM );
 	RUN_TEST( TestMergePieces, MECHANISM );
 	RUN_TEST( TestHullCost, TIMING );
