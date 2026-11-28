@@ -5,6 +5,9 @@ The running record of milestone 11a (roadmap §11a): fracture's float32 geometry
 tolerance flip left in fracture. Its exit: recorded blasts fracture exactly. The steps are C0 to C9; each lands as one
 commit and adds its section here.
 
+Closed 2026-11-28: "C8e: the exit check, and 11a closed" has the exit check's numbers, what was done against the
+roadmap's sentence, the numbers that stay and what is left open; the steps ended at C8.
+
 ## C0: the recorder, the validators, the stats and the before-numbers (2026-10-07)
 
 C0 measures the float engine as it stands. It changes no simulation: every `lpf_bench` hash is the same.
@@ -2578,6 +2581,131 @@ the one tolerance left in 11a, in bonding and not in fracture, and its numbers a
 rules stay measured here for whoever answers the merge's question: with a merge that bridges nothing over a
 neighbour, they are what completes bonding by exact plane.
 
+### C8e: the exit check, and 11a closed (2026-11-28; no hash changes)
+
+**The exit, "recorded blasts fracture exactly", as one command.** `python3 tools/check-fractures.py --all --strict`
+runs `lpf_bench --check-fractures` on the twelve rungs of the ladder and on S5's script (the tower felled, nothing
+else fired) at 1 and 8 workers, then `lpf_bench --growth --check-fractures` (new: `--growth` takes worker counts and
+validates every job of its runs) on stone, plaster, brick, wood and concrete at both hits, 200 lineages of 10
+generations each. It fails on a validator's violation (the cells of a job tile their piece, overlap nowhere, share
+exact planes with their siblings, are valid and convex; a merged piece holds its cells; chips tile their cell), on a
+cell that needs a physics hull and has none, an invalid one or one not from its own faces, and on worker counts that
+make other jobs. At the close, on the Spark with gcc and with clang (the two outputs are the same to the byte):
+
+| runs | jobs | cells out | violations | hulls needed | from the cell's faces (welded) | reduced, none, invalid | 1 against 8 workers |
+|---|---|---|---|---|---|---|---|
+| the twelve rungs and S5's script | 9,476 | 43,123 | 0 | 33,018 | 33,018 (4,630) | 0 | the same counts and hashes |
+| `--growth`, ten cases | 56,882 checked | 295,769 | 0 | 290,711 | 290,711 (57,676) | 0 | the same jobs (digests) |
+
+Tiling is within 1.9e-15 of the piece's volume on every run (the cells tile it exactly; that is the float sum's
+rounding). One cut is counted as not made on barrage (a snap whose plane misses its piece, which stays whole: C5's
+close); nothing else failed. No job is float (there is no such job since C8b) and no clip is shifted (there is no
+shift).
+
+**The recorded jobs on other compilers and another machine** (C0's gate G5 on today's jobs). The 14 recordings made
+at C8b on the Spark with gcc (walls, keep, barrage, siege, town, yard and track at 1 and 8 workers; 14,024 jobs;
+ARM64) replay to their digests, every job, with gcc, with clang, with the portable 128-bit integers
+(`LPF_INT128_PORTABLE`) and on potato-pc (x64, clang-cl, Windows): 0 differ everywhere.
+
+**The long fuzzes.** The weld check on 2,000,027 pairs: 0 disagreements between the check on vertices and the clips,
+0 pairs within the margin refused; 1,500,019 pairs with asserts on (each checked answer clipped behind it). Thin
+shapes on 12 million draws: 4,542,201 solids, every hull from its faces (154,037 welded), none reduced, none of
+1,665 needles past 256,000 to 1 without a hull; 3 million with asserts on.
+
+**In the CI.** The `determinism` workflow's Linux x64 clang leg runs `check-fractures.py --strict` on keep, barrage,
+siege and town at 1 and 8 workers as a step ("Fractures exactly") and keeps the tables in its artifact. By the
+ladder's time on the same runner it is about 40 s, which takes that leg from about 150 s to 190 s, under the slowest
+native leg (250 s) that the emulated legs wait for, so the workflow's 11 to 12 minutes do not grow. `--all` is two
+minutes and stays a local gate.
+
+**The numbers that stay** (the plan's item 8: so that the next reader does not take them for leftovers). None is a
+tolerance on a geometric predicate of fracture; each is a rule or a choice evaluated on exact data or on canonical
+floats, the same on every machine. Lines as of this commit.
+
+| what | value | where | kind |
+|---|---|---|---|
+| the dust rule: a cell thinner than this gets no hull and is dust, counted | 0.1 mm | `LP_HULL_MIN_WIDTH`, `src/poly.h:129` | rule, on canonical floats |
+| a joint or cut this close to the surface does not cut | 2 grid units (30 um) | `LP_XPATTERN_THIN`, `src/xpattern.c:350` | rule, exact |
+| a chip's least volume | 1e-5 m^3 for a snap's chips, the material's particle volume for a ghost's | `src/xpattern.c:415`, `src/fracture.c:758` | rule |
+| a grain draw too near the axis is drawn again | 1e-4 (squared length) | `src/xpattern.c:129` | choice among draws |
+| a loop of site draws gives up | 64 draws without a site | `LP_SITE_FIRST_DRAWS`, `src/fracture.h:150` | rule, a count |
+| the keeper merge's allowance, and the room on its volume bound | `mergeSlack` per material; 1.001 | `src/impact.c:78`, `src/xmerge.c:488` | rule on exact volumes rounded once |
+| a merged piece's edges | 128 | `LP_MERGE_MAX_EDGES`, `src/xmerge.h:42` | rule, a count |
+| sliver absorption | a cell under the larger of the particle volume and a tenth of the ghost volume | `src/impact.c:106`, `src/xvoronoi.c:282` | rule |
+| the masonry plan: courses, joints, plates | 1e-4 of a course, 1e-3 of a brick, 1 mm | `src/fracture.c:419`, `494`, `531` | choice (the plan is laid in floats, cut exactly) |
+| the fates of cells (keep, light, ghost, puff) | volumes per material | `src/fracture.c:737`, `883` | rule |
+| the grain's axis | components to 16, Q = 64 | `LP_GRAIN_AXIS_MAX`, `LP_GRAIN_Q`, `src/geom.h:122` | canonical form, exact |
+| a snapped normal | 23 bits | `LP_XPOLY_SNAP_BITS`, `src/xpoly.h:173` | canonical form, exact |
+| a points part's near-coplanar hull faces merge | within 4 grid units | `LP_XPART_FLAT`, `src/xhull.h:200` | rule on authored input, exact |
+| the side test's fast path | 2^-47 | `LP_SIDE_SLACK`, `src/geom.h:257` | a filter in front of the exact test, its bound proved |
+| a bond's least area; a patch's least half extent | 1 cm^2; 1 mm | `LP_BOND_MIN_AREA`, `src/poly.h:141`; `src/poly.c:569` | rule on a measured patch |
+| the bounds filter of a job's exact face test | 1 grid unit | `LP_BOND_BOUNDS`, `src/poly.h:147` | filter, never decides |
+| the weld margin; the validator's | 1,967 and 2,294 grid units (3 and 3.5 cm) | `src/world.h:379`, `380` | rule, exact |
+| the bounds filter in front of the weld test | 3 cm | `lp_weldMargin`, `src/world.c:674` | filter |
+| **the face test between former neighbours** | **2.6 degrees, 2 mm** | **`src/poly.c:616`, `src/world.c:775`** | **the one tolerance left, in bonding ("C8d")** |
+| the physics hull's welds | 0.1 mm, 3 widths, 10 um, 1e-3 and 1e-2 of the volume, 40 points | `src/whull.h:70` to `76`, `src/whull.c:278`, `475` | the hull need not be exact; counted and measured (check h) |
+| the render mesh's weld | 0.1 mm | `LP_FACET_WELD`, `src/facet.h:20` | rendering |
+
+**What 11a did, against the roadmap's sentence.**
+
+- *Integer sites and bisector planes, exact classification:* C1 (128-bit integers, integer planes, vertices of three
+  planes and their classification, the bit budget proved), C2 (the exact polyhedron and clip), C5 (the fracture job
+  cuts exact shapes with exact clips only: Voronoi, grain, radial, masonry, snaps, chips, the keeper merge). Every
+  piece is exact since C8b: an object with a part that cannot be made exact (past 128 m in its own frame, flat,
+  thinner than 0.1 mm) is refused when it is made.
+- *Hulls from exact topology:* C4 (Box3D takes a hull from known faces), C6 (a piece's physics hull is its own faces
+  with the vertices of a corner welded; a reduced hull of its own vertices behind that, counted and never taken on
+  the runs), with Box3D's mass sums in double so that no needle's hull is refused.
+- *No plane-shift hack and no tolerance flip in fracture:* the float clip and its shift are deleted (C8b); which
+  cells are siblings (C7a), which pieces weld (C7b: neither one's faces pushed out 3 cm separate the two, decided on
+  integers) and which kept cells stay anchored (C8c) are plane identities or exact clips. One float tolerance is
+  left, in bonding and not in fracture: the face test between former neighbours, kept by the faces the keeper merge
+  bridges ("C8d").
+- *Quickhull and GJK into a geometry module of our own:* met by having no need of one. No code under `src/` asks
+  either; they left `phys.h` for `src/phys_extra.h`, which only tests and the bench may include (the build refuses
+  another include). Box3D still uses its own inside the physics step.
+- *Exit, recorded blasts fracture exactly:* the table above, in the CI on four rungs.
+
+Also done on the way, each with its own entry above: the masonry fix (band zones), fracture under load (the first 16
+jobs of a step in full, the rest by two cheap rules; a count in the session), site draws that give up, the merge's
+bound of 128 edges, the speed pass, lpShove's push, two Box3D patches beside the mass sums (quickhull returning NULL
+instead of hanging; the lead's GJK flat tetrahedron), the weld census, and the catalogue's perturbation rule with
+S5, S12, V10, R9 and S15 worded to what holds.
+
+**Speed at the close.** C8 itself changed no timing: C8a, C8b and C8d change no hash, and C8c only the form of a
+hashed field (the runs at C7b and at the close have the same counts on every rung, and their step times agree within
+the spread of seven runs). The whole milestone against where C5 started (c897ee8, before any exact code ran in the
+step; not the same simulation: fracture under load, the site draws, the merge's bound and the welds came in
+between), on the Spark, medians of seven fragment scales, step avg (worst tick) ms, start / close:
+
+| rung | 1 worker | 2 workers | 8 workers |
+|---|---|---|---|
+| walls | 0.49 / 0.51 (4.3 / 4.9) | 0.44 / 0.44 (4.2 / 4.9) | 0.46 / 0.48 (3.1 / 4.4) |
+| keep | 3.38 / 3.25 (16.4 / 13.7) | 2.84 / 2.66 (12.2 / 9.9) | 2.92 / 2.83 (10.2 / 8.9) |
+| barrage | 6.62 / 5.99 (15.0 / 12.2) | 4.61 / 4.41 (10.1 / 9.3) | 4.24 / 3.98 (10.1 / 9.0) |
+| siege | 9.52 / 7.90 (33.6 / 20.3) | 7.09 / 5.93 (23.6 / 14.2) | 6.07 / 5.24 (19.5 / 12.7) |
+| town | 2.02 / 1.87 (8.8 / 7.1) | 1.69 / 1.53 (6.2 / 5.2) | 1.71 / 1.59 (6.2 / 6.0) |
+| tower | 1.66 / 1.69 (10.4 / 7.3) | 1.23 / 1.23 (8.1 / 5.2) | 1.11 / 1.14 (8.3 / 5.6) |
+| pile | 1.19 / 1.23 (6.5 / 5.7) | 0.88 / 0.94 (5.3 / 4.5) | 0.83 / 0.85 (3.0 / 3.4) |
+| lumber | 0.10 / 0.09 (0.9 / 1.5) | 0.14 / 0.13 (1.3 / 1.6) | 0.15 / 0.15 (1.0 / 1.8) |
+
+Exact fracture costs nothing on the heavy rungs and they end faster than they began, by the cheap rules under load
+and the merge's memo; the costs that stay are walls' worst tick (one blast on six untouched stone blocks: the keeper
+merge), lumber's (the merge's bound leaves more pieces) and a few percent on the pile. On potato-pc at the close
+(18acd6f, workers 1, 2 and 4, best of 3) all 36 hashes equal the Spark's and `lpf_test` passes; against its own
+ladder at C7b nothing moves (within 1% on the heavy rungs), and against its ladder before C5 (56a4b01, before its
+Windows update, so a rough before) one worker goes, step avg (worst tick): walls 0.85 -> 0.96 (3.9 -> 8.0), keep
+6.78 -> 6.20 (29.4 -> 24.6), barrage 13.04 -> 12.58 (24.6 -> 21.5), siege 19.37 -> 15.86 (58.2 -> 37.0), town 3.70
+-> 3.31 (16.3 -> 11.0), pile 2.25 -> 2.40 (11.2 -> 10.0); four workers: walls 0.58 -> 0.63 (4.9 -> 4.4), keep 4.77
+-> 4.47 (16.9 -> 15.3), barrage 6.67 -> 6.38 (13.1 -> 12.6), siege 11.67 -> 9.61 (35.0 -> 22.7), town 2.27 -> 2.04
+(8.2 -> 6.5), pile 1.02 -> 1.08 (4.5 -> 4.9). The core went from 28,898 lines in 48 files to 31,356 in 53
+(`tools/size.py`): the exact geometry came in and the float fracture path went out.
+
+**Left open** ("What is left" below): the owner's questions (gap welds, the keeper merge's overlap at birth and with
+it the face test's tolerance, the default N of full jobs, the corner cuts), the defects recorded and not tuned (the
+squeezed block, the crawl with one leg left on a side, wheels torn off by wreckage, a rubble block that rocks, a
+hull catching on a seam between static pieces), and for milestone 12 its own mass from exact cells and its own GJK.
+
 ## What is left, and the owner's decisions for it (2026-10-07; written down 2026-11-27)
 
 These decisions lived only in a session's private notes until the move to the Spark. Steps C5 to C8 are as planned
@@ -2714,9 +2842,10 @@ hashes, and the lead's answers at its end). The commits:
   face the keeper merge bridged against a neighbour's own), which no rule at creation reaches. The float face test
   in `lpTryBond` (`lpShape_Contact`: 2.6 degrees, 2 mm) is the one tolerance left, in bonding; `--check-welds`
   counts what it takes.
-- C8e: the exit check (twelve rungs, S5's script and `--growth` at 1 and 8 workers, the recorded jobs replayed on
-  the other machines, the long fuzzes, a CI leg), the record, the perf log; then the review: Fable plus a second
-  reviewer.
+- C8e, done 2026-11-28, no hash changes ("C8e" above): the exit check as one command (`check-fractures.py --all
+  --strict`: twelve rungs, S5's script and `--growth` at 1 and 8 workers, no violation, every hull from its faces),
+  the recorded jobs replayed with gcc, clang, the portable integers and on potato-pc, the long fuzzes, a step in the
+  CI, the numbers that stay with file and line, the record. Then the review: Fable plus a second reviewer.
 
 Decided and not built in 11a: mass and inertia from the exact form (Box3D's mass and the pieces' own agree to
 2.2e-5 at worst; milestone 12's core weighs the exact cell), and a patch to Box3D's GJK (the two candidates move

@@ -1371,3 +1371,31 @@ form; every solver hash and every count in `bench/hashes.json` is the same, and 
 the float plane was still hashed all 24 hashes were the same (m11a, "C8c"). No cost: the test is an integer compare
 per face of a kept cell of an anchored parent (322 parents on the twelve rungs). C8a and C8b before it changed no
 hash and no timing (C8b deletes the float fracture path, which nothing ran).
+
+## 2026-11-28 milestone 11a closed: C8d, C8e and the whole against where it started (no hash changes)
+
+C8d measured the float face test between former neighbours and built nothing; C8e is the exit check
+(`tools/check-fractures.py --all --strict`: twelve rungs, S5's script and `--growth` on five materials at 1 and 8
+workers, 0 violations, every hull from its cell's faces; two minutes on the Spark) and a step of the CI (four rungs,
+about 40 s on the Linux x64 clang leg, inside the workflow's 11 to 12 minutes). Neither changes a hash or the step.
+Details in `docs/research/m11a-exact-fracture.md` ("C8d", "C8e").
+
+- The Spark, medians of seven fragment scales, step avg (worst tick) ms, the start of C5 (c897ee8) / C7b / the close
+  (18acd6f). C7b and the close are the same simulation (the same counts on every rung). One worker: walls 0.49 /
+  0.52 / 0.51 (4.3 / 5.0 / 4.9), keep 3.38 / 3.10 / 3.25 (16.4 / 13.2 / 13.7), barrage 6.62 / 6.09 / 5.99 (15.0 /
+  11.7 / 12.2), siege 9.52 / 7.83 / 7.90 (33.6 / 19.7 / 20.3), town 2.02 / 1.84 / 1.87 (8.8 / 7.0 / 7.1), tower 1.66
+  / 1.65 / 1.69 (10.4 / 7.6 / 7.3), pile 1.19 / 1.23 / 1.23 (6.5 / 5.4 / 5.7), lumber 0.10 / 0.09 / 0.09 (0.9 / 1.5
+  / 1.5). Two workers: 0.44 / 0.45 / 0.44 (4.2 / 4.8 / 4.9), 2.84 / 2.69 / 2.66 (12.2 / 10.0 / 9.9), 4.61 / 4.29 /
+  4.41 (10.1 / 8.9 / 9.3), 7.09 / 5.98 / 5.93 (23.6 / 14.7 / 14.2), 1.69 / 1.56 / 1.53 (6.2 / 5.6 / 5.2), 1.23 /
+  1.24 / 1.23 (8.1 / 5.6 / 5.2), 0.88 / 0.92 / 0.94 (5.3 / 4.4 / 4.5), 0.14 / 0.11 / 0.13 (1.3 / 1.0 / 1.6). Eight:
+  0.46 / 0.49 / 0.48 (3.1 / 3.8 / 4.4), 2.92 / 2.83 / 2.83 (10.2 / 9.2 / 8.9), 4.24 / 4.06 / 3.98 (10.1 / 9.6 /
+  9.0), 6.07 / 5.22 / 5.24 (19.5 / 12.9 / 12.7), 1.71 / 1.58 / 1.59 (6.2 / 5.8 / 6.0), 1.11 / 1.12 / 1.14 (8.3 / 6.1
+  / 5.6), 0.83 / 0.85 / 0.85 (3.0 / 3.8 / 3.4), 0.15 / 0.14 / 0.15 (1.0 / 1.7 / 1.8).
+- potato-pc at 18acd6f (workers 1, 2 and 4, best of 3; its 36 hashes equal the Spark's, `lpf_test` passes, and the
+  14 recordings made on the Spark replay there to their digests, 14,024 jobs), against its ladder at C7b (8dc0465),
+  step avg ms (worst tick). One worker: walls 0.96 -> 0.96 (7.9 -> 8.0), keep 6.18 -> 6.20 (24.8 -> 24.6), barrage
+  12.50 -> 12.58 (21.6 -> 21.5), siege 15.83 -> 15.86 (36.4 -> 37.0), town 3.32 -> 3.31 (11.1 -> 11.0), tower 3.71
+  -> 3.69 (14.1 -> 14.2), pile 2.39 -> 2.40 (10.2 -> 10.0), lumber 0.18 -> 0.18. Four workers: walls 0.64 -> 0.63,
+  keep 4.44 -> 4.47 (15.0 -> 15.3), barrage 6.30 -> 6.38 (12.3 -> 12.6), siege 9.63 -> 9.61 (23.1 -> 22.7), town
+  2.06 -> 2.04 (6.6 -> 6.5), tower 1.82 -> 1.82 (7.8 -> 7.8), pile 1.09 -> 1.08. Nothing moves.
+- The core: 28,898 lines in 48 files at the start of C5, 31,356 in 53 at the close (`tools/size.py`).

@@ -735,11 +735,30 @@ bit-exact in both dialects). **The verdict: block-scaled integers** (the owner, 
 
 ## 11a. Exact fracture geometry
 
-The old milestone 11's L2 item, unchanged: integer sites and bisector planes, exact classification, hulls from exact
-topology; removes the plane-shift hack and every tolerance flip in fracture. Quickhull and GJK, physics-backend
-services since milestone 8 (`lpPhys_CreateHull`, `lpPhys_HullDistance`), move into a geometry module of our own.
+**Done 2026-11-28** (the record, step by step with its measurements: `docs/research/m11a-exact-fracture.md`). As
+planned, the old milestone 11's L2 item: integer sites and bisector planes, exact classification, hulls from exact
+topology; removes the plane-shift hack and every tolerance flip in fracture; quickhull and GJK, physics-backend
+services since milestone 8, out of the engine's own code.
 
-Exit: recorded blasts fracture exactly.
+What was built: every piece carries its exact form on a grid of 2^-16 m in its body's frame (integer planes,
+vertices as three planes; an object spans +-128 m in its own frame, and a part that cannot be made exact is refused
+when its object is made); every cut of every pattern is an exact clip, the keeper merge works on exact hulls, and
+the float fracture path with its plane shift is deleted. A piece's physics hull is its own faces with the vertices
+of a corner welded, with no quickhull. Which cells are siblings, which pieces weld (neither one's faces pushed out 3
+cm separate the two) and which kept cells stay anchored are decided on integers. The engine's own code asks neither
+quickhull nor GJK (Box3D uses its own inside the step; tests and the bench reach them through `src/phys_extra.h`),
+so the geometry module of our own turned out to be no module.
+
+What it left: one float tolerance, in bonding and not in fracture: the face test between former neighbours
+(`lpShape_Contact` in `lpTryBond`), kept by the faces a keeper merge bridges over a neighbour; it goes with an
+answer to the merge's overlap at birth, an owner question. Mass and inertia are still Box3D's from the hulls (within
+2.2e-5 of the exact cells'; milestone 12 weighs the cells). On the way the milestone also took fracture under load
+(the first 16 jobs of a step in full, the rest by cheap rules), the masonry fix and a bound on merged pieces.
+
+Exit: recorded blasts fracture exactly. Met: `tools/check-fractures.py --all --strict` (the twelve rungs, S5's
+script and blocks broken for ten generations in five materials, at 1 and 8 workers: no violation, every hull from
+its cell's faces), recorded jobs replaying to their digests across compilers and machines, and the four-rung check
+in the CI.
 
 ## 11b. Cutting and chopping
 
