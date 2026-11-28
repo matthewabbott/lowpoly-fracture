@@ -1101,3 +1101,23 @@ lumber, tower, ruins and mech are unchanged. Spark, gcc 13.3 `gcc-release`, befo
 
   Every hash equals `bench/hashes.json` (Windows x64 agrees with the Spark). Barrage at 4 workers still fits a 60 Hz
   frame (p95 10.5 ms); siege remains the floor machine's limit, unchanged by this fix.
+
+## 2026-11-27 milestone 11a C5b2: the exact fracture job
+
+Every piece with an exact form (all of them, in the scenes) now breaks by exact clips: the exact Voronoi stage for
+impact and grain, exact masonry, radial, snap and chips, C3's exact merge. The record and the tables are in
+`docs/research/m11a-exact-fracture.md` ("C5: exact fracture in the engine"); in short, Spark, gcc 13, against c897ee8
+(floats) and the commit before (C5b1 and its fixes):
+
+- Recorded jobs replayed alone (job CPU, ms a rung, float / C5b1 / C5b2): walls 8.3 / 13.3 / 14.7, keep 69.5 / 75.8 /
+  67.9, barrage 113.8 / 128.8 / 179.3, siege 209.2 / 204.2 / 202.8, town 33.1 / 30.5 / 47.7. Stone costs what it did
+  (the exact merge is cheaper); the town's jobs cost a third to a half more each (36 to 48 us on barrage, 37 to 52 on
+  town): pattern +50%, merge +40 to +70%, hulls +30%.
+- Step avg ms, medians of seven runs at fragment scales within 3e-5 of 1 (a rung's step time swings by a tenth with a
+  micrometre: contacts awake), float / C5b1 / C5b2: at 1 worker walls 0.51 / 0.53 / 0.56, keep 3.57 / 3.67 / 3.55,
+  barrage 6.74 / 6.28 / 6.24, siege 9.39 / 9.23 / 9.55, town 2.00 / 1.91 / 2.09; at 8 workers 0.48 / 0.49 / 0.50,
+  2.98 / 3.03 / 2.99, 4.34 / 4.34 / 4.48, 6.18 / 6.04 / 6.13, 1.69 / 1.65 / 1.79.
+- `tools/check-fractures.py`: exactness violations 30466, 89175, 79621 and 27862 (keep, barrage, siege, town) to 0.
+- `bench/hashes.json` and `bench/timings/spark-d683.json`: `tools/bench.py --repeat 3 --accept-hashes --strict-solver
+  --update`; every rung's hash changes (the cells are other cells). The recorded town reads +19% at 1 worker: that run
+  keeps 42% more contacts awake (2876 against 2021), one sample of a range of 1.97 to 2.37 ms.

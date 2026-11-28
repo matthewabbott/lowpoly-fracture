@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// The exact Voronoi stage (milestone 11a, C2's go/no-go): a prototype beside the float pattern, not wired into the
-// engine. From a fracture job's input and its parent made exact (lpXPoly_FromPoly, in the object frame):
+// The exact Voronoi stage (milestone 11a; C2's go/no-go, and since C5 the engine's impact and grain patterns, through
+// xpattern.h). From a fracture job's input and its exact parent (in the object frame):
 // - today's sites (the same draws: lpFracture_VoronoiSites) rounded to the grid, de-duplicated, and kept only strictly
 //   inside the parent (exactly, in int64);
 // - each cell the parent clipped exactly by its bisectors (lpIPlane_MakeBisector, tagged with the neighbour's site),
@@ -9,7 +9,12 @@
 //   distance from the site to a vertex (from the doubles, within 2^-50) plus a whole grid unit of margin;
 // - each cell's vertices rounded to floats, its mass in doubles from them, and its shape made as the float pattern
 //   makes it; slivers absorbed as the float pattern absorbs them (up to three passes).
-// Grain jobs use plain bisectors of the sites unsquashed (the metric is C5's), so their cells are not the float ones.
+// A grain job (C5) takes the piece's snapped axis: the metric is made from it and the material's stretch
+// (lpIMetric_MakeAxis), its lattice sized for the parent; the sites, unsquashed, go to the lattice's nearest points, the
+// bisectors are the metric's, and neighbours are taken nearest first by its length (exact, in lattice steps), with the
+// early out in it too. The cells are the metric's Voronoi cells of those sites, not the float pattern's (whose axis and
+// stretch are not quantised).
+// The shapes carry their exact form (lpShape_CreateExactFrom): C5's fracture job runs this stage.
 
 #pragma once
 
@@ -23,6 +28,7 @@ typedef struct lpXVoronoiStats
 	int siteDuplicates; // rounded onto an earlier site
 	int sitesOutside;	// not strictly inside the exact parent
 	int planeRejects;	// bisectors the constructor refused (never within an object)
+	int metricRejects;	// grain jobs whose stretch the metric refused (past 11.3): cut with plain bisectors
 	int sliversAbsorbed;
 	int cellsEmpty;	  // never, for a site strictly inside
 	int cellsDropped; // a shape refused (a float volume not positive)
@@ -58,9 +64,9 @@ typedef struct lpXVoronoiWork
 
 // As lpFracture for the Voronoi pattern: writes up to `capacity` shapes (caller owns them, in the object frame) and their
 // sites, and returns the count (0 with fewer than two sites). origin: the job frame's origin in the object frame (the
-// job's centre). Counted into stats.
-int lpXVoronoi_Run( const lpXPoly* parent, const lpFractureInput* input, lpVec3 origin, lpXVoronoiWork* work, lpShape** cells,
-					int* cellSites, int capacity, lpXVoronoiStats* stats );
+// job's centre). grain: the piece's snapped axis for a grain job (NULL: plain bisectors). Counted into stats.
+int lpXVoronoi_Run( const lpXPoly* parent, const lpFractureInput* input, lpVec3 origin, const int8_t* grain,
+					lpXVoronoiWork* work, lpShape** cells, int* cellSites, int capacity, lpXVoronoiStats* stats );
 
 // What the exact cells of a run are worth (the go/no-go's G5)
 typedef struct lpXVoronoiCheck

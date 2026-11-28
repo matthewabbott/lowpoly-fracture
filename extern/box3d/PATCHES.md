@@ -88,3 +88,11 @@
   link uses a prismatic joint yet.
 - The custom filter callback runs only at pair creation, and both callbacks run on worker threads (they must be
   pure).
+- `hull.c`, `b3CreateHull` (quickhull) never returns for some slabs between about 0.5 and 2 um thick: eight points of
+  a 0.30 x 0.15 m plate 1.95 um thick, axis-aligned, loop for ever in `b3HullBuilder_ConnectFaces` (the walk
+  `while ( edgePrev->twin->face == twin->face )` goes round a face whose every edge borders the face being merged into
+  it: the hull has collapsed to a two-sided polygon). Thicker, it builds the box; thinner, it welds the plate to four
+  points or returns NULL. Exact fracture met it (milestone 11a's C5: a masonry joint 0.5 um off its wall's face cut
+  such a slab). Avoided twice over: the exact masonry pattern does not cut within 30 um of a piece's surface
+  (`LP_XPATTERN_THIN`), and `lpShape_CreateHull` gives no hull to a shape under 0.1 mm wide (`LP_HULL_MIN_WIDTH`), fifty
+  times the thickest slab that hung. Physics hulls leave quickhull at C6 (`b3CreateHullFromFaces`).

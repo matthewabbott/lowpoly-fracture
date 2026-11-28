@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include "geom.h"
 #include "poly.h"
 
 typedef struct lpFractureInput
@@ -103,7 +104,8 @@ typedef struct lpFractureStats
 	int mergePrerejected; // rejected by the hull volume's lower bound, without a quickhull
 	int mergeHulls;		  // quickhulls built
 	int mergeAccepted;
-	int mergeRetagged; // faces of accepted hulls that took a source face's tag by the 0.9999 rule
+	int mergeRetagged; // faces of accepted hulls that took a source face's tag by the 0.9999 rule (exact: the cells'
+					   // own faces kept, by their planes)
 	int mergeBridges;  // faces of accepted hulls that found none (cut faces across the filled-in gap)
 
 	// Bonds between the cells (lpFindCellBonds)
@@ -114,10 +116,20 @@ typedef struct lpFractureStats
 	int hullsBuilt;
 	int hullFailsLarge; // the cell had more edges than Box3D's hull holds (128)
 	int hullFailsOther; // degenerate
+	int hullFailsThin;	// thinner than 0.1 mm (lpShape_IsThin): no hull is asked for
+	float thinVolume;	// their volume, m^3 (in noHullVolume too)
 
 	// Chips
 	int ghostsChipped;
 	int chipsMade;
+
+	// The exact job (milestone 11a, C5)
+	int floatJobs;		// jobs whose piece had no exact form: the float patterns, clips and merge above
+	int exactClips;		// exact clips of the patterns and the chips (no tolerance, no shift)
+	int clipOverflows;	// of those, out of room for the result (the cut was not made; in failureCount too)
+	int siteDuplicates; // Voronoi sites rounded onto an earlier one
+	int sitesOutside;	// and not strictly inside the exact parent
+	int planeRejects;	// planes a constructor refused (a cut not made; in failureCount too)
 
 	// Output cells
 	int outputCells;
@@ -213,6 +225,13 @@ typedef struct lpFractureJob
 	lpVec3 center;		// piece centroid; the fracture runs in a frame centered here
 	lpImpactDef impact; // what broke it: new bonds between its cells start with the damage it did there
 	lpPoly poly;
+	// The piece's exact form (milestone 11a, C5), in the body frame's grid: a plane for each face of poly and three faces
+	// for each of its vertices (lpShape's own). With it the job cuts exactly (xpattern.h) and its cells carry theirs;
+	// without it (a part that could not be made exact) the job is the float one, and so are its cells.
+	bool exact;
+	int8_t grain[3]; // the piece's snapped axis (the grain's metric, the planes about an axis)
+	lpIPlane planes[LP_POLY_MAX_FACES];
+	uint8_t triples[LP_POLY_MAX_VERTICES][3];
 	lpFractureInput input;
 	float particleVolume; // tier thresholds of the piece's material, scaled
 	float ghostVolume;
@@ -230,11 +249,26 @@ typedef struct lpFractureJob
 	lpFractureStats stats;
 } lpFractureJob;
 
+// Room for one exact job (about 4.5 MB; xpattern.h): one per worker thread, or one per job. Nothing a job computes
+// depends on what its room held before.
+typedef struct lpFractureWork lpFractureWork;
+lpFractureWork* lpFractureWork_Create( void );
+void lpFractureWork_Destroy( lpFractureWork* work );
+
 // Phase 2 of an impact: the cells, each one's fate, the physics hulls of the cells that need one, and the bonds between
-// the ones that stay. A pure function of the job's snapshot, which it leaves as it was (the cells it writes are moved
-// into the body frame; the poly and the input stay in the job's frame). Zeroes the job's stats first. A job the merge
+// the ones that stay. A pure function of the job's snapshot, which it leaves as it was (the cells it writes are in the
+// body frame; the poly and the input stay in the job's frame). Zeroes the job's stats first. A job the merge
 // leaves with one cell that no chips will split stops there (the piece stays whole: no hull, bonds or chips).
+// An exact job needs room (work; NULL: it makes its own and frees it).
 void lpFracture_RunJob( lpFractureJob* job );
+void lpFracture_RunJobIn( lpFractureJob* job, lpFractureWork* work );
+
+// The job's pattern alone, as lpFracture_RunJob runs it: the cells in the body frame (an exact job's with their exact
+// form) and their sites; returns the count. With xcells (an exact job; NULL: not wanted), *xcells is set to the exact
+// cells of a Voronoi pattern, in the cells' order and inside work (the merge takes them), or to NULL for another pattern.
+struct lpXPoly;
+int lpFracture_RunPattern( const lpFractureJob* job, lpFractureWork* work, lpShape** cells, int* cellSites,
+						   lpFractureStats* stats, struct lpXPoly** xcells );
 
 // Frees the cells and hulls a job still owns
 void lpFracture_FreeJob( lpFractureJob* job );
@@ -248,3 +282,73 @@ typedef void lpFractureHook( void* context, const lpFractureJob* job );
 uint8_t lpFracture_ClassifyCell( const lpFractureJob* job, const lpShape* cell, int site );
 // and the chips of ghost cell `cell` while the job has `cellCount` cells (0: left whole; chips holds at most 4).
 int lpFracture_ChipGhost( const lpFractureJob* job, int cell, int cellCount, lpShape** chips, lpFractureStats* stats );
+
+// ---- what the float patterns share with the exact ones (xpattern.c) ----
+
+// Uniform unit vector by rejection sampling: no trigonometry, so bit-identical everywhere
+lpVec3 lpRandomUnitVector( lpRandom* rng );
+
+// The masonry pattern's plan (fracture.c): which courses of the wall's grid an impact loosens and cracks, and how each
+// course's row is cut. A function of the impact and the grid, and of the piece only through its extent on the grid, so
+// the float cuts and the exact ones follow one plan.
+enum
+{
+	lp_masonryMaxCourses = 96, // courses a band zone may span; a taller zone falls back to the impact pattern
+	lp_masonryMaxSpans = 512,  // spans of one course's row
+};
+
+// One course of a plan, in bricks of that course: brick j spans u in [j l + offset, (j + 1) l + offset]
+typedef struct lpMasonryCourse
+{
+	int k;			 // the course: y in [k h, (k + 1) h] on the grid
+	int first, last; // its loose bricks (first > last: none)
+	int left, right; // its band zone, between these head joints
+} lpMasonryCourse;
+
+typedef enum lpMasonryMode
+{
+	lp_rowBricks, // fillers, cracked bands and loose bricks
+	lp_rowWhole,  // a course with loose bricks is one cell, refractured at once
+} lpMasonryMode;
+
+typedef struct lpMasonryPlan
+{
+	float h, l;
+	float ui, yi;		// the impact on the grid: along the run and up
+	float r;			// bricks whose centres lie inside the inner oval come loose
+	float ru, ry;		// the outer oval's half-extents along the run and up
+	float colLo, colHi; // the column (grid u) the zone stands in; -FLT_MAX or FLT_MAX: the wall's end, no block
+	uint64_t seed;
+	int count;
+	lpMasonryCourse courses[lp_masonryMaxCourses];
+
+	// How this piece is cut by it (lpMasonryPlan_Make)
+	lpVec3 run;						  // the bricks' direction: the piece's axis, level
+	bool blockLo, blockHi;			  // a block either side of the column
+	bool plateLo, plateHi;			  // a plate below and above the zone
+	lpMasonryMode mode;
+	int group;	// loose bricks are cut in groups of this many
+	bool chips; // and chipped near the centre
+	bool slabs; // every course of the zone one cell
+} lpMasonryPlan;
+
+// A span of a course's row: it ends at `hi` (grid u) and starts where the one before it ended (the first at the
+// column's side, the last at the column's other side)
+typedef struct lpMasonrySpan
+{
+	float hi;
+	int site; // LP_SITE_KEEP, LP_SITE_LOOSE or LP_SITE_REFRACTURE
+	int brick;
+	bool chip;
+} lpMasonrySpan;
+
+// The plan for input's parent with room for `capacity` cells. 1: made. 0: the zone misses the piece, which stays
+// whole. -1: a zone too tall or too long for the plan (the impact pattern instead).
+int lpMasonryPlan_Make( const lpFractureInput* input, int capacity, lpMasonryPlan* plan );
+
+// Course c's row, left to right, as the plan cuts it: writes the spans (lp_masonryMaxSpans of room) and returns how
+// many there are
+int lpMasonryPlan_Row( const lpMasonryPlan* plan, const lpMasonryCourse* c, lpMasonrySpan* spans );
+
+// The seed of a loose brick's chips, from the plan and the brick: any piece cut by the plan chips it alike
+uint64_t lpMasonryPlan_BrickSeed( const lpMasonryPlan* plan, int k, int brick );

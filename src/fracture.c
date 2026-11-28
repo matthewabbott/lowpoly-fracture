@@ -2,6 +2,8 @@
 
 #include "fracture.h"
 
+#include "xpattern.h"
+
 #include <float.h>
 
 // Sites inside the parent: dense near the impact (density ~ 1/distance, the ejecta), 4-6 ring sites around the
@@ -133,8 +135,7 @@ static lpVec3 lpRandomInBox( lpRandom* rng, lpAABB box )
 	return p;
 }
 
-// Uniform unit vector by rejection sampling: no trigonometry, so bit-identical everywhere.
-static lpVec3 lpRandomUnitVector( lpRandom* rng )
+lpVec3 lpRandomUnitVector( lpRandom* rng )
 {
 	for ( int i = 0; i < 64; ++i )
 	{
@@ -675,48 +676,6 @@ static bool lpKeepBehind( const lpPoly* in, lpVec3 n, float d, const lpFractureI
 // of the zone does. Every cell is on the grid: bed joints, head joints, and the column's sides (a head joint of the even
 // courses, through the odd courses' bricks), so the cuts can move to exact planes (geom.h, constructor c) unchanged.
 
-enum
-{
-	lp_masonryMaxCourses = 96, // courses a band zone may span; a taller zone falls back to the impact pattern
-	lp_masonryMaxSpans = 512,  // spans of one course's row
-};
-
-// One course of a plan, in bricks of that course: brick j spans u in [j l + offset, (j + 1) l + offset]
-typedef struct lpMasonryCourse
-{
-	int k;			 // the course: y in [k h, (k + 1) h] on the grid
-	int first, last; // its loose bricks (first > last: none)
-	int left, right; // its band zone, between these head joints
-} lpMasonryCourse;
-
-typedef struct lpMasonryPlan
-{
-	float h, l;
-	float ui, yi;		// the impact on the grid: along the run and up
-	float r;			// bricks whose centres lie inside the inner oval come loose
-	float ru, ry;		// the outer oval's half-extents along the run and up
-	float colLo, colHi; // the column (grid u) the zone stands in; -FLT_MAX or FLT_MAX: the wall's end, no block
-	uint64_t seed;
-	int count;
-	lpMasonryCourse courses[lp_masonryMaxCourses];
-} lpMasonryPlan;
-
-// A span of a course's row: it ends at `hi` (grid u) and starts where the one before it ended (the first at the
-// column's side, the last at the column's other side)
-typedef struct lpMasonrySpan
-{
-	float hi;
-	int site; // LP_SITE_KEEP, LP_SITE_LOOSE or LP_SITE_REFRACTURE
-	int brick;
-	bool chip;
-} lpMasonrySpan;
-
-typedef enum lpMasonryMode
-{
-	lp_rowBricks, // fillers, cracked bands and loose bricks
-	lp_rowWhole,  // a course with loose bricks is one cell, refractured at once
-} lpMasonryMode;
-
 static float lpMasonryOffset( const lpMasonryPlan* p, int k )
 {
 	return ( k & 1 ) != 0 ? 0.5f * p->l : 0.0f;
@@ -904,7 +863,7 @@ static void lpMasonryEmitBrick( lpMasonryOut* out, const lpMasonryPlan* p, int k
 		return;
 	}
 	lpRandom rng;
-	lpRandom_Seed( &rng, p->seed ^ lpMix64( ( (uint64_t)(uint32_t)k << 32 ) | (uint32_t)span->brick ), 0xC41Bu );
+	lpRandom_Seed( &rng, lpMasonryPlan_BrickSeed( p, k, span->brick ), 0xC41Bu );
 	lpShape* chips[4];
 	int chipCount = lpChipCell( shape, 2, lpVec3_zero, out->input->interiorMaterial, 1e-5f, &rng, chips, 4, out->stats );
 	if ( chipCount == 0 )
@@ -929,17 +888,15 @@ static void lpMasonrySplit( const lpPoly* in, lpVec3 n, float d, const lpFractur
 	*hasFront = lpKeepBehind( in, lpNeg( n ), -d, input, front, stats );
 }
 
-static int lpFractureMasonry( const lpFractureInput* input, lpShape** cells, int* cellSites, int capacity, lpFractureStats* stats )
+int lpMasonryPlan_Make( const lpFractureInput* input, int capacity, lpMasonryPlan* p )
 {
 	lpVec3 up = { 0.0f, 1.0f, 0.0f };
 	lpVec3 run = { input->axis.x, 0.0f, input->axis.z };
 	run = lpLengthSquared( run ) > 1e-6f ? lpNormalize( run ) : (lpVec3){ 1.0f, 0.0f, 0.0f };
 	lpVec3 o = input->gridOrigin;
-	float oy = lpDot( o, up );
-	float ou = lpDot( o, run );
 	const lpPoly* parent = input->parent;
 
-	lpMasonryPlan* p = lpAlloc( sizeof( lpMasonryPlan ) );
+	p->run = run;
 	p->h = input->courseHeight;
 	p->l = input->brickLength;
 	p->ui = lpDot( input->gridImpact, run );
@@ -972,7 +929,6 @@ static int lpFractureMasonry( const lpFractureInput* input, lpShape** cells, int
 	kb = kb < k1 ? kb : k1;
 	if ( kb - ka + 1 > lp_masonryMaxCourses )
 	{
-		lpFree( p );
 		return -1; // a zone this tall: the impact pattern
 	}
 	for ( int k = ka; k <= kb; ++k )
@@ -981,7 +937,6 @@ static int lpFractureMasonry( const lpFractureInput* input, lpShape** cells, int
 	}
 	if ( p->count == 0 )
 	{
-		lpFree( p );
 		return 0; // the zone misses this piece: it stays whole
 	}
 	int kz0 = p->courses[0].k, kz1 = p->courses[p->count - 1].k;
@@ -1046,9 +1001,51 @@ static int lpFractureMasonry( const lpFractureInput* input, lpShape** cells, int
 	}
 	if ( cost > capacity )
 	{
-		lpFree( p );
 		return -1; // never on a wall a blast can make: the impact pattern
 	}
+	p->blockLo = blockLo;
+	p->blockHi = blockHi;
+	p->plateLo = plateLo;
+	p->plateHi = plateHi;
+	p->mode = mode;
+	p->group = group;
+	p->chips = chips;
+	p->slabs = slabs;
+	return 1;
+}
+
+int lpMasonryPlan_Row( const lpMasonryPlan* plan, const lpMasonryCourse* c, lpMasonrySpan* spans )
+{
+	int chipCount;
+	int n = lpMasonryRow( plan, c, plan->mode, plan->group, plan->chips, spans, &chipCount );
+	LP_ASSERT( n <= lp_masonryMaxSpans );
+	return n < lp_masonryMaxSpans ? n : lp_masonryMaxSpans;
+}
+
+uint64_t lpMasonryPlan_BrickSeed( const lpMasonryPlan* plan, int k, int brick )
+{
+	return plan->seed ^ lpMix64( ( (uint64_t)(uint32_t)k << 32 ) | (uint32_t)brick );
+}
+
+static int lpFractureMasonry( const lpFractureInput* input, lpShape** cells, int* cellSites, int capacity, lpFractureStats* stats )
+{
+	lpMasonryPlan* p = lpAlloc( sizeof( lpMasonryPlan ) );
+	int made = lpMasonryPlan_Make( input, capacity, p );
+	if ( made <= 0 )
+	{
+		lpFree( p );
+		return made;
+	}
+	lpVec3 up = { 0.0f, 1.0f, 0.0f };
+	lpVec3 run = p->run;
+	lpVec3 o = input->gridOrigin;
+	float oy = lpDot( o, up );
+	float ou = lpDot( o, run );
+	const lpPoly* parent = input->parent;
+	float h = p->h;
+	int kz0 = p->courses[0].k, kz1 = p->courses[p->count - 1].k;
+	bool blockLo = p->blockLo, blockHi = p->blockHi, plateLo = p->plateLo, plateHi = p->plateHi;
+	bool slabs = p->slabs;
 
 	lpMasonryOut out = { input, cells, cellSites, 0, capacity, stats };
 	lpMasonrySpan* spans = lpAlloc( sizeof( lpMasonrySpan ) * lp_masonryMaxSpans );
@@ -1122,11 +1119,8 @@ static int lpFractureMasonry( const lpFractureInput* input, lpShape** cells, int
 			lpMasonryEmit( &out, row, LP_SITE_REFRACTURE ); // the whole course
 			continue;
 		}
-		int chipCount;
 		const lpMasonryCourse* c = p->courses + i;
-		int n = lpMasonryRow( p, c, mode, group, chips, spans, &chipCount );
-		LP_ASSERT( n <= lp_masonryMaxSpans );
-		n = n < lp_masonryMaxSpans ? n : lp_masonryMaxSpans;
+		int n = lpMasonryPlan_Row( p, c, spans );
 		for ( int s = 0; s < n && hasRow; ++s )
 		{
 			bool hasCell = true;
@@ -1737,6 +1731,14 @@ int lpFracture_ChipGhost( const lpFractureJob* job, int cell, int cellCount, lpS
 	lpRandom rng;
 	lpRandom_Seed( &rng, job->input.seed, 0xC41Full + (uint64_t)cell );
 	int room = LP_MAX_SITES - cellCount + 1;
+	if ( job->exact && job->cells[cell]->planes != NULL )
+	{
+		lpFractureStats ignored;
+		memset( &ignored, 0, sizeof( ignored ) );
+		return lpXChipCell( job->cells[cell], job->chipSplits, oriented ? job->input.axis : lpVec3_zero, job->grain,
+							job->input.interiorMaterial, job->particleVolume, &rng, chips, room < 4 ? room : 4,
+							stats != NULL ? stats : &ignored );
+	}
 	return lpChipCell( job->cells[cell], job->chipSplits, oriented ? job->input.axis : lpVec3_zero, job->input.interiorMaterial,
 					   job->particleVolume, &rng, chips, room < 4 ? room : 4, stats );
 }
@@ -1755,12 +1757,54 @@ static void lpJobOutputStats( lpFractureJob* job )
 	}
 }
 
+int lpFracture_RunPattern( const lpFractureJob* job, lpFractureWork* work, lpShape** cells, int* cellSites,
+						   lpFractureStats* stats, lpXPoly** xcells )
+{
+	lpFractureStats ignored;
+	if ( stats == NULL )
+	{
+		memset( &ignored, 0, sizeof( ignored ) );
+		stats = &ignored;
+	}
+	lpXPoly* voronoi = NULL;
+	lpFractureInput input = job->input;
+	input.parent = &job->poly; // the job array may have moved since the job was prepared
+	int count;
+	if ( job->exact )
+	{
+		count = lpXFracture( job, &input, work, cells, cellSites, LP_MAX_SITES, stats, &voronoi );
+		stats->patternCells += count;
+	}
+	else
+	{
+		stats->floatJobs += 1;
+		count = lpFracture( &input, cells, cellSites, LP_MAX_SITES, stats );
+		for ( int i = 0; i < count; ++i )
+		{
+			lpShape_Translate( cells[i], job->center );
+		}
+	}
+	if ( xcells != NULL )
+	{
+		*xcells = voronoi;
+	}
+	return count;
+}
+
 void lpFracture_RunJob( lpFractureJob* job )
+{
+	lpFractureWork* work = job->exact ? lpFractureWork_Create() : NULL;
+	lpFracture_RunJobIn( job, work );
+	lpFractureWork_Destroy( work );
+}
+
+void lpFracture_RunJobIn( lpFractureJob* job, lpFractureWork* work )
 {
 	job->input.parent = &job->poly; // the job array may have moved since the job was prepared
 	memset( &job->stats, 0, sizeof( job->stats ) );
 	uint64_t ticks = lpGetTicks();
-	job->cellCount = lpFracture( &job->input, job->cells, job->cellSites, LP_MAX_SITES, &job->stats );
+	lpXPoly* xcells = NULL;
+	job->cellCount = lpFracture_RunPattern( job, work, job->cells, job->cellSites, &job->stats, &xcells );
 	job->stats.voronoiMs = lpGetMillisecondsAndReset( &ticks );
 	job->bondCount = 0;
 	for ( int i = 0; i < job->cellCount; ++i )
@@ -1773,13 +1817,29 @@ void lpFracture_RunJob( lpFractureJob* job )
 	}
 	for ( int i = 0; i < job->cellCount; ++i )
 	{
-		lpShape_Translate( job->cells[i], job->center );
 		job->cellClass[i] = lpFracture_ClassifyCell( job, job->cells[i], job->cellSites[i] );
 	}
 
 	// Cells that stay on the piece merge where their union is nearly convex: a log end becomes one piece
-	job->cellCount = lpMergeCells( job->cells, job->cellSites, job->cellClass, job->cellCount, lp_cellKeep, job->mergeSlack,
-								   job->input.interiorMaterial, job->localImpact, &job->stats );
+	if ( xcells != NULL )
+	{
+		lpXMergeStats merge = { 0 };
+		job->cellCount = lpXMerge_Cells( xcells, job->cells, job->cellSites, job->cellClass, job->cellCount, lp_cellKeep,
+										 job->mergeSlack, job->input.interiorMaterial, job->localImpact, &work->merge, NULL,
+										 &merge );
+		job->stats.mergeTried += merge.tried;
+		job->stats.mergeTooBig += merge.tooBig + merge.overflows;
+		job->stats.mergePrerejected += merge.prerejected;
+		job->stats.mergeHulls += merge.hulls;
+		job->stats.mergeAccepted += merge.accepted;
+		job->stats.mergeRetagged += merge.planesKept;
+		job->stats.mergeBridges += merge.bridges;
+	}
+	else if ( job->exact == false )
+	{
+		job->cellCount = lpMergeCells( job->cells, job->cellSites, job->cellClass, job->cellCount, lp_cellKeep, job->mergeSlack,
+									   job->input.interiorMaterial, job->localImpact, &job->stats );
+	}
 	job->stats.mergeMs = lpGetMillisecondsAndReset( &ticks );
 
 	// What is still too small to carry load does not stay on the piece: it falls as debris. Structures keep chunks,
@@ -1819,7 +1879,10 @@ void lpFracture_RunJob( lpFractureJob* job )
 			bool large = cell->vertexCount + cell->faceCount - 2 > 128; // edges, against Box3D's B3_MAX_HULL_EDGES
 			job->stats.hullsBuilt += job->hulls[i] != NULL ? 1 : 0;
 			job->stats.hullFailsLarge += job->hulls[i] == NULL && large ? 1 : 0;
-			job->stats.hullFailsOther += job->hulls[i] == NULL && large == false ? 1 : 0;
+			bool thin = job->hulls[i] == NULL && large == false && lpShape_IsThin( cell );
+			job->stats.hullFailsOther += job->hulls[i] == NULL && large == false && thin == false ? 1 : 0;
+			job->stats.hullFailsThin += thin ? 1 : 0;
+			job->stats.thinVolume += thin ? cell->volume : 0.0f;
 			job->stats.noHullVolume += job->hulls[i] == NULL ? cell->volume : 0.0f;
 		}
 		else if ( cls == lp_cellPuff )

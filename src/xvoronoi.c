@@ -42,10 +42,34 @@ static double lpXReach( const lpXCell* cell, const lpXPool* pool, const int32_t 
 	return 4.0 * r * r;
 }
 
+// The same under the grain's metric, in lattice steps: 4 R^2 for R the largest metric length from the site to a vertex
+// plus a grid unit's worth. The metric's length is a norm (K = s I - t g g^T is positive definite: s > t |g|^2), so a
+// site b with |b - a|_K >= 2 R has every point of the cell on a's side of their bisector, as above. A grid unit is at
+// most sqrt(s) long in it (|x|_K <= sqrt(s) |x|, and a lattice step is a unit or more), which covers the doubles (the
+// two terms are within 2^-50 of themselves and their difference is at least a 64th of the first: c <= 63/64).
+static double lpXMetricReach( const lpXCell* cell, const lpXPool* pool, const int32_t site[3], const lpIMetric* metric )
+{
+	double inv = 1.0 / (double)metric->lattice;
+	double m = 0.0;
+	for ( int i = 0; i < cell->vertexCount; ++i )
+	{
+		const double* p = pool->approx[cell->refs[i]];
+		double dx = ( p[0] - (double)site[0] ) * inv;
+		double dy = ( p[1] - (double)site[1] ) * inv;
+		double dz = ( p[2] - (double)site[2] ) * inv;
+		double along = (double)metric->g[0] * dx + (double)metric->g[1] * dy + (double)metric->g[2] * dz;
+		double d = (double)metric->s * ( dx * dx + dy * dy + dz * dz ) - (double)metric->t * along * along;
+		m = d > m ? d : m;
+	}
+	double r = sqrt( m ) + sqrt( (double)metric->s );
+	return 4.0 * r * r;
+}
+
 // The exact cell of site `index`, clipped from the parent cell in the pool (the pool restarted for it) and made a
-// polyhedron in out: false when it comes out empty (never for a site strictly inside the parent)
+// polyhedron in out: false when it comes out empty (never for a site strictly inside the parent). With a metric (the
+// grain's; NULL: none) the sites are on its lattice, the bisectors are its own and "nearest" is by its length.
 static bool lpXVoronoiCell( const lpXCell* parent, const int32_t ( *sites )[3], int siteCount, int index, uint8_t material,
-							lpXWork* work, lpXPoly* out, lpXVoronoiStats* stats )
+							const lpIMetric* metric, lpXWork* work, lpXPoly* out, lpXVoronoiStats* stats )
 {
 	const int32_t* site = sites[index];
 	uint64_t keys[LP_MAX_SITES];
@@ -61,6 +85,16 @@ static bool lpXVoronoiCell( const lpXCell* parent, const int32_t ( *sites )[3], 
 		int64_t dy = (int64_t)sites[j][1] - site[1];
 		int64_t dz = (int64_t)sites[j][2] - site[2];
 		uint64_t d2 = (uint64_t)( dx * dx + dy * dy + dz * dz );
+		if ( metric != NULL )
+		{
+			// In lattice steps, at most `span` on an axis (the lattice was sized for the parent), and s span < 2^23 (two
+			// thirds of s is below the metric's largest row sum, which span was made from): below 3 2^23 2^17 < 2^42
+			dx /= metric->lattice;
+			dy /= metric->lattice;
+			dz /= metric->lattice;
+			int64_t along = metric->g[0] * dx + metric->g[1] * dy + metric->g[2] * dz;
+			d2 = (uint64_t)( metric->s * ( dx * dx + dy * dy + dz * dz ) - metric->t * along * along );
+		}
 		keys[keyCount++] = d2 << 7 | (uint64_t)j;
 	}
 	lpSortKeys64( keys, keyCount );
@@ -71,7 +105,7 @@ static bool lpXVoronoiCell( const lpXCell* parent, const int32_t ( *sites )[3], 
 	lpXCell* cells = work->cells;
 	const lpXCell* current = parent;
 	int next = 0;
-	double reach = lpXReach( current, pool, site );
+	double reach = metric != NULL ? lpXMetricReach( current, pool, site, metric ) : lpXReach( current, pool, site );
 	for ( int k = 0; k < keyCount; ++k )
 	{
 		uint64_t d2 = keys[k] >> 7; // below 2^53: exact in double
@@ -81,7 +115,9 @@ static bool lpXVoronoiCell( const lpXCell* parent, const int32_t ( *sites )[3], 
 		}
 		int j = (int)( keys[k] & 127u );
 		lpIPlane plane;
-		if ( lpIPlane_MakeBisector( site, sites[j], &plane, NULL ) == false )
+		bool made = metric != NULL ? lpIPlane_MakeMetricBisector( metric, site, sites[j], &plane, NULL )
+								   : lpIPlane_MakeBisector( site, sites[j], &plane, NULL );
+		if ( made == false )
 		{
 			stats->planeRejects += 1;
 			continue;
@@ -95,7 +131,7 @@ static bool lpXVoronoiCell( const lpXCell* parent, const int32_t ( *sites )[3], 
 		{
 			current = cells + next;
 			next ^= 1;
-			reach = lpXReach( current, pool, site );
+			reach = metric != NULL ? lpXMetricReach( current, pool, site, metric ) : lpXReach( current, pool, site );
 		}
 		else if ( result == lp_clipEmpty )
 		{
@@ -107,11 +143,39 @@ static bool lpXVoronoiCell( const lpXCell* parent, const int32_t ( *sites )[3], 
 	return true;
 }
 
-int lpXVoronoi_Run( const lpXPoly* parent, const lpFractureInput* input, lpVec3 origin, lpXVoronoiWork* work, lpShape** cells,
-					int* cellSites, int capacity, lpXVoronoiStats* stats )
+int lpXVoronoi_Run( const lpXPoly* parent, const lpFractureInput* input, lpVec3 origin, const int8_t* grain,
+					lpXVoronoiWork* work, lpShape** cells, int* cellSites, int capacity, lpXVoronoiStats* stats )
 {
 	uint64_t ticks = stats->profile ? lpGetTicks() : 0;
 	stats->jobs += 1;
+
+	// The grain's metric, its lattice sized for the parent: every two sites inside it get a bisector
+	lpIMetric metricRoom;
+	const lpIMetric* metric = NULL;
+	if ( grain != NULL && input->pattern == lp_breakGrain && input->stretch > 1.0f )
+	{
+		double extent = 0.0;
+		for ( int i = 0; i < 3; ++i )
+		{
+			double lo = parent->approx[0][i], hi = lo;
+			for ( int v = 1; v < parent->vertexCount; ++v )
+			{
+				double x = parent->approx[v][i];
+				lo = x < lo ? x : lo;
+				hi = x > hi ? x : hi;
+			}
+			extent = hi - lo > extent ? hi - lo : extent;
+		}
+		int32_t g[3] = { grain[0], grain[1], grain[2] };
+		if ( lpIMetric_MakeAxis( g, input->stretch, (int32_t)ceil( extent ) + 2, &metricRoom, NULL ) )
+		{
+			metric = &metricRoom;
+		}
+		else
+		{
+			stats->metricRejects += 1; // a stretch past the metric's range: plain bisectors
+		}
+	}
 
 	// Today's draws, to the grid: duplicates and sites not strictly inside dropped
 	lpVec3 drawn[LP_MAX_SITES];
@@ -126,6 +190,13 @@ int lpXVoronoi_Run( const lpXPoly* parent, const lpFractureInput* input, lpVec3 
 		{
 			stats->sitesOutside += 1;
 			continue;
+		}
+		for ( int k = 0; k < 3 && metric != NULL; ++k )
+		{
+			// To the lattice's nearest point (half up): one out of range is not inside the parent, below
+			int32_t q = p[k] + metric->lattice / 2;
+			int32_t r = q % metric->lattice;
+			p[k] = q - ( r < 0 ? r + metric->lattice : r );
 		}
 		bool duplicate = false;
 		for ( int j = 0; j < siteCount && duplicate == false; ++j )
@@ -174,7 +245,7 @@ int lpXVoronoi_Run( const lpXPoly* parent, const lpFractureInput* input, lpVec3 
 		{
 			lpXPoly* cell = work->cells + count;
 			bool made = lpXVoronoiCell( &work->parent, (const int32_t( * )[3])work->sites, siteCount, i, input->interiorMaterial,
-										&work->clip, cell, stats );
+										metric, &work->clip, cell, stats );
 			if ( stats->profile )
 			{
 				stats->clipMs += lpGetMillisecondsAndReset( &ticks );
@@ -191,7 +262,7 @@ int lpXVoronoi_Run( const lpXPoly* parent, const lpFractureInput* input, lpVec3 
 			}
 			lpXPoly_ComputeMass( cell, work->rounded, volumes + count, centroids[count] );
 			lpXPoly_ToPoly( cell, work->rounded, &work->poly );
-			lpShape* shape = lpShape_Create( &work->poly );
+			lpShape* shape = lpShape_CreateExactFrom( cell, &work->poly );
 			if ( stats->profile )
 			{
 				stats->shapeMs += lpGetMillisecondsAndReset( &ticks );

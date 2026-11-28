@@ -99,20 +99,25 @@ def main():
         failed = failed or bad
 
     print()
-    print('what the jobs did (shifts: clips that pushed their plane; merges: tried/accepted; bonds: by tag/by contact)')
-    row = '{:<8} {:>2} | {:>6} {:>7} | {:>8} {:<17} {:>5} | {:<13} {:>6} | {:<13} {:>5} {:<11} | {}'
-    print(row.format('rung', 'w', 'jobs', 'cells', 'clips', 'shifts (%, mm)', 'fails', 'merges', 'qhulls', 'bonds',
-                     'hullX', 'chips', 'hash'))
+    print('what the jobs did (clips: exact+float; shifts: float clips that pushed their plane; fails: clips or planes '
+          'not made;')
+    print(' float: jobs on a piece with no exact form; merges: tried/accepted; bonds: by tag/by contact; hullX: cells '
+          'with no hull, of them thin: under 0.1 mm)')
+    row = '{:<8} {:>2} | {:>6} {:>7} | {:>14} {:<17} {:>5} {:>5} | {:<13} {:>6} | {:<13} {:<7} {:<11} | {}'
+    print(row.format('rung', 'w', 'jobs', 'cells', 'clips', 'shifts (%, mm)', 'fails', 'float', 'merges', 'qhulls',
+                     'bonds', 'hullX', 'chips', 'hash'))
     for rung, runs in results.items():
         for run in runs:
             f = run['fractures']
             clips = sum(f['clips'])
             shifts = sum(f['planeShifts'])
             share = 100.0 * shifts / clips if clips else 0.0
-            print(row.format(rung, run['workers'], f['jobs'], f['outputCells'], clips,
-                             f"{shifts} ({share:.2f}, {1000.0 * f['maxShift']:.3f})", sum(f['clipFailures']),
-                             f"{f['mergeTried']}/{f['mergeAccepted']}", f['mergeHulls'],
-                             f"{f['bondsByTag']}/{f['bondsByContact']}", f['hullFailsLarge'] + f['hullFailsOther'],
+            thin = f.get('hullFailsThin', 0)
+            print(row.format(rung, run['workers'], f['jobs'], f['outputCells'], f"{f.get('exactClips', 0)}+{clips}",
+                             f"{shifts} ({share:.2f}, {1000.0 * f['maxShift']:.3f})", f['failureCount'],
+                             f.get('floatJobs', 0), f"{f['mergeTried']}/{f['mergeAccepted']}", f['mergeHulls'],
+                             f"{f['bondsByTag']}/{f['bondsByContact']}",
+                             f"{f['hullFailsLarge'] + f['hullFailsOther'] + thin} ({thin})",
                              f"{f['ghostsChipped']}->{f['chipsMade']}", run['hash']))
     print()
     print('what the checks found (violations; siblings: exact/covered/near/unmatched; census of the cells out)')

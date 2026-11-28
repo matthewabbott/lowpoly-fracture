@@ -182,6 +182,8 @@ typedef struct HullTally
 	double worstVolume;	  // relative difference from quickhull's
 	double worstAllowed;  // the volume's difference over what is allowed
 	double worstCentroid; // distance from quickhull's, relative to the shape's radius plus its distance from the origin
+	int welded;			  // built by both, quickhull with fewer vertices than the shape has (close ones welded)
+	double worstShaved;	  // the furthest a shape's vertex lies outside quickhull's hull, m
 } HullTally;
 
 // The hull from a shape's faces passes Box3D's checks, keeps the shape's vertices, planes and loops in their order, and
@@ -238,13 +240,33 @@ static int CheckHullFromFaces( const lpShape* shape, HullTally* tally )
 				area += lpShape_FaceArea( shape, f, NULL );
 			}
 			double allowed = 1e-6 * quickVolume + FLT_EPSILON * area * lpMaxFloat( far.x, lpMaxFloat( far.y, far.z ) );
+			// Quickhull welds vertices that lie close together (an exact merged piece has clusters where a bridge meets
+			// its faces: milestone 11a, C3 and C5), so its hull is the shape's less a shaving: no thicker than the
+			// shape's vertices reach outside it, which is measured, held under 0.1 mm, and allowed for
+			double shaved = 0.0;
+			int quickFaces = lpPhys_GetHullFaceCount( quick );
+			for ( int i = 0; i < shape->vertexCount && lpPhys_GetHullVertexCount( quick ) < shape->vertexCount; ++i )
+			{
+				double out = -1.0;
+				for ( int f = 0; f < quickFaces; ++f )
+				{
+					lpPlane plane = lpPhys_GetHullPlane( quick, f );
+					double d = (double)lpDot( plane.normal, shape->vertices[i] ) - (double)plane.offset;
+					out = d > out ? d : out;
+				}
+				shaved = out > shaved ? out : shaved;
+			}
+			ENSURE( shaved < 1e-4 );
+			tally->welded += lpPhys_GetHullVertexCount( quick ) < shape->vertexCount ? 1 : 0;
+			tally->worstShaved = shaved > tally->worstShaved ? shaved : tally->worstShaved;
+			allowed += area * shaved;
 			double dv = fabs( volume - quickVolume );
 			double dc = (double)lpLength( lpSub( c, qc ) ) / (double)( shape->radius + lpLength( qc ) );
 			tally->worstVolume = dv / quickVolume > tally->worstVolume ? dv / quickVolume : tally->worstVolume;
 			tally->worstAllowed = dv / allowed > tally->worstAllowed ? dv / allowed : tally->worstAllowed;
 			tally->worstCentroid = dc > tally->worstCentroid ? dc : tally->worstCentroid;
 			ENSURE_NEAR( volume, quickVolume, allowed );
-			ENSURE_NEAR( dc, 0.0, 1e-6 );
+			ENSURE_NEAR( dc, 0.0, 1e-6 + area * shaved / quickVolume );
 			tally->built += 1;
 			tally->quickMerged += lpPhys_GetHullFaceCount( quick ) < shape->faceCount ? 1 : 0;
 			tally->quickSplit += lpPhys_GetHullFaceCount( quick ) > shape->faceCount ? 1 : 0;
@@ -265,9 +287,9 @@ static void PrintTally( const char* what, const HullTally* t )
 {
 	printf( "  %-26s %5d shapes, %5d built by both (quickhull merged faces in %d, split in %d); refused %d over the "
 			"edge limit, %d within it; %d by faces only, %d by neither; most edges %d; worst volume %.2g (%.2g of "
-			"allowed), centroid %.2g\n",
+			"allowed), centroid %.2g; quickhull welded vertices in %d (a shape's vertex up to %.2g m outside its hull)\n",
 			what, t->shapes, t->built, t->quickMerged, t->quickSplit, t->refusedLarge, t->refusedOther, t->onlyFaces,
-			t->neither, t->maxEdges, t->worstVolume, t->worstAllowed, t->worstCentroid );
+			t->neither, t->maxEdges, t->worstVolume, t->worstAllowed, t->worstCentroid, t->welded, t->worstShaved );
 }
 
 // A prism of n sides round the y axis: 2n vertices, n + 2 faces, 3n edges

@@ -523,12 +523,14 @@ typedef struct CheckRun
 	lpFractureStats stats;
 	lpFractureCheck check;
 	int jobs;
+	int patterns[5]; // jobs by lpBreakPattern, snaps last
 } CheckRun;
 
 static void CheckHook( void* context, const lpFractureJob* job )
 {
 	CheckRun* run = context;
 	run->jobs += 1;
+	run->patterns[job->input.snap ? 4 : (int)job->input.pattern] += 1;
 	lpFractureStats_Add( &run->stats, &job->stats );
 	lpFractureJob_Validate( job, &run->check );
 	uint8_t bytes[LP_JOB_SNAPSHOT_MAX];
@@ -607,6 +609,100 @@ static int TestFractureStatsWorkers( void )
 	ENSURE( stOne.planeShifts == stEight.planeShifts && stOne.clipFailures == stEight.clipFailures );
 	printf( "  %d jobs, %d cells, %d clips, %d violations at 1 and 8 workers alike\n", one.jobs, x.outputCells,
 			x.clips[lp_clipVoronoi].clips, lpFractureCheck_Violations( p ) );
+	return 0;
+}
+
+// One anchored piece of a static object, its centre at p in the object's frame
+static void RangePiece( lpWorld* w, lpVec3 p, lpVec3 halfExtents, uint8_t material )
+{
+	lpPartDef part = lpDefaultPartDef();
+	part.halfExtents = halfExtents;
+	part.transform.p = p;
+	part.material = material;
+	part.grainAxis = (lpVec3){ 1.0f, 0.0f, 0.0f };
+	part.anchored = true;
+	lpObjectDef def = lpDefaultObjectDef();
+	def.isStatic = true;
+	def.parts = &part;
+	def.partCount = 1;
+	lpCreateObject( w, &def );
+}
+
+static void RangeBlast( lpWorld* w, lpVec3 p, float radius, float energy )
+{
+	lpImpactDef im = { 0 };
+	im.point = (lpPos){ p.x, p.y, p.z + 0.25f };
+	im.direction = (lpVec3){ 0.0f, 0.0f, -1.0f };
+	im.radius = radius;
+	im.energy = energy;
+	im.impulse = 6.0f;
+	im.explosion = true;
+	lpWorld_AddImpact( w, &im );
+}
+
+// Exact fracture holds to the edge of its range: pieces 120 m from their body's origin (the grid ends at 128 m) break
+// by every pattern into cells that tile exactly, none of them in floats. A piece that reaches past 128 m keeps its
+// float shape and breaks with the float patterns, counted.
+static int TestFractureAtRange( void )
+{
+	const lpVec3 at[4] = { { 120.0f, 1.5f, 120.0f }, { 120.0f, 1.5f, -120.0f }, { -120.0f, 1.5f, 120.0f }, { -120.0f, 1.5f, -120.0f } };
+	Sim s = CreateSimWorkers( -1, 1 );
+	RangePiece( s.world, at[0], (lpVec3){ 3.0f, 1.5f, 0.2f }, lp_concrete );
+	RangePiece( s.world, at[1], (lpVec3){ 3.0f, 0.15f, 0.15f }, lp_wood );
+	RangePiece( s.world, at[2], (lpVec3){ 1.5f, 1.0f, 0.02f }, lp_glass );
+	RangePiece( s.world, at[3], (lpVec3){ 3.0f, 1.5f, 0.15f }, lp_brick );
+	ENSURE( s.world->floatParts == 0 );
+	lpWorld_SettleStructures( s.world );
+	static CheckRun run;
+	memset( &run, 0, sizeof( run ) );
+	lpFractureCheck_Init( &run.check );
+	lpWorld_SetFractureHook( s.world, CheckHook, &run );
+	for ( int round = 0; round < 3; ++round )
+	{
+		RangeBlast( s.world, lpAdd( at[0], (lpVec3){ 0.8f * (float)round - 0.6f, 0.2f, 0.0f } ), 1.2f, 60000.0f );
+		RangeBlast( s.world, lpAdd( at[1], (lpVec3){ 0.9f * (float)round - 1.0f, 0.0f, 0.0f } ), 0.7f, 25000.0f );
+		RangeBlast( s.world, lpAdd( at[2], (lpVec3){ 0.5f * (float)round - 0.4f, 0.1f, -0.2f } ), 0.6f, 4000.0f );
+		RangeBlast( s.world, lpAdd( at[3], (lpVec3){ 0.8f * (float)round - 0.6f, 0.0f, 0.0f } ), 1.2f, 60000.0f );
+		for ( int tick = 0; tick < 20; ++tick )
+		{
+			lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+			ENSURE( lpWorld_Validate( s.world ) );
+		}
+	}
+	const lpFractureStats* st = &run.stats;
+	const lpFractureCheck* c = &run.check;
+	printf( "  at 120 m: %d jobs (impact %d, grain %d, radial %d, masonry %d), %d cells out, %d exact clips, %d in floats; %d violations, "
+			"tiling within %.2g, the farthest vertex at %.2f m\n",
+			run.jobs, run.patterns[lp_breakImpact], run.patterns[lp_breakGrain], run.patterns[lp_breakRadial],
+			run.patterns[lp_breakMasonry], st->outputCells, st->exactClips, st->floatJobs, lpFractureCheck_Violations( c ),
+			c->tilingMaxError, c->census.maxCoordinate );
+	printf( "  violations: tiling %d, overlap %d, siblings near %d unmatched %d, invalid %d, convex %d, contain %d, chips %d %d\n", c->tilingViolations,
+			c->overlapViolations, c->siblingNear, c->siblingUnmatched, c->invalidCells, c->convexViolations, c->containViolations,
+			c->chipViolations, c->chipMismatches );
+	ENSURE( run.patterns[lp_breakImpact] > 0 && run.patterns[lp_breakGrain] > 0 && run.patterns[lp_breakRadial] > 0 &&
+			run.patterns[lp_breakMasonry] > 0 );
+	ENSURE( st->floatJobs == 0 && st->clipOverflows == 0 && st->failureCount == 0 );
+	ENSURE( c->jobs >= 8 && c->exactCells == c->outputCells && lpFractureCheck_Violations( c ) == 0 );
+	ENSURE( c->census.maxCoordinate > 119.0 && c->census.beyondRange == 0 );
+	DestroySim( &s );
+
+	// Past the range: the wall's far end is at 130 m
+	s = CreateSimWorkers( -1, 1 );
+	RangePiece( s.world, (lpVec3){ 127.0f, 1.5f, 0.0f }, (lpVec3){ 3.0f, 1.5f, 0.2f }, lp_concrete );
+	ENSURE( s.world->floatParts == 1 );
+	lpWorld_SettleStructures( s.world );
+	memset( &run, 0, sizeof( run ) );
+	lpFractureCheck_Init( &run.check );
+	lpWorld_SetFractureHook( s.world, CheckHook, &run );
+	RangeBlast( s.world, (lpVec3){ 127.0f, 1.7f, 0.0f }, 1.2f, 60000.0f );
+	for ( int tick = 0; tick < 20; ++tick )
+	{
+		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+		ENSURE( lpWorld_Validate( s.world ) );
+	}
+	printf( "  past 128 m: %d jobs, %d of them in floats, %d cells out\n", run.jobs, run.stats.floatJobs, run.stats.outputCells );
+	ENSURE( run.jobs > 0 && run.stats.floatJobs == run.jobs && run.stats.outputCells > 4 );
+	DestroySim( &s );
 	return 0;
 }
 
@@ -773,6 +869,7 @@ int FractureTest( void )
 	RUN_TEST( TestChipCell, MECHANISM );
 	RUN_TEST( TestMasonryGrid, OUTCOME );
 	RUN_TEST( TestBlastStaysLocal, OUTCOME );
+	RUN_TEST( TestFractureAtRange, MECHANISM );
 	RUN_TEST( TestCheckCatchesFaults, MECHANISM );
 	RUN_TEST( TestJobSnapshotRoundTrip, MECHANISM );
 	RUN_TEST( TestFractureHookChangesNothing, MECHANISM );

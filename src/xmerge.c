@@ -289,7 +289,7 @@ static lpShape* lpXShape( const lpXPoly* cell, lpXMergeWork* work )
 {
 	lpXPoly_Round( cell, work->rounded );
 	lpXPoly_ToPoly( cell, work->rounded, &work->poly );
-	return lpShape_Create( &work->poly );
+	return lpShape_CreateExactFrom( cell, &work->poly );
 }
 
 int lpXMerge_Cells( lpXPoly* cells, lpShape** shapes, int* cellSites, uint8_t* classes, int count, uint8_t mergeClass,

@@ -29,7 +29,13 @@ typedef pthread_t lpThread;
 #define lpCondBroadcast( c ) pthread_cond_broadcast( c )
 #endif
 
-#define LP_MAX_WORKERS 32
+
+// What a worker thread starts with: its pool and its number (1 and up; the caller is 0)
+typedef struct lpTaskStart
+{
+	lpTaskPool* pool;
+	int worker;
+} lpTaskStart;
 
 struct lpTaskPool
 {
@@ -42,6 +48,7 @@ struct lpTaskPool
 
 	// current batch, guarded by mutex
 	lpTaskFcn* fcn;
+	lpTaskWorkerFcn* workerFcn; // or this one (lpTaskPool_ParallelForWorkers)
 	void* context;
 	int count;
 	int next;
@@ -49,19 +56,28 @@ struct lpTaskPool
 	uint64_t batch;
 	bool quit;
 	int fpRepairs; // guarded by mutex
+	lpTaskStart starts[LP_MAX_WORKERS];
 };
 
 // Take items until the batch is exhausted. Called with the mutex held; returns with it held.
-static void lpDrain( lpTaskPool* pool )
+static void lpDrain( lpTaskPool* pool, int worker )
 {
 	while ( pool->next < pool->count )
 	{
 		int index = pool->next++;
 		lpTaskFcn* fcn = pool->fcn;
+		lpTaskWorkerFcn* workerFcn = pool->workerFcn;
 		void* context = pool->context;
 		pool->fpRepairs += lpFpGuard() ? 1 : 0; // every thread runs tasks with the deterministic control word
 		lpMutexUnlock( &pool->mutex );
-		fcn( index, context );
+		if ( workerFcn != NULL )
+		{
+			workerFcn( index, worker, context );
+		}
+		else
+		{
+			fcn( index, context );
+		}
 		lpMutexLock( &pool->mutex );
 		pool->finished += 1;
 		if ( pool->finished == pool->count )
@@ -77,7 +93,9 @@ static DWORD WINAPI lpWorkerMain( LPVOID param )
 static void* lpWorkerMain( void* param )
 #endif
 {
-	lpTaskPool* pool = param;
+	lpTaskStart* start = param;
+	lpTaskPool* pool = start->pool;
+	int worker = start->worker;
 	uint64_t seen = 0;
 	lpMutexLock( &pool->mutex );
 	for ( ;; )
@@ -91,7 +109,7 @@ static void* lpWorkerMain( void* param )
 			break;
 		}
 		seen = pool->batch;
-		lpDrain( pool );
+		lpDrain( pool, worker );
 	}
 	lpMutexUnlock( &pool->mutex );
 #if defined( _WIN32 )
@@ -112,10 +130,11 @@ lpTaskPool* lpTaskPool_Create( int workerCount )
 	lpCondInit( &pool->done );
 	for ( int i = 1; i < workerCount; ++i )
 	{
+		pool->starts[i] = (lpTaskStart){ pool, i };
 #if defined( _WIN32 )
-		pool->threads[i] = CreateThread( NULL, 0, lpWorkerMain, pool, 0, NULL );
+		pool->threads[i] = CreateThread( NULL, 0, lpWorkerMain, pool->starts + i, 0, NULL );
 #else
-		pthread_create( pool->threads + i, NULL, lpWorkerMain, pool );
+		pthread_create( pool->threads + i, NULL, lpWorkerMain, pool->starts + i );
 #endif
 	}
 	return pool;
@@ -143,7 +162,8 @@ void lpTaskPool_Destroy( lpTaskPool* pool )
 	lpFree( pool );
 }
 
-void lpTaskPool_ParallelFor( lpTaskPool* pool, int count, lpTaskFcn* fcn, void* context )
+// One batch: fcn or workerFcn, the other NULL
+static void lpRunBatch( lpTaskPool* pool, int count, lpTaskFcn* fcn, lpTaskWorkerFcn* workerFcn, void* context )
 {
 	if ( count <= 0 )
 	{
@@ -153,26 +173,48 @@ void lpTaskPool_ParallelFor( lpTaskPool* pool, int count, lpTaskFcn* fcn, void* 
 	{
 		for ( int i = 0; i < count; ++i )
 		{
-			fcn( i, context );
+			if ( workerFcn != NULL )
+			{
+				workerFcn( i, 0, context );
+			}
+			else
+			{
+				fcn( i, context );
+			}
 		}
 		return;
 	}
-
 	lpMutexLock( &pool->mutex );
 	pool->fcn = fcn;
+	pool->workerFcn = workerFcn;
 	pool->context = context;
 	pool->count = count;
 	pool->next = 0;
 	pool->finished = 0;
 	pool->batch += 1;
 	lpCondBroadcast( &pool->wake );
-	lpDrain( pool );
+	lpDrain( pool, 0 );
 	while ( pool->finished < pool->count )
 	{
 		lpCondWait( &pool->done, &pool->mutex );
 	}
 	pool->count = 0;
 	lpMutexUnlock( &pool->mutex );
+}
+
+void lpTaskPool_ParallelFor( lpTaskPool* pool, int count, lpTaskFcn* fcn, void* context )
+{
+	lpRunBatch( pool, count, fcn, NULL, context );
+}
+
+void lpTaskPool_ParallelForWorkers( lpTaskPool* pool, int count, lpTaskWorkerFcn* fcn, void* context )
+{
+	lpRunBatch( pool, count, NULL, fcn, context );
+}
+
+int lpTaskPool_WorkerCount( const lpTaskPool* pool )
+{
+	return pool != NULL ? pool->workerCount : 1;
 }
 
 int lpTaskPool_FpRepairs( lpTaskPool* pool )

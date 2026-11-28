@@ -153,8 +153,15 @@ static inline bool lpBoxesTouch( lpAABB a, lpAABB b, float margin )
 			  a.lowerBound.z > b.upperBound.z + margin || b.lowerBound.z > a.upperBound.z + margin );
 }
 
-// The physics hull with the same vertices. Caller owns the result (lpPhys_DestroyHull). NULL on failure.
+// The physics hull with the same vertices. Caller owns the result (lpPhys_DestroyHull). NULL on failure, and for a
+// thin shape (lpShape_IsThin).
+#define LP_HULL_MIN_WIDTH 1e-4f
 lpPhysHull* lpShape_CreateHull( const lpShape* shape );
+
+// Thinner than LP_HULL_MIN_WIDTH (0.1 mm): behind one of its faces the shape reaches no farther than that. Such a
+// shape gets no physics hull, so a fracture cell that needs one turns to dust (a rule that removes volume, counted:
+// lpFractureStats's hullFailsThin and thinVolume).
+bool lpShape_IsThin( const lpShape* shape );
 
 // The physics hull from the shape's own faces, planes and loops, without quickhull (milestone 11a: nothing calls it
 // before C6). Vertex i is the shape's vertex i and face i its face i. NULL if the backend refuses them: over its limits

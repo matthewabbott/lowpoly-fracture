@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-// Exact convex hulls of grid points, and authored parts made exact with them (milestone 11a, C3). Nothing in the engine
-// uses either yet: C5 converts authored parts when their object is made, and merges fracture cells through the hull
-// (xmerge.h).
+// Exact convex hulls of grid points, and authored parts made exact with them (milestone 11a, C3). Since C5 the engine
+// uses both: authored parts are converted when their object is made (world.c), and fracture cells merge through the
+// hull (xmerge.h).
 //
 // The hull (lpGeom_Hull). Points are int32 grid coordinates within the grid's range (geom.h). Every decision is the
 // sign of an orientation, det[b - a; c - a; d - a], computed exactly; nothing is estimated. Incremental (beneath and

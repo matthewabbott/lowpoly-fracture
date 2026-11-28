@@ -144,7 +144,29 @@ int lpBuildFacetMesh( const lpShape* shape, const lpFacetParams* params, lpVerte
 	for ( int f = 0; f < shape->faceCount; ++f )
 	{
 		const lpFace* face = shape->faces + f;
-		int triangleCount = face->count - 2;
+
+		// The loop, less the vertices within LP_FACET_WELD of the one before them: an exact shape has clusters of
+		// vertices micrometres apart where a merged piece's bridge or a hull's facet meets its other faces (milestone
+		// 11a), and each would add a triangle no one can see. A face left with fewer than three has no area to draw.
+		lpVec3 loop[LP_POLY_MAX_VERTICES];
+		int loopCount = 0;
+		for ( int k = 0; k < face->count; ++k )
+		{
+			lpVec3 p = shape->vertices[shape->indices[face->first + k]];
+			if ( loopCount == 0 || lpDistanceSquared( p, loop[loopCount - 1] ) >= LP_FACET_WELD * LP_FACET_WELD )
+			{
+				loop[loopCount++] = p;
+			}
+		}
+		while ( loopCount > 1 && lpDistanceSquared( loop[loopCount - 1], loop[0] ) < LP_FACET_WELD * LP_FACET_WELD )
+		{
+			loopCount -= 1;
+		}
+		if ( loopCount < 3 )
+		{
+			continue;
+		}
+		int triangleCount = loopCount - 2;
 		if ( count + 3 * triangleCount > capacity )
 		{
 			return -1;
@@ -179,12 +201,10 @@ int lpBuildFacetMesh( const lpShape* shape, const lpFacetParams* params, lpVerte
 		lpVec3 n = face->plane.normal;
 		int8_t normal[4] = { lpSnorm8( n.x ), lpSnorm8( n.y ), lpSnorm8( n.z ), 0 };
 
-		lpVec3 a = shape->vertices[shape->indices[face->first]];
-		for ( int k = 1; k + 1 < face->count; ++k )
+		lpVec3 a = loop[0];
+		for ( int k = 1; k + 1 < loopCount; ++k )
 		{
-			lpVec3 b = shape->vertices[shape->indices[face->first + k]];
-			lpVec3 d = shape->vertices[shape->indices[face->first + k + 1]];
-			lpVec3 tri[3] = { a, b, d };
+			lpVec3 tri[3] = { a, loop[k], loop[k + 1] };
 			for ( int t = 0; t < 3; ++t )
 			{
 				lpVertex* v = vertices + count++;

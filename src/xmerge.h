@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
-// The keeper merge on exact cells (milestone 11a, C3): a prototype beside lpMergeCells (fracture.h), not wired into the
-// engine; C5 switches the merge over to it. Cells are exact polyhedra in the object frame (xpoly.h).
+// The keeper merge on exact cells (milestone 11a, C3; the engine's since C5: lpFracture_RunJob merges the Voronoi
+// patterns' keepers with it, and lpMergeCells of fracture.h is left to pieces without an exact form). Cells are exact
+// polyhedra in the object frame (xpoly.h).
 //
 // A pair: the exact hull (xhull.h) of the grid points nearest the two cells' vertices decides, as today's quickhull of
 // their float vertices does: its volume against the allowance, and no keep-out point (the impact, the centroids of the

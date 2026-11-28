@@ -39,6 +39,8 @@ add_library(lpf_core OBJECT
 	xhull.h
 	xmerge.c
 	xmerge.h
+	xpattern.c
+	xpattern.h
 	xpoly.c
 	xpoly.h
 	xvoronoi.c

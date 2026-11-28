@@ -16,5 +16,8 @@ typedef struct lpFacetParams
 	const lpMaterialDef* materials; // the world's, for the cut faces' colours
 } lpFacetParams;
 
+// A face's vertices closer than this to the one before them in its loop are not drawn (0.1 mm)
+#define LP_FACET_WELD 1e-4f
+
 // Returns the vertex count (3 per triangle), or -1 if capacity is too small.
 int lpBuildFacetMesh( const lpShape* shape, const lpFacetParams* params, lpVertex* vertices, int capacity );

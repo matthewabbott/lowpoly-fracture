@@ -221,9 +221,10 @@ void lpBenchFractures_Print( const lpBenchFractures* bf )
 	}
 	printf( "); pattern cells %d (sites %d, slivers absorbed %d, dropped %d, left for refracturing %d), cells out %d\n",
 			s->patternCells, s->sitesDrawn, s->sliversAbsorbed, s->cellsDropped, s->cellsRefractured, s->outputCells );
-	printf( "        volume to dust by rule (m^3): ejecta under the particle volume %.4g, slivers %.4g, no physics hull %.4g, "
-			"degenerate cells %.4g\n",
-			(double)s->dustVolume, (double)s->sliverVolume, (double)s->noHullVolume, (double)s->droppedVolume );
+	printf( "        volume to dust by rule (m^3): ejecta under the particle volume %.4g, slivers %.4g, no physics hull %.4g "
+			"(of it %.4g in %d cells thinner than 0.1 mm), degenerate cells %.4g\n",
+			(double)s->dustVolume, (double)s->sliverVolume, (double)s->noHullVolume, (double)s->thinVolume, s->hullFailsThin,
+			(double)s->droppedVolume );
 	int clips = lpClipTotal( s, 0 );
 	int shifts = lpClipTotal( s, 1 );
 	printf( "        float clips %d (", clips );
@@ -235,11 +236,14 @@ void lpBenchFractures_Print( const lpBenchFractures* bf )
 			"plane %d)\n",
 			shifts, clips > 0 ? 100.0 * shifts / clips : 0.0, 1000.0 * (double)lpMaxShift( s ), lpClipTotal( s, 2 ),
 			lpClipTotal( s, 3 ), s->failureCount );
+	printf( "        exact clips %d (out of room %d); jobs in floats %d; sites rounded onto another %d, not inside the piece %d; "
+			"planes a constructor refused %d\n",
+			s->exactClips, s->clipOverflows, s->floatJobs, s->siteDuplicates, s->sitesOutside, s->planeRejects );
 	printf( "        merge: %d tried, %d too big, %d pre-rejected, %d quickhulls, %d accepted (faces retagged %d, bridges %d) | "
-			"bonds: %d by tag, %d by contact | hulls: %d built, %d failed large, %d failed other | chips: %d ghosts into %d\n",
+			"bonds: %d by tag, %d by contact | hulls: %d built, %d failed large, %d thin, %d failed other | chips: %d ghosts into %d\n",
 			s->mergeTried, s->mergeTooBig, s->mergePrerejected, s->mergeHulls, s->mergeAccepted, s->mergeRetagged,
-			s->mergeBridges, s->bondsByTag, s->bondsByContact, s->hullsBuilt, s->hullFailsLarge, s->hullFailsOther,
-			s->ghostsChipped, s->chipsMade );
+			s->mergeBridges, s->bondsByTag, s->bondsByContact, s->hullsBuilt, s->hullFailsLarge, s->hullFailsThin,
+			s->hullFailsOther, s->ghostsChipped, s->chipsMade );
 	printf( "        cells out: " );
 	lpPrintBins( "faces", s->faceBins, true, s->maxFaces );
 	printf( "; " );
@@ -271,6 +275,9 @@ void lpBenchFractures_Print( const lpBenchFractures* bf )
 			c->siblingUnmatchedArea, c->siblingMaxUnmatchedArea );
 	printf( "          d cells: %d invalid (%d degenerate faces), %d not convex (max excess %.3g m, max planarity %.3g m)\n",
 			c->invalidCells, c->degenerateFaces, c->convexViolations, c->maxConvexExcess, c->maxPlanarity );
+	printf( "            %d exact cells, judged on their exact form; their floats (rounding, not violations): %d faces of no "
+			"area, %d vertex pairs on one float point\n",
+			c->exactCells, c->floatDegenerateFaces, c->floatSameVertices );
 	printf( "          e merge: %d keepers, %d outside their cell (max excess %.3g m)\n", c->keepersChecked, c->containViolations,
 			c->maxContainExcess );
 	printf( "          f chips: %d sets, %d off (max tiling error %.3g, max overlap %.3g m^3), %d mismatches\n", c->chipSets,
@@ -361,6 +368,11 @@ int lpBenchFractures_Counts( const lpBenchFractures* bf, char* text, int size )
 			  s->mergeTried, s->mergeTooBig, s->mergePrerejected, s->mergeHulls, s->mergeAccepted, s->mergeRetagged,
 			  s->mergeBridges, s->bondsByTag, s->bondsByContact, s->hullsBuilt, s->hullFailsLarge, s->hullFailsOther,
 			  s->ghostsChipped, s->chipsMade, s->maxFaces, s->maxVertices );
+	lpAppend( &t,
+			  "\"hullFailsThin\": %d, \"thinVolume\": %.9g, \"floatJobs\": %d, \"exactClips\": %d, \"clipOverflows\": %d, "
+			  "\"siteDuplicates\": %d, \"sitesOutside\": %d, \"planeRejects\": %d, ",
+			  s->hullFailsThin, (double)s->thinVolume, s->floatJobs, s->exactClips, s->clipOverflows, s->siteDuplicates,
+			  s->sitesOutside, s->planeRejects );
 	lpAppendInts( &t, "faceBins", s->faceBins, LP_CELL_BINS, 1 );
 	lpAppendInts( &t, "vertexBins", s->vertexBins, LP_CELL_BINS, 1 );
 	if ( bf->haveParts )
@@ -391,6 +403,8 @@ int lpBenchFractures_Counts( const lpBenchFractures* bf, char* text, int size )
 				  "\"invalidCells\": %d, \"degenerateFaces\": %d, \"convexViolations\": %d, \"maxConvexExcess\": %.9g, "
 				  "\"maxPlanarity\": %.9g, ",
 				  c->invalidCells, c->degenerateFaces, c->convexViolations, c->maxConvexExcess, c->maxPlanarity );
+		lpAppend( &t, "\"exactCells\": %d, \"floatDegenerateFaces\": %d, \"floatSameVertices\": %d, ", c->exactCells,
+				  c->floatDegenerateFaces, c->floatSameVertices );
 		lpAppend( &t, "\"keepersChecked\": %d, \"containViolations\": %d, \"maxContainExcess\": %.9g, ", c->keepersChecked,
 				  c->containViolations, c->maxContainExcess );
 		lpAppend( &t,
@@ -899,7 +913,7 @@ int lpBenchExactVoronoi( const char* path, int onlyJob, int repeat )
 		{
 			lpXVoronoiStats ignored = { 0 };
 			uint64_t ticks = lpGetTicks();
-			made = lpXVoronoi_Run( parents, &job->input, job->center, work, cells, cellSites, LP_MAX_SITES,
+			made = lpXVoronoi_Run( parents, &job->input, job->center, job->exact ? job->grain : NULL, work, cells, cellSites, LP_MAX_SITES,
 								   n == 0 ? &side->stats : &ignored );
 			float ms = lpGetMilliseconds( ticks );
 			best = ms < best ? ms : best;
@@ -964,7 +978,7 @@ int lpBenchExactVoronoi( const char* path, int onlyJob, int repeat )
 
 		// A run with timers per cell, for the phases
 		side->profile.profile = true;
-		int again = lpXVoronoi_Run( parents, &job->input, job->center, work, cells, cellSites, LP_MAX_SITES, &side->profile );
+		int again = lpXVoronoi_Run( parents, &job->input, job->center, job->exact ? job->grain : NULL, work, cells, cellSites, LP_MAX_SITES, &side->profile );
 		for ( int c = 0; c < again; ++c )
 		{
 			side->shapeDigest = lpHashWords( side->shapeDigest, &cells[c]->digest, sizeof( cells[c]->digest ) );
@@ -1602,7 +1616,7 @@ int lpBenchExactMerge( const char* path, int onlyJob, int repeat )
 			continue;
 		}
 		lpXVoronoiStats ignored = { 0 };
-		int made = lpXVoronoi_Run( parents, &job->input, job->center, vwork, shapes, sites, LP_MAX_SITES, &ignored );
+		int made = lpXVoronoi_Run( parents, &job->input, job->center, job->exact ? job->grain : NULL, vwork, shapes, sites, LP_MAX_SITES, &ignored );
 		if ( made < 2 )
 		{
 			for ( int c = 0; c < made; ++c )

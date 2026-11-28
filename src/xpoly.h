@@ -202,11 +202,20 @@ void lpXPoly_ToPoly( const lpXPoly* poly, const lpVec3* rounded, lpPoly* out );
 // exact form beside them (each face's plane, each vertex's triple). NULL when the float volume is not positive.
 lpShape* lpShape_CreateExact( const lpXPoly* poly );
 
+// The same when the caller has the float polyhedron already (lpXPoly_Round and lpXPoly_ToPoly: a stage that needs the
+// floats for a decision before it makes the shape)
+lpShape* lpShape_CreateExactFrom( const lpXPoly* poly, const lpPoly* rounded );
+
 // The exact polyhedron of a shape that has its exact form: the same faces, loops, materials, tags and triples, each
 // vertex the meeting point of its triple's planes again, with its doubles. The same points exactly; a vertex whose
 // triple a clip re-picked comes back in that triple's homogeneous values, not the ones it was first made with (the
 // same rational point, so every classification and rounding agrees). False for a float shape (out is not written).
 bool lpShape_ToXPoly( const lpShape* shape, lpXPoly* out );
+
+// The same from the parts of an exact form held apart (a fracture job's snapshot: its float polyhedron's faces and
+// loops, with the planes and the triples beside it)
+void lpXPoly_FromForm( const lpFace* faces, int faceCount, const uint8_t* indices, int indexCount, int vertexCount,
+					   const lpIPlane* planes, const uint8_t ( *triples )[3], lpXPoly* out );
 
 // NULL when the polyhedron is valid, else what is wrong. Topology is decided exactly: counts in range, canonical
 // planes and no two faces on one plane; faces of three vertices or more, none repeated; a closed 2-manifold, each edge

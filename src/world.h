@@ -5,6 +5,7 @@
 
 #include "core.h"
 #include "fracture.h"
+#include "tasks.h"
 #include "phys.h"
 #include "poly.h"
 #include "solve.h"
@@ -670,6 +671,9 @@ struct lpWorld
 	int jobCount;
 	int jobCapacity;
 	int jobsThisStep;
+	// Room for the exact jobs, one per worker thread, each made by its worker the first time it runs a job (4.5 MB):
+	// scratch only, so which worker ran a job never shows
+	lpFractureWork* fractureWork[LP_MAX_WORKERS];
 	lpFractureHook* fractureHook; // lpWorld_SetFractureHook
 	void* fractureHookContext;
 	lpObjectHook* objectHook; // lpWorld_SetObjectHook

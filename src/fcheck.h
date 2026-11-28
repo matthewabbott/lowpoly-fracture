@@ -3,8 +3,8 @@
 // validators that say what "fractures exactly" means, with the census of coordinates and edges the exact grid needs.
 // Pure (the validators re-run a job's pattern and stages on their own copies), but for the census of a world's parts.
 // No file I/O: lpf_bench --check-fractures, --record-fractures and --replay-fractures do that (bench/fractures.c).
-// Validators measure in double from the float cells and run sequentially (in phase 3, or in a replay); nothing they
-// compute reaches the simulation.
+// Validators run sequentially (in phase 3, or in a replay); nothing they compute reaches the simulation. A cell with
+// its exact form (C5) is judged on it, exactly; a float cell is measured in double from its floats.
 
 #pragma once
 
@@ -12,10 +12,10 @@
 
 // ---- snapshots and digests ----
 
-#define LP_JOB_SNAPSHOT_VERSION 2 // 2: the masonry plan's impact, outer radius and seed
-#define LP_JOB_SNAPSHOT_MAX 4096 // bytes a snapshot takes at most
+#define LP_JOB_SNAPSHOT_VERSION 3 // 2: the masonry plan's impact, outer radius and seed; 3: the piece's exact form
+#define LP_JOB_SNAPSHOT_MAX 8192 // bytes a snapshot takes at most
 
-// Everything lpFracture_RunJob reads (the poly, the input, the tier thresholds, the merge slack and the chip splits),
+// Everything lpFracture_RunJob reads (the poly and its exact form, the input, the tier thresholds, the merge slack and the chip splits),
 // the job's centre and local impact, and the impact that broke it (which the integration reads), little-endian with
 // exact float bits, behind a magic and a version and followed by a checksum. Writes it when it fits in capacity
 // (bytes may be NULL) and returns its size either way.
@@ -96,6 +96,10 @@ typedef struct lpFractureCheck
 
 	// d. validity of the output cells
 	int invalidCells; // not a closed oriented 2-manifold with V - E + F = 2, a degenerate face, or a repeated vertex
+					  // (a float cell); an exact cell: one the exact validator refuses (lpXPoly_Validate)
+	int exactCells;			  // output cells with their exact form, judged on it; of their floats (measured, not violations):
+	int floatDegenerateFaces; // faces whose float vertices span no area
+	int floatSameVertices;	  // pairs of distinct vertices that round to one float point
 	int degenerateFaces; // under three vertices, a vertex twice in its loop, or zero area
 	int convexViolations; // cells with a vertex outside one of their face planes
 	double maxConvexExcess; // m
@@ -127,7 +131,11 @@ int lpFractureCheck_Violations( const lpFractureCheck* check );
 void lpFractureJob_Validate( const lpFractureJob* job, lpFractureCheck* check );
 
 // The checks one by one, on cells in one frame (tests inject faults through these). Tiling returns the relative error.
+// Cells that all have their exact form are checked on it (overlap by exact clips, validity by lpXPoly_Validate,
+// containment by classification, chips' volumes from the exact points); TilingExact takes the exact parent.
 double lpFractureCheck_Tiling( lpFractureCheck* check, const lpPoly* parent, lpShape* const* cells, int count );
+struct lpXPoly;
+double lpFractureCheck_TilingExact( lpFractureCheck* check, const struct lpXPoly* parent, lpShape* const* cells, int count );
 void lpFractureCheck_Overlap( lpFractureCheck* check, lpShape* const* cells, int count );
 void lpFractureCheck_Siblings( lpFractureCheck* check, const lpPoly* parent, lpShape* const* cells, int count );
 void lpFractureCheck_Cells( lpFractureCheck* check, lpShape* const* cells, int count ); // d, and the census

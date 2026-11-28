@@ -486,6 +486,10 @@ void lpDestroyWorld( lpWorld* w )
 		lpFree( w->jobs[i].bonds );
 	}
 	lpFree( w->jobs );
+	for ( int i = 0; i < LP_MAX_WORKERS; ++i )
+	{
+		lpFractureWork_Destroy( w->fractureWork[i] );
+	}
 	lpTaskPool_Destroy( w->tasks );
 	lpArray_Free( w->pulls );
 	lpArray_Free( w->deferred );

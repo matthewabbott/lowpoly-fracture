@@ -741,6 +741,145 @@ The fix the owner asked for before C5 (below, "The masonry fix"), in `lpFracture
 - The plan's noise is drawn per course from `planSeed` and the course index (PCG32, one draw per statement), so it
   carries over.
 
+## C5: exact fracture in the engine (2026-11-27)
+
+The switch, in commits that each say which hashes they change: C5a the grain's axis, C5b1 exact shapes on the pieces,
+C5b2 the exact job (this section so far), then the early outs (C5c, C5d, below when they land).
+
+### What was built
+
+- **C5a (d04a350): the grain's axis.** |g_i| <= 16, Q = 64, snapped once per piece when its object is made
+  (`lpGeom_SnapAxis`), kept on the piece, inherited by its cells and hashed.
+- **C5b1 (a98520b, 38966e1): exact shapes on the pieces.** An `lpShape` can carry its exact form: its faces' integer
+  planes and each vertex's three faces (`lpShape_CreateExact`, `lpShape_ToXPoly`). Authored parts are made exact when
+  their object is made (`lpXPoly_FromPart`; a spawn copies its template's shapes). 4252 authored pieces of the scenes:
+  none in floats, none invalid. Shape memory 398 to 585 bytes on average.
+- **C5b2: the job.** `lpFracture_RunJob` cuts a piece that has its exact form with exact clips only (`src/xpattern.c`,
+  `lpXFracture`):
+  - impact and grain: the exact Voronoi stage (`lpXVoronoi_Run`). A grain job makes its metric from the piece's snapped
+    axis and the material's stretch, puts its sites on the metric's lattice and cuts with metric bisectors;
+  - masonry: fracture.c's plan untouched (`lpMasonryPlan_Make`), its joints as planes with a snapped normal through a
+    grid point of the joint; `lpKeepBehind` is replaced by the exact clip on both sides of a joint;
+  - radial: the wedges' sides are planes about the piece's snapped axis through the grid point nearest the impact, so
+    they meet in one line exactly; the rings have snapped normals;
+  - snap, and the chips of ghost cells: planes with a snapped normal (about the snapped axis for wood and glass chips);
+  - the keeper merge is C3's `lpXMerge_Cells` for the Voronoi patterns (masonry, radial and snap never merged);
+  - cells come out in the body's frame with their exact form, so their children fracture exactly in turn.
+  Each worker has its own scratch (`lpFractureWork`, 1.1 MB, made on a worker's first job;
+  `lpTaskPool_ParallelForWorkers` tells a call its worker). A job's snapshot carries the piece's planes and triples
+  (version 3, at most 8192 bytes).
+- **The checks judge exact cells on their exact form** (`src/fcheck.c`): tiling from exact volumes, overlap by exact
+  clips, validity by `lpXPoly_Validate`, containment by classification, a cut face against its neighbours by incidence
+  (its twin: the same points) or by exact area (covered by several: T-junctions), and whether a face is a cut face by
+  its plane against the parent's planes (the float test's 10 um is less than a float plane's rounding at 120 m).
+
+### What stays in floats, and why
+
+- **The draws and the plan** (Voronoi sites, wedge angles, ring radii, tilts, chip planes, the masonry plan and its
+  noise): they are choices, not geometry. Any deterministic choice will do, and each is rounded to the grid before it
+  cuts.
+- **The fates of cells** (keeper, ejecta, dust; the merge's volume allowance): read from the cells' canonical floats,
+  which every machine has bit for bit (each the float nearest an exact point).
+- **A piece with no exact form**: one that reaches past 128 m in its body's frame keeps its float shape and breaks with
+  the float patterns, clips and merge, counted (`floatJobs`; none in any scene). `TestFractureAtRange` breaks pieces of
+  all four patterns 120 m out exactly (0 violations, the farthest vertex at 123 m) and one reaching to 130 m in floats.
+- **Physics hulls** (quickhull of the cells' floats, until C6), **welds** (GJK, until C7), **bonds by contact**
+  (`lpShape_Contact`, for cells without shared tags), **render meshes**.
+
+### Two rules that C5b2 added
+
+- **A cell under 0.1 mm wide gets no physics hull and turns to dust** (`lpShape_IsThin`, `LP_HULL_MIN_WIDTH`): a rule
+  that removes volume, counted by cells and by volume (`hullFailsThin`, `thinVolume`; `--check-fractures` prints both).
+  No rung made one (0 cells on walls, keep, barrage, siege, town).
+- **A masonry joint within 30 um of the piece's surface does not cut** (`LP_XPATTERN_THIN`, decided exactly on the
+  piece's vertices). The plan puts joints where a wall ends, in floats; the float clip's 20 um tolerance took such a
+  joint for the face, and the exact clip shaved a slab half a micrometre thick off the wall.
+
+Both came from one hang: Box3D's quickhull never returns for some slabs 0.5 to 10 um thick (`extern/box3d/PATCHES.md`;
+29 of 334 random thin plates in a scratch fuzz, none of 0.1 mm or more).
+
+### The checks (`tools/check-fractures.py`, 600 ticks, 1 and 8 workers agree)
+
+| rung | violations before (C5b1) | after | tiling, worst relative error | overlaps | cut faces: twinned / covered / near / unmatched |
+|---|---|---|---|---|---|
+| keep | 30466 | 0 | 1.2e-15 | 0 | 18460 / 0 / 0 / 0 |
+| barrage | 89175 | 0 | 1.8e-15 | 0 | 56566 / 14187 / 0 / 0 |
+| siege | 79621 | 0 | 1.7e-15 | 0 | 49876 / 0 / 0 / 0 |
+| town | 27862 | 0 | 2.0e-15 | 0 | 17430 / 6073 / 0 / 0 |
+
+No float clip, no plane shift, no clip out of room, no plane refused, no job in floats (37819, 121410, 99570 and 40704
+exact clips). That is C8's exit check on these rungs. What the validators cannot see until C6 and C7: the physics
+hulls are still quickhull's (it welds vertices up to 49 um apart: `TestHullFromFaces` measures the shaving), and welds
+between pieces are still GJK's.
+
+### Speed (Spark, gcc 13, 600 ticks)
+
+Base is c897ee8 (floats throughout), head is C5b1 with the fixes before C5b2.
+
+Recorded jobs replayed alone (`--replay-fractures --repeat 3`, each build on its own recording; job CPU ms summed):
+
+| rung | build | jobs | cells out | pattern | merge | hulls | total | per job us |
+|---|---|---|---|---|---|---|---|---|
+| walls | base / head / C5b2 | 237 / 275 / 362 | 1656 / 1844 / 1913 | 2.2 / 3.1 / 4.3 | 3.3 / 6.8 / 6.3 | 2.2 / 2.8 / 3.3 | 8.3 / 13.3 / 14.7 | 35 / 48 / 41 |
+| keep | | 626 / 668 / 653 | 2699 / 2807 / 2769 | 10.6 / 11.6 / 14.1 | 49.6 / 54.0 / 42.7 | 8.6 / 9.4 / 10.2 | 69.5 / 75.8 / 67.9 | 111 / 114 / 104 |
+| barrage | | 3165 / 3573 / 3740 | 20046 / 21591 / 21237 | 27.2 / 31.7 / 47.8 | 57.7 / 64.5 / 89.6 | 23.0 / 26.1 / 33.6 | 113.8 / 128.8 / 179.3 | 36 / 36 / 48 |
+| siege | | 2427 / 2342 / 2477 | 7742 / 7586 / 8000 | 34.0 / 33.5 / 44.6 | 147.6 / 143.7 / 124.8 | 25.6 / 25.0 / 31.3 | 209.2 / 204.2 / 202.8 | 86 / 87 / 82 |
+| town | | 850 / 824 / 914 | 8168 / 7728 / 7859 | 7.7 / 7.6 / 12.4 | 15.5 / 13.3 / 22.3 | 7.2 / 7.0 / 9.5 | 33.1 / 30.5 / 47.7 | 39 / 37 / 52 |
+
+The stone rungs cost what they did (keep -10%, siege -1%: the exact merge is cheaper there); the town's rungs cost a
+third to a half more per job (barrage +33%, town +41%). By pattern (barrage, us a job, head to C5b2): impact's pattern
+21 to 26 and merge 45 to 57, grain's pattern 15 to 18 and merge 20 to 38, masonry's pattern 6.3 to 8.6. A profile of
+town's jobs puts a fifth of the time in rounding vertices to their canonical floats (Voronoi cells are rounded, then
+the merged pieces again), an eighth in the merge hull's flats and a sixth in quickhull; and parents carry more vertices
+than they did (17.9 against 14.5 on barrage's impact jobs: see "For C6").
+
+The ladder, step avg ms. A rung's step time moves by a tenth or more when anything moves a fragment by a micrometre
+(more or fewer contacts awake), so each rung was run at seven fragment scales within 3e-5 of 1, and the medians
+compared (range in brackets, C5b2's):
+
+| rung | 1 worker: base / head / C5b2 | 8 workers: base / head / C5b2 |
+|---|---|---|
+| walls | 0.51 / 0.53 / 0.56 (0.50 to 0.71) | 0.48 / 0.49 / 0.50 (0.45 to 0.64) |
+| keep | 3.57 / 3.67 / 3.55 (3.51 to 3.66) | 2.98 / 3.03 / 2.99 (2.88 to 3.02) |
+| barrage | 6.74 / 6.28 / 6.24 (5.66 to 7.21) | 4.34 / 4.34 / 4.48 (4.17 to 4.79) |
+| siege | 9.39 / 9.23 / 9.55 (9.32 to 10.93) | 6.18 / 6.04 / 6.13 (6.00 to 6.43) |
+| town | 2.00 / 1.91 / 2.09 (1.97 to 2.37) | 1.69 / 1.65 / 1.79 (1.70 to 1.90) |
+
+Within 6% of base everywhere but walls at one worker (+10%, inside its own range of 0.44 to 0.61 on base). The ladder
+as recorded (`bench/timings/spark-d683.json`, best of 3 at scale 1) is one sample of those ranges: town reads +19% there
+because that run keeps 42% more contacts awake, and 1.97 to 2.37 across the seven.
+
+### Found on the way (each its own commit before C5b2, or part of it)
+
+- **A detonator below `hitSpeed`** (3a681a7) and **a structure under a rolling wheel** (6f72c2b): two engine bugs that
+  C5b1's micrometres uncovered.
+- **A joint a hair over its limit** (ef3f8b1): strain grew by the utilization less one, so a joint at 1.00024 creaked
+  for 69 s with its structure unsettled; it now strains by at least 1/300 a check.
+- **S5, the felled tower** (1666969, and C5b2's ten shots): with six shots the tower came down in three runs of four in
+  every build back to before 11a (each shot moved up to 4 cm: 40 of 54 on base, 89 of 108 on head, 76 of 108 on C5b2),
+  so the cut became ten shots and the limits were set from 108 perturbed runs (the catalogue's rule on perturbation).
+- **Fast rubble is `lpShove`**, not cells pushed apart at birth: light rubble in the way of a falling block is set to
+  1.1 times the block's speed where the rubble lies. On the tower a body passed 25 m/s in two runs of three in every
+  build (the most 46 m/s), each one rubble that had lain still for seconds. Cells that overlapped at birth would be
+  pushed apart in their first ticks, and the largest gain in speed in a body's first three ticks went down or stayed,
+  base to C5b2: walls 5.6 to 2.1 m/s, town 6.3 to 4.3, tower 5.8 to 4.3, barrage 9.2 to 6.0, siege 3.8 to 3.1, keep
+  3.3 to 3.1, lumber 2.1 to 1.0, ruins 1.8 to 1.6, track 4.5 to 4.6, mech 1.1, pile 1.1 to 1.6, yard 0.6 to 1.0.
+
+### For C6
+
+- **Vertex clusters compound.** C3 measured the exact merge's pieces at a tenth more vertices than the float merge's,
+  and a cell's average still is (walls 10.7 to 11.6, keep 14.9 to 16.6, barrage 10.1 to 11.1, siege 15.5 to 17.2, town
+  9.3 to 10.0). But a merged piece that breaks again hands its clusters to its cells, and their merges add more: the
+  largest cell went from 36 to 121 vertices on walls, 38 to 92 on keep, 48 to 114 on barrage, 46 to 88 on siege and 32
+  to 90 on town, and cells over 64 vertices from none to 6, 3, 27, 11 and 3.
+- **Cells past C6's limit exist now**: V + F - 2 > 128 for 2 cells on walls (9.3 m^3 of wall), 2 on keep, 6 on barrage
+  (36.6 m^3), 1 on siege, 1 on town; the most edges 183. Quickhull welds them today (every one has its hull). A hull
+  from the faces as they are would fail for them, and a failed hull is dust: C6 must weld the clusters (or C7's welds
+  must remove them first), not just measure them.
+- 9 merges in all were not tried for having more than 128 vertices together (walls 2, barrage 6, siege 1).
+- The render mesh drops a face's vertices within 0.1 mm of the one before (`LP_FACET_WELD`): a log's end drew 76
+  triangles for 40 vertices and draws 48 (40 in floats).
+
 ## What is left, and the owner's decisions for it (2026-10-07; written down 2026-11-27)
 
 These decisions lived only in a session's private notes until the move to the Spark. Steps C5 to C8 are as planned

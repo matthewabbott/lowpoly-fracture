@@ -824,8 +824,32 @@ bool lpShape_NearlyOverlap( const lpShape* a, const lpShape* b, float margin )
 	return lpPhys_HullDistance( a->vertices, a->vertexCount, b->vertices, b->vertexCount ) < margin;
 }
 
+bool lpShape_IsThin( const lpShape* shape )
+{
+	// The width is the least, over the faces, of how far the shape reaches behind the face's plane
+	float width = FLT_MAX;
+	for ( int f = 0; f < shape->faceCount; ++f )
+	{
+		lpPlane plane = shape->faces[f].plane;
+		float reach = 0.0f;
+		for ( int i = 0; i < shape->vertexCount; ++i )
+		{
+			float d = plane.offset - lpDot( plane.normal, shape->vertices[i] );
+			reach = d > reach ? d : reach;
+		}
+		width = reach < width ? reach : width;
+	}
+	return width < LP_HULL_MIN_WIDTH;
+}
+
 lpPhysHull* lpShape_CreateHull( const lpShape* shape )
 {
+	// No hull for a thin shape: Box3D's quickhull does not return for some slabs a micrometre or two thick
+	// (extern/box3d/PATCHES.md), and a body a fiftieth of Box3D's own contact slop thick is no use to physics
+	if ( lpShape_IsThin( shape ) )
+	{
+		return NULL;
+	}
 	return lpPhys_CreateHull( shape->vertices, shape->vertexCount, LP_PHYS_MAX_POINTS );
 }
 
