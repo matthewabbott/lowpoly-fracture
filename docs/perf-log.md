@@ -1462,3 +1462,14 @@ has a median of 2.0% pinned against 4.7% unpinned, its spread (max - min over me
 0.93 (siege, keep); at one worker the same within the noise (0.79 to 1.10). One worker stays noisy pinned on the two
 heaviest rungs, barrage 11% and siege 16%; the cores' 2.7% does not explain that much. A ladder took 25.3-26.8 s pinned,
 27.0-28.3 unpinned.
+
+## 2026-11-28 the Spark's timings recorded again, pinned (a break in the series; no hash changes)
+
+`bench/timings/spark-d683.json` again, at 937245c (the engine as at 89b6d78), `tools/bench.py --workers 1,2,8 --repeat
+3 --update` pinned to the X925s (its `host.pinned` says 5-9,15-19; the hashes the same, 24 of 24, `bench/hashes.json`
+unwritten). **The Spark's timings before this entry and after it are not comparable**: the earlier ones were taken
+unpinned, and an A/B across this line measures the pinning. Against the unpinned record (90d0080+), step avg: one
+worker the same within the noise (-5% to +3%); eight workers 7-21% faster (walls -11%, town -15, pile -16, lumber
+-18, tower -14, ruins -19, yard -21, keep -9, barrage -19, siege -7, track -12, mech -18), as the five-and-five
+measurement above found (-7% to -22%); two workers mostly faster (-3% to -34%, walls +17% and yard +6% the
+exceptions: two threads may land on two X925 or on an X925 and an A725 unpinned, so that column was the noisiest).
