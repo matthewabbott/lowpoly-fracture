@@ -1080,12 +1080,13 @@ static int TestAuthoredHulls( void )
 
 // Every authored part of every scene carries its exact form: a valid exact polyhedron that the shape gives back value
 // for value (the same digest again), none left float. Measured for C6: float vertices that coincide or lie closer
-// than the grid step (the clusters of snapped point parts), what Box3D's quickhull makes of them (the piece's physics
-// hull is still quickhull's, of the rounded vertices), and what the exact form costs in memory.
+// than the grid step (the clusters of snapped point parts), what the piece's physics hull makes of them (since C6b
+// its own faces with those clusters welded, whull.h: as many vertices as quickhull kept, to seven in 35,000, and none
+// from fewer of its vertices), and what the exact form costs in memory.
 static int TestExactShapes( void )
 {
 	lpXPoly* x = malloc( sizeof( lpXPoly ) );
-	int pieces = 0, floats = 0, invalid = 0, changed = 0, noHull = 0, hullFaceDiffs = 0;
+	int pieces = 0, floats = 0, invalid = 0, changed = 0, noHull = 0, hullFaceDiffs = 0, reduced = 0;
 	int64_t vertices = 0, hullVertices = 0, sameFloat = 0, underGrid = 0, floatBytes = 0, exactBytes = 0;
 	int64_t pointVertices = 0, pointHullVertices = 0;
 	for ( int scene = 0; scene < lp_sceneCount; ++scene )
@@ -1094,6 +1095,7 @@ static int TestExactShapes( void )
 		lpWorld* world = lpCreateWorld( &def );
 		lpBuildScene( world, scene );
 		floats += world->floatParts;
+		reduced += world->reducedHulls;
 		for ( int i = 0; i < world->pieces.count; ++i )
 		{
 			const lpPiece* piece = world->pieces.data + i;
@@ -1140,17 +1142,18 @@ static int TestExactShapes( void )
 		ENSURE( lpWorld_Validate( world ) );
 		lpDestroyWorld( world );
 	}
-	printf( "  %d authored pieces: %d float, %d invalid, %d changed by a round trip, %d without a physics hull\n", pieces, floats,
-			invalid, changed, noHull );
-	printf( "  %lld vertices, %lld on Box3D's hulls (parts that are not boxes: %lld, %lld); %lld pairs of one shape on the same "
-			"float, %lld closer than the grid step\n",
+	printf( "  %d authored pieces: %d float, %d invalid, %d changed by a round trip, %d without a physics hull, %d with a "
+			"reduced one\n",
+			pieces, floats, invalid, changed, noHull, reduced );
+	printf( "  %lld vertices, %lld on their physics hulls (parts that are not boxes: %lld, %lld); %lld pairs of one shape "
+			"on the same float, %lld closer than the grid step\n",
 			(long long)vertices, (long long)hullVertices, (long long)pointVertices, (long long)pointHullVertices,
 			(long long)sameFloat, (long long)underGrid );
 	printf( "  %d pieces whose physics hull has another number of faces than the shape\n", hullFaceDiffs );
 	printf( "  a shape's memory: %.0f bytes before, %.0f with its exact form (+%.0f%%)\n", (double)floatBytes / pieces,
 			(double)( floatBytes + exactBytes ) / pieces, 100.0 * (double)exactBytes / (double)floatBytes );
 	free( x );
-	ENSURE( pieces > 4000 && floats == 0 && invalid == 0 && changed == 0 && noHull == 0 );
+	ENSURE( pieces > 4000 && floats == 0 && invalid == 0 && changed == 0 && noHull == 0 && reduced == 0 );
 	return 0;
 }
 

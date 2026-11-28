@@ -958,6 +958,7 @@ typedef struct GrowthRun
 	int mergeRefusals; // merges refused for their piece's edges (LP_MERGE_MAX_EDGES)
 	int hullFails;
 	float hullFailVolume;
+	int hullsReduced; // hulls of fewer of their cell's vertices (whull.h's second step)
 	int floatJobs;
 	int target;	   // the piece being hit
 	bool split;	   // it broke
@@ -973,6 +974,7 @@ static void GrowthHook( void* context, const lpFractureJob* job )
 	run->mergeRefusals += job->stats.mergeTooManyEdges;
 	run->hullFails += job->stats.hullFailsLarge + job->stats.hullFailsOther;
 	run->hullFailVolume += job->stats.hullFailVolume;
+	run->hullsReduced += job->stats.hullsReduced;
 	run->floatJobs += job->stats.floatJobs;
 	for ( int i = 0; i < job->cellCount && job->cellCount >= 2; ++i )
 	{
@@ -1117,10 +1119,10 @@ static int TestMergedPiecesBounded( void )
 		deep += reached[generation];
 	}
 	printf( "    %d lineages of %d generations (%d reached the sixth, %d the eighth): %d jobs, %d cells; the largest %d vertices "
-			"and %d edges (the bound %d); %d merges refused for their edges; %d cells without a hull, %.4f m^3; mean cell "
-			"vertices by generation",
+			"and %d edges (the bound %d); %d merges refused for their edges; %d cells without a hull, %.4f m^3; %d reduced "
+			"hulls; mean cell vertices by generation",
 			lineages, generations, deep, reached[generations], run.jobs, run.cells, run.maxVertices, run.maxEdges,
-			LP_MERGE_MAX_EDGES, run.mergeRefusals, run.hullFails, (double)run.hullFailVolume );
+			LP_MERGE_MAX_EDGES, run.mergeRefusals, run.hullFails, (double)run.hullFailVolume, run.hullsReduced );
 	for ( int generation = 1; generation <= generations; ++generation )
 	{
 		printf( " %.1f", run.cellsAt[generation] > 0 ? (double)run.verticesAt[generation] / run.cellsAt[generation] : 0.0 );
@@ -1130,13 +1132,15 @@ static int TestMergedPiecesBounded( void )
 	ENSURE( deep >= lineages * 3 / 4 );
 	ENSURE( run.floatJobs == 0 );
 	ENSURE( run.mergeRefusals >= 1 );
-	// No piece of more edges than a physics hull holds, and no stone lost for want of a hull
+	// No piece of more edges than a physics hull holds, no stone lost for want of a hull, and every hull from its
+	// cell's own faces (none of fewer of its vertices)
 	ENSURE( run.maxEdges <= LP_MERGE_MAX_EDGES );
 	ENSURE( run.hullFails == 0 && run.hullFailVolume == 0.0f );
+	ENSURE( run.hullsReduced == 0 );
 	return 0;
 }
 
-// What lpShape_CreateHullWelded made of the cells of a run that need a hull (whull.h)
+// The hulls a run's jobs made for the cells that need one (lpShape_CreateHull, whull.h), measured against their cells
 typedef struct CellHulls
 {
 	GrowthRun growth; // first: GrowStone's context is this
@@ -1159,25 +1163,25 @@ static void CellHullsHook( void* context, const lpFractureJob* job )
 		{
 			continue;
 		}
-		lpHullReport report;
-		lpPhysHull* hull = lpShape_CreateHullWelded( cell, &report );
+		const lpPhysHull* hull = job->hulls[i]; // the job's own: what the piece will collide with
 		run->cells += 1;
 		if ( hull == NULL )
 		{
 			run->none += 1;
 			continue;
 		}
+		lpHullReport report;
+		lpPhysHull_Measure( hull, cell, &report );
 		run->invalid += lpPhys_IsValidHull( hull ) ? 0 : 1;
-		run->faces += report.path == lp_hullPathFaces ? 1 : 0;
-		run->welded += report.welded ? 1 : 0;
-		run->reduced += report.path == lp_hullPathReduced ? 1 : 0;
+		run->faces += job->hullPaths[i] == lp_hullPathFaces ? 1 : 0;
+		run->welded += job->hullWelded[i] ? 1 : 0;
+		run->reduced += job->hullPaths[i] == lp_hullPathReduced ? 1 : 0;
 		run->maxEdges = report.edgeCount > run->maxEdges ? report.edgeCount : run->maxEdges;
 		run->offPlane = report.offPlane > run->offPlane ? report.offPlane : run->offPlane;
 		run->outside = report.outside > run->outside ? report.outside : run->outside;
 		run->cut = report.cut > run->cut ? report.cut : run->cut;
 		float off = fabsf( report.volume - cell->volume ) / cell->volume;
 		run->volumeOff = off > run->volumeOff ? off : run->volumeOff;
-		lpPhys_DestroyHull( hull );
 	}
 }
 
@@ -1198,9 +1202,9 @@ static int CheckCellHulls( const char* what, const CellHulls* run )
 	return 0;
 }
 
-// The physics hull of milestone 11a's C6, on the cells the engine makes: every cell that needs a hull, of three
-// bombarded scenes and of a stone block broken through eight generations, gets one from its own faces welded
-// (lpShape_CreateHullWelded), none by the reduced step and none without
+// The physics hull of milestone 11a's C6, as the engine makes it: every cell that needs a hull, of three bombarded
+// scenes and of a stone block broken through eight generations, has one from its own faces welded (the job's own
+// hull, lpShape_CreateHull), none by the reduced step, none by quickhull and none without
 static int TestCellHulls( void )
 {
 	const int scenes[3][2] = { { lp_sceneKeep, 4 }, { lp_sceneTown, 3 }, { lp_sceneLumber, 12 } };

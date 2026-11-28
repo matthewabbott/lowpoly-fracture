@@ -742,22 +742,63 @@ void lpPhysHull_Measure( const lpPhysHull* hull, const lpShape* shape, lpHullRep
 	report->cut = (float)cut;
 }
 
+// The two steps, and which of them made the hull
+static lpPhysHull* lpHullBySteps( const lpShape* shape, lpHullPath* path, bool* welded )
+{
+	*path = lp_hullPathNone;
+	*welded = false;
+	if ( lpShape_IsThin( shape ) )
+	{
+		return NULL;
+	}
+	lpPhysHull* hull = lpShape_CreateHullFaces( shape, LP_HULL_WELD, welded );
+	*path = lp_hullPathFaces;
+	if ( hull == NULL )
+	{
+		hull = lpShape_CreateHullReduced( shape, LP_HULL_MAX_POINTS );
+		*path = hull != NULL ? lp_hullPathReduced : lp_hullPathNone;
+		*welded = false;
+	}
+	return hull;
+}
+
+lpPhysHull* lpShape_CreateHull( const lpShape* shape, lpHullPath* path, bool* welded )
+{
+	lpHullPath localPath = lp_hullPathNone;
+	bool localWelded = false;
+	lpPhysHull* hull;
+	if ( shape->planes != NULL )
+	{
+#if !defined( NDEBUG ) || defined( LP_FORCE_ASSERT )
+		lpHullReport report; // measured, and its planes asserted
+		hull = lpShape_CreateHullWelded( shape, &report );
+		localPath = report.path;
+		localWelded = report.welded;
+#else
+		hull = lpHullBySteps( shape, &localPath, &localWelded );
+#endif
+	}
+	else
+	{
+		hull = lpShape_CreateHullQuick( shape );
+		localPath = hull != NULL ? lp_hullPathQuick : lp_hullPathNone;
+	}
+	if ( path != NULL )
+	{
+		*path = localPath;
+	}
+	if ( welded != NULL )
+	{
+		*welded = localWelded;
+	}
+	return hull;
+}
+
 lpPhysHull* lpShape_CreateHullWelded( const lpShape* shape, lpHullReport* report )
 {
 	lpHullReport local;
 	memset( &local, 0, sizeof( local ) );
-	lpPhysHull* hull = NULL;
-	if ( lpShape_IsThin( shape ) == false )
-	{
-		hull = lpShape_CreateHullFaces( shape, LP_HULL_WELD, &local.welded );
-		local.path = lp_hullPathFaces;
-		if ( hull == NULL )
-		{
-			hull = lpShape_CreateHullReduced( shape, LP_HULL_MAX_POINTS );
-			local.path = hull != NULL ? lp_hullPathReduced : lp_hullPathNone;
-			local.welded = false;
-		}
-	}
+	lpPhysHull* hull = lpHullBySteps( shape, &local.path, &local.welded );
 #if !defined( NDEBUG ) || defined( LP_FORCE_ASSERT )
 	bool measure = hull != NULL;
 #else

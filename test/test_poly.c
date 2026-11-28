@@ -194,7 +194,7 @@ typedef struct HullTally
 // has the volume and centroid quickhull finds for the same points
 static int CheckHullFromFaces( const lpShape* shape, HullTally* tally )
 {
-	lpPhysHull* quick = lpShape_CreateHull( shape );
+	lpPhysHull* quick = lpShape_CreateHullQuick( shape );
 	lpPhysHull* hull = lpShape_CreateHullFromFaces( shape );
 	int edges = shape->vertexCount + shape->faceCount - 2;
 	tally->shapes += 1;
@@ -1215,7 +1215,7 @@ static int TestHullFromFacesCost( void )
 			for ( int i = 0; i < count; ++i )
 			{
 				lpPhysHull* hull =
-					builder == 0 ? lpShape_CreateHull( shapes[i] ) : lpShape_CreateHullFromFaces( shapes[i] );
+					builder == 0 ? lpShape_CreateHullQuick( shapes[i] ) : lpShape_CreateHullFromFaces( shapes[i] );
 				if ( hull != NULL )
 				{
 					built[builder] += 1;

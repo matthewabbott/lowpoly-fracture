@@ -842,7 +842,7 @@ bool lpShape_IsThin( const lpShape* shape )
 	return width < LP_HULL_MIN_WIDTH;
 }
 
-lpPhysHull* lpShape_CreateHull( const lpShape* shape )
+lpPhysHull* lpShape_CreateHullQuick( const lpShape* shape )
 {
 	// No hull for a thin shape: Box3D's quickhull builds none for most slabs under 30 um thick and for one in a hundred
 	// up to 0.1 mm (it collapses them; extern/box3d/PATCHES.md), and for none of 746,834 solids of 0.1 mm or more

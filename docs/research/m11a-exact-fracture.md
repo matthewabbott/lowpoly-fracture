@@ -1599,6 +1599,146 @@ nothing moving at the 20th second in any run. C6b runs them again.
   cell without a hull or with an invalid one is a violation, and `tools/check-fractures.py --strict` also fails on a
   reduced hull. On the four rungs at 1 and 8 workers: 23,872 cells, all from their faces, none reduced.
 
+### C6b: the engine's hulls from the faces (2026-11-28; every hash changes)
+
+`lpShape_CreateHull( shape, &path, &welded )` (`src/whull.h`) is now the engine's one way to a physics hull, at both
+places that make one: the fracture job's hull loop (`src/fracture.c`) and `lpCreatePieceShape` (`src/world.c`:
+authored parts, spawned templates, a piece that had no hull yet). An exact shape goes through C6a's two steps (its
+own faces with the vertices of one corner welded; else a hull of fewer of its vertices); a float shape (a piece
+past +-128 m, an authored part that could not be made exact: none of 4252) keeps quickhull, renamed
+`lpShape_CreateHullQuick`. In builds with asserts every hull the engine makes is measured and asserted (a face's
+vertex within 10 um of its plane, no vertex outside a plane). Quickhull is still called for an authored point
+part's shape when its object is made (`lpMakePartShape`, C8), by the float merge of a float job, and by tests that
+compare against it; GJK stays until C7.
+
+**Every hash changes, all 24 (state and solver), on purpose.** Three things differ from quickhull's hull:
+- the order of a hull's vertices, faces and edges. A box's hull from its faces has quickhull's 8 points and 6 planes
+  in another order, and contact points, their order and their warm starts follow it. That alone moves the mech,
+  whose parts are all boxes (36 pieces, none differing from quickhull's in a count, the volume or the centre);
+- which vertices of a cluster stand: on the 4252 authored pieces the hulls have 35,151 vertices where quickhull kept
+  35,144 (of 38,126). Per scene, pieces whose hull has other counts than quickhull's: walls 1 of 42, town 2 of 1150,
+  pile 3 of 513, lumber 1 of 81, none elsewhere; welded: pile 161, town 17, lumber 8, tower 3, walls 2. Volumes
+  agree within 8.9e-6, centres within 1.6 um, and no vertex of one lies more than 1.3 um outside the other;
+- the planes, which are the cell's own and not quickhull's fit through the vertices it kept.
+
+**Counted, so that a regression shows.** `lpFractureStats` gains `hullsFaces`, `hullsWelded`, `hullsReduced`,
+`hullsQuick` and `reducedVolume`; the job keeps each cell's path (`hullPaths`, `hullWelded`; never hashed). Check h
+of `--check-fractures` no longer builds a second hull: it measures the job's own. `tools/check-fractures.py` prints
+them with the volume the reduced hulls leave out and fails on a cell without a hull or with an invalid one, with
+`--strict` on a reduced one; `lpf_bench --growth` exits 5 on a reduced hull; the world counts the reduced hulls it
+builds outside jobs (`reducedHulls`, none: `TestExactShapes`); F22 asks for no reduced hull.
+
+| rung, 1 and 8 workers alike | cells that need a hull | from faces (welded) | reduced, m^3 left out | quickhull | none | most edges | off plane, mm | outside, mm | volume off |
+|---|---|---|---|---|---|---|---|---|---|
+| keep | 2218 | 2218 (328) | 0, 0 | 0 | 0 | 94 | 0.0101 | 0.0013 | 1.1e-5 |
+| barrage | 13263 | 13263 (1399) | 0, 0 | 0 | 0 | 102 | 0.0100 | 0.0011 | 1.6e-5 |
+| siege | 5378 | 5378 (972) | 0, 0 | 0 | 0 | 89 | 0.0101 | 0.0013 | 1.4e-5 |
+| town | 3922 | 3922 (266) | 0, 0 | 0 | 0 | 66 | 0.0098 | 0.0010 | 2.2e-5 |
+
+No violations, no volume lost by no rule (`hullFailVolume` 0), no thin cell. `lpf_bench --growth` (200 lineages, ten
+generations) on stone and plaster at both hits, brick, wood and concrete: 277,051 jobs, 225,763 cells, none without
+a hull, none reduced, none past 128 edges. With asserts on (`LP_FORCE_ASSERT`): the whole of `lpf_test`, 3 million
+seeds of `TestWeldedHullThin` and six rungs of the bench pass.
+
+**Speed.** The recorded jobs of C5's close (`rec/*_e.lpfr`), replayed alone by the three builds (CPU ms, best of 3;
+C6a / the double sums / C6b). A job's digest covers its hulls, so the jobs that have one replay to another digest
+(walls 218 of 342, keep 261 of 574, barrage 1824 of 3099, siege 674 of 2001, town 555 of 768); the cells are the
+same.
+
+| rung | hulls | whole jobs |
+|---|---|---|
+| walls | 3.0 / 3.0 / 1.2 | 12.1 / 12.1 / 10.2 |
+| keep | 8.0 / 8.2 / 3.1 | 39.7 / 40.7 / 35.0 |
+| barrage | 24.5 / 24.4 / 9.8 | 103.9 / 102.2 / 87.4 |
+| siege | 19.7 / 19.9 / 7.5 | 96.2 / 96.5 / 83.6 |
+| town | 5.9 / 6.0 / 2.5 | 24.2 / 24.2 / 20.5 |
+
+The hull stage costs 40% of what it did and the jobs a seventh less, as the design expected. The ladder on the
+Spark, medians of seven fragment scales, step average and (worst tick), ms; C6a / the double sums / C6b:
+
+| rung | 1 worker | 2 workers | 8 workers |
+|---|---|---|---|
+| walls | 0.57 / 0.52 / 0.52 (5.4 / 5.6 / 4.9) | 0.63 / 0.59 / 0.57 (5.0 / 4.8 / 4.1) | 0.52 / 0.48 / 0.49 (4.5 / 3.4 / 3.9) |
+| keep | 3.31 / 3.41 / 3.27 (14.4 / 14.4 / 13.7) | 3.33 / 3.44 / 3.23 (11.7 / 12.0 / 11.1) | 2.93 / 3.02 / 2.90 (9.1 / 9.3 / 8.8) |
+| barrage | 6.59 / 6.56 / 6.53 (13.7 / 13.9 / 13.1) | 5.47 / 5.57 / 5.22 (12.2 / 11.4 / 10.4) | 4.17 / 4.22 / 4.14 (9.4 / 9.6 / 9.4) |
+| siege | 8.47 / 7.82 / 8.50 (21.3 / 19.8 / 22.3) | 6.69 / 7.18 / 7.07 (15.4 / 17.3 / 17.6) | 5.23 / 5.32 / 5.24 (12.7 / 12.6 / 13.0) |
+| town | 1.85 / 1.97 / 1.90 (6.6 / 6.8 / 6.4) | 2.02 / 2.07 / 2.03 (6.4 / 6.3 / 6.7) | 1.63 / 1.68 / 1.61 (5.6 / 6.1 / 6.1) |
+| tower | 1.00 / 1.76 / 1.69 (5.3 / 8.0 / 7.0) | 1.10 / 1.68 / 1.52 (4.8 / 6.9 / 6.4) | 0.85 / 1.10 / 1.09 (4.1 / 6.0 / 5.4) |
+| pile | 1.22 / 1.26 / 1.24 (5.2 / 5.6 / 5.4) | 1.35 / 1.38 / 1.42 (4.7 / 4.9 / 5.3) | 0.83 / 0.84 / 0.85 (3.4 / 3.1 / 3.8) |
+| lumber | 0.09 / 0.11 / 0.10 (1.5 / 2.0 / 1.6) | 0.12 / 0.14 / 0.12 (1.7 / 2.1 / 1.7) | 0.13 / 0.16 / 0.14 (1.6 / 2.3 / 1.6) |
+
+Each column is another run of a chaotic rung (the three builds do not share one simulation), so the table says only
+that nothing moved: collision costs what it did (the hulls are quickhull's size), and the hull stage's saving is a
+few hundredths of a millisecond a step. (The tower's jump is the double sums' run, explained there.)
+
+**The review's evidence (g).**
+
+*The fastest debris*, m/s, the median of seven fragment scales and (the worst), before (the double sums) and after:
+walls 19.1 (21.2) and 19.5 (33.9: a piece that left the ground slab and fell for four seconds), town 19.8 (20.0)
+and 19.9 (20.0), pile 26.8 (26.9) and 22.6 (26.0), lumber 21.1 (26.1) and 16.4 (20.6), tower 19.5 (27.2) and 22.7
+(23.6), ruins 18.4 and 18.4, yard 30.1 (30.5) and 30.1 (30.1), keep 18.3 (19.1) and 18.1 (22.0), barrage 22.4
+(22.4) and 20.1 (25.2), siege 21.5 and 23.4, track 27.8 (30.4) and 27.9 (58.6: below), mech 12.0 and 12.6. Bodies
+that gain over 5 m/s in their first three ticks: 55 of 213,529 births before, 46 of 213,676 after; the largest such
+gain 13.2 and 12.5 m/s.
+
+*Overlap at birth*, taken from the physics engine itself: every contact point of a debris body in the step it is
+born, against another cell of the same fracture job (on any body), by its depth. The review expected the welded
+hulls to bring birth overlaps down. They cannot, because the hulls were never their cause, and the measure says
+what is:
+- With the keeper merge switched off (every material's `mergeSlack` 0, so that every cell is one cell of its job's
+  tiling), 84 runs each: 692,991 such points before, 6 of them deeper than 3 um (all on the town, up to 41 mm,
+  not looked into); 690,808 after, none deeper than 3 um, the deepest 2 um. So cells that tile do not overlap at
+  birth, whoever builds their hulls, bar those six.
+- With the merge as it ships: 583,963 points before, 35,585 of them (6.1%) deeper than 5 mm, the deepest 0.68 m;
+  590,933 after, 35,612 deeper than 5 mm (6.0%), the deepest 1.02 m. Rung by rung the same before and after (keep
+  4626 and 4405, barrage 10,885 and 10,351, siege 9724 and 10,524, town 4799 and 4760). On the keep's own run all 806 points
+  deeper than 10 um have a body of several pieces on the other side: a keeper on the parent's body.
+
+That overlap is the keeper merge's, by design: a merged keeper is the convex hull of its cells, accepted while the
+hull is no more than the material's `mergeSlack` larger than they are (8% for stone, 30% for wood) and holds no
+ejected cell's centroid. So it may cover any part of an ejected neighbour but its centre, and the neighbour is born
+inside it by centimetres to a metre; the merged keepers of one piece overlap each other the same way, which shows
+when they later come apart (the "deep overlap right after a split" of the roadmap's squeezed block). Not changed
+here. A merge that refused a piece reaching into a cell it does not take can be tested exactly now; it changes the
+look of every break and every hash, so it is put to the owner ("What is left").
+
+*S5's 108 perturbed runs* (fifth set; all hashes changed, so the earlier four were not comparable run for run):
+the tower comes down in 108 of 108 (538 of 540 over the five sets). Highest stone left 7.79 m (seed 55; over the
+7.5 m watch line as seed 44 was at the double sums, under the limit of 8 m, which stays), 9 runs over 5 m. At 20 s
+no body moves in 105 runs and one at most. Kicks (the largest gain in a step after the shots), the median and the
+five largest: 9.1 and 12.6, 12.6, 13.1, 13.3, 15.4 m/s before; 9.3 and 13.6, 15.5, 17.7, 19.3, 38.6 after. Fastest
+above the ground, the median and the largest: 25.1 and 32.9 before, 24.8 and 41.5 after. The 38.6 and the 41.5 are
+one event, seed 83, and S5 fails in that run on both limits (25 and 40 m/s): a 69 kg block lying under a 29 t
+section of the fallen tower leaves upward at 41.5 m/s in the step in which the 285 kg piece it lies on splits from
+its body (tick 179). It is the squeezed block of seed 46 again (roadmap), the second in 540 runs, and not a hull's
+doing as far as can be told: nothing about the hulls differs by more than 10 um. Recorded in the catalogue's row,
+not tuned.
+
+*On the track*, the ladder's own run after C6b has the same class of event: a wheel torn off at tick 255 is run
+over by its own 1.7 t car at tick 292 and leaves downward at 58.6 m/s (14 of 60 fragment scales share that run up to
+there; none of 60 before, where that wheel stayed on).
+
+*The settling drop* of a freshly broken stack: none to see in the contact sheets (the brick wall's hole F19, the
+walls F9, the tower S5, the keep and the town under bombardment, each before and after, looked at), and none to
+expect: a hull's vertices are the cell's own, at most 1.3 um inside or outside its planes, so a stack of hulls
+stands where the cells do.
+
+**Tests that moved**, by the catalogue's rule on knife edges (each run again perturbed, before and after):
+- V10 `TestTrackLap`: one car lost two wheels on the crates' wreckage. With the cars' velocities moved by parts in
+  ten thousand at the start, all three cars lap whole in 18 runs of 25 before and in 18 of 25 after; two of three
+  in all 50. Luck, so the outcome now asks for two of three, and the row says what stops a car.
+- R9 `TestRigLosesLegs`, with the right front and rear legs off. Not luck: from 16 starting places the mech before
+  C6b stalls, takes to its belly and makes 0.09 to 0.20 m/s; after, it never stalls long enough to, stays on its
+  feet and goes crabwise, 2.0 to 2.6 m across in 10 s and 0.03 m/s backward, in all 16. Quickhull for the authored
+  parts alone puts the old behaviour back, and the parts are boxes whose hulls differ only in the order of their
+  vertices. So which regime the four-leg gait falls into hangs on contact detail: `gait.c` counts a stall in
+  consecutive ticks, and one lurch while stepping starts the count again. The clause is reworded for now (it stays
+  up and moves, forward or crabwise); the lead's ruling is that crabwise is not walking, and the stall is to be
+  judged over a window in the next commit, with the clause put back.
+- `TestLockstepPair` and `lpf_bench --inject-desync` nudged the first moving piece of debris by one ulp; that is now
+  a piece sliding to rest, whose ulp rounds away in the next step, leaving no desync to find. They nudge the
+  fastest piece instead, and the test says so when the two worlds are the same again a step after the nudge.
+
 ## What is left, and the owner's decisions for it (2026-10-07; written down 2026-11-27)
 
 These decisions lived only in a session's private notes until the move to the Spark. Steps C5 to C8 are as planned
@@ -1666,8 +1806,20 @@ the vertices of one corner welded along edges under 0.1 mm, a hull of fewer of t
 fallback, quickhull out of the step for exact shapes.
 - **C6a, done 2026-11-28 (no hash change):** `lpShape_CreateHullWelded` (`src/whull.h`), its tests and the hull
   census in `--check-fractures`; called by nothing in the engine yet. "C6a" above.
-- **C6b (every hash changes):** `lpShape_CreateHull` takes that path for exact shapes, with the evidence listed in
-  the design and the review.
+- **C6b, done 2026-11-28 (every hash changed):** `lpShape_CreateHull` takes that path for exact shapes, cells and
+  authored parts alike; no hull reduced, none refused, the hull stage at 40% of its cost. "C6b" above, with the
+  evidence the review asked for.
+- **Left by C6b, for the owner or a later commit:**
+  - The keeper merge makes pieces that overlap their neighbours (a merged keeper is the hull of its cells and may
+    cover any part of an ejected cell but its centre): 6% of the contact points between one job's cells at birth
+    are deeper than 5 mm, up to a metre. It is the overlap at birth that is left, the hulls have none. A merge that
+    refuses a piece reaching into a cell it does not take would end it, at the price of the look and every hash.
+  - R9: a mech with two legs off one side makes headway only when it stalls long enough to crawl; the stall is to
+    be judged over a window of ticks (the commit after C6b).
+  - V10: a pass over the crates' wreckage at 14 m/s tears a wheel or two off a car (14 cars of 150 perturbed
+    passes, before C6b and after alike); the outcome asks for two cars of three until that is looked at.
+  - The squeezed block again (S5's seed 83 of the fifth set; a wheel under its own car on the track): roadmap,
+    "A block squeezed out from under a collapse".
 - **Needles, closed 2026-11-28 (every hash changed):** needles more than 4000 times as long as wide could be refused
   by Box3D's float mass sums, whoever built their faces; the sums are in double now and none is ("C6a", "The limit
   that is left"; `extern/box3d/PATCHES.md`).

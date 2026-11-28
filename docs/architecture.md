@@ -67,7 +67,9 @@ differs.
   course grid shared by the whole wall; bricks near the hit shatter, further ones come loose, the rest is cut into a
   plate above, a plate below and a run on each side of the hole per course, so holes are stair-stepped and the new
   bonds are mortar), and a **snap** (one tilted cut across an overloaded beam). Every cell is convex because it is an
-  intersection of half-spaces, so it is directly a Box3D hull: no convex decomposition at runtime.
+  intersection of half-spaces, so it is directly a Box3D hull: no convex decomposition at runtime, and since
+  milestone 11a's C6 no quickhull either: the hull is the cell's own faces, with the vertices of one corner (closer
+  than 0.1 mm along an edge) welded (`src/whull.h`).
 - Sliver absorption: tiny cells outside the damage radius have their sites dropped and the cells recomputed, which
   keeps the tiling exact.
 - Keeper merging (`lpMergeCells`): cells that stay on the piece merge while the convex hull of the pair is within
@@ -498,7 +500,8 @@ Box3D. It was read for ideas; no files were copied. Ideas taken from it, credite
 - freezing settled debris into static rubble that wakes on nearby events
 - the three-part site distribution (dense near the hit, a ring at the rim, far plates)
 
-Not taken: its renderer, stress solver, scheduler, hull builder (we use Box3D's quickhull, cached per piece).
+Not taken: its renderer, stress solver, scheduler, hull builder (a piece's hull is built from its own faces and
+cached per piece, `src/whull.h`; Box3D's quickhull is left to shapes without an exact form).
 
 ## Where to go next
 

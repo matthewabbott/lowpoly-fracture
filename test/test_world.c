@@ -1173,7 +1173,7 @@ static void PairStep( void* context, lpLockstep* lockstep, int64_t tick )
 
 // Runs a host and a peer of the bombarded walls over an in-memory link until the host has sent `ticks` ticks and both
 // have stepped them (or the session stops); the peer's world nudged at injectTick (-1: never). Returns the peer's body
-// nudged (-1: none).
+// nudged (-1: none; -2: nudged, and the two worlds were the same again a step later, so there is nothing to find).
 static int RunPair( int ticks, int injectTick, lpLockstep** hostOut, lpLockstep** peerOut, Sim* host, Sim* peer, lpMemoryLink** linkOut,
 					int* applied )
 {
@@ -1190,22 +1190,49 @@ static int RunPair( int ticks, int injectTick, lpLockstep** hostOut, lpLockstep*
 	lpLockstep_AddPeer( h, lpMemoryLink_End( link, 0 ) );
 	PairMachine machineHost = { host->world, false, 0 }, machinePeer = { peer->world, true, 0 };
 	int nudged = -1;
+	bool compared = false;
 	for ( int round = 0; round < 20000; ++round )
 	{
 		bool sending = lpLockstep_GetClosed( h ) < ticks;
 		lpLockstep_Pump( h, PairStep, &machineHost, sending ? 1 : 0, 8 );
 		if ( (int)lpWorld_GetTick( peer->world ) == injectTick && nudged < 0 )
 		{
-			for ( int i = 0; i < lpWorld_GetBodyCapacity( peer->world ) && nudged < 0; ++i )
+			// The fastest piece of debris: one in flight, whose velocity the next step carries on. (The first one moving
+			// would do as well as it is lucky: one sliding to rest on the ground has its velocity made again by the
+			// contact solver, and an ulp of it can round away in a step, leaving the two worlds the same.)
+			float fastest = 0.01f;
+			for ( int i = 0; i < lpWorld_GetBodyCapacity( peer->world ); ++i )
 			{
 				lpBodyInfo info = lpWorld_GetBodyInfo( peer->world, i );
 				lpVec3 v = info.linearVelocity;
-				nudged = info.alive && info.kind == lp_kindDebris && info.awake && v.x * v.x + v.y * v.y + v.z * v.z > 0.01f ? i : -1;
+				float speed = v.x * v.x + v.y * v.y + v.z * v.z;
+				if ( info.alive && info.kind == lp_kindDebris && info.awake && speed > fastest )
+				{
+					nudged = i;
+					fastest = speed;
+				}
 			}
-			ENSURE( nudged >= 0 );
+			if ( nudged < 0 )
+			{
+				printf( "  no debris in flight to nudge at tick %d\n", injectTick );
+				break;
+			}
 			lpLab_NudgeVelocity( peer->world, nudged, 1 );
 		}
 		lpLockstep_Pump( p, PairStep, &machinePeer, 0, 8 );
+		if ( nudged >= 0 && compared == false && (int)lpWorld_GetTick( peer->world ) > injectTick &&
+			 lpWorld_GetTick( peer->world ) == lpWorld_GetTick( host->world ) )
+		{
+			// The nudge must have outlived a step, or there is no desync to find: say so here, not as "none found"
+			compared = true;
+			if ( lpWorld_Hash( host->world ) == lpWorld_Hash( peer->world ) )
+			{
+				printf( "  the nudge to body %d rounded away: the two worlds are the same again at tick %llu\n", nudged,
+						(unsigned long long)lpWorld_GetTick( peer->world ) );
+				nudged = -2;
+				break;
+			}
+		}
 		bool stopped = lpLockstep_GetState( h ) != lp_lockstepRunning && lpLockstep_GetState( h ) != lp_lockstepJoining;
 		bool done = sending == false && (int64_t)lpWorld_GetTick( host->world ) == lpLockstep_GetClosed( h ) &&
 					lpWorld_GetTick( peer->world ) == lpWorld_GetTick( host->world );
@@ -1248,6 +1275,7 @@ static int TestLockstepPair( void )
 		}
 		else
 		{
+			ENSURE( nudged >= 0 ); // a body was nudged and the two worlds differed a step later
 			const char* report = lpLockstep_GetReport( h );
 			char named[64];
 			snprintf( named, sizeof( named ), "bodies element %d ", nudged );

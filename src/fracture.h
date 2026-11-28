@@ -119,10 +119,17 @@ typedef struct lpFractureStats
 	int bondsByTag;		// through Voronoi face tags
 	int bondsByContact; // through the lpShape_Contact fallback
 
-	// Physics hulls of the cells that need one; a cell that gets none turns to dust
+	// Physics hulls of the cells that need one (lpShape_CreateHull, whull.h); a cell that gets none turns to dust
 	int hullsBuilt;
-	int hullFailsLarge; // the cell had more edges than Box3D's hull holds (128)
-	int hullFailsOther; // quickhull returned none for a cell that is neither (a needle, a collapsed hull)
+	int hullsFaces;		 // of them, from the cell's own faces (an exact cell's first step)
+	int hullsWelded;	 // of those, with vertices of a corner welded
+	int hullsReduced;	 // from fewer of the cell's vertices (its second step): expected none
+	int hullsQuick;		 // quickhull: a float cell's (floatJobs)
+	float reducedVolume; // m^3 the reduced hulls leave out of their cells (the piece keeps its exact shape: only its
+						 // physics hull is smaller)
+	int hullFailsLarge; // a float cell with more edges than Box3D's hull holds (128): quickhull gave none
+	int hullFailsOther; // no hull for a cell that is neither that nor thin: quickhull gave a float cell up, or both
+						// steps were refused for an exact one (never seen)
 	int hullFailsThin;	// thinner than 0.1 mm (lpShape_IsThin): no hull is asked for
 	float thinVolume;	// their volume, m^3 (in noHullVolume too)
 
@@ -266,6 +273,8 @@ typedef struct lpFractureJob
 	int cellSites[LP_MAX_SITES];
 	uint8_t cellClass[LP_MAX_SITES];
 	lpPhysHull* hulls[LP_MAX_SITES];
+	uint8_t hullPaths[LP_MAX_SITES]; // lpHullPath: how each hull was made (counted, and for the checks; never hashed)
+	bool hullWelded[LP_MAX_SITES];
 	int bondCount;
 	lpCellBond* bonds; // LP_MAX_CELL_BONDS
 	lpFractureStats stats;

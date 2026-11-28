@@ -13,6 +13,7 @@
 #include "fracture.h"
 #include "geom.h"
 #include "tasks.h"
+#include "whull.h"
 #include "world.h"
 #include "xhull.h"
 
@@ -546,10 +547,17 @@ bool lpCreatePieceShape( lpWorld* w, int pieceIndex, int bodyIndex )
 	uint64_t t0 = lpGetTicks();
 	if ( p->hull == NULL )
 	{
-		p->hull = lpShape_CreateHull( p->shape );
+		lpHullPath path;
+		p->hull = lpShape_CreateHull( p->shape, &path, NULL );
 		if ( p->hull == NULL )
 		{
 			return false;
+		}
+		if ( path == lp_hullPathReduced )
+		{
+			float kept = lpPhys_GetHullVolume( p->hull, NULL );
+			w->reducedHulls += 1;
+			w->reducedHullVolume += kept < p->shape->volume ? p->shape->volume - kept : 0.0f;
 		}
 	}
 	w->stats.hullMs += lpGetMilliseconds( t0 );

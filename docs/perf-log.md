@@ -1276,3 +1276,26 @@ hull's mass moves in its last bits, so all 24 hashes change, state and solver.
   scales alike, since they share the run up to the first fracture. With the shots every 9 to 16 ticks instead, the
   build before peaks at 933 to 2794 pieces (mean 1965) and this one at 1364 to 3017 (mean 2187), each lowest at a
   different period: the same spread. C6b's A/B has this commit as its own column.
+
+## 2026-11-28 milestone 11a C6b: the engine's hulls from the pieces' own faces (every hash changes)
+
+`lpShape_CreateHull` (`src/whull.h`) replaces quickhull for every exact shape, fracture cells and authored parts
+(`docs/research/m11a-exact-fracture.md`, "C6b"). All 24 hashes change: a hull's vertex, face and edge order, which
+vertices of a cluster stand, and its planes.
+
+- The recorded jobs of C5's close replayed alone (CPU ms, best of 3; C6a / the double sums / C6b), the hull stage:
+  walls 3.0 / 3.0 / 1.2, keep 8.0 / 8.2 / 3.1, barrage 24.5 / 24.4 / 9.8, siege 19.7 / 19.9 / 7.5, town 5.9 / 6.0 /
+  2.5; whole jobs 12.1 / 12.1 / 10.2, 39.7 / 40.7 / 35.0, 103.9 / 102.2 / 87.4, 96.2 / 96.5 / 83.6, 24.2 / 24.2 /
+  20.5. The stage at 40%, the jobs a seventh less.
+- The ladder on the Spark, medians of seven fragment scales, step average ms (worst tick), the double sums / C6b.
+  One worker: walls 0.52 / 0.52 (5.6 / 4.9), keep 3.41 / 3.27 (14.4 / 13.7), barrage 6.56 / 6.53 (13.9 / 13.1),
+  siege 7.82 / 8.50 (19.8 / 22.3; C6a 8.47 and 21.3), town 1.97 / 1.90 (6.8 / 6.4), tower 1.76 / 1.69 (8.0 / 7.0),
+  pile 1.26 / 1.24 (5.6 / 5.4), lumber 0.11 / 0.10 (2.0 / 1.6). Eight workers: walls 0.48 / 0.49 (3.4 / 3.9), keep
+  3.02 / 2.90 (9.3 / 8.8), barrage 4.22 / 4.14 (9.6 / 9.4), siege 5.32 / 5.24 (12.6 / 13.0), town 1.68 / 1.61 (6.1 /
+  6.1), tower 1.10 / 1.09 (6.0 / 5.4), pile 0.84 / 0.85 (3.1 / 3.8), lumber 0.16 / 0.14 (2.3 / 1.6). Two workers in
+  the research note. Nothing moved beyond the rungs' own spread: the hulls are quickhull's size, so collision costs
+  what it did, and the hull stage's saving is a few hundredths of a millisecond a step.
+- Walls' worst tick at one worker is still over 4.5 ms (4.9, the seven scales 4.8 to 5.6; base c897ee8 had 3.2):
+  to be looked into, as the lead asked.
+- No hull reduced or refused anywhere: the four checked rungs at 1 and 8 workers (24,781 cells), `--growth` on five
+  materials (225,763 cells), S5's 108 perturbed towers.

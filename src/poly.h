@@ -153,10 +153,11 @@ static inline bool lpBoxesTouch( lpAABB a, lpAABB b, float margin )
 			  a.lowerBound.z > b.upperBound.z + margin || b.lowerBound.z > a.upperBound.z + margin );
 }
 
-// The physics hull with the same vertices. Caller owns the result (lpPhys_DestroyHull). NULL on failure, and for a
-// thin shape (lpShape_IsThin).
+// Quickhull of the shape's vertices. Caller owns the result (lpPhys_DestroyHull). NULL on failure, and for a thin
+// shape (lpShape_IsThin). Since milestone 11a's C6b this is the hull of a float shape only (and what tests compare
+// against): a piece's hull is lpShape_CreateHull's (whull.h), from an exact shape's own faces.
 #define LP_HULL_MIN_WIDTH 1e-4f
-lpPhysHull* lpShape_CreateHull( const lpShape* shape );
+lpPhysHull* lpShape_CreateHullQuick( const lpShape* shape );
 
 // Thinner than LP_HULL_MIN_WIDTH (0.1 mm): behind one of its faces the shape reaches no farther than that. Such a
 // shape gets no physics hull, so a fracture cell that needs one turns to dust (a rule that removes volume, counted:

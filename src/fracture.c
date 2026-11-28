@@ -2,6 +2,7 @@
 
 #include "fracture.h"
 
+#include "whull.h"
 #include "xpattern.h"
 
 #include <float.h>
@@ -1857,6 +1858,8 @@ void lpFracture_RunJobIn( lpFractureJob* job, lpFractureWork* work )
 	for ( int i = 0; i < job->cellCount; ++i )
 	{
 		job->hulls[i] = NULL; // the job slot is reused: never leave a stale hull for lpFracture_FreeJob
+		job->hullPaths[i] = (uint8_t)lp_hullPathNone;
+		job->hullWelded[i] = false;
 	}
 	if ( job->cellCount < 2 )
 	{
@@ -1947,12 +1950,26 @@ void lpFracture_RunJobIn( lpFractureJob* job, lpFractureWork* work )
 	{
 		uint8_t cls = job->cellClass[i];
 		bool needsHull = cls == lp_cellKeep || cls == lp_cellLight || cls == lp_cellFull;
-		job->hulls[i] = needsHull ? lpShape_CreateHull( job->cells[i] ) : NULL;
+		lpHullPath path = lp_hullPathNone;
+		bool welded = false;
+		job->hulls[i] = needsHull ? lpShape_CreateHull( job->cells[i], &path, &welded ) : NULL;
+		job->hullPaths[i] = (uint8_t)path;
+		job->hullWelded[i] = welded;
 		if ( needsHull )
 		{
 			const lpShape* cell = job->cells[i];
-			bool large = cell->vertexCount + cell->faceCount - 2 > LP_MERGE_MAX_EDGES; // Box3D's B3_MAX_HULL_EDGES
+			// (a float cell's quickhull is refused past Box3D's B3_MAX_HULL_EDGES; an exact cell's hull is not)
+			bool large = cell->planes == NULL && cell->vertexCount + cell->faceCount - 2 > LP_MERGE_MAX_EDGES;
 			job->stats.hullsBuilt += job->hulls[i] != NULL ? 1 : 0;
+			job->stats.hullsFaces += path == lp_hullPathFaces ? 1 : 0;
+			job->stats.hullsWelded += path == lp_hullPathFaces && welded ? 1 : 0;
+			job->stats.hullsQuick += path == lp_hullPathQuick ? 1 : 0;
+			if ( path == lp_hullPathReduced )
+			{
+				float kept = lpPhys_GetHullVolume( job->hulls[i], NULL );
+				job->stats.hullsReduced += 1;
+				job->stats.reducedVolume += kept < cell->volume ? cell->volume - kept : 0.0f;
+			}
 			job->stats.hullFailsLarge += job->hulls[i] == NULL && large ? 1 : 0;
 			bool thin = job->hulls[i] == NULL && large == false && lpShape_IsThin( cell );
 			job->stats.hullFailsOther += job->hulls[i] == NULL && large == false && thin == false ? 1 : 0;
@@ -2001,6 +2018,8 @@ void lpFracture_RunJobIn( lpFractureJob* job, lpFractureWork* work )
 			job->cellSites[c] = -1;
 			job->cellClass[c] = lp_cellGhost;
 			job->hulls[c] = NULL;
+			job->hullPaths[c] = (uint8_t)lp_hullPathNone;
+			job->hullWelded[c] = false;
 		}
 	}
 	job->stats.chipMs = lpGetMillisecondsAndReset( &ticks );

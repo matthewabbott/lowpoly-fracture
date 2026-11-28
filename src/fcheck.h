@@ -122,12 +122,13 @@ typedef struct lpFractureCheck
 	// g. census of the output cells (in the object frame: the job's centre plus its poly)
 	lpShapeCensus census;
 
-	// h. hulls (milestone 11a, C6): every cell that needs one and is not thin, through lpShape_CreateHullWelded
-	// (src/whull.h), measured against its cell. Until C6b the engine's own hulls are still quickhull's.
+	// h. hulls (milestone 11a, C6): the job's own hull of every cell that needs one and is not thin
+	// (lpShape_CreateHull, src/whull.h), measured against its cell
 	int hullCells;
 	int hullsFaces;		// from the cell's own faces
 	int hullsWelded;	// of those, with vertices welded
 	int hullsReduced;	// from fewer of its vertices: expected none (tools/check-fractures.py --strict fails on one)
+	int hullsQuick;		// quickhull's, of a float cell (counted; its planes are not measured)
 	int hullsNone;		// no hull: a violation
 	int hullsInvalid;	// a hull the physics engine's validator refuses: a violation
 	int hullMaxEdges;
@@ -156,7 +157,8 @@ double lpFractureCheck_TilingExact( lpFractureCheck* check, const struct lpXPoly
 void lpFractureCheck_Overlap( lpFractureCheck* check, lpShape* const* cells, int count );
 void lpFractureCheck_Siblings( lpFractureCheck* check, const lpPoly* parent, lpShape* const* cells, int count );
 void lpFractureCheck_Cells( lpFractureCheck* check, lpShape* const* cells, int count ); // d, and the census
-void lpFractureCheck_Hull( lpFractureCheck* check, const lpShape* cell );				// h, for one cell that needs a hull
+// h, for one cell that needs a hull: the hull it got (NULL: none) and how it was made (lpHullPath, whull.h)
+void lpFractureCheck_Hull( lpFractureCheck* check, const lpShape* cell, const lpPhysHull* hull, int path, bool welded );
 void lpFractureCheck_Containment( lpFractureCheck* check, lpShape* const* inner, int innerCount, lpShape* const* outer,
 								  int outerCount );
 void lpFractureCheck_Chips( lpFractureCheck* check, const lpShape* cell, lpShape* const* chips, int count );

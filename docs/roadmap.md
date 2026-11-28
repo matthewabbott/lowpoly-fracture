@@ -1039,6 +1039,20 @@ after a split), recorded and not tuned away; the core of milestone 12 must not i
 `python3 tools/perturb-script.py scripts/tower_topple.txt 46`, at the commit that removed `lpShove`'s spin term, body
 914 from tick 105.
 
+A second one, at milestone 11a's C6b (seed 83 of that commit's 108 runs): a 69 kg block lying at 0.8 m under a 29 t
+section of the fallen tower gains 38.6 m/s in one step (tick 179, body 605) when the 285 kg piece it lies on splits
+from its body; the contact's four points carry 2900 N s between them, three of them at 8 to 16 cm of separation.
+And on the track (the ladder's own run at that commit): a wheel torn off at tick 255 is run over by its own 1.7 t
+car and leaves downward at 58.6 m/s (tick 292). The same class: a light body between heavy ones in the step a body
+is born or dies.
+
+Where the deep overlap after a split comes from (measured at C6b, `docs/research/m11a-exact-fracture.md`): not the
+physics hull (cells of one fracture job never overlap by more than 2 um at birth without the keeper merge), but
+the keeper merge. A merged keeper is the convex hull of its cells and may cover any part of a neighbouring cell
+but its centroid, so it reaches into the cells beside it by centimetres to a metre: 6% of the contact points
+between one job's cells at birth are deeper than 5 mm. A merge that refused a hull reaching into a cell it does
+not take (exactly testable since 11a) would end that; it is a change of look and of every hash, not made.
+
 ### Mining NVIDIA Blast for ideas
 
 Informs milestone 11b (cutting) and the fracture work after it; deferred out of milestone 11 by the owner

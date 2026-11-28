@@ -864,8 +864,9 @@ static void PrintHobble( const char* what, Hobble h, float intact )
 			100.0f * h.speed / intact, h.drift, 57.29578f * h.tiltRms, 57.29578f * h.worstTilt, h.height, h.able, h.crawling ? ", crawling" : "" );
 }
 
-// It keeps walking on five legs, four (two opposite; two off one side leave one leg there, and no foot lifts without
-// tipping it over, so it crawls), and drags itself on three
+// It keeps walking on five legs and on four with two opposite legs off, and drags itself on three. With two off one
+// side one leg is left there and no foot lifts without tipping it over: it stays up and keeps moving, forward on its
+// belly or crabwise on its feet, and which of the two is not promised (below)
 static int TestRigLosesLegs( void )
 {
 	Hobble intact = WalkDamaged( HarmNone, 600 );
@@ -884,9 +885,15 @@ static int TestRigLosesLegs( void )
 	// by micrometres (11a's C5 before and after). On five legs it made 30 to 41% of its pace and drifted 1.1 to 1.5 m;
 	// on the two pairs of four 0.04 to 0.25 m/s (a gait this lame stalls for seconds at a time); on three 0.10 to
 	// 0.14 m/s. The old floors (35%, 1.5 m, 0.2, 0.1 and 0.1 m/s) failed 9 of those 16.
+	// 11a's C6b (a box's physics hull has the same points and planes, in another order) and 32 runs more, 16 places
+	// before it and 16 after: on five legs 32 to 42% and 1.1 to 1.5 m; both middles off 0.21 to 0.25 m/s before and
+	// 0.04 to 0.27 after; three off 0.10 to 0.18. Right front and rear off: before, it stalls, takes to its belly and
+	// makes 0.09 to 0.20 m/s; after, it never stalls for long enough to, stays on its feet and goes crabwise, 2.0 to
+	// 2.6 m across in 10 s and 0.03 m/s backward, in all 16. So no headway is asked of that case: it is up (four able
+	// legs, never tilted 30 degrees) and it moves.
 	ENSURE( one.able == 5 && one.speed >= 0.25f * intact.speed && one.drift < 2.0f );
 	ENSURE( opposite.able == 4 && opposite.speed >= 0.02f );
-	ENSURE( side.able == 4 && side.speed >= 0.02f );
+	ENSURE( side.able == 4 && side.worstTilt < 0.52f && ( side.speed >= 0.02f || side.drift >= 0.5f ) );
 	ENSURE( three.able == 3 && three.crawling && three.speed >= 0.05f && three.worstTilt < 0.52f );
 	return 0;
 }

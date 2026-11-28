@@ -45,16 +45,25 @@ static void lpPairStep( void* context, lpLockstep* lockstep, int64_t tick )
 	}
 	if ( tick == m->injectTick )
 	{
+		// The fastest piece of debris: one in flight keeps its velocity through the step. (One sliding to rest has it
+		// made again by the contact solver, and an ulp can round away there: no desync to find.)
+		int body = -1;
+		float fastest = 0.01f;
 		for ( int i = 0; i < lpWorld_GetBodyCapacity( m->world ); ++i )
 		{
 			lpBodyInfo info = lpWorld_GetBodyInfo( m->world, i );
 			lpVec3 v = info.linearVelocity;
-			if ( info.alive && info.kind == lp_kindDebris && info.awake && v.x * v.x + v.y * v.y + v.z * v.z > 0.01f )
+			float speed = v.x * v.x + v.y * v.y + v.z * v.z;
+			if ( info.alive && info.kind == lp_kindDebris && info.awake && speed > fastest )
 			{
-				lpLab_NudgeVelocity( m->world, i, 1 );
-				printf( "injected: body %d's velocity nudged by one ulp before tick %lld\n", i, (long long)tick );
-				break;
+				body = i;
+				fastest = speed;
 			}
+		}
+		if ( body >= 0 )
+		{
+			lpLab_NudgeVelocity( m->world, body, 1 );
+			printf( "injected: body %d's velocity nudged by one ulp before tick %lld\n", body, (long long)tick );
 		}
 	}
 }

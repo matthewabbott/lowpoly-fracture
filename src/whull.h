@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-// A piece's physics hull from its own faces, without quickhull (milestone 11a, C6).
+// A piece's physics hull from its own faces, without quickhull (milestone 11a, C6). Since C6b it is the engine's:
+// lpShape_CreateHull, for every fracture cell that needs a hull and every authored part.
 //
 // An exact shape's floats carry clusters: where four or more of its planes pass within a fraction of a micrometre of
 // one point, the polyhedron has several vertices there, joined by edges far shorter than anything physics can use (a
@@ -51,11 +52,13 @@
 //
 // What gets no hull:
 // - A thin shape (lpShape_IsThin, under 0.1 mm), by rule, as before.
-// - A solid the physics engine's floats cannot weigh. Box3D sums a hull's volume, centre and inner radius in floats
-//   and refuses one whose volume or radius comes out not positive, whoever built its faces. That happens to needles:
-//   none of 4.2 million fuzzed solids up to 4000 times as long as wide, one in some hundreds at 8000 (quickhull's own
-//   hulls there: 7% refused), a few percent at 16000. The ladder's most slender cell is 2700 (a third of a metre by
-//   0.12 mm). Both steps are refused then, the caller gets NULL and counts it (lpFractureStats.hullFailVolume).
+// - Nothing else that was found. (Until Box3D summed a hull's volume in double, extern/box3d/PATCHES.md, it refused
+//   needles past 4000 times as long as wide now and then, whoever built their faces; none since, up to 512,000 to 1.)
+//   If both steps are ever refused the caller gets NULL and counts it (lpFractureStats.hullFailVolume, which must
+//   stay 0).
+//
+// A float shape (no planes: a piece that reaches past the grid's +-128 m, or an authored part that could not be made
+// exact) has no faces to trust and keeps quickhull (lpShape_CreateHullQuick, poly.h).
 
 #pragma once
 
@@ -76,6 +79,7 @@ typedef enum lpHullPath
 	lp_hullPathNone,	// no hull: a thin shape (by rule), or every step refused (a defect: counted)
 	lp_hullPathFaces,	// its own faces, welded at LP_HULL_WELD
 	lp_hullPathReduced, // fewer of its vertices, faces rebuilt
+	lp_hullPathQuick,	// quickhull of its vertices: a float shape only (lpShape_CreateHull)
 } lpHullPath;
 
 // What a hull is against the shape it was made for (lpPhysHull_Measure), and how it was made
@@ -92,6 +96,13 @@ typedef struct lpHullReport
 	float outside;	// the farthest a vertex of the hull lies outside any of its planes, m (convexity)
 	float cut;		// the farthest a vertex of the shape lies outside the hull's planes, m (what the hull leaves out)
 } lpHullReport;
+
+// A piece's physics hull, the engine's one way to it (since C6b): the two steps above for an exact shape; quickhull, as
+// before, for a float one (a piece that reaches past the grid's +-128 m in its body's frame, or an authored part that
+// could not be made exact: lpWorld.floatParts, none in the scenes), which has no planes of its own to build from. NULL
+// for a thin shape (by rule) or when nothing built one. path and welded (NULL: not wanted) say how it was made.
+// Thread-safe; a function of the shape alone.
+lpPhysHull* lpShape_CreateHull( const lpShape* shape, lpHullPath* path, bool* welded );
 
 // The hull as above: step 1, then step 2. NULL for a thin shape, or if both steps are refused (a needle past what the
 // physics engine can weigh, above). report (NULL: not wanted) is measured only when given. In builds with asserts,

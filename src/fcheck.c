@@ -570,6 +570,11 @@ void lpFractureStats_Add( lpFractureStats* total, const lpFractureStats* one )
 	total->bondsByTag += one->bondsByTag;
 	total->bondsByContact += one->bondsByContact;
 	total->hullsBuilt += one->hullsBuilt;
+	total->hullsFaces += one->hullsFaces;
+	total->hullsWelded += one->hullsWelded;
+	total->hullsReduced += one->hullsReduced;
+	total->hullsQuick += one->hullsQuick;
+	total->reducedVolume += one->reducedVolume;
 	total->hullFailsLarge += one->hullFailsLarge;
 	total->hullFailsOther += one->hullFailsOther;
 	total->hullFailsThin += one->hullFailsThin;
@@ -1231,6 +1236,7 @@ void lpFractureCheck_Add( lpFractureCheck* t, const lpFractureCheck* o )
 	t->hullsFaces += o->hullsFaces;
 	t->hullsWelded += o->hullsWelded;
 	t->hullsReduced += o->hullsReduced;
+	t->hullsQuick += o->hullsQuick;
 	t->hullsNone += o->hullsNone;
 	t->hullsInvalid += o->hullsInvalid;
 	t->hullMaxEdges = o->hullMaxEdges > t->hullMaxEdges ? o->hullMaxEdges : t->hullMaxEdges;
@@ -1817,35 +1823,39 @@ static void lpCheckCell( lpFractureCheck* check, const lpShape* s )
 	check->maxPlanarity = lpMaxD( check->maxPlanarity, planarity );
 }
 
-void lpFractureCheck_Hull( lpFractureCheck* check, const lpShape* cell )
+void lpFractureCheck_Hull( lpFractureCheck* check, const lpShape* cell, const lpPhysHull* hull, int path, bool welded )
 {
 	if ( lpShape_IsThin( cell ) )
 	{
 		return; // no hull, by rule
 	}
 	check->hullCells += 1;
-	lpHullReport r;
-	lpPhysHull* hull = lpShape_CreateHullWelded( cell, &r );
 	if ( hull == NULL )
 	{
 		check->hullsNone += 1;
 		return;
 	}
+	lpHullReport r;
+	lpPhysHull_Measure( hull, cell, &r );
 	check->hullsInvalid += lpPhys_IsValidHull( hull ) ? 0 : 1;
-	check->hullsFaces += r.path == lp_hullPathFaces ? 1 : 0;
-	check->hullsWelded += r.path == lp_hullPathFaces && r.welded ? 1 : 0;
-	if ( r.path == lp_hullPathReduced )
+	check->hullsFaces += path == lp_hullPathFaces ? 1 : 0;
+	check->hullsWelded += path == lp_hullPathFaces && welded ? 1 : 0;
+	check->hullsQuick += path == lp_hullPathQuick ? 1 : 0;
+	if ( path == lp_hullPathReduced )
 	{
 		check->hullsReduced += 1;
 		check->hullReducedLoss += r.volume < cell->volume ? (double)cell->volume - (double)r.volume : 0.0;
 	}
 	check->hullMaxEdges = r.edgeCount > check->hullMaxEdges ? r.edgeCount : check->hullMaxEdges;
+	if ( path == lp_hullPathQuick )
+	{
+		return; // a float cell's: quickhull's planes are its own business, and the cell's vertices lie as its maker left them
+	}
 	check->hullMaxOffPlane = lpMaxD( check->hullMaxOffPlane, (double)r.offPlane );
 	check->hullMaxOutside = lpMaxD( check->hullMaxOutside, (double)r.outside );
 	check->hullMaxCut = lpMaxD( check->hullMaxCut, (double)r.cut );
 	double off = fabs( (double)r.volume - (double)cell->volume ) / (double)cell->volume;
 	check->hullMaxVolumeOff = lpMaxD( check->hullMaxVolumeOff, off );
-	lpPhys_DestroyHull( hull );
 }
 
 void lpFractureCheck_Cells( lpFractureCheck* check, lpShape* const* cells, int count )
@@ -2082,13 +2092,13 @@ void lpFractureJob_Validate( const lpFractureJob* job, lpFractureCheck* check )
 	// d and g: the job's own cells
 	lpFractureCheck_Cells( check, job->cells, job->cellCount );
 
-	// h: the hulls of those that need one
+	// h: the hulls of those that need one, as the job made them
 	for ( int i = 0; i < job->cellCount; ++i )
 	{
 		uint8_t cls = job->cellClass[i];
 		if ( cls == lp_cellKeep || cls == lp_cellLight || cls == lp_cellFull )
 		{
-			lpFractureCheck_Hull( check, job->cells[i] );
+			lpFractureCheck_Hull( check, job->cells[i], job->hulls[i], job->hullPaths[i], job->hullWelded[i] );
 		}
 	}
 

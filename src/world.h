@@ -688,6 +688,10 @@ struct lpWorld
 	uint64_t tick;
 	float lastTimeStep; // of the last physics step, to turn contact impulses into forces
 	uint64_t pieceSerial;
+	int reducedHulls; // pieces whose physics hull the world built from fewer of their vertices (whull.h's second step:
+					  // authored parts, and pieces that had no hull yet), and the volume those hulls leave out, m^3.
+					  // Counted, not hashed; none expected (TestExactShapes)
+	float reducedHullVolume;
 	int floatParts; // authored parts that could not be made exact and kept a float shape (counted, not hashed: the
 					// shapes themselves are)
 	uint32_t impactSerial;

@@ -243,12 +243,14 @@ void lpBenchFractures_Print( const lpBenchFractures* bf )
 			"planes a constructor refused %d\n",
 			s->exactClips, s->clipOverflows, s->floatJobs, s->siteDuplicates, s->sitesOutside, s->planeRejects );
 	printf( "        merge: %d tried, %d too big, %d past %d edges, %d pre-rejected, %d quickhulls, %d accepted (faces retagged "
-			"%d, bridges %d) | bonds: %d by tag, %d by contact | hulls: %d built, %d failed large, %d thin, %d failed other | "
-			"chips: %d ghosts into %d\n",
+			"%d, bridges %d) | bonds: %d by tag, %d by contact | chips: %d ghosts into %d\n",
 			s->mergeTried, s->mergeTooBig, s->mergeTooManyEdges, LP_MERGE_MAX_EDGES, s->mergePrerejected, s->mergeHulls,
-			s->mergeAccepted, s->mergeRetagged,
-			s->mergeBridges, s->bondsByTag, s->bondsByContact, s->hullsBuilt, s->hullFailsLarge, s->hullFailsThin,
-			s->hullFailsOther, s->ghostsChipped, s->chipsMade );
+			s->mergeAccepted, s->mergeRetagged, s->mergeBridges, s->bondsByTag, s->bondsByContact, s->ghostsChipped,
+			s->chipsMade );
+	printf( "        hulls: %d built: %d from their cell's faces (%d welded), %d reduced (%.4g m^3 left out), %d by quickhull "
+			"(float cells); none for %d thin cells, %d failed large, %d failed other\n",
+			s->hullsBuilt, s->hullsFaces, s->hullsWelded, s->hullsReduced, (double)s->reducedVolume, s->hullsQuick,
+			s->hullFailsThin, s->hullFailsLarge, s->hullFailsOther );
 	printf( "        cells out: " );
 	lpPrintBins( "faces", s->faceBins, true, s->maxFaces );
 	printf( "; " );
@@ -290,10 +292,10 @@ void lpBenchFractures_Print( const lpBenchFractures* bf )
 	printf( "          g census of %d cells: ", c->census.shapes );
 	lpPrintCensus( &c->census );
 	printf( "\n" );
-	printf( "          h hulls without quickhull (C6), of %d cells that need one: %d from their faces (%d welded), %d reduced "
-			"(%.3g m^3 left out), %d none, %d invalid; most edges %d\n",
-			c->hullCells, c->hullsFaces, c->hullsWelded, c->hullsReduced, c->hullReducedLoss, c->hullsNone, c->hullsInvalid,
-			c->hullMaxEdges );
+	printf( "          h the jobs' hulls (C6), of %d cells that need one: %d from their faces (%d welded), %d reduced "
+			"(%.3g m^3 left out), %d by quickhull (float cells), %d none, %d invalid; most edges %d\n",
+			c->hullCells, c->hullsFaces, c->hullsWelded, c->hullsReduced, c->hullReducedLoss, c->hullsQuick, c->hullsNone,
+			c->hullsInvalid, c->hullMaxEdges );
 	printf( "            a face's vertex off its plane %.3g m, a vertex outside a plane %.3g m, of the cell outside %.3g m, "
 			"volume off %.3g\n",
 			c->hullMaxOffPlane, c->hullMaxOutside, c->hullMaxCut, c->hullMaxVolumeOff );
@@ -387,10 +389,12 @@ int lpBenchFractures_Counts( const lpBenchFractures* bf, char* text, int size )
 			  s->mergeBridges, s->bondsByTag, s->bondsByContact, s->hullsBuilt, s->hullFailsLarge, s->hullFailsOther,
 			  s->ghostsChipped, s->chipsMade, s->maxFaces, s->maxVertices );
 	lpAppend( &t,
-			  "\"hullFailsThin\": %d, \"thinVolume\": %.9g, \"hullFailVolume\": %.9g, \"floatJobs\": %d, \"exactClips\": %d, \"clipOverflows\": %d, "
-			  "\"siteDuplicates\": %d, \"sitesOutside\": %d, \"planeRejects\": %d, ",
-			  s->hullFailsThin, (double)s->thinVolume, (double)s->hullFailVolume, s->floatJobs, s->exactClips, s->clipOverflows, s->siteDuplicates,
-			  s->sitesOutside, s->planeRejects );
+			  "\"hullFailsThin\": %d, \"thinVolume\": %.9g, \"hullFailVolume\": %.9g, \"floatJobs\": %d, \"exactClips\": %d, "
+			  "\"clipOverflows\": %d, \"siteDuplicates\": %d, \"sitesOutside\": %d, \"planeRejects\": %d, ",
+			  s->hullFailsThin, (double)s->thinVolume, (double)s->hullFailVolume, s->floatJobs, s->exactClips, s->clipOverflows,
+			  s->siteDuplicates, s->sitesOutside, s->planeRejects );
+	lpAppend( &t, "\"hullsFaces\": %d, \"hullsWelded\": %d, \"hullsReduced\": %d, \"hullsQuick\": %d, \"reducedVolume\": %.9g, ",
+			  s->hullsFaces, s->hullsWelded, s->hullsReduced, s->hullsQuick, (double)s->reducedVolume );
 	lpAppendInts( &t, "faceBins", s->faceBins, LP_CELL_BINS, 1 );
 	lpAppendInts( &t, "vertexBins", s->vertexBins, LP_CELL_BINS, 1 );
 	if ( bf->haveParts )
@@ -431,11 +435,11 @@ int lpBenchFractures_Counts( const lpBenchFractures* bf, char* text, int size )
 				  c->chipSets, c->chipViolations, c->chipMaxTilingError, c->chipMaxOverlap, c->chipMismatches,
 				  c->validatorOverflows );
 		lpAppend( &t,
-				  "\"hulls\": {\"cells\": %d, \"faces\": %d, \"welded\": %d, \"reduced\": %d, \"none\": %d, \"invalid\": %d, "
-				  "\"maxEdges\": %d, \"reducedLoss\": %.9g, \"maxOffPlane\": %.9g, \"maxOutside\": %.9g, \"maxCut\": %.9g, "
-				  "\"maxVolumeOff\": %.9g}, ",
-				  c->hullCells, c->hullsFaces, c->hullsWelded, c->hullsReduced, c->hullsNone, c->hullsInvalid, c->hullMaxEdges,
-				  c->hullReducedLoss, c->hullMaxOffPlane, c->hullMaxOutside, c->hullMaxCut, c->hullMaxVolumeOff );
+				  "\"hulls\": {\"cells\": %d, \"faces\": %d, \"welded\": %d, \"reduced\": %d, \"quick\": %d, \"none\": %d, "
+				  "\"invalid\": %d, \"maxEdges\": %d, \"reducedLoss\": %.9g, \"maxOffPlane\": %.9g, \"maxOutside\": %.9g, "
+				  "\"maxCut\": %.9g, \"maxVolumeOff\": %.9g}, ",
+				  c->hullCells, c->hullsFaces, c->hullsWelded, c->hullsReduced, c->hullsQuick, c->hullsNone, c->hullsInvalid,
+				  c->hullMaxEdges, c->hullReducedLoss, c->hullMaxOffPlane, c->hullMaxOutside, c->hullMaxCut, c->hullMaxVolumeOff );
 		lpAppendCensus( &t, "census", &c->census );
 		lpAppend( &t,
 				  ", \"worstJobs\": {\"tiling\": %d, \"overlap\": %d, \"siblings\": %d, \"near\": %d, \"containment\": %d, "

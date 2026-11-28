@@ -114,7 +114,8 @@ def main():
           'not made;')
     print(' float: jobs on a piece with no exact form; merges: tried/accepted; bonds: by tag/by contact; hullX: cells '
           'whose hull failed')
-    print(' and their volume in m^3, lost by no rule (must be 0), then cells under 0.1 mm, dust by rule)')
+    print(' and their volume in m^3, lost by no rule (must be 0), then cells under 0.1 mm, dust by rule; qhulls: the '
+          "merge's)")
     row = '{:<8} {:>2} | {:>6} {:>7} | {:>14} {:<17} {:>5} {:>5} | {:<13} {:>6} | {:<13} {:<7} {:<11} | {}'
     print(row.format('rung', 'w', 'jobs', 'cells', 'clips', 'shifts (%, mm)', 'fails', 'float', 'merges', 'qhulls',
                      'bonds', 'hullX', 'chips', 'hash'))
@@ -149,20 +150,22 @@ def main():
                              f"{f['chipViolations']}/{f['chipSets']}", f"{c['maxCoordinate']:.2f}",
                              g(c['minEdge'], 3), c['closePairs']))
     print()
-    print('the hulls without quickhull (C6; cells that need one: from their faces/of them welded/reduced/none/invalid; '
-          'mm: a face\'s vertex off its')
-    print(' plane, a hull vertex outside a plane, a cell vertex outside the hull; the hull\'s volume against the '
-          'cell\'s)')
-    row = '{:<8} {:>2} | {:>6} | {:<22} {:>9} | {:>9} {:>9} {:>9} | {}'
-    print(row.format('rung', 'w', 'cells', 'faces/weld/red/none/inv', 'max edges', 'off plane', 'outside', 'cut',
-                     'volume off'))
+    print("the jobs' physics hulls (C6; cells that need one: from their faces/of them welded/reduced/by quickhull (float "
+          'cells)/none/invalid;')
+    print(' red. m^3: what the reduced hulls leave out (expected 0, --strict fails on one); mm: a face\'s vertex off '
+          'its plane, a hull')
+    print(' vertex outside a plane, a cell vertex outside the hull; the hull\'s volume against the cell\'s)')
+    row = '{:<8} {:>2} | {:>6} | {:<26} {:>9} {:>9} | {:>9} {:>9} {:>9} | {}'
+    print(row.format('rung', 'w', 'cells', 'faces/weld/red/quick/none/inv', 'red. m^3', 'max edges', 'off plane',
+                     'outside', 'cut', 'volume off'))
     for rung, runs in results.items():
         for run in runs:
             h = run['fractures'].get('hulls')
             if h is None:
                 continue
             print(row.format(rung, run['workers'], h['cells'],
-                             f"{h['faces']}/{h['welded']}/{h['reduced']}/{h['none']}/{h['invalid']}", h['maxEdges'],
+                             f"{h['faces']}/{h['welded']}/{h['reduced']}/{h.get('quick', 0)}/{h['none']}/{h['invalid']}",
+                             g(h.get('reducedLoss', 0.0), 3), h['maxEdges'],
                              f"{1000.0 * h['maxOffPlane']:.4f}", f"{1000.0 * h['maxOutside']:.4f}",
                              f"{1000.0 * h['maxCut']:.4f}", g(h['maxVolumeOff'], 2)))
     print()
