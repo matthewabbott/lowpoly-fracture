@@ -174,7 +174,7 @@ static uint64_t lpHashPieceElement( const lpWorld* w, int pi )
 	uint32_t ids[12] = { (uint32_t)p->body, (uint32_t)p->userId, p->part,	 p->tag,	 (uint32_t)p->detonator, (uint32_t)p->pool,
 						 p->material,		 p->joint,			 p->depth, p->anchored, (uint32_t)p->bonds.count, (uint32_t)p->links.count };
 	memcpy( fixed + 2, ids, sizeof( ids ) );
-	uint8_t channels[12] = { p->carries, p->sources, p->needs, 0 };
+	uint8_t channels[12] = { p->carries, p->sources, p->needs, p->weakened };
 	memcpy( channels + 4, p->supply, LP_CHANNELS );
 	memcpy( fixed + 14, channels, sizeof( channels ) );
 	float geometry[8] = { p->axis.x,			   p->axis.y,				p->axis.z,				 p->anchorPlane.normal.x,

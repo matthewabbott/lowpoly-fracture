@@ -151,6 +151,13 @@ typedef struct lpWorldDef
 	float debrisScale;	 // multiplies every material's tier volumes (larger = cheaper debris)
 	bool freezeRubble;	 // debris that Box3D puts to sleep becomes static rubble (costs nothing to simulate)
 	int maxFractureJobsPerStep; // pieces refractured per step; the rest wait for the next step (spike guard)
+	// Fracture under load (milestone 11a, C5): a step's first fullFractureJobsPerStep jobs break their pieces in full,
+	// shared out between the step's impacts by distance rank. Past them a step is under load, and a blast leaves whole
+	// the pieces it would eject nothing from (they would only crack into plates that stay), each marked as weakened
+	// (lpPieceInfo.weakened); what a blast throws out is the same either way. 0: always under load. At
+	// maxFractureJobsPerStep or more: never. A count, fixed for each job from the ordered list of an impact's pieces
+	// before any job runs, so every machine takes the same rung; machines that play together must agree on it.
+	int fullFractureJobsPerStep;
 	int maxFreezesPerStep;		// debris frozen into rubble per step (body type changes are costly)
 	int maxGhostCastsPerStep;	// landing ray casts per step
 	float wakeSpeed;			// approach speed at which a hit wakes frozen rubble, m/s
@@ -986,6 +993,9 @@ typedef struct lpStats
 	int ghostCasts;
 	int impactsThisStep;
 	int fracturesThisStep;
+	int jobsUnderLoad;	 // this step: pieces an impact reached past fullFractureJobsPerStep (0: the step was not under load)
+	int piecesLeftWhole; // this step: of them, left whole and marked as weakened (a blast that would eject nothing)
+	int piecesOutOfReach; // this step: of those, wholly beyond the break radius, so left whole without a job
 	int cellsThisStep;
 	int splitsThisStep;
 	int clipFailures;
@@ -1158,6 +1168,10 @@ typedef struct lpPieceInfo
 	uint8_t supplied;	 // supply channels fed here
 	uint8_t material;	 // lpMaterialId
 	uint8_t joint;		 // lpJointId where it meets other parts
+	// How many times a blast under load left it whole where it would have cracked (lpWorldDef.fullFractureJobsPerStep),
+	// its fragments inherit it, and it stops at 255. Part of the state (hashed); nothing in the engine reads it. For a
+	// game to show (cracks in the texture: the impact the game saw says where) or to act on.
+	uint8_t weakened;
 	lpVec3 centroid;	 // body frame
 } lpPieceInfo;
 

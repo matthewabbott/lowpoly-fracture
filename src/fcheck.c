@@ -161,6 +161,7 @@ int lpFractureJob_Write( const lpFractureJob* job, uint8_t* bytes, int capacity 
 			lpPutU8( w, job->triples[i][k] );
 		}
 	}
+	lpPutU8( w, job->underLoad ? 1u : 0u );
 	LP_ASSERT( w->size + 8 <= LP_JOB_SNAPSHOT_MAX );
 	lpPutU64( w, lpChecksum( w->data, w->size ) );
 
@@ -278,7 +279,8 @@ bool lpFractureJob_Read( lpFractureJob* job, const uint8_t* bytes, int size )
 	const float far = 1e4f; // m: coordinates and lengths
 	uint32_t magic = lpGetU32( r );
 	uint32_t version = lpGetU32( r );
-	if ( magic != ( 'L' | ( 'P' << 8 ) | ( 'F' << 16 ) | ( (uint32_t)'J' << 24 ) ) || version != LP_JOB_SNAPSHOT_VERSION )
+	if ( magic != ( 'L' | ( 'P' << 8 ) | ( 'F' << 16 ) | ( (uint32_t)'J' << 24 ) ) ||
+		( version != LP_JOB_SNAPSHOT_VERSION && version != 3 ) )
 	{
 		return false;
 	}
@@ -393,6 +395,9 @@ bool lpFractureJob_Read( lpFractureJob* job, const uint8_t* bytes, int size )
 		}
 		r->bad = r->bad || lpIVertex_FromPlanes( job->planes + t[0], job->planes + t[1], job->planes + t[2], &met ) == false;
 	}
+	uint32_t underLoad = version >= 4 ? lpGetU8( r ) : 0u;
+	r->bad = r->bad || underLoad > 1u;
+	job->underLoad = underLoad == 1u;
 	if ( r->bad || r->at != r->size )
 	{
 		memset( job, 0, sizeof( *job ) );
@@ -474,6 +479,10 @@ uint64_t lpFractureJob_Digest( const lpFractureJob* job )
 	uint64_t h = LP_HASH_INIT;
 	h = lpDigestU32( h, (uint32_t)job->cellCount );
 	h = lpDigestU32( h, (uint32_t)job->bondCount );
+	if ( job->leftWhole ) // (nothing for a job that did not stop under load: digests from before the rule stand)
+	{
+		h = lpDigestU32( h, 0x57484F4Cu );
+	}
 	bool classified = job->cellCount >= 2; // below that the job stopped after the pattern: classes and hulls are unset
 	for ( int i = 0; i < job->cellCount; ++i )
 	{
@@ -538,6 +547,8 @@ void lpFractureStats_Add( lpFractureStats* total, const lpFractureStats* one )
 	total->sitesDrawn += one->sitesDrawn;
 	total->siteDraws += one->siteDraws;
 	total->siteGiveUps += one->siteGiveUps;
+	total->leftWhole += one->leftWhole;
+	total->leftWholeCells += one->leftWholeCells;
 	total->sliversAbsorbed += one->sliversAbsorbed;
 	total->cellsDropped += one->cellsDropped;
 	total->patternCells += one->patternCells;

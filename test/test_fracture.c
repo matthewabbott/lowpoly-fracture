@@ -662,6 +662,292 @@ static int TestSiteDrawsGiveUp( void )
 	return 0;
 }
 
+// ---- fracture under load (milestone 11a, C5: lpWorldDef.fullFractureJobsPerStep) ----
+
+// A wall of stone blocks, 9 by 6, its bottom course anchored; fullJobs: the def's fullFractureJobsPerStep
+static Sim BlockWall( int fullJobs, int workers, float x )
+{
+	lpWorldDef ld = lpDefaultWorldDef();
+	ld.fullFractureJobsPerStep = fullJobs;
+	ld.workerCount = workers;
+	Sim s = CreateSimDef( ld, -1 );
+	enum
+	{
+		columns = 9,
+		rows = 6
+	};
+	static lpPartDef parts[columns * rows];
+	for ( int r = 0; r < rows; ++r )
+	{
+		for ( int c = 0; c < columns; ++c )
+		{
+			lpPartDef* d = parts + r * columns + c;
+			*d = lpDefaultPartDef();
+			d->halfExtents = (lpVec3){ 0.4f, 0.2f, 0.2f };
+			d->transform.p = (lpVec3){ x + 0.8f * (float)( c - columns / 2 ), 0.2f + 0.4f * (float)r, 0.0f };
+			d->material = lp_stone;
+			d->anchored = r == 0;
+		}
+	}
+	lpObjectDef def = lpDefaultObjectDef();
+	def.isStatic = true;
+	def.parts = parts;
+	def.partCount = columns * rows;
+	lpCreateObject( s.world, &def );
+	lpWorld_SettleStructures( s.world );
+	return s;
+}
+
+static void BlastBlocks( Sim* s, float x, float y )
+{
+	lpImpactDef im = { 0 };
+	im.point = (lpPos){ x, y, 0.2f };
+	im.direction = (lpVec3){ 0.0f, 0.0f, -1.0f };
+	im.radius = 2.0f;
+	im.energy = 300000.0f;
+	im.impulse = 6.0f;
+	im.explosion = true;
+	lpWorld_AddImpact( s->world, &im );
+}
+
+// What a blast's jobs did, by the piece each broke (the hook sees every job)
+typedef struct LoadJob
+{
+	int piece;
+	uint64_t digest;
+	int cells, ejecta;
+	float ejectaVolume, impactX;
+	bool underLoad, leftWhole;
+} LoadJob;
+
+typedef struct LoadRun
+{
+	LoadJob jobs[256];
+	int count;
+} LoadRun;
+
+static void LoadHook( void* context, const lpFractureJob* job )
+{
+	LoadRun* run = context;
+	if ( run->count == 256 )
+	{
+		return;
+	}
+	LoadJob* out = run->jobs + run->count++;
+	*out = (LoadJob){ job->piece, lpFractureJob_Digest( job ), job->cellCount, 0, 0.0f, (float)job->impact.point.x, job->underLoad,
+					  job->leftWhole };
+	for ( int i = 0; i < job->cellCount && job->cellCount >= 2; ++i )
+	{
+		// thrown out: its centroid inside the break radius (lpFracture_ClassifyCell)
+		if ( lpDistanceSquared( job->cells[i]->centroid, job->localImpact ) < job->input.radius * job->input.radius )
+		{
+			out->ejecta += 1;
+			out->ejectaVolume += job->cells[i]->volume;
+		}
+	}
+}
+
+static const LoadJob* FindLoadJob( const LoadRun* run, int piece )
+{
+	for ( int i = 0; i < run->count; ++i )
+	{
+		if ( run->jobs[i].piece == piece )
+		{
+			return run->jobs + i;
+		}
+	}
+	return NULL;
+}
+
+// Under load a blast throws out exactly what it throws out in full, and the pieces it would only crack stay whole and
+// are marked. One blast on a wall of stone blocks, in a world that is never under load and in one that always is: every
+// job that throws anything out is the same job to the bit in both; the jobs that throw nothing out make plates in the
+// first (or one piece again, by the merge) and leave their piece whole in the second, where the blocks just beyond the
+// break radius get no job at all. The pieces left whole count one blast each (lpPieceInfo.weakened), and when a second
+// blast breaks one, its fragments carry the count on.
+static int TestBlastUnderLoad( void )
+{
+	Sim full = BlockWall( 1000, 1, 0.0f );
+	Sim load = BlockWall( 0, 1, 0.0f );
+	static LoadRun inFull, underLoad;
+	inFull.count = underLoad.count = 0;
+	lpWorld_SetFractureHook( full.world, LoadHook, &inFull );
+	lpWorld_SetFractureHook( load.world, LoadHook, &underLoad );
+	BlastBlocks( &full, 0.0f, 1.3f ); // (0.9 m above the bottom course: beyond the break radius of 0.84 m, within reach of
+	BlastBlocks( &load, 0.0f, 1.3f ); // the energy that fractures stone, 0.96 m)
+	Run( &full, 1 );
+	Run( &load, 1 );
+	lpStats stFull = lpWorld_GetStats( full.world ), stLoad = lpWorld_GetStats( load.world );
+
+	// Job by job
+	int same = 0, differ = 0, wholeJobs = 0, wouldEject = 0, cracked = 0;
+	float thrownFull = 0.0f, thrownLoad = 0.0f;
+	for ( int i = 0; i < inFull.count; ++i )
+	{
+		const LoadJob* a = inFull.jobs + i;
+		const LoadJob* b = FindLoadJob( &underLoad, a->piece );
+		ENSURE( a->underLoad == false && a->leftWhole == false );
+		thrownFull += a->ejectaVolume;
+		if ( a->ejecta > 0 )
+		{
+			// thrown out in full: the same job under load
+			ENSURE( b != NULL );
+			same += b->digest == a->digest ? 1 : 0;
+			differ += b->digest == a->digest ? 0 : 1;
+		}
+		else if ( b != NULL )
+		{
+			// nothing thrown out: under load the job stops, or it never split anything
+			ENSURE( b->underLoad );
+			ENSURE( b->leftWhole || b->cells < 2 );
+			wholeJobs += b->leftWhole ? 1 : 0;
+			cracked += a->cells >= 2 ? 1 : 0;
+		}
+	}
+	for ( int i = 0; i < underLoad.count; ++i )
+	{
+		const LoadJob* b = underLoad.jobs + i;
+		thrownLoad += b->ejectaVolume;
+		wouldEject += b->leftWhole && FindLoadJob( &inFull, b->piece )->ejecta > 0 ? 1 : 0;
+	}
+	printf( "  one blast: %d jobs in full, %d under load; %d throw something out, the same to the bit in both (%d differ); "
+			"thrown out %.4f and %.4f m^3\n",
+			inFull.count, underLoad.count, same, differ, (double)thrownFull, (double)thrownLoad );
+	printf( "  under load: %d pieces left whole (%d out of reach, with no job; %d by jobs, %d of which cracked their piece in "
+			"full)\n",
+			stLoad.piecesLeftWhole, stLoad.piecesOutOfReach, wholeJobs, cracked );
+	ENSURE( same >= 4 && differ == 0 );
+	ENSURE( wouldEject == 0 );
+	ENSURE( thrownFull == thrownLoad && thrownFull > 0.05f );
+	ENSURE( stFull.jobsUnderLoad == 0 && stFull.piecesLeftWhole == 0 );
+	ENSURE( stLoad.jobsUnderLoad == inFull.count );
+	ENSURE( wholeJobs >= 2 && cracked >= 1 );
+	ENSURE( stLoad.piecesOutOfReach >= 1 );
+	ENSURE( stLoad.piecesLeftWhole == wholeJobs + stLoad.piecesOutOfReach );
+	ENSURE( underLoad.count + stLoad.piecesOutOfReach == inFull.count );
+
+	// The marks: one on each piece left whole, none in the world that is never under load
+	int marked = 0, markedFull = 0, target = -1;
+	for ( int i = 0; i < lpWorld_GetPieceCapacity( load.world ); ++i )
+	{
+		lpPieceInfo p = lpWorld_GetPieceInfo( load.world, i );
+		marked += p.body >= 0 && p.weakened == 1 ? 1 : 0;
+		ENSURE( p.body < 0 || p.weakened <= 1 );
+		target = p.body >= 0 && p.weakened == 1 && target < 0 ? i : target;
+	}
+	for ( int i = 0; i < lpWorld_GetPieceCapacity( full.world ); ++i )
+	{
+		lpPieceInfo p = lpWorld_GetPieceInfo( full.world, i );
+		markedFull += p.body >= 0 && p.weakened > 0 ? 1 : 0;
+	}
+	ENSURE( marked == stLoad.piecesLeftWhole && markedFull == 0 );
+	ENSURE( lpWorld_Validate( load.world ) );
+
+	// A second blast, on a marked piece: it breaks, and its fragments carry the mark
+	ENSURE( target >= 0 );
+	lpPos at = lpWorld_ToWorldFrame( load.world, target, load.world->pieces.data[target].shape->centroid );
+	uint32_t userId = lpWorld_GetPieceInfo( load.world, target ).userId;
+	int part = lpWorld_GetPieceInfo( load.world, target ).part;
+	Run( &load, 30 );
+	BlastBlocks( &load, (float)at.x, (float)at.y );
+	Run( &load, 1 );
+	int fragments = 0, carried = 0;
+	for ( int i = 0; i < lpWorld_GetPieceCapacity( load.world ); ++i )
+	{
+		lpPieceInfo p = lpWorld_GetPieceInfo( load.world, i );
+		if ( p.body >= 0 && p.userId == userId && p.part == part )
+		{
+			fragments += 1;
+			carried += p.weakened >= 1 ? 1 : 0;
+		}
+	}
+	printf( "  a second blast on a marked block: %d fragments, %d carry its mark\n", fragments, carried );
+	ENSURE( fragments >= 3 && carried == fragments );
+	DestroySim( &full );
+	DestroySim( &load );
+	return 0;
+}
+
+// The full jobs of a step are shared between its impacts by distance rank, one each in impact order, round after
+// round; and the rung every job takes is the same at 1 and 8 workers. Two walls far apart, a blast on each in one
+// step, six full jobs for the step: each blast gets three, its three nearest pieces. With one blast it has all six.
+static int TestFullJobsShared( void )
+{
+	// The plan
+	int counts[4] = { 10, 0, 3, 10 }, shares[4];
+	ENSURE( lpShareFullJobs( counts, 4, 8, shares ) == 0 );
+	ENSURE( shares[0] == 3 && shares[1] == 0 && shares[2] == 3 && shares[3] == 2 );
+	int few[2] = { 2, 1 };
+	ENSURE( lpShareFullJobs( few, 2, 8, shares ) == 5 && shares[0] == 2 && shares[1] == 1 );
+	ENSURE( lpShareFullJobs( few, 2, 0, shares ) == 0 && shares[0] == 0 && shares[1] == 0 );
+
+	uint64_t hashes[2] = { 0, 0 };
+	for ( int pass = 0; pass < 3; ++pass )
+	{
+		// Two walls 40 m apart in one world (pass 2: at 8 workers); a blast on each, or (pass 1) on the first only
+		Sim s = BlockWall( 6, pass == 2 ? 8 : 1, -20.0f );
+		enum
+		{
+			columns = 9,
+			rows = 6
+		};
+		static lpPartDef parts[columns * rows];
+		for ( int r = 0; r < rows; ++r )
+		{
+			for ( int c = 0; c < columns; ++c )
+			{
+				lpPartDef* d = parts + r * columns + c;
+				*d = lpDefaultPartDef();
+				d->halfExtents = (lpVec3){ 0.4f, 0.2f, 0.2f };
+				d->transform.p = (lpVec3){ 20.0f + 0.8f * (float)( c - columns / 2 ), 0.2f + 0.4f * (float)r, 0.0f };
+				d->material = lp_stone;
+				d->anchored = r == 0;
+			}
+		}
+		lpObjectDef def = lpDefaultObjectDef();
+		def.isStatic = true;
+		def.parts = parts;
+		def.partCount = columns * rows;
+		lpCreateObject( s.world, &def );
+		lpWorld_SettleStructures( s.world );
+
+		static LoadRun run;
+		run.count = 0;
+		lpWorld_SetFractureHook( s.world, LoadHook, &run );
+		BlastBlocks( &s, -20.0f, 1.2f );
+		if ( pass != 1 )
+		{
+			BlastBlocks( &s, 20.0f, 1.2f );
+		}
+		Run( &s, 1 );
+		int fullJobs[2] = { 0, 0 }, loadJobs[2] = { 0, 0 };
+		for ( int i = 0; i < run.count; ++i )
+		{
+			int wall = run.jobs[i].impactX < 0.0f ? 0 : 1;
+			fullJobs[wall] += run.jobs[i].underLoad ? 0 : 1;
+			loadJobs[wall] += run.jobs[i].underLoad ? 1 : 0;
+		}
+		lpStats st = lpWorld_GetStats( s.world );
+		printf( "  %s, 6 full jobs a step, %d worker%s: in full %d and %d, under load %d and %d (and %d pieces out of reach)\n",
+				pass == 1 ? "one blast" : "two blasts", pass == 2 ? 8 : 1, pass == 2 ? "s" : "", fullJobs[0], fullJobs[1], loadJobs[0],
+				loadJobs[1], st.piecesOutOfReach );
+		if ( pass == 1 )
+		{
+			ENSURE( fullJobs[0] == 6 && fullJobs[1] == 0 && loadJobs[0] >= 3 );
+		}
+		else
+		{
+			ENSURE( fullJobs[0] == 3 && fullJobs[1] == 3 );
+			ENSURE( loadJobs[0] >= 3 && loadJobs[1] >= 3 );
+			Run( &s, 60 );
+			hashes[pass / 2] = lpWorld_Hash( s.world );
+		}
+		DestroySim( &s );
+	}
+	ENSURE( hashes[0] == hashes[1] );
+	return 0;
+}
+
 static int TestFractureStatsWorkers( void )
 {
 	enum
@@ -953,6 +1239,8 @@ int FractureTest( void )
 	RUN_TEST( TestJobSnapshotRoundTrip, MECHANISM );
 	RUN_TEST( TestFractureHookChangesNothing, MECHANISM );
 	RUN_TEST( TestSiteDrawsGiveUp, MECHANISM );
+	RUN_TEST( TestBlastUnderLoad, OUTCOME );
+	RUN_TEST( TestFullJobsShared, MECHANISM );
 	RUN_TEST( TestFractureStatsWorkers, MECHANISM );
 	return 0;
 }

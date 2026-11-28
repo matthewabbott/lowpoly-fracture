@@ -233,6 +233,7 @@ lpWorldDef lpDefaultWorldDef( void )
 	def.strainRate = 1.0f;
 	def.maxLinks = 4096;
 	def.maxFractureJobsPerStep = 48;
+	def.fullFractureJobsPerStep = 16;
 	def.maxFreezesPerStep = 64;
 	def.maxGhostCastsPerStep = 2048;
 	def.maxWheelCastsPerStep = 1024;
@@ -493,6 +494,7 @@ void lpDestroyWorld( lpWorld* w )
 	lpTaskPool_Destroy( w->tasks );
 	lpArray_Free( w->pulls );
 	lpArray_Free( w->deferred );
+	lpArray_Free( w->impactLimits );
 	lpArray_Free( w->commands );
 	lpArray_Free( w->applied );
 	lpFreeTemplates( w );
@@ -1336,6 +1338,7 @@ lpPieceInfo lpWorld_GetPieceInfo( const lpWorld* w, int piece )
 						 p->body >= 0 ? lpSuppliedMask( p ) : (uint8_t)0 };
 	info.material = p->material;
 	info.joint = p->joint;
+	info.weakened = p->weakened;
 	info.centroid = p->body >= 0 ? p->shape->centroid : lpVec3_zero;
 	return info;
 }

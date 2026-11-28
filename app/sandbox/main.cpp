@@ -82,6 +82,7 @@ struct Options
 	std::string hashLog;
 	int bombard = 0;
 	float fragmentScale = 1.0f;
+	int fullJobs = -1; // --full-jobs N: lpWorldDef.fullFractureJobsPerStep (-1: the default)
 	int maxDebris = 400;
 	float renderScale = 1.0f;
 	bool vsync = true;
@@ -297,6 +298,7 @@ void LoadScene( int scene )
 	DestroyWorld();
 	lpWorldDef ld = lpDefaultWorldDef();
 	ld.fragmentScale = app.opt.fragmentScale;
+	ld.fullFractureJobsPerStep = app.opt.fullJobs >= 0 ? app.opt.fullJobs : ld.fullFractureJobsPerStep;
 	ld.maxFullDebris = app.opt.maxDebris;
 	ld.workerCount = app.opt.workers;
 	ld.debugLog = getenv( "LPF_DEBUG" ) != nullptr;
@@ -2048,6 +2050,8 @@ int main( int argc, char** argv )
 			o.bombard = atoi( v );
 		else if ( strcmp( a, "--fragment-scale" ) == 0 )
 			o.fragmentScale = (float)atof( v );
+		else if ( strcmp( a, "--full-jobs" ) == 0 )
+			o.fullJobs = atoi( v );
 		else if ( strcmp( a, "--max-debris" ) == 0 )
 			o.maxDebris = atoi( v );
 		else if ( strcmp( a, "--render-scale" ) == 0 )
@@ -2095,7 +2099,7 @@ int main( int argc, char** argv )
 		{
 			printf( "usage: sandbox [--scene walls|house|town|tower|pile|lumber|ruins|yard|keep|track|mech] [--workers N] [--frames N] [--screenshot out.png]\n"
 					"               [--screenshot-at f1,f2,...] [--dump tick:path.json]\n"
-					"               [--script file] [--record file] [--hash-log file] [--bombard period] [--fragment-scale F]\n"
+					"               [--script file] [--record file] [--hash-log file] [--bombard period] [--fragment-scale F] [--full-jobs N]\n"
 					"               [--max-debris N] [--render-scale F] [--vsync 0|1] [--camera x,y,z,yawDeg,pitchDeg] [--hide-ui] [--follow]\n"
 					"               [--input-delay ticks] [--host [127.0.0.1:]port [--peers N] | --join host:port]\n"
 					"               [--control port [--paused] [--allow-input]] [--background] [--window x,y] [--width W] [--height H]\n" );

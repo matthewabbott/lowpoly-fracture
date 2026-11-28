@@ -57,6 +57,9 @@ typedef struct Result
 	int workers;
 	Summary total, fracture, physics, update;
 	int maxPieces, maxBodies, maxAwakeDebris, maxRubble, impacts, fractures, cells;
+	// Fracture under load (lpWorldDef.fullFractureJobsPerStep): steps with a piece past the full jobs, those pieces,
+	// the ones left whole (and of them without a job), and at the end the pieces by how often they were (1, 2, 3, more)
+	int loadSteps, jobsUnderLoad, piecesLeftWhole, piecesOutOfReach, weakened[4];
 	uint64_t hash, solverHash;
 	float loadMs, settleMs; // building the scene, and settling its structures within that
 	int settleIterations, pieces, bonds; // at load
@@ -76,6 +79,8 @@ typedef struct Result
 
 // Stress budgets from --stress-work (0: the world's defaults)
 static int s_stressWork, s_stressStructureWork;
+// --full-jobs N: lpWorldDef.fullFractureJobsPerStep (0: every step under load; 48 or more: never); -1: the default
+static int s_fullJobs = -1;
 
 // --hash-log path: every tick's hashes go to path.w<workers>.txt (cross-platform checks diff them for the first
 // differing tick)
@@ -112,6 +117,7 @@ static Result RunOnce( int scene, int workers, int ticks, int period, float frag
 	ld.fragmentScale = fragmentScale;
 	ld.maxFullDebris = maxDebris;
 	ld.workerCount = workers;
+	ld.fullFractureJobsPerStep = s_fullJobs >= 0 ? s_fullJobs : ld.fullFractureJobsPerStep;
 	ld.maxStressWork = s_stressWork > 0 ? s_stressWork : ld.maxStressWork;
 	ld.maxStressStructureWork = s_stressStructureWork > 0 ? s_stressStructureWork : ld.maxStressStructureWork;
 	lpWorld* world = lpCreateWorld( &ld );
@@ -249,6 +255,10 @@ static Result RunOnce( int scene, int workers, int ticks, int period, float frag
 		r.maxRubble = st.rubbleBodies > r.maxRubble ? st.rubbleBodies : r.maxRubble;
 		r.impacts += st.impactsThisStep;
 		r.fractures += st.fracturesThisStep;
+		r.loadSteps += st.jobsUnderLoad > 0 ? 1 : 0;
+		r.jobsUnderLoad += st.jobsUnderLoad;
+		r.piecesLeftWhole += st.piecesLeftWhole;
+		r.piecesOutOfReach += st.piecesOutOfReach;
 		r.cells += st.cellsThisStep;
 		r.maxContacts = st.contacts > r.maxContacts ? st.contacts : r.maxContacts;
 		r.maxAwakeContacts = st.awakeContacts > r.maxAwakeContacts ? st.awakeContacts : r.maxAwakeContacts;
@@ -277,6 +287,14 @@ static Result RunOnce( int scene, int workers, int ticks, int period, float frag
 		}
 	}
 	s_dumped = true;
+	for ( int i = 0; i < lpWorld_GetPieceCapacity( world ); ++i )
+	{
+		lpPieceInfo p = lpWorld_GetPieceInfo( world, i );
+		if ( p.body >= 0 && p.weakened > 0 )
+		{
+			r.weakened[p.weakened < 4 ? p.weakened - 1 : 3] += 1;
+		}
+	}
 	if ( r.bf != NULL )
 	{
 		lpBenchFractures_End( r.bf, world );
@@ -372,6 +390,11 @@ int main( int argc, char** argv )
 		else if ( strcmp( a, "--max-debris" ) == 0 )
 		{
 			maxDebris = atoi( v );
+			++i;
+		}
+		else if ( strcmp( a, "--full-jobs" ) == 0 )
+		{
+			s_fullJobs = atoi( v );
 			++i;
 		}
 		else if ( strcmp( a, "--stress-work" ) == 0 )
@@ -536,7 +559,8 @@ int main( int argc, char** argv )
 		else
 		{
 			printf( "usage: lpf_bench [--scene walls|house|town|tower|pile|lumber|ruins|yard|keep|track|mech] [--workers 1,4,8] [--ticks N]\n"
-					"                 [--period N] [--fragment-scale F] [--max-debris N] [--stress-work total,perStructure] [--json path]\n"
+					"                 [--period N] [--fragment-scale F] [--max-debris N] [--full-jobs N] [--stress-work total,perStructure]\n"
+					"                 [--json path]\n"
 					"                 [--hash-log path] [--tick-log path] [--script path] [--dump tick:path.json] [--check-hash]\n"
 					"                 [--session path] [--twin velocity|warm:tick[:ulps] [--repair motion,warm,sleep[@delay]] [--cone path]]\n"
 					"                 [--host [127.0.0.1:]port [--peers N] | --join host:port] [--input-delay N] [--inject-desync tick]\n"
@@ -629,6 +653,10 @@ int main( int argc, char** argv )
 		}
 	}
 	printf( "impacts %d, fractures %d, cells %d\n", results[0].impacts, results[0].fractures, results[0].cells );
+	printf( "under load: %d of %d steps, %d pieces past the full jobs, %d left whole (%d of them out of reach, no job); "
+			"weakened pieces at the end, once %d, twice %d, three times %d, more %d\n",
+			results[0].loadSteps, ticks, results[0].jobsUnderLoad, results[0].piecesLeftWhole, results[0].piecesOutOfReach,
+			results[0].weakened[0], results[0].weakened[1], results[0].weakened[2], results[0].weakened[3] );
 	printf( "deterministic across worker counts: %s\n", deterministic ? "yes" : "NO" );
 
 	// The fracture checks count the same jobs whatever the worker count: the counts (not the timings) must agree
@@ -662,6 +690,8 @@ int main( int argc, char** argv )
 						 "    {\"workers\": %d, \"stepAvgMs\": %.3f, \"stepP95Ms\": %.3f, \"stepMaxMs\": %.3f, \"fractureAvgMs\": %.3f, "
 						 "\"fractureMaxMs\": %.3f, \"physicsAvgMs\": %.3f, \"physicsP95Ms\": %.3f, \"maxPieces\": %d, \"maxBodies\": %d, "
 						 "\"maxAwakeDebris\": %d, \"maxRubble\": %d, \"impacts\": %d, \"fractures\": %d, \"cells\": %d, "
+						 "\"loadSteps\": %d, \"jobsUnderLoad\": %d, \"piecesLeftWhole\": %d, \"piecesOutOfReach\": %d, "
+						 "\"weakened\": [%d, %d, %d, %d], "
 						 "\"awakeContactsAvg\": %.0f, \"maxContacts\": %d, \"voronoiCpuMs\": %.1f, \"mergeCpuMs\": %.1f, "
 						 "\"hullCpuMs\": %.1f, \"cellBondCpuMs\": %.1f, \"chipCpuMs\": %.1f, \"planeShifts\": %d, \"clipFailures\": %d, "
 						 "\"stressAvgMs\": %.3f, \"stressMaxMs\": %.2f, \"stressSolves\": %d, \"stressJudged\": %d, "
@@ -671,7 +701,9 @@ int main( int argc, char** argv )
 						 "\"solverHash\": \"%016llx\"",
 						 r.workers, (double)r.total.avg, (double)r.total.p95, (double)r.total.max, (double)r.fracture.avg,
 						 (double)r.fracture.max, (double)r.physics.avg, (double)r.physics.p95, r.maxPieces, r.maxBodies,
-						 r.maxAwakeDebris, r.maxRubble, r.impacts, r.fractures, r.cells, r.sumAwakeContacts, r.maxContacts,
+						 r.maxAwakeDebris, r.maxRubble, r.impacts, r.fractures, r.cells, r.loadSteps, r.jobsUnderLoad,
+						 r.piecesLeftWhole, r.piecesOutOfReach, r.weakened[0], r.weakened[1], r.weakened[2], r.weakened[3],
+						 r.sumAwakeContacts, r.maxContacts,
 						 r.sumVoronoiCpu, r.sumMergeCpu, r.sumHullCpu, r.sumBondCpu, r.sumChipCpu, r.planeShifts, r.clipFailures,
 						 r.sumStress / (double)( ticks > 0 ? ticks : 1 ), r.maxStress,
 						 r.stressSolves, r.stressJudged, r.stressReduced, r.stressAudits, r.stressWaiting, (double)r.loadMs,

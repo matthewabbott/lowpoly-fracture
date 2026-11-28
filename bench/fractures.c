@@ -55,6 +55,7 @@ static lpBenchFractures* lpBenchFractures_Create( bool check )
 static void lpBenchFractures_Take( lpBenchFractures* bf, const lpFractureJob* job, int index )
 {
 	bf->jobs += 1;
+	bf->underLoad += job->underLoad ? 1 : 0;
 	bf->patterns[lpJobPattern( job )] += 1;
 	lpFractureStats_Add( &bf->stats, &job->stats );
 	if ( bf->check == false )
@@ -220,9 +221,9 @@ void lpBenchFractures_Print( const lpBenchFractures* bf )
 		printf( "%s%s %d", k > 0 ? ", " : "", lp_patternNames[k], bf->patterns[k] );
 	}
 	printf( "); pattern cells %d (sites %d from %d draws, %d loops gave up, slivers absorbed %d, dropped %d, left for "
-			"refracturing %d), cells out %d\n",
+			"refracturing %d), cells out %d; under load %d jobs, %d left their piece whole (%d cells)\n",
 			s->patternCells, s->sitesDrawn, s->siteDraws, s->siteGiveUps, s->sliversAbsorbed, s->cellsDropped,
-			s->cellsRefractured, s->outputCells );
+			s->cellsRefractured, s->outputCells, bf->underLoad, s->leftWhole, s->leftWholeCells );
 	printf( "        volume to dust by rule (m^3): ejecta under the particle volume %.4g, slivers %.4g, cells thinner than "
 			"0.1 mm %.4g (%d), degenerate cells %.4g; by no rule: a hull that failed %.4g (%d too large, %d other)\n",
 			(double)s->dustVolume, (double)s->sliverVolume, (double)s->thinVolume, s->hullFailsThin, (double)s->droppedVolume,
@@ -344,6 +345,8 @@ int lpBenchFractures_Counts( const lpBenchFractures* bf, char* text, int size )
 	lpAppend( &t, "\"jobs\": %d, ", bf->jobs );
 	lpAppendInts( &t, "patterns", bf->patterns, 5, 1 );
 	lpAppend( &t, "\"siteDraws\": %d, \"siteGiveUps\": %d, ", s->siteDraws, s->siteGiveUps );
+	lpAppend( &t, "\"jobsUnderLoad\": %d, \"leftWhole\": %d, \"leftWholeCells\": %d, ", bf->underLoad, s->leftWhole,
+			  s->leftWholeCells );
 	lpAppend( &t, "\"sitesDrawn\": %d, \"sliversAbsorbed\": %d, \"cellsDropped\": %d, \"patternCells\": %d, \"outputCells\": %d, ",
 			  s->sitesDrawn, s->sliversAbsorbed, s->cellsDropped, s->patternCells, s->outputCells );
 	lpAppend( &t, "\"cellsRefractured\": %d, \"dustVolume\": %.9g, \"sliverVolume\": %.9g, \"noHullVolume\": %.9g, \"droppedVolume\": %.9g, ",

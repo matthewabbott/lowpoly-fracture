@@ -304,6 +304,7 @@ typedef struct lpPiece
 	// |g_i| <= LP_GRAIN_AXIS_MAX (geom.h), snapped once when the piece's object is made, inherited by its fragments
 	// as it is, and hashed
 	int8_t grain[3];
+	uint8_t weakened; // times a blast under load left it whole (impact.c); inherited by its fragments, hashed
 	uint32_t color;
 	uint32_t seed;
 	uint32_t generation;
@@ -671,6 +672,11 @@ struct lpWorld
 	int jobCount;
 	int jobCapacity;
 	int jobsThisStep;
+	// Fracture under load (impact.c): jobs launched in full this step, how many may be by the end of the impact being
+	// processed (the step's impacts share def.fullFractureJobsPerStep), and each impact's limit
+	int fullJobsThisStep;
+	int fullJobLimit;
+	LP_ARRAY( int ) impactLimits;
 	// Room for the exact jobs, one per worker thread, each made by its worker the first time it runs a job (4.5 MB):
 	// scratch only, so which worker ran a job never shows
 	lpFractureWork* fractureWork[LP_MAX_WORKERS];
@@ -753,6 +759,13 @@ void lpMarkDirty( lpWorld* w, int bodyIndex );
 // impacts (impact.c), connectivity (split.c)
 void lpProcessDeferred( lpWorld* w );
 void lpProcessImpact( lpWorld* w, const lpImpactDef* impact );
+// Shares the step's full fracture jobs between its impacts (w->impacts) before the first is processed:
+// w->impactLimits[i] is w->fullJobLimit for impact i
+void lpPlanImpacts( lpWorld* w );
+// The plan itself: counts[i] pieces qualify for impact i, `budget` full jobs are left; shares[i] is what impact i may
+// use. One each in impact order, round after round (a round is a distance rank), until the budget or the pieces run out.
+// Returns what is left over.
+int lpShareFullJobs( const int* counts, int impactCount, int budget, int* shares );
 void lpApplyForces( lpWorld* w );
 // For tools (lpf_bench --check-fractures and --record-fractures, tests; impact.c): fn( context, job ) sees every fracture
 // job in phase 3, in job order, once it ran and before its cells become pieces; NULL removes it. It cannot change the

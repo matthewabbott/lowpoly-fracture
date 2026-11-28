@@ -1748,6 +1748,11 @@ int lpChipCell( const lpShape* cell, int splits, lpVec3 grainAxis, uint8_t mater
 
 // Phase 2. Must not touch the world. Cells inside the break radius are ejecta: their bonds would break anyway, so
 // they skip bonding and connectivity and go straight to their tier. Puffs and ghosts need no physics hull at all.
+bool lpFracture_HasCheapForm( int pattern, bool snap )
+{
+	return snap == false && ( pattern == lp_breakImpact || pattern == lp_breakGrain );
+}
+
 uint8_t lpFracture_ClassifyCell( const lpFractureJob* job, const lpShape* cell, int site )
 {
 	float r2 = job->input.radius * job->input.radius;
@@ -1848,6 +1853,7 @@ void lpFracture_RunJobIn( lpFractureJob* job, lpFractureWork* work )
 	job->cellCount = lpFracture_RunPattern( job, work, job->cells, job->cellSites, &job->stats, &xcells );
 	job->stats.voronoiMs = lpGetMillisecondsAndReset( &ticks );
 	job->bondCount = 0;
+	job->leftWhole = false;
 	for ( int i = 0; i < job->cellCount; ++i )
 	{
 		job->hulls[i] = NULL; // the job slot is reused: never leave a stale hull for lpFracture_FreeJob
@@ -1859,6 +1865,33 @@ void lpFracture_RunJobIn( lpFractureJob* job, lpFractureWork* work )
 	for ( int i = 0; i < job->cellCount; ++i )
 	{
 		job->cellClass[i] = lpFracture_ClassifyCell( job, job->cells[i], job->cellSites[i] );
+	}
+
+	// Under load, a blast that throws nothing out of the piece leaves it whole (milestone 11a, C5's option 1): every
+	// cell has its centroid beyond the break radius, so all would stay on the piece, merged back into one or as plates
+	// with damaged bonds between them. The merge, the hulls and the bonds are most of such a job's cost. No cells: the
+	// piece is as it was, and impact.c marks it as weakened.
+	if ( job->underLoad && lpFracture_HasCheapForm( job->input.pattern, job->input.snap ) )
+	{
+		float r2 = job->input.radius * job->input.radius;
+		bool ejects = false;
+		for ( int i = 0; i < job->cellCount && ejects == false; ++i )
+		{
+			ejects = lpDistanceSquared( job->cells[i]->centroid, job->localImpact ) < r2;
+		}
+		if ( ejects == false )
+		{
+			job->stats.leftWhole += 1;
+			job->stats.leftWholeCells += job->cellCount;
+			for ( int i = 0; i < job->cellCount; ++i )
+			{
+				lpShape_Destroy( job->cells[i] );
+				job->cells[i] = NULL;
+			}
+			job->cellCount = 0;
+			job->leftWhole = true;
+			return;
+		}
 	}
 
 	// Cells that stay on the piece merge where their union is nearly convex: a log end becomes one piece

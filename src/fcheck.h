@@ -12,7 +12,9 @@
 
 // ---- snapshots and digests ----
 
-#define LP_JOB_SNAPSHOT_VERSION 3 // 2: the masonry plan's impact, outer radius and seed; 3: the piece's exact form
+// 2: the masonry plan's impact, outer radius and seed; 3: the piece's exact form; 4: whether the job is under load
+// (a snapshot of version 3 still reads: its job is not)
+#define LP_JOB_SNAPSHOT_VERSION 4
 #define LP_JOB_SNAPSHOT_MAX 8192 // bytes a snapshot takes at most
 
 // Everything lpFracture_RunJob reads (the poly and its exact form, the input, the tier thresholds, the merge slack and the chip splits),

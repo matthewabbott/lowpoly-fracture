@@ -557,6 +557,7 @@ static int TestDeferredNoDoubleDamage( void )
 {
 	lpWorldDef ld = lpDefaultWorldDef();
 	ld.maxFractureJobsPerStep = 1;
+	ld.fullFractureJobsPerStep = 1; // never under load: the outer blocks wait for their jobs (under load they would be left whole)
 	Sim s = CreateSimDef( ld, -1 );
 	for ( int k = 0; k < 4; ++k )
 	{

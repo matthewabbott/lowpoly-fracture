@@ -163,6 +163,9 @@ void lpWorld_Step( lpWorld* w, float timeStep, int subStepCount )
 	lpGuardFp( w ); // a library or driver may have changed this thread's control word since the last step
 	w->stats.impactsThisStep = 0;
 	w->stats.fracturesThisStep = 0;
+	w->stats.jobsUnderLoad = 0;
+	w->stats.piecesLeftWhole = 0;
+	w->stats.piecesOutOfReach = 0;
 	w->stats.cellsThisStep = 0;
 	w->stats.splitsThisStep = 0;
 	w->stats.cellMs = 0.0f;
@@ -196,6 +199,8 @@ void lpWorld_Step( lpWorld* w, float timeStep, int subStepCount )
 	w->stats.ghostCasts = 0;
 	w->particles.count = 0;
 	w->jobsThisStep = 0;
+	w->fullJobsThisStep = 0;
+	w->fullJobLimit = w->def.fullFractureJobsPerStep;
 	w->freezesThisStep = 0;
 	w->stats.commandsApplied = 0;
 	w->stats.commandsDropped = 0;
@@ -233,9 +238,11 @@ void lpWorld_Step( lpWorld* w, float timeStep, int subStepCount )
 	}
 	w->nextImpacts.count = 0;
 
+	lpPlanImpacts( w );
 	for ( int i = 0; i < w->impacts.count; ++i )
 	{
 		lpImpactDef impact = w->impacts.data[i];
+		w->fullJobLimit = i < w->impactLimits.count ? w->impactLimits.data[i] : w->def.fullFractureJobsPerStep;
 		lpProcessImpact( w, &impact );
 		if ( impact.impulse > 0.0f )
 		{

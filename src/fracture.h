@@ -88,6 +88,8 @@ typedef struct lpFractureStats
 	int sitesDrawn;		  // Voronoi sites placed (the first pass)
 	int siteDraws;		  // the draws they took: three loops (inner, ring, far), most draws refused
 	int siteGiveUps;	  // loops that gave up: LP_SITE_FIRST_DRAWS draws and no site
+	int leftWhole;		  // jobs under load that stopped after the pattern: it ejected nothing (lpFractureJob.underLoad)
+	int leftWholeCells;	  // and the cells their patterns had made
 	int sliversAbsorbed;  // sites dropped because their cell was a sliver outside the damage radius
 	int cellsDropped;	  // cells of the last pass that came out empty or degenerate
 	int patternCells;	  // what the pattern returned
@@ -244,6 +246,10 @@ typedef struct lpFractureJob
 	// without it (a part that could not be made exact) the job is the float one, and so are its cells.
 	bool exact;
 	int8_t grain[3]; // the piece's snapped axis (the grain's metric, the planes about an axis)
+	// Under load (lpWorldDef.fullFractureJobsPerStep; impact.c sets it before the jobs run): a job whose pattern ejects
+	// nothing stops there and leaves the piece whole (leftWhole, no cells). Only for the impact and grain patterns, and
+	// never for a snap.
+	bool underLoad;
 	lpIPlane planes[LP_POLY_MAX_FACES];
 	uint8_t triples[LP_POLY_MAX_VERTICES][3];
 	lpFractureInput input;
@@ -254,6 +260,7 @@ typedef struct lpFractureJob
 	int chipSplits;
 
 	int cellCount;
+	bool leftWhole; // out: the job stopped under load (above); the piece is to be marked as weakened
 	lpShape* cells[LP_MAX_SITES];
 	int cellSites[LP_MAX_SITES];
 	uint8_t cellClass[LP_MAX_SITES];
@@ -266,13 +273,17 @@ typedef struct lpFractureJob
 // Room for one exact job (about 4.5 MB; xpattern.h): one per worker thread, or one per job. Nothing a job computes
 // depends on what its room held before.
 typedef struct lpFractureWork lpFractureWork;
+// Whether a job under load may stop after its pattern (lpFractureJob.underLoad): the impact and grain patterns, whose
+// cells all stay on the piece when none is thrown out. Not a snap, and not the patterns that cut by plan.
+bool lpFracture_HasCheapForm( int pattern, bool snap );
 lpFractureWork* lpFractureWork_Create( void );
 void lpFractureWork_Destroy( lpFractureWork* work );
 
 // Phase 2 of an impact: the cells, each one's fate, the physics hulls of the cells that need one, and the bonds between
 // the ones that stay. A pure function of the job's snapshot, which it leaves as it was (the cells it writes are in the
 // body frame; the poly and the input stay in the job's frame). Zeroes the job's stats first. A job the merge
-// leaves with one cell that no chips will split stops there (the piece stays whole: no hull, bonds or chips).
+// leaves with one cell that no chips will split stops there (the piece stays whole: no hull, bonds or chips), and so
+// does a job under load whose pattern ejected nothing (leftWhole: no cells at all).
 // An exact job needs room (work; NULL: it makes its own and frees it).
 void lpFracture_RunJob( lpFractureJob* job );
 void lpFracture_RunJobIn( lpFractureJob* job, lpFractureWork* work );

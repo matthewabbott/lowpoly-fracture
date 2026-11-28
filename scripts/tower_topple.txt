@@ -2,12 +2,12 @@
 # the front into the rubble those leave, and four up the front (three into the fourth course, one into the fifth): a
 # notch two courses high round the front half and four courses high at its middle.
 # Checked under perturbation (11a C5; each shot's origin moved up to 4 cm: tools/perturb-script.py, seeds 0 to 107).
-# With these ten shots no stone is left above 8 m after 15 s in 215 runs of 216 (two sets of 108; in one run the tower
-# stands on its cut; above 5 m in 11), nothing above the ground goes faster than 36 m/s (blast debris), and at most two
-# bodies still move at 0.5 m/s as the 20th second ends (none in 211 runs). With the first six alone the tower came
-# down in about three runs of four, in every build back to before 11a (40 of 54, 89 of 108, 76 of 108), and stood
-# whole on its cut in most of the rest. Which way it goes is not promised (S5): ten dry-laid blocks to a ring do not
-# hinge the same way twice.
+# With these ten shots no stone is left above 8 m after 15 s in 322 runs of 324 (three sets of 108; in one run the
+# tower stands on its cut, in one a stump of 8.8 m is left; above 5 m in 17 more), nothing above the ground goes faster
+# than 36 m/s (blast debris), and at most two bodies still move at 0.5 m/s as the 20th second ends (none in 318 runs).
+# With the first six alone the tower came down in about three runs of four, in every build back to before 11a (40 of
+# 54, 89 of 108, 76 of 108), and stood whole on its cut in most of the rest. Which way it goes is not promised (S5):
+# ten dry-laid blocks to a ring do not hinge the same way twice.
 # Watch from the side: --camera -20,7,-3,76,0
 # tick tool origin(xyz) direction(xyz)
 5 cannon 0.00 3.30 -1.40   0.00 -1.20 -4.00

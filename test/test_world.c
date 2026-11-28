@@ -304,6 +304,9 @@ static int TestSessionHandshake( void )
 	def.maxStressWork += 1;
 	lpWorld* work = lpCreateWorld( &def );
 	def = lpDefaultWorldDef();
+	def.fullFractureJobsPerStep = 0; // always under load: another simulation
+	lpWorld* load = lpCreateWorld( &def );
+	def = lpDefaultWorldDef();
 	lpMaterialDef materials[lp_materialCount];
 	memcpy( materials, lpDefaultMaterials(), sizeof( materials ) );
 	materials[lp_brick].bondStrength *= 1.01f;
@@ -322,6 +325,7 @@ static int TestSessionHandshake( void )
 	char* textA = Describe( a );
 	char* textSame = Describe( same );
 	char* textWork = Describe( work );
+	char* textLoad = Describe( load );
 	char* textBrick = Describe( brick );
 	char* textWorkers = Describe( workers );
 	char* textSpawns = Describe( spawns );
@@ -331,6 +335,9 @@ static int TestSessionHandshake( void )
 	ENSURE( lpSessionCompare( textA, textWorkers, key, sizeof( key ) ) );
 	ENSURE( lpSessionCompare( textA, textWork, key, sizeof( key ) ) == false && strcmp( key, "maxStressWork" ) == 0 );
 	printf( "  maxStressWork + 1: refused on '%s'\n", key );
+	ENSURE( textLoad != NULL );
+	ENSURE( lpSessionCompare( textA, textLoad, key, sizeof( key ) ) == false && strcmp( key, "fullFractureJobsPerStep" ) == 0 );
+	printf( "  always under load: refused on '%s'\n", key );
 	char expected[32];
 	snprintf( expected, sizeof( expected ), "material.%d", (int)lp_brick );
 	ENSURE( lpSessionCompare( textA, textBrick, key, sizeof( key ) ) == false && strcmp( key, expected ) == 0 );
@@ -356,12 +363,14 @@ static int TestSessionHandshake( void )
 	free( textA );
 	free( textSame );
 	free( textWork );
+	free( textLoad );
 	free( textBrick );
 	free( textWorkers );
 	free( textSpawns );
 	lpDestroyWorld( a );
 	lpDestroyWorld( same );
 	lpDestroyWorld( work );
+	lpDestroyWorld( load );
 	lpDestroyWorld( brick );
 	lpDestroyWorld( workers );
 	lpDestroyWorld( spawns );

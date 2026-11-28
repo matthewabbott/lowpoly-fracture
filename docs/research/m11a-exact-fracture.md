@@ -745,8 +745,7 @@ The fix the owner asked for before C5 (below, "The masonry fix"), in `lpFracture
 ## C5: exact fracture in the engine (2026-11-27)
 
 The switch, in commits that each say which hashes they change: C5a the grain's axis, C5b1 exact shapes on the pieces,
-C5b2 the exact job, then the early outs: C5c the site draws that give up (below), C5d the load switch (when it
-lands).
+C5b2 the exact job, then the early outs: C5c the site draws that give up and C5d fracture under load (both below).
 
 ### What was built
 
@@ -919,6 +918,102 @@ rungs. A run's totals move far more than the rule does (the town's 1155 jobs bec
 changes what stands and what is hit after it, the chaos every hash-changing commit of C5 shows; the medians over seven
 fragment scales are in the perf log.
 
+### C5d: fracture under load (options 1 and 2, 2026-11-28)
+
+**The setting.** `lpWorldDef.fullFractureJobsPerStep` (N, 16 by default; part of the session, so machines that play
+together must agree on it). A step's first N fracture jobs break their pieces in full. Past them the step is under
+load, and two rules leave a piece whole where a blast would throw nothing out of it:
+
+- **Nothing thrown out** (option 1; in the job): the pattern runs, and when no cell has its centroid inside the break
+  radius the job stops. In full, such a job's cells all stay on the piece, merged back into one or as plates with
+  damaged bonds between them; the merge, the hulls and the bonds are most of what it costs.
+- **Out of reach** (option 2; before any job): the whole piece lies beyond the break radius, by the signed distance
+  the pieces are sorted by (a lower bound on the true distance), so no cell of it could be thrown out. No job at all.
+  It is option 1 decided early, and changes nothing that option 1 would not.
+
+Either way the piece gets a mark: `lpPieceInfo.weakened`, a byte that counts the blasts that left it whole, stops at
+255, is inherited by the piece's fragments and is part of the state hash (it sits in a byte of the piece's hash
+element that was zero, so a world that is never under load hashes as before). Nothing in the engine reads it: it is
+for a game to show (cracks in the texture, placed from the impact the game saw) or to act on. The bonds around a piece
+left whole take the blast's damage as they always did (`lpDamageBonds` is not part of the job), so nothing more was
+added for them. Only the impact and grain patterns have these rules; a snap, a pane and masonry cut in full always.
+**What a blast throws out is the same under load as in full, to the bit**: a job with ejecta runs to its end
+(catalogue F21, `TestBlastUnderLoad`).
+
+**The rung, and who gets the full jobs.**
+- A job's rung is fixed serially, from the ordered list of its impact's pieces and before any job of that impact
+  runs, from counts every machine has. For lockstep that is the same as goals.md's "fixed at the start of a tick"; it
+  is finer (a step is not all full or all cheap), and the nearest pieces go first.
+- Every job launched in full counts toward N, whatever its pattern (a snap or a masonry job is load too). A job
+  under load does not.
+- **Several impacts in one step share N by distance rank**: one job each in impact order, round after round
+  (`lpPlanImpacts`, `lpShareFullJobs`; two blasts and N = 6 give three each). An impact changes the pieces the next
+  one finds, so the plan counts each impact's pieces as the world is when the impacts begin (one more query and
+  distance per piece, only when a step has two impacts or more); an impact may use its share, what the ones before it
+  left, and what the plan had over. Nearest-first per impact in impact order would give the first impact everything.
+- **Deferred work.** Jobs deferred from an earlier step by `maxFractureJobsPerStep` were past N when their impact
+  happened: they stay under load and take nothing from the step's N (and most of them, the farthest pieces of a large
+  blast, are out of reach and never become a job). A snap the stress check deferred is a job in full like any other
+  and counts. Masonry's bands that are refractured in the same step are full jobs of their impact and count against
+  its share.
+- N = 0: every step is under load. N at `maxFractureJobsPerStep` (48) or more: never.
+
+**What it does at the default** (N = 16; 600 ticks; the counts are the same on every machine):
+
+| rung | steps under load | pieces past the full jobs | left whole | of them out of reach | marked at the end (1 / 2 / 3 / more) |
+|---|---|---|---|---|---|
+| walls | 6 | 53 | 11 | 3 | 41 / 0 / 10 / 0 |
+| keep | 14 | 168 | 139 | 62 | 160 / 12 / 0 / 0 |
+| barrage | 62 | 916 | 182 | 59 | 391 / 51 / 15 / 0 |
+| siege | 42 | 887 | 609 | 315 | 634 / 126 / 18 / 5 |
+| town | 10 | 199 | 11 | 5 | 42 / 0 / 0 / 0 |
+| tower | 4 | 36 | 16 | 10 | 12 / 2 / 0 / 0 |
+| pile | 20 | 319 | 221 | 86 | 532 / 73 / 44 / 2 |
+| yard | 1 | 20 | 4 | 0 | 8 / 0 / 0 / 0 |
+
+(More pieces carry a mark than were left whole where marked pieces broke later: their fragments inherit it.) At
+N = 0: 74, 51, 392, 148, 178, 108 and 48 steps under load on walls, keep, barrage, siege, town, tower and pile, and
+48, 322, 575, 1109, 82, 229 and 388 pieces left whole.
+
+**What it costs and saves** (Spark, clang 18; step ms, medians of seven runs at fragment scales within 3e-5 of 1;
+never / N = 16 / 8 / 4 / always):
+
+| rung | avg, 1 worker | worst tick, 1 worker | avg, 8 workers (never / 16 / always) | worst tick, 8 workers |
+|---|---|---|---|---|
+| walls | 0.48 / 0.50 / 0.47 / 0.46 / 0.45 | 5.6 / 5.7 / 5.7 / 3.9 / 3.1 | 0.46 / 0.45 / 0.39 | 3.8 / 3.9 / 2.5 |
+| keep | 2.80 / 2.97 / 2.32 / 2.23 / 1.91 | 14.8 / 15.8 / 11.4 / 9.2 / 9.6 | 2.20 / 2.20 / 1.79 | 8.5 / 8.1 / 6.6 |
+| barrage | 5.00 / 5.54 / 5.35 / 5.11 / 4.99 | 13.1 / 12.2 / 11.4 / 11.0 / 11.2 | 3.70 / 3.71 / 3.40 | 8.6 / 8.6 / 7.8 |
+| siege | 8.89 / 7.47 / 6.72 / 6.13 / 5.46 | 28.5 / 19.4 / 19.2 / 19.3 / 17.3 | 5.24 / 4.51 / 3.55 | 16.4 / 11.5 / 9.9 |
+| town | 1.51 / 1.50 / 1.45 / 1.44 / 1.37 | 7.8 / 6.2 / 5.0 / 4.8 / 4.7 | 1.34 / 1.35 / 1.20 | 5.1 / 4.8 / 4.7 |
+
+At 2 workers (never / 16 / always): keep 2.53 / 2.45 / 1.84 (worst 11.2 / 10.2 / 7.3), barrage 4.39 / 4.41 / 4.05
+(10.1 / 9.6 / 8.5), siege 6.64 / 5.65 / 4.29 (21.4 / 14.2 / 13.0), town 1.51 / 1.50 / 1.34 (7.1 / 5.7 / 5.2). The
+default takes a third off the siege's worst tick and a sixth off its average, and does little where one blast a step
+makes fewer than 16 jobs (the keep's blasts make 13 on average): there the rim pieces are among the first 16. Most of
+the saving is not the jobs but what they no longer make: the keep's pieces peak at 4231 never under load, 3902 at the
+default and 3282 always under load, and physics follows (1.48, 1.57 and 0.92 ms a step).
+
+**What it looks like.** Contact sheets of the barrage and the siege after 300 ticks and of the keep's front after one
+cannon shot, never under load, at the default and always under load (looked at, not committed): the craters are the
+same, and a block cracked into plates cannot be told from a whole one on a flat-shaded wall. What differs shows
+later: always under load, less of the wall around a crater comes down (the keep's wall has fewer loose plates on it
+and less rubble at its foot after 300 ticks), because a block that was never cut has no plates to shed.
+
+**Could option 1 be the only behaviour?** The evidence for: with N = 0 as the default every contract test passes
+(116 of 116; the two tests that fail are ones that set a step's job budget to 1 and expect jobs to wait); a blast's
+ejecta are the same to the bit; the worst tick falls by a third to a half on stone (keep 14.8 to 9.6 ms, siege 28.5
+to 17.3, walls 5.6 to 3.1) and the average by a third (keep, siege); nothing is lost that a still picture shows.
+Against: the fracture count halves on stone (the keep's fractures over the run 305 to 142, the siege's 866 to 474),
+so a wall hit near, not in, a blast stays one block where it used to end as plates with damaged bonds, structures
+around a crater are stronger, and later collapses start elsewhere; a game that wants the rim to crumble on a second
+hit has only the bonds between pieces for it (they do take the damage), not cracks inside them. A middle course is a
+small N (4 or 8: most of the worst-tick gain on the keep and the town, half of the siege's average gain). The owner's
+call; C5 ships N = 16 as agreed, which is "under load" only when a step holds more than one blast's worth of jobs.
+
+**Hashes.** Every rung with a step past 16 jobs changes, state and solver: walls, town, pile, tower, yard, keep,
+barrage, siege. Lumber, ruins, track and mech never reach 16 jobs in a step and keep theirs, and at N = 48 every rung
+has the hash it had before this commit (the mark is a zero byte, the plan does not run).
+
 ### For C6
 
 - **Vertex clusters compound.** C3 measured the exact merge's pieces at a tenth more vertices than the float merge's,
@@ -978,7 +1073,8 @@ C2b above.
   halves the job time (-46 to -69%) for 10 to 57% fewer cells: larger pieces at the rim of every blast, the same
   pieces at its centre. It could ride option 1's load switch (the first N jobs of a step draw in full, the rest by A),
   so that a quiet scene never shows it.
-- **Option 1, a blast that ejects nothing leaves the piece whole: taken under load.** The load threshold is a count,
+- **Option 1, a blast that ejects nothing leaves the piece whole: taken under load** (built at C5d, 2026-11-28: see
+  "C5d" above, with the evidence on making it the only behaviour, which is the owner's to decide). The load threshold is a count,
   and a session-wide world setting, never per machine (lockstep). A session may set it to always-cheap. A piece left
   whole gets a "weakened" level: a byte, no extra compute, hashed because game logic may read it. Games take the
   location from the impact they already see, e.g. to crack the texture. Optionally the piece's bonds weaken too, so a

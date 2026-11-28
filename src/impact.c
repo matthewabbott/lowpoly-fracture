@@ -34,19 +34,27 @@ static float lpImpactDensity( const lpImpactDef* impact, float d )
 // 2. compute cells, physics hulls and sibling bonds for every piece (parallel; each job a pure function of its input)
 // 3. swap parents for their cells (sequential, in job order)
 
+// Radius inside which an impact breaks a material's bonds, and throws out the cells of the pieces it fractures:
+// (1 - x)^2 >= strength * pi R^2 / E
+static float lpBreakRadius( const lpWorld* w, const lpMaterialDef* m, const lpImpactDef* impact )
+{
+	float fragment = m->fragmentSize * w->def.fragmentScale;
+	float ratio = m->bondStrength * LP_PI * impact->radius * impact->radius / impact->energy;
+	float xb = ratio < 1.0f ? 1.0f - sqrtf( ratio ) : 0.0f;
+	return lpMaxFloat( impact->radius * xb, 1.5f * fragment );
+}
+
 static void lpPrepareFractureJob( lpWorld* w, lpFractureJob* job, int pieceIndex, lpVec3 localImpact, const lpImpactDef* impact,
-								  bool snap )
+								  bool snap, bool underLoad )
 {
 	lpPiece* piece = w->pieces.data + pieceIndex;
 	const lpMaterialDef* m = lpMaterial( w, piece->material );
 	float fragment = m->fragmentSize * w->def.fragmentScale;
-
-	// Radius inside which bonds will break: (1 - x)^2 >= strength * pi R^2 / E
-	float ratio = m->bondStrength * LP_PI * impact->radius * impact->radius / impact->energy;
-	float xb = ratio < 1.0f ? 1.0f - sqrtf( ratio ) : 0.0f;
-	float breakRadius = lpMaxFloat( impact->radius * xb, 1.5f * fragment );
+	float breakRadius = lpBreakRadius( w, m, impact );
 
 	job->piece = pieceIndex;
+	job->underLoad = underLoad;
+	job->leftWhole = false;
 	job->localImpact = localImpact;
 	job->impact = *impact;
 	job->center = piece->shape->centroid;
@@ -121,6 +129,19 @@ static void lpRunFractureJob( int index, int worker, void* context )
 	lpFracture_RunJobIn( job, w->fractureWork[worker] );
 }
 
+// A blast under load left the piece whole where it would have cracked: it is marked (a byte that only counts; the
+// state hash has it, and a game reads it from lpPieceInfo)
+static void lpLeaveWhole( lpWorld* w, int pieceIndex )
+{
+	lpPiece* piece = w->pieces.data + pieceIndex;
+	if ( piece->weakened < 255 )
+	{
+		piece->weakened += 1;
+		lpHashMarkPiece( w, pieceIndex );
+	}
+	w->stats.piecesLeftWhole += 1;
+}
+
 // Phase 3: replace the parent piece by its cells. Ownership of cells and hulls moves to the new pieces. Cells the
 // pattern left whole for refracturing (masonry over the cell limit) are pushed onto `refracture`: they keep the parent's
 // depth, and their bonds take no damage (the cells the impact refractures them into do), marked as damaged by it.
@@ -140,6 +161,10 @@ static void lpIntegrateFractureJob( lpWorld* w, lpFractureJob* job, uint32_t ser
 	w->stats.chipCpuMs += job->stats.chipMs;
 	int pieceIndex = job->piece;
 	lpPiece* piece = w->pieces.data + pieceIndex;
+	if ( job->leftWhole && piece->body >= 0 )
+	{
+		lpLeaveWhole( w, pieceIndex );
+	}
 	if ( job->cellCount < 2 || piece->body < 0 )
 	{
 		lpFracture_FreeJob( job );
@@ -176,6 +201,7 @@ static void lpIntegrateFractureJob( lpWorld* w, lpFractureJob* job, uint32_t ser
 	uint32_t color = piece->color;
 	lpVec3 axis = piece->axis;
 	int8_t grain[3] = { piece->grain[0], piece->grain[1], piece->grain[2] };
+	uint8_t weakened = piece->weakened;
 	int depth = piece->depth + 1;
 	bool anchored = piece->anchored;
 	lpPlane anchorPlane = piece->anchorPlane;
@@ -252,6 +278,7 @@ static void lpIntegrateFractureJob( lpWorld* w, lpFractureJob* job, uint32_t ser
 		child->color = color;
 		child->axis = axis;
 		memcpy( child->grain, grain, sizeof( grain ) );
+		child->weakened = weakened;
 		child->joint = joint;
 		bool again = cls == lp_cellKeep && job->cellSites[i] == LP_SITE_REFRACTURE;
 		child->depth = (uint8_t)( again ? depth - 1 : ( depth > 255 ? 255 : depth ) );
@@ -513,41 +540,140 @@ static lpFractureJob* lpNextJob( lpWorld* w )
 	return w->jobs + w->jobCount++;
 }
 
+// Whether an impact fractures a piece: breakable, not too deep or too small, and hit hard enough where it is nearest.
+// local: the impact's point in the piece's body frame; distance: from there to the piece (negative inside it).
+static bool lpFractureQualifies( const lpWorld* w, const lpImpactDef* impact, int pieceIndex, lpVec3* local, float* distance )
+{
+	const lpPiece* p = w->pieces.data + pieceIndex;
+	if ( p->body < 0 || p->shape == NULL || LP_PHYS_NULL( p->shapeId ) )
+	{
+		return false;
+	}
+	const lpMaterialDef* m = lpMaterial( w, p->material );
+	if ( m->breakable == false || p->depth >= w->def.maxDepth )
+	{
+		return false;
+	}
+	float fragment = m->fragmentSize * w->def.fragmentScale;
+	if ( p->shape->radius < 1.5f * fragment )
+	{
+		return false;
+	}
+	lpWorldTransform xf = lpPhys_GetTransform( w->phys, w->bodies.data[p->body].id );
+	*local = lpInvTransformWorldPoint( xf, impact->point );
+	*distance = lpShape_SignedDistance( p->shape, *local );
+	return lpImpactDensity( impact, *distance ) >= m->fractureEnergy;
+}
+
+// ---- fracture under load (milestone 11a, C5: lpWorldDef.fullFractureJobsPerStep) ----
+//
+// A step's first N jobs fracture in full. Past them the step is under load, and two rules leave a piece whole that a
+// blast would throw nothing out of, where in full it cracks into plates that stay (or into cells the merge puts back
+// together): such a job is most of what a blast costs and the least of what it shows.
+// - Out of reach (before any job): the whole piece lies beyond the break radius, by the distance the candidates are
+//   sorted by, so none of its cells could be thrown out. No job.
+// - Nothing thrown out (in the job, lpFractureJob.underLoad): the pattern runs, and stops when no cell's centroid is
+//   inside the break radius. The first rule is this one decided early.
+// Either way the piece is marked as weakened (lpLeaveWhole). What a blast does throw out is the same under load as in
+// full: a job with ejecta runs to its end. Only the impact and grain patterns have these rules; a snap, a pane and
+// masonry always cut in full.
+//
+// The rung is fixed job by job, serially, from the ordered list of an impact's pieces and before any job runs, from
+// counts every machine has: for lockstep that is the same as fixing it when the tick starts (goals.md), and it lets
+// the nearest pieces go first. What counts toward N is every job launched in full, whatever its pattern (a snap or a
+// masonry job is load too); a job under load does not. The step's impacts share N by distance rank (lpPlanImpacts).
+// Work deferred from an earlier step by maxFractureJobsPerStep was past N when its impact happened, so it stays under
+// load and takes nothing from this step's N; a snap the stress check deferred is a job in full like any other. With N
+// at maxFractureJobsPerStep or more nothing is ever under load.
+
+int lpShareFullJobs( const int* counts, int impactCount, int budget, int* shares )
+{
+	for ( int i = 0; i < impactCount; ++i )
+	{
+		shares[i] = 0;
+	}
+	bool any = budget > 0;
+	for ( int rank = 0; any; ++rank )
+	{
+		any = false;
+		for ( int i = 0; i < impactCount && budget > 0; ++i )
+		{
+			if ( counts[i] > rank )
+			{
+				shares[i] += 1;
+				budget -= 1;
+				any = true;
+			}
+		}
+		any = any && budget > 0;
+	}
+	return budget;
+}
+
+void lpPlanImpacts( lpWorld* w )
+{
+	int count = w->impacts.count;
+	int full = w->def.fullFractureJobsPerStep;
+	w->impactLimits.count = 0;
+	for ( int i = 0; i < count; ++i )
+	{
+		lpArray_Push( w->impactLimits, full );
+	}
+	int budget = full - w->fullJobsThisStep; // what the deferred work left
+	if ( count < 2 || budget <= 0 || full >= w->def.maxFractureJobsPerStep )
+	{
+		return; // one impact has it all; or there is nothing to share, or no need
+	}
+
+	// How many pieces each impact would fracture, as the world is now (an impact changes the pieces the next one
+	// finds, so this is the plan's estimate, not what they will take), no more than the budget each
+	int* counts = lpAlloc( sizeof( int ) * 2 * (size_t)count );
+	int* shares = counts + count;
+	for ( int i = 0; i < count; ++i )
+	{
+		const lpImpactDef* impact = w->impacts.data + i;
+		counts[i] = 0;
+		if ( impact->radius <= 0.0f || impact->energy <= 0.0f )
+		{
+			continue;
+		}
+		lpQueryPieces( w, lpInflatedBox( impact->point, impact->radius ) );
+		for ( int k = 0; k < w->scratchPieces.count && counts[i] < budget; ++k )
+		{
+			lpVec3 local;
+			float distance;
+			counts[i] += lpFractureQualifies( w, impact, w->scratchPieces.data[k], &local, &distance ) ? 1 : 0;
+		}
+	}
+	// An impact may use its share and what the ones before it left (and what the plan had over: the estimates are low
+	// when an earlier impact makes pieces for a later one)
+	int limit = w->fullJobsThisStep + lpShareFullJobs( counts, count, budget, shares );
+	for ( int i = 0; i < count; ++i )
+	{
+		limit += shares[i];
+		w->impactLimits.data[i] = limit;
+	}
+	lpFree( counts );
+}
+
 // Refracture the qualifying candidates of an impact, nearest first, within the step's job budget. The rest wait
 // for the next step (the hole appears now, its outer refractures one step later). Deterministic: the budget is a
-// count and every order is a total order.
+// count and every order is a total order. spill: the candidates are work an earlier step deferred for its budget.
 static void lpFractureCandidates( lpWorld* w, const lpImpactDef* impact, uint32_t serial, const int* candidates, int count,
-								  bool snap )
+								  bool snap, bool spill )
 {
 	lpFractureCandidate* list = lpAlloc( sizeof( lpFractureCandidate ) * (size_t)( count > 0 ? count : 1 ) );
 	int n = 0;
 	for ( int i = 0; i < count; ++i )
 	{
-		int pieceIndex = candidates[i];
-		lpPiece* p = w->pieces.data + pieceIndex;
-		if ( p->body < 0 || p->shape == NULL || LP_PHYS_NULL( p->shapeId ) )
-		{
-			continue;
-		}
-		const lpMaterialDef* m = lpMaterial( w, p->material );
-		if ( m->breakable == false || p->depth >= w->def.maxDepth )
-		{
-			continue;
-		}
-		float fragment = m->fragmentSize * w->def.fragmentScale;
-		if ( p->shape->radius < 1.5f * fragment )
-		{
-			continue;
-		}
-		lpWorldTransform xf = lpPhys_GetTransform( w->phys, w->bodies.data[p->body].id );
-		lpVec3 local = lpInvTransformWorldPoint( xf, impact->point );
-		float d = lpShape_SignedDistance( p->shape, local );
-		if ( lpImpactDensity( impact, d ) >= m->fractureEnergy )
+		lpVec3 local;
+		float d;
+		if ( lpFractureQualifies( w, impact, candidates[i], &local, &d ) )
 		{
 			float key = d > 0.0f ? d : 0.0f;
 			uint32_t bits;
 			memcpy( &bits, &key, sizeof( bits ) );
-			list[n++] = (lpFractureCandidate){ bits, pieceIndex, local };
+			list[n++] = (lpFractureCandidate){ bits, candidates[i], local };
 		}
 	}
 	if ( n > 1 )
@@ -557,16 +683,30 @@ static void lpFractureCandidates( lpWorld* w, const lpImpactDef* impact, uint32_
 
 	int budget = w->def.maxFractureJobsPerStep - w->jobsThisStep;
 	budget = budget < 0 ? 0 : budget;
+	bool never = w->def.fullFractureJobsPerStep >= w->def.maxFractureJobsPerStep; // never under load
 	w->jobCount = 0;
 	for ( int i = 0; i < n; ++i )
 	{
-		if ( i < budget )
+		int pieceIndex = list[i].piece;
+		const lpMaterialDef* m = lpMaterial( w, w->pieces.data[pieceIndex].material );
+		bool full = never || ( ( spill == false || snap ) && w->fullJobsThisStep < w->fullJobLimit );
+		bool cheap = full == false && lpFracture_HasCheapForm( m->pattern, snap );
+		w->stats.jobsUnderLoad += full ? 0 : 1;
+		float distance;
+		memcpy( &distance, &list[i].distanceBits, sizeof( distance ) );
+		if ( cheap && distance > lpBreakRadius( w, m, impact ) )
 		{
-			lpPrepareFractureJob( w, lpNextJob( w ), list[i].piece, list[i].local, impact, snap );
+			lpLeaveWhole( w, pieceIndex ); // out of reach
+			w->stats.piecesOutOfReach += 1;
+		}
+		else if ( w->jobCount < budget )
+		{
+			lpPrepareFractureJob( w, lpNextJob( w ), pieceIndex, list[i].local, impact, snap, cheap );
+			w->fullJobsThisStep += full ? 1 : 0;
 		}
 		else
 		{
-			lpDeferredJob deferred = { list[i].piece, w->pieces.data[list[i].piece].generation, serial, *impact, snap };
+			lpDeferredJob deferred = { pieceIndex, w->pieces.data[pieceIndex].generation, serial, *impact, snap };
 			lpArray_Push( w->deferred, deferred );
 		}
 	}
@@ -597,7 +737,7 @@ static void lpFractureCandidates( lpWorld* w, const lpImpactDef* impact, uint32_
 	// budget: the rest waits in the deferred queue). A masonry plan only leaves single courses, which always fit.
 	if ( refracture.count > 0 )
 	{
-		lpFractureCandidates( w, impact, serial, refracture.data, refracture.count, snap );
+		lpFractureCandidates( w, impact, serial, refracture.data, refracture.count, snap, spill );
 	}
 	lpArray_Free( refracture );
 }
@@ -733,7 +873,7 @@ void lpProcessImpact( lpWorld* w, const lpImpactDef* impact )
 		}
 	}
 
-	lpFractureCandidates( w, impact, serial, candidates, candidateCount, false );
+	lpFractureCandidates( w, impact, serial, candidates, candidateCount, false, false );
 	lpFree( candidates );
 	lpDamageBonds( w, impact, serial );
 	lpDamageLinks( w, impact, serial );
@@ -782,7 +922,7 @@ void lpProcessDeferred( lpWorld* w )
 			qsort( pieces, (size_t)n, sizeof( int ), lpCompareInt );
 		}
 		lpImpactDef impact = pending[first].impact;
-		lpFractureCandidates( w, &impact, pending[first].impactSerial, pieces, n, pending[first].snap );
+		lpFractureCandidates( w, &impact, pending[first].impactSerial, pieces, n, pending[first].snap, true );
 		if ( pending[first].snap == false )
 		{
 			lpDamageBonds( w, &impact, pending[first].impactSerial );

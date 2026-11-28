@@ -16,6 +16,7 @@ typedef struct lpBenchFractures
 	int tick;
 	int jobs;		   // every job, those that left their piece whole too; a job's index here is its record's
 	int patterns[5];   // jobs by pattern: impact, grain, radial, masonry, snap
+	int underLoad;	   // jobs that ran under load (lpFractureJob.underLoad)
 	lpFractureStats stats;
 	lpFractureCheck total;
 	lpPartCensus parts; // the scene's parts as built

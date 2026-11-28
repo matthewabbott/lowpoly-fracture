@@ -122,6 +122,10 @@ static void Pieces( FILE* f, const lpWorld* world )
 					"\"material\": \"%s\", \"joint\": \"%s\", \"supplied\": %u",
 				 first ? "" : ",", i, p.body, p.generation, p.userId, p.part, (unsigned)p.tag, lpWorld_GetMaterial( world, p.material )->name,
 				 lpWorld_GetJoint( world, p.joint )->name, (unsigned)p.supplied );
+		if ( p.weakened > 0 )
+		{
+			fprintf( f, ", \"weakened\": %u", (unsigned)p.weakened );
+		}
 		Field( f, "volume", p.volume );
 		Vec( f, "centroid", lpTransformPoint( xf, p.centroid ) );
 		fprintf( f, "}" );

@@ -1138,3 +1138,26 @@ commit before (15f9ba8):
   ranges are 0.82..1.31 and 0.88..1.75).
 - `bench/hashes.json` and `bench/timings/spark-d683.json` updated: walls, town, pile, lumber, tower, keep, barrage and
   siege change (they have Voronoi or grain jobs); ruins, yard, track and mech do not.
+
+## 2026-11-28 milestone 11a C5d: fracture under load
+
+A step's first `fullFractureJobsPerStep` jobs (16) fracture in full; past them a blast leaves whole the pieces it
+would throw nothing out of (options 1 and 2 of the early outs; the rules, the counts per rung and the tables are in
+`docs/research/m11a-exact-fracture.md`, "C5d"). Spark, clang 18, step ms, medians of seven runs at fragment scales
+within 3e-5 of 1, never under load (the commit before) / the default / always under load:
+
+- 1 worker, avg: walls 0.48 / 0.50 / 0.45, keep 2.80 / 2.97 / 1.91, barrage 5.00 / 5.54 / 4.99, siege 8.89 / 7.47 /
+  5.46, town 1.51 / 1.50 / 1.37, tower 1.17 / 0.90 / 0.70, pile 1.28 / 1.13 / 1.06.
+- 1 worker, worst tick: walls 5.6 / 5.7 / 3.1, keep 14.8 / 15.8 / 9.6, barrage 13.1 / 12.2 / 11.2, siege 28.5 / 19.4 /
+  17.3, town 7.8 / 6.2 / 4.7, tower 7.8 / 5.7 / 5.2, pile 8.5 / 4.8 / 4.2.
+- 2 workers, avg (worst tick): keep 2.53 / 2.45 / 1.84 (11.2 / 10.2 / 7.3), barrage 4.39 / 4.41 / 4.05 (10.1 / 9.6 /
+  8.5), siege 6.64 / 5.65 / 4.29 (21.4 / 14.2 / 13.0), town 1.51 / 1.50 / 1.34 (7.1 / 5.7 / 5.2).
+- 8 workers, avg (worst tick): keep 2.20 / 2.20 / 1.79 (8.5 / 8.1 / 6.6), barrage 3.70 / 3.71 / 3.40 (8.6 / 8.6 / 7.8),
+  siege 5.24 / 4.51 / 3.55 (16.4 / 11.5 / 9.9), town 1.34 / 1.35 / 1.20 (5.1 / 4.8 / 4.7).
+- N = 8 and N = 4 at 1 worker, avg (worst tick): keep 2.32 (11.4) and 2.23 (9.2), siege 6.72 (19.2) and 6.13 (19.3),
+  barrage 5.35 (11.4) and 5.11 (11.0), town 1.45 (5.0) and 1.44 (4.8).
+- The default helps where a step holds more than one blast's worth of jobs (siege, pile, tower) and not where a blast
+  makes fewer than 16 (the keep). The barrage's +11% at the default is inside its spread (4.63..6.07 never, 5.15..5.65
+  at 16): its jobs are masonry and wood, which the rules barely touch (182 pieces left whole in 600 ticks).
+- `bench/hashes.json` and `bench/timings/spark-d683.json` updated: walls, town, pile, tower, yard, keep, barrage and
+  siege change; lumber, ruins, track and mech do not.

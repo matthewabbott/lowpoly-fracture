@@ -1348,20 +1348,22 @@ static float FastestAboveGround( const lpWorld* world, float* lastSpeed, uint32_
 // twice.
 // The limits are set from runs with each shot moved up to 4 cm (the catalogue's rule for an outcome a centimetre can
 // flip; tools/perturb-script.py makes them, seeds 0 to 107). Every commit that changes the tower's hash deals these
-// runs anew, so they are run again when one does; the numbers here are from two sets of 108, at the commit that took
-// lpShove's spin term away and at 11a's C5c after it:
-// - the highest stone at 15 s: 5.6 m and 7.0 m (over 5 m in 4 runs and in 7). The limit is 8 m. In one run of the
-//   second set (seed 43) the tower stood on its cut, as it did in a quarter of the runs with six shots: the outcome
-//   holds in 215 runs of 216, not in all.
-// - quiet by the 20th second: bodies still over 0.5 m/s as it ends, none in 211 runs, two at most in the rest. The
+// runs anew, so they are run again when one does; the numbers here are from three sets of 108: at the commit that took
+// lpShove's spin term away, at 11a's C5c and at C5d:
+// - the highest stone at 15 s: 5.6, 7.0 and 6.1 m (over 5 m in 4, 7 and 6 runs). The limit is 8 m. In one run of the
+//   second set (seed 43) the tower stood on its cut, as it did in a quarter of the runs with six shots, and in one of
+//   the third (seed 56) a stump of 8.8 m was left: the outcome holds in 322 runs of 324, not in all.
+// - quiet by the 20th second: bodies still over 0.5 m/s as it ends, none in 318 runs, two at most in the rest. The
 //   limit is 4. (As the 15th second ends, one run had 11, a heap still settling.)
-// - the fastest body above the ground: 33.4 and 35.7 m/s, and it is the cannon's own doing (a fragment in flight, or
-//   born in a blast, when the next shot lands: over 25 m/s in about half the runs). Nothing else passed 24.1 m/s but
-//   one body in one run of the first set (seed 46), a 44 t arc of six blocks squeezed out from under the falling tower
-//   at 31 m/s (a defect of the contact solver, in the catalogue's row). The limit is 40 m/s: it covers blast debris.
-// - the largest gain in a step after the shots (from tick 125): 15.1 and 15.9 m/s, where rubble shoved by a falling
-//   block got up to 37.5 while lpShove gave it the speed of the block's surface where the rubble lay. The limit is 25.
-// - bodies that left the ground slab and fell: 9 at most a run (a third of the runs had any), at up to 43 m/s before
+// - the fastest body above the ground: 33.4, 35.7 and 36.0 m/s, and it is the cannon's own doing (a fragment in
+//   flight, or born in a blast, when the next shot lands: over 25 m/s in about half the runs). Nothing else passed
+//   24.1 m/s but one body in one run of the first set (seed 46), a 44 t arc of six blocks squeezed out from under the
+//   falling tower at 31 m/s (a defect of the contact solver, in the catalogue's row). The limit is 40 m/s: it covers
+//   blast debris.
+// - the largest gain in a step after the shots (from tick 125): 15.1, 15.9 and 16.8 m/s, where rubble shoved by a
+//   falling block got up to 37.5 while lpShove gave it the speed of the block's surface where the rubble lay. The
+//   limit is 25.
+// - bodies that left the ground slab and fell: 12 at most a run (a third of the runs had any), at up to 43 m/s before
 //   the kill depth took them, which is why the speed is taken above the ground.
 static int TestTowerFelled( void )
 {
