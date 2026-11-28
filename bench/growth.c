@@ -38,6 +38,7 @@ typedef struct lpGrowth
 	int mergeRefusals, hullFails;
 	int hullsReduced; // hulls made of fewer of their cell's vertices (whull.h's second step): expected none
 	double hullFailVolume, reducedVolume;
+	int radialJobs, radialTrees, cutsRefused, cellsDropped;
 	uint64_t digest;	   // the sum of the jobs' digests: the same whatever the worker count
 	bool check;			   // --check-fractures: every job validated
 	lpFractureCheck total; // what the validators found
@@ -48,6 +49,10 @@ static void lpGrowthHook( void* context, const lpFractureJob* job )
 	lpGrowth* g = context;
 	g->jobs += 1;
 	g->mergeRefusals += job->stats.mergeTooManyEdges;
+	g->radialJobs += job->input.pattern == lp_breakRadial && job->input.snap == false ? 1 : 0;
+	g->radialTrees += job->stats.radialTrees;
+	g->cutsRefused += job->stats.cutsRefused;
+	g->cellsDropped += job->stats.cellsDropped;
 	g->hullFails += job->stats.hullFailsOther;
 	g->hullFailVolume += (double)job->stats.hullFailVolume;
 	g->hullsReduced += job->stats.hullsReduced;
@@ -262,15 +267,17 @@ int lpBenchGrowth( const char* spec, float radius, float energy, int lineages, i
 			"their edges; %d cells without a hull, %.4f m^3 lost by no rule; %d reduced hulls, leaving out %.3g m^3\n",
 			g->jobs, g->cells, g->over, LP_MERGE_MAX_EDGES, g->mergeRefusals, g->hullFails, g->hullFailVolume, g->hullsReduced,
 			g->reducedVolume );
+	printf( "  %d radial jobs, %d cut as a tree of splits (%d cuts refused for a part that is no cell); %d pattern cells dropped\n",
+			g->radialJobs, g->radialTrees, g->cutsRefused, g->cellsDropped );
 	int code = g->over > 0 || g->hullFails > 0 || g->hullsReduced > 0 ? 5 : 0;
 	if ( check )
 	{
 		const lpFractureCheck* c = &g->total;
 		int violations = lpFractureCheck_Violations( c );
 		printf( "  checked: %d jobs of two cells or more, %d cells, all %d exact: %d violations (tiling within %.2g); %d cells need "
-				"a hull: %d from their faces (%d welded), %d reduced, %d none, %d invalid\n",
+				"a hull: %d from their faces (%d welded), %d reduced, %d none, %d invalid; %d measures made in halves\n",
 				c->jobs, c->outputCells, c->exactCells, violations, c->tilingMaxError, c->hullCells, c->hullsFaces, c->hullsWelded,
-				c->hullsReduced, c->hullsNone, c->hullsInvalid );
+				c->hullsReduced, c->hullsNone, c->hullsInvalid, c->measuresHalved );
 		code = violations > 0 || c->exactCells != c->outputCells || c->hullsFaces != c->hullCells ? 5 : code;
 	}
 	printf( "  digest of every job: %016llx\n", (unsigned long long)g->digest );

@@ -2754,6 +2754,56 @@ cases now). `TestRadialOnEdge` (240 panes struck on an edge face, turned, half o
 violations, 100 cut as trees; with the old pattern 100 cells dropped and 70 faces without a twin). `lpf_bench
 --check-fractures` prints the trees and the refused cuts.
 
+**How often the tree runs** (counted at R2, `radialTrees` and `cutsRefused`; `lpf_bench --check-fractures` and
+`--growth` print both). On the ladder, never: the twelve rungs and S5's script have 431 radial jobs of two cells or
+more (barrage 262, town 134, track 21, walls 14) and none is cut as a tree, no cut is refused. In `--growth
+glass:3,2.8,0.3`, where a pane is broken ten generations deep and its shards are struck on their cut edges: 442 of
+81,617 radial jobs at the hit of 1.3 m and 70 kJ (0.54%) and 334 of 15,552 at 0.6 m and 14 kJ (2.1%), no cut
+refused. In the reviewer's probe, which strikes edge faces on purpose: 341 of 39,109 at 2 m and 384 of 39,812 at 100
+m (0.9% and 1.0%), 3 and 6 cuts refused.
+
+### R2: holes in the exactness check (both reviewers; no hash changes, the recordings made again)
+
+**A check that could not be made passed.** An overlap or a sibling-face measure that ran out of room in its
+polyhedron was counted (`validatorOverflows`) and skipped, and the count was no violation: exit 5 and `--strict` did
+not see it. A reviewer's pair shows it: two prisms of 36 sides, one turned half a side, share a prism of 72 sides,
+which has 144 vertices where a polyhedron holds 128; the check reported one overflow and no violation. Two things
+now. The count is a violation (`lpFractureCheck_Violations`). And the measure no longer runs out of room on such a
+pair (`lpXClippedMeasure`, which the overlap check, the chips' check and the sibling faces' cover all use): when a
+clip finds no room, the first cell is cut in two across its longest side by a grid plane and the halves are
+measured, six deep; the halves share only that plane, so volumes and areas add. The reviewer's pair measures
+6.287182 m^3 (a prism of 72 sides: 6.287176) and is the overlap violation it should be (`TestCheckCatchesFaults`).
+
+Could a real job have reached it? In principle yes, in practice none has, which is why the measure was widened
+rather than left to the count. The room needed is the first cell's faces plus those of the second that cut it;
+siblings share their parent's planes, which cut nothing, so what counts is one cell's faces and the other's cut
+faces. The ladder's cells have up to 46 faces (lumber; 44 on barrage and keep: merged pieces at the 128-edge limit),
+so two merged siblings can in principle pass 64 between them. None does: no measure is made in halves
+(`measuresHalved`, printed and in the JSON) in the 9,476 jobs of the rungs and S5's script nor in the 118,124 of
+`--growth`. Halving is not a proof for every shape (planes of two cells that all pass through one point stay
+together in one half), and what it cannot measure is still counted, now as a violation.
+
+**The job's digest did not cover all that the simulation reads.** It hashed each cell's rounded geometry and each
+hull's points and planes, but not the cells' integer planes and triples (which the next cut, the anchor and the
+welds read) nor the hulls' face loops (which collision reads): a cell's plane moved by one unit of offset left the
+digest as it was. It covers them now (`lpFractureJob_Digest`). The fracture hook's check ("a hook changes nothing of
+its job", a hard failure in every build) compared that digest alone, so what the integration reads of the job's
+input, the local impact first, was outside it: `lpFractureJob_InputDigest` hashes everything the snapshot holds, and
+the world asks both before and after the hook. `TestJobSnapshotRoundTrip` moves a plane, a triple, the local impact
+and the impact's energy on each of 60 jobs and sees the digests change.
+
+**Versions.** The snapshot is version 6: the same bytes as version 5, with the recorded digests of the new kind.
+Versions 3 and 4 are no longer read (their branches are gone, and a recording of another version is refused by name:
+"record again"). The 14 recordings were made again (`walls`, `keep`, `barrage`, `siege`, `town`, `yard`, `track` at
+1 and 8 workers, 14,024 jobs): the two worker counts' files differ only in their header line, and all replay to
+their digests with gcc, clang and the portable int128 build. The digests printed earlier in this record
+(`--growth`'s "digest of every job") are of the old kind and no longer what the tools print.
+
+**Gates.** The 24 hashes the same (strict-solver); `check-fractures.py --all --strict` exit 0 with gcc and clang,
+the two outputs the same; gcc, clang, portable, asan and the asserts build pass; determinism at 1, 4 and 8 workers
+identical; the catalogue 211 tests, 119 in the contract, 0 problems. The checks of barrage's 2,039 jobs take 290 ms
+before and after.
+
 ## What is left, and the owner's decisions for it (2026-10-07; written down 2026-11-27)
 
 These decisions lived only in a session's private notes until the move to the Spark. Steps C5 to C8 are as planned

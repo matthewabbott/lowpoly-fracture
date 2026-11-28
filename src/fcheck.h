@@ -13,9 +13,10 @@
 // ---- snapshots and digests ----
 
 // 2: the masonry plan's impact, outer radius and seed; 3: the piece's exact form; 4: whether the job is under load;
-// 5: no float clip's tolerance and no flag for a job without its exact form (milestone 11a's C8: there is none).
-// A snapshot of version 3 or 4 still reads if its job was exact (a version 3 job is not under load).
-#define LP_JOB_SNAPSHOT_VERSION 5
+// 5: no float clip's tolerance and no flag for a job without its exact form (milestone 11a's C8: there is none);
+// 6: the same bytes, and a job's digest covers more (the review of 11a: the exact form of its cells and its hulls'
+// face loops), so a recording's digests are of this version. Only this version reads.
+#define LP_JOB_SNAPSHOT_VERSION 6
 #define LP_JOB_SNAPSHOT_MAX 8192 // bytes a snapshot takes at most
 
 // Everything lpFracture_RunJob reads (the poly and its exact form, the input, the tier thresholds, the merge slack and the chip splits),
@@ -34,9 +35,13 @@ lpFractureJob* lpFractureJob_Create( void );
 void lpFractureJob_Destroy( lpFractureJob* job );
 
 // The digest of a finished job's output, exact bits in job order: every cell (vertices, faces with planes, tags and
-// materials, loops, volume, centroid, radius, bounds), its site, and with two cells or more its class and its physics
-// hull's points and planes; then every bond with its contact. A replay compares it with the recorded one.
+// materials, loops, volume, centroid, radius, bounds, and its exact form: integer planes and triples), its site, and
+// with two cells or more its class and its physics hull's points, planes and face loops; then every bond with its
+// contact. A replay compares it with the recorded one.
 uint64_t lpFractureJob_Digest( const lpFractureJob* job );
+// The digest of what a job was given: everything its snapshot holds, which is all its run and its integration read
+// beside its output. The world asks both before and after a fracture hook (a hook may change nothing of a job).
+uint64_t lpFractureJob_InputDigest( const lpFractureJob* job );
 
 // Sums one job's stats into a total (counts and times added, maxima kept)
 void lpFractureStats_Add( lpFractureStats* total, const lpFractureStats* one );
@@ -137,7 +142,8 @@ typedef struct lpFractureCheck
 	double hullMaxOutside;	 // a hull's vertex outside one of its planes, m (convexity)
 	double hullMaxCut;		 // a cell's vertex outside its hull's planes, m
 	double hullMaxVolumeOff; // the hull's volume against the cell's, relative
-	int validatorOverflows; // measurements that ran out of room (none expected)
+	int validatorOverflows; // measurements that ran out of room even in halves: checks not made, which are violations
+	int measuresHalved;		// measurements made on a cell cut in halves, for the room (two many-sided cells; none expected)
 } lpFractureCheck;
 
 void lpFractureCheck_Init( lpFractureCheck* check );

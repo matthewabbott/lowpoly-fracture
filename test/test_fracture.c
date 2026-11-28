@@ -534,6 +534,45 @@ static int TestCheckCatchesFaults( void )
 	ENSURE( census.closePairs == 1 && census.gridCollisions == 1 && census.minEdge == 1.0 / 262144.0 );
 	lpShape_Destroy( close );
 
+	// A check that could not be made is a violation (the review of 11a), and the overlap of two many-sided cells is
+	// one that can: two prisms of 36 sides, one turned half a side. What they share, a prism of 72 sides, has more
+	// vertices than a polyhedron holds, so the measure cuts one in two and measures the halves.
+	enum
+	{
+		sides = 36
+	};
+	lpShape* prisms[2];
+	lpXPoly* xprism = lpAlloc( sizeof( lpXPoly ) + sizeof( lpXWork ) );
+	for ( int h = 0; h < 2; ++h )
+	{
+		lpIPlane planes[sides + 2];
+		for ( int k = 0; k < sides; ++k )
+		{
+			lpCosSin cs = lpComputeCosSin( ( (float)k + 0.5f * (float)h ) * ( 2.0f * LP_PI / (float)sides ) );
+			lpVec3 n = { cs.cosine, cs.sine, 0.0f };
+			int32_t g[3];
+			ENSURE( lpGeom_GridPoint( n.x, n.y, 0.0f, g ) && lpIPlane_MakeSnapped( n, LP_XPOLY_SNAP_BITS, g, planes + k, NULL ) );
+		}
+		planes[sides] = (lpIPlane){ { 0, 0, 1 }, 65536 };
+		planes[sides + 1] = (lpIPlane){ { 0, 0, -1 }, 65536 };
+		ENSURE( lpXPoly_FromPlanes( planes, NULL, NULL, sides + 2, xprism, (lpXWork*)( xprism + 1 ) ) == lp_xBuilt );
+		prisms[h] = lpShape_CreateExact( xprism );
+		ENSURE( prisms[h] != NULL && prisms[h]->faceCount == sides + 2 );
+	}
+	lpFree( xprism );
+	lpFractureCheck_Init( &c );
+	lpFractureCheck_Overlap( &c, prisms, 2 );
+	double shared = 2.0 * 72.0 * 0.043660942908512; // tan( pi / 72 )
+	printf( "  two prisms of %d faces: %d overlap, %.6f m^3 shared (a prism of 72 sides: %.6f), %d checks not made\n", sides + 2,
+			c.overlapViolations, c.overlapMax, shared, c.validatorOverflows );
+	ENSURE( c.overlapViolations == 1 && c.validatorOverflows == 0 && fabs( c.overlapMax - shared ) < 1e-4 * shared );
+	ENSURE( c.measuresHalved == 1 );
+	lpShape_Destroy( prisms[0] );
+	lpShape_Destroy( prisms[1] );
+	lpFractureCheck_Init( &c );
+	c.validatorOverflows = 1;
+	ENSURE( lpFractureCheck_Violations( &c ) == 1 );
+
 	for ( int i = 0; i < 8; ++i )
 	{
 		lpShape_Destroy( cells[i] );
@@ -569,8 +608,37 @@ static void RoundTripHook( void* context, const lpFractureJob* job )
 	if ( ok )
 	{
 		lpFracture_RunJob( rt->copy );
-		ok = lpFractureJob_Digest( rt->copy ) == lpFractureJob_Digest( job );
+		uint64_t digest = lpFractureJob_Digest( rt->copy );
+		ok = digest == lpFractureJob_Digest( job );
 		ok = ok && lpFractureJob_Write( rt->copy, again, (int)sizeof( again ) ) == size && memcmp( bytes, again, (size_t)size ) == 0;
+		// The two digests cover what the integration reads beside the cells' floats (the review of 11a): what the job
+		// was given, and each cell's exact form
+		uint64_t given = lpFractureJob_InputDigest( rt->copy );
+		ok = ok && given == lpFractureJob_InputDigest( job );
+		float was = rt->copy->localImpact.x;
+		rt->copy->localImpact.x = was + 1.0f;
+		ok = ok && lpFractureJob_InputDigest( rt->copy ) != given;
+		rt->copy->localImpact.x = was;
+		was = rt->copy->impact.energy;
+		rt->copy->impact.energy = 2.0f * was + 1.0f;
+		ok = ok && lpFractureJob_InputDigest( rt->copy ) != given;
+		rt->copy->impact.energy = was;
+		rt->copy->planes[0].d += 1;
+		ok = ok && lpFractureJob_InputDigest( rt->copy ) != given;
+		rt->copy->planes[0].d -= 1;
+		ok = ok && lpFractureJob_InputDigest( rt->copy ) == given;
+		if ( rt->copy->cellCount > 0 )
+		{
+			lpShape* cell = rt->copy->cells[rt->jobs % rt->copy->cellCount];
+			( (lpIPlane*)cell->planes )[cell->faceCount - 1].d += 1;
+			ok = ok && lpFractureJob_Digest( rt->copy ) != digest;
+			( (lpIPlane*)cell->planes )[cell->faceCount - 1].d -= 1;
+			uint8_t* triple = (uint8_t*)cell->triples + 3 * ( cell->vertexCount - 1 );
+			triple[2] ^= 1u;
+			ok = ok && lpFractureJob_Digest( rt->copy ) != digest;
+			triple[2] ^= 1u;
+		}
+		ok = ok && lpFractureJob_Digest( rt->copy ) == digest;
 		lpFracture_FreeJob( rt->copy );
 	}
 	// Short, long and corrupt bytes fail cleanly

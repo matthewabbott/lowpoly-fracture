@@ -724,9 +724,11 @@ static void lpFractureCandidates( lpWorld* w, const lpImpactDef* impact, uint32_
 	{
 		if ( w->fractureHook != NULL )
 		{
+			// (what the integration reads of a job: what the job made, and what it was given)
 			uint64_t digest = lpFractureJob_Digest( w->jobs + i );
+			uint64_t given = lpFractureJob_InputDigest( w->jobs + i );
 			w->fractureHook( w->fractureHookContext, w->jobs + i );
-			if ( lpFractureJob_Digest( w->jobs + i ) != digest )
+			if ( lpFractureJob_Digest( w->jobs + i ) != digest || lpFractureJob_InputDigest( w->jobs + i ) != given )
 			{
 				lpAssertFailed( "a fracture hook changed its job", __FILE__, __LINE__ ); // in every build
 			}

@@ -279,7 +279,7 @@ bool lpFractureJob_Read( lpFractureJob* job, const uint8_t* bytes, int size )
 	uint32_t magic = lpGetU32( r );
 	uint32_t version = lpGetU32( r );
 	if ( magic != ( 'L' | ( 'P' << 8 ) | ( 'F' << 16 ) | ( (uint32_t)'J' << 24 ) ) ||
-		( version != LP_JOB_SNAPSHOT_VERSION && version != 4 && version != 3 ) )
+		version != LP_JOB_SNAPSHOT_VERSION )
 	{
 		return false;
 	}
@@ -314,10 +314,6 @@ bool lpFractureJob_Read( lpFractureJob* job, const uint8_t* bytes, int size )
 	in->stretch = lpGetF32( r, 1e3f );
 	in->interiorMaterial = (uint8_t)lpGetU8( r );
 	in->seed = lpGetU64( r );
-	if ( version < 5 )
-	{
-		lpGetF32( r, 1.0f ); // the float clip's tolerance
-	}
 	uint32_t snap = lpGetU8( r );
 	r->bad = r->bad || snap > 1u;
 	in->snap = snap == 1u;
@@ -366,10 +362,6 @@ bool lpFractureJob_Read( lpFractureJob* job, const uint8_t* bytes, int size )
 		r->bad = r->bad || poly->indices[i] >= poly->vertexCount;
 	}
 
-	if ( version < 5 )
-	{
-		r->bad = r->bad || lpGetU8( r ) != 1u; // whether the job had its exact form: every job has
-	}
 	for ( int k = 0; k < 3; ++k )
 	{
 		job->grain[k] = (int8_t)lpGetU8( r );
@@ -397,7 +389,7 @@ bool lpFractureJob_Read( lpFractureJob* job, const uint8_t* bytes, int size )
 		}
 		r->bad = r->bad || lpIVertex_FromPlanes( job->planes + t[0], job->planes + t[1], job->planes + t[2], &met ) == false;
 	}
-	uint32_t underLoad = version >= 4 ? lpGetU8( r ) : 0u;
+	uint32_t underLoad = lpGetU8( r );
 	r->bad = r->bad || underLoad > 1u;
 	job->underLoad = underLoad == 1u;
 	if ( r->bad || r->at != r->size )
@@ -449,6 +441,16 @@ static uint64_t lpDigestVec3( uint64_t h, lpVec3 v )
 	return lpDigestFloat( h, v.z );
 }
 
+static uint64_t lpDigestPlane( uint64_t h, const lpIPlane* plane )
+{
+	for ( int k = 0; k < 3; ++k )
+	{
+		h = lpDigestU32( h, (uint32_t)plane->n[k] );
+	}
+	h = lpDigestU32( h, (uint32_t)( (uint64_t)plane->d & 0xFFFFFFFFu ) );
+	return lpDigestU32( h, (uint32_t)( (uint64_t)plane->d >> 32 ) );
+}
+
 static uint64_t lpDigestShape( uint64_t h, const lpShape* s )
 {
 	h = lpDigestU32( h, (uint32_t)s->vertexCount );
@@ -473,7 +475,84 @@ static uint64_t lpDigestShape( uint64_t h, const lpShape* s )
 	h = lpDigestVec3( h, s->centroid );
 	h = lpDigestFloat( h, s->radius );
 	h = lpDigestVec3( h, s->bounds.lowerBound );
-	return lpDigestVec3( h, s->bounds.upperBound );
+	h = lpDigestVec3( h, s->bounds.upperBound );
+	// The exact form, which the next cut, the anchor and the welds read: a plane per face, a triple per vertex
+	h = lpDigestU32( h, s->planes != NULL ? 1u : 0u );
+	for ( int f = 0; f < s->faceCount && s->planes != NULL; ++f )
+	{
+		h = lpDigestPlane( h, s->planes + f );
+	}
+	if ( s->triples != NULL )
+	{
+		h = lpHashWords( h, s->triples, 3 * (size_t)s->vertexCount );
+	}
+	return h;
+}
+
+// What the job was given, field by field (everything its snapshot holds: lpFractureJob_Write)
+uint64_t lpFractureJob_InputDigest( const lpFractureJob* job )
+{
+	uint64_t h = LP_HASH_INIT;
+	h = lpDigestU32( h, (uint32_t)job->piece );
+	h = lpDigestVec3( h, job->localImpact );
+	h = lpDigestVec3( h, job->center );
+	h = lpHashWords( h, &job->impact.point, sizeof( job->impact.point ) );
+	h = lpDigestVec3( h, job->impact.direction );
+	h = lpDigestFloat( h, job->impact.radius );
+	h = lpDigestFloat( h, job->impact.energy );
+	h = lpDigestFloat( h, job->impact.impulse );
+	h = lpDigestU32( h, job->impact.explosion ? 1u : 0u );
+	h = lpDigestFloat( h, job->particleVolume );
+	h = lpDigestFloat( h, job->ghostVolume );
+	h = lpDigestFloat( h, job->lightVolume );
+	h = lpDigestFloat( h, job->mergeSlack );
+	h = lpDigestU32( h, (uint32_t)job->chipSplits );
+	h = lpDigestU32( h, job->underLoad ? 1u : 0u );
+	const lpFractureInput* in = &job->input;
+	h = lpDigestVec3( h, in->impact );
+	h = lpDigestFloat( h, in->radius );
+	h = lpDigestFloat( h, in->fragmentSize );
+	h = lpDigestFloat( h, in->plateSize );
+	h = lpDigestU32( h, (uint32_t)in->maxCells );
+	h = lpDigestFloat( h, in->absorbVolume );
+	h = lpDigestU32( h, (uint32_t)in->pattern );
+	h = lpDigestVec3( h, in->axis );
+	h = lpDigestFloat( h, in->stretch );
+	h = lpDigestU32( h, in->interiorMaterial );
+	h = lpHashWords( h, &in->seed, sizeof( in->seed ) );
+	h = lpDigestU32( h, in->snap ? 1u : 0u );
+	h = lpDigestFloat( h, in->courseHeight );
+	h = lpDigestFloat( h, in->brickLength );
+	h = lpDigestVec3( h, in->gridOrigin );
+	h = lpDigestVec3( h, in->gridImpact );
+	h = lpDigestFloat( h, in->outerRadius );
+	h = lpHashWords( h, &in->planSeed, sizeof( in->planSeed ) );
+	const lpPoly* poly = &job->poly;
+	h = lpDigestU32( h, (uint32_t)poly->vertexCount );
+	h = lpDigestU32( h, (uint32_t)poly->faceCount );
+	h = lpDigestU32( h, (uint32_t)poly->indexCount );
+	for ( int i = 0; i < poly->vertexCount; ++i )
+	{
+		h = lpDigestVec3( h, poly->vertices[i] );
+	}
+	for ( int f = 0; f < poly->faceCount; ++f )
+	{
+		const lpFace* face = poly->faces + f;
+		h = lpDigestVec3( h, face->plane.normal );
+		h = lpDigestFloat( h, face->plane.offset );
+		h = lpDigestU32( h, face->first );
+		h = lpDigestU32( h, face->count );
+		h = lpDigestU32( h, face->material );
+		h = lpDigestU32( h, (uint32_t)face->tag );
+		h = lpDigestPlane( h, job->planes + f );
+	}
+	h = lpHashWords( h, poly->indices, (size_t)poly->indexCount );
+	h = lpHashWords( h, job->triples, 3 * (size_t)poly->vertexCount );
+	for ( int k = 0; k < 3; ++k )
+	{
+		h = lpDigestU32( h, (uint32_t)job->grain[k] );
+	}
+	return lpMix64( h );
 }
 
 uint64_t lpFractureJob_Digest( const lpFractureJob* job )
@@ -481,10 +560,7 @@ uint64_t lpFractureJob_Digest( const lpFractureJob* job )
 	uint64_t h = LP_HASH_INIT;
 	h = lpDigestU32( h, (uint32_t)job->cellCount );
 	h = lpDigestU32( h, (uint32_t)job->bondCount );
-	if ( job->leftWhole ) // (nothing for a job that did not stop under load: digests from before the rule stand)
-	{
-		h = lpDigestU32( h, 0x57484F4Cu );
-	}
+	h = lpDigestU32( h, job->leftWhole ? 1u : 0u );
 	bool classified = job->cellCount >= 2; // below that the job stopped after the pattern: classes and hulls are unset
 	for ( int i = 0; i < job->cellCount; ++i )
 	{
@@ -514,6 +590,11 @@ uint64_t lpFractureJob_Digest( const lpFractureJob* job )
 			lpPlane plane = lpPhys_GetHullPlane( hull, k );
 			h = lpDigestVec3( h, plane.normal );
 			h = lpDigestFloat( h, plane.offset );
+			// and the face's loop: the hull's features are what collision reads
+			uint8_t loop[LP_PHYS_MAX_POINTS];
+			int count = lpPhys_GetHullFace( hull, k, loop, LP_PHYS_MAX_POINTS );
+			h = lpDigestU32( h, (uint32_t)count );
+			h = lpHashWords( h, loop, (size_t)( count > 0 ? count : 0 ) );
 		}
 	}
 	for ( int i = 0; i < job->bondCount; ++i )
@@ -1232,12 +1313,15 @@ void lpFractureCheck_Add( lpFractureCheck* t, const lpFractureCheck* o )
 	t->hullMaxCut = lpMaxD( t->hullMaxCut, o->hullMaxCut );
 	t->hullMaxVolumeOff = lpMaxD( t->hullMaxVolumeOff, o->hullMaxVolumeOff );
 	t->validatorOverflows += o->validatorOverflows;
+	t->measuresHalved += o->measuresHalved;
 }
 
 int lpFractureCheck_Violations( const lpFractureCheck* c )
 {
+	// A measurement that ran out of room is a check not made: it counts as a violation
 	return c->tilingViolations + c->overlapViolations + c->siblingNear + c->siblingUnmatched + c->invalidCells +
-		   c->convexViolations + c->containViolations + c->chipViolations + c->chipMismatches + c->hullsNone + c->hullsInvalid;
+		   c->convexViolations + c->containViolations + c->chipViolations + c->chipMismatches + c->hullsNone + c->hullsInvalid +
+		   c->validatorOverflows;
 }
 
 // ---- the checks on exact cells (milestone 11a, C5) ----
@@ -1267,32 +1351,100 @@ static double lpXVolume( const lpShape* shape, lpXPoly* room )
 	return volume;
 }
 
-// The volume a and b share, exactly zero when they only touch: a clipped by each of b's planes (an exact clip is
-// empty when nothing lies strictly inside). scratch: two polyhedra. Negative when a clip ran out of room.
-static double lpXOverlapVolume( const lpXPoly* a, const lpXPoly* b, lpXPoly* scratch )
+// The area of an exact polyhedron's face (grid units squared), from its exact points taken relative to a grid point
+// near it: precise to about 2^-50 of the face's size
+static double lpXFaceArea( const lpXPoly* poly, int f )
 {
+	const lpXFace* face = poly->faces + f;
+	const uint8_t* loop = poly->indices + face->first;
+	int64_t g[3];
+	for ( int i = 0; i < 3; ++i )
+	{
+		g[i] = (int64_t)floor( poly->approx[loop[0]][i] + 0.5 );
+	}
+	lpD3 p[LP_XPOLY_MAX_VERTICES];
+	for ( int k = 0; k < face->count; ++k )
+	{
+		const lpIVertex* v = poly->vertices + loop[k];
+		double w = lpI128_ToDouble( v->w );
+		p[k].x = lpI128_ToDouble( lpI128_Sub( v->x, lpI128_Mul( v->w, g[0] ) ) ) / w;
+		p[k].y = lpI128_ToDouble( lpI128_Sub( v->y, lpI128_Mul( v->w, g[1] ) ) ) / w;
+		p[k].z = lpI128_ToDouble( lpI128_Sub( v->z, lpI128_Mul( v->w, g[2] ) ) ) / w;
+	}
+	lpD3 sum = { 0.0, 0.0, 0.0 };
+	for ( int k = 1; k + 1 < face->count; ++k )
+	{
+		sum = lpDAdd( sum, lpDCross( lpDSub( p[k], p[0] ), lpDSub( p[k + 1], p[0] ) ) );
+	}
+	return 0.5 * lpDLength( sum );
+}
+
+// What is left of a inside b's planes (all of them, or all but face `skip` of b): its volume, or with `on` the area of
+// the face it keeps on that plane. Exact clips, so the volume is exactly zero when a and b only touch. The polyhedron
+// between two clips can have more faces or vertices than one holds (a's and b's together: two many-sided cells): a is
+// then cut in two across its longest side by a grid plane and the halves are measured, LP_CHECK_SPLITS deep (counted
+// in halved: no job of the exit check needs it). Negative when that was not enough: a check not made, a violation.
+#define LP_CHECK_SPLITS 6
+
+static double lpXClippedMeasure( const lpXPoly* a, const lpXPoly* b, int skip, const lpIPlane* on, int depth, int* halved )
+{
+	lpXPoly* scratch = lpAlloc( 2 * sizeof( lpXPoly ) );
 	const lpXPoly* current = a;
 	int next = 0;
-	for ( int f = 0; f < b->faceCount; ++f )
+	bool room = true, empty = false;
+	for ( int f = 0; f < b->faceCount && room && empty == false; ++f )
 	{
-		lpClipResult result = lpXPoly_Clip( current, &b->faces[f].plane, 0, LP_TAG_CUT, scratch + next );
-		if ( result == lp_clipEmpty )
+		if ( f == skip )
 		{
-			return 0.0;
+			continue;
 		}
+		lpClipResult result = lpXPoly_Clip( current, &b->faces[f].plane, 0, LP_TAG_CUT, scratch + next );
 		if ( result == lp_clipCut )
 		{
 			current = scratch + next;
 			next ^= 1;
 		}
-		else if ( result != lp_clipUnchanged )
+		empty = result == lp_clipEmpty;
+		room = result == lp_clipCut || result == lp_clipEmpty || result == lp_clipUnchanged;
+	}
+	double measure = 0.0;
+	if ( room && empty == false && on == NULL )
+	{
+		double centroid[3];
+		lpXPoly_ComputeMassPrecise( current, &measure, centroid );
+	}
+	for ( int q = 0; q < current->faceCount && room && empty == false && on != NULL; ++q )
+	{
+		measure += lpIPlane_Equal( &current->faces[q].plane, on ) ? lpXFaceArea( current, q ) : 0.0;
+	}
+	if ( room == false )
+	{
+		measure = -1.0;
+		double lo[3] = { DBL_MAX, DBL_MAX, DBL_MAX }, hi[3] = { -DBL_MAX, -DBL_MAX, -DBL_MAX };
+		for ( int i = 0; i < a->vertexCount; ++i )
 		{
-			return -1.0;
+			for ( int k = 0; k < 3; ++k )
+			{
+				lo[k] = a->approx[i][k] < lo[k] ? a->approx[i][k] : lo[k];
+				hi[k] = a->approx[i][k] > hi[k] ? a->approx[i][k] : hi[k];
+			}
+		}
+		int axis = hi[0] - lo[0] >= hi[1] - lo[1] ? 0 : 1;
+		axis = hi[axis] - lo[axis] >= hi[2] - lo[2] ? axis : 2;
+		lpIPlane plane = { { 0, 0, 0 }, (int64_t)floor( 0.5 * ( lo[axis] + hi[axis] ) ) };
+		plane.n[axis] = 1;
+		lpIPlane flipped = lpIPlane_Negate( plane );
+		if ( depth < LP_CHECK_SPLITS && lpXPoly_Clip( a, &plane, 0, LP_TAG_CUT, scratch ) == lp_clipCut &&
+			 lpXPoly_Clip( a, &flipped, 0, LP_TAG_CUT, scratch + 1 ) == lp_clipCut )
+		{
+			*halved += depth == 0 ? 1 : 0;
+			double behind = lpXClippedMeasure( scratch, b, skip, on, depth + 1, halved );
+			double front = lpXClippedMeasure( scratch + 1, b, skip, on, depth + 1, halved );
+			measure = behind < 0.0 || front < 0.0 ? -1.0 : behind + front;
 		}
 	}
-	double volume, centroid[3];
-	lpXPoly_ComputeMassPrecise( current, &volume, centroid );
-	return volume;
+	lpFree( scratch );
+	return measure;
 }
 
 double lpFractureCheck_TilingExact( lpFractureCheck* check, const lpXPoly* parent, lpShape* const* cells, int count )
@@ -1334,7 +1486,7 @@ void lpFractureCheck_Overlap( lpFractureCheck* check, lpShape* const* cells, int
 	lpDPoly* scratch = lpAlloc( 2 * sizeof( lpDPoly ) );
 	// Exact cells are clipped exactly: each made a polyhedron once
 	bool exact = lpAllExact( cells, count );
-	lpXPoly* xcells = exact ? lpAlloc( sizeof( lpXPoly ) * (size_t)( count + 2 ) ) : NULL;
+	lpXPoly* xcells = exact ? lpAlloc( sizeof( lpXPoly ) * (size_t)( count > 0 ? count : 1 ) ) : NULL;
 	for ( int i = 0; i < count && exact; ++i )
 	{
 		lpShape_ToXPoly( cells[i], xcells + i );
@@ -1348,7 +1500,7 @@ void lpFractureCheck_Overlap( lpFractureCheck* check, lpShape* const* cells, int
 				continue;
 			}
 			check->overlapPairs += 1;
-			double v = exact ? lpXOverlapVolume( xcells + i, xcells + j, xcells + count )
+			double v = exact ? lpXClippedMeasure( xcells + i, xcells + j, -1, NULL, 0, &check->measuresHalved )
 							 : lpOverlapVolume( cells[i], cells[j], scratch );
 			if ( v < 0.0 )
 			{
@@ -1416,45 +1568,16 @@ static bool lpSameLoop( const lpShape* a, const lpFace* fa, const lpShape* b, co
 	return true;
 }
 
-// The area of an exact polyhedron's face (grid units squared), from its exact points taken relative to a grid point
-// near it: precise to about 2^-50 of the face's size
-static double lpXFaceArea( const lpXPoly* poly, int f )
-{
-	const lpXFace* face = poly->faces + f;
-	const uint8_t* loop = poly->indices + face->first;
-	int64_t g[3];
-	for ( int i = 0; i < 3; ++i )
-	{
-		g[i] = (int64_t)floor( poly->approx[loop[0]][i] + 0.5 );
-	}
-	lpD3 p[LP_XPOLY_MAX_VERTICES];
-	for ( int k = 0; k < face->count; ++k )
-	{
-		const lpIVertex* v = poly->vertices + loop[k];
-		double w = lpI128_ToDouble( v->w );
-		p[k].x = lpI128_ToDouble( lpI128_Sub( v->x, lpI128_Mul( v->w, g[0] ) ) ) / w;
-		p[k].y = lpI128_ToDouble( lpI128_Sub( v->y, lpI128_Mul( v->w, g[1] ) ) ) / w;
-		p[k].z = lpI128_ToDouble( lpI128_Sub( v->z, lpI128_Mul( v->w, g[2] ) ) ) / w;
-	}
-	lpD3 sum = { 0.0, 0.0, 0.0 };
-	for ( int k = 1; k + 1 < face->count; ++k )
-	{
-		sum = lpDAdd( sum, lpDCross( lpDSub( p[k], p[0] ), lpDSub( p[k + 1], p[0] ) ) );
-	}
-	return 0.5 * lpDLength( sum );
-}
-
 // Face f of exact cell a against the other cells' faces on its exactly negated plane. 1: its twin, the same points
 // (by incidence). 2: covered: the parts of it the others' faces hold add up to it. 0: neither. The part a face g of
 // cell b holds is the face that a clipped by b's other planes keeps on f's plane (g is b's section by that plane, and b
-// is convex), so it is found by exact clips and measured from exact points; cells that share no volume (check b) cover
-// no part twice. xcells: every cell, and two more of room.
+// is convex), so it is found by exact clips and measured from exact points (lpXClippedMeasure); cells that share no volume
+// (check b) cover no part twice. xcells: every cell.
 static int lpXSiblingFace( lpFractureCheck* check, lpShape* const* cells, const lpXPoly* xcells, int count, int a, int f )
 {
 	const lpXPoly* xa = xcells + a;
 	const lpXFace* face = xa->faces + f;
 	lpIPlane opposite = lpIPlane_Negate( face->plane );
-	lpXPoly* scratch = (lpXPoly*)xcells + count;
 	double area = lpXFaceArea( xa, f );
 	double covered = 0.0;
 	lpAABB box = { cells[a]->vertices[xa->indices[face->first]], cells[a]->vertices[xa->indices[face->first]] };
@@ -1494,34 +1617,9 @@ static int lpXSiblingFace( lpFractureCheck* check, lpShape* const* cells, const 
 		{
 			return 1;
 		}
-		const lpXPoly* current = xa;
-		int next = 0;
-		bool empty = false;
-		for ( int q = 0; q < xb->faceCount && empty == false; ++q )
-		{
-			if ( q == g )
-			{
-				continue;
-			}
-			lpClipResult result = lpXPoly_Clip( current, &xb->faces[q].plane, 0, LP_TAG_CUT, scratch + next );
-			if ( result == lp_clipCut )
-			{
-				current = scratch + next;
-				next ^= 1;
-			}
-			else if ( result != lp_clipUnchanged )
-			{
-				empty = true;
-				check->validatorOverflows += result != lp_clipEmpty ? 1 : 0;
-			}
-		}
-		for ( int q = 0; q < current->faceCount && empty == false; ++q )
-		{
-			if ( lpIPlane_Equal( &current->faces[q].plane, &face->plane ) )
-			{
-				covered += lpXFaceArea( current, q );
-			}
-		}
+		double held = lpXClippedMeasure( xa, xb, g, &face->plane, 0, &check->measuresHalved );
+		check->validatorOverflows += held < 0.0 ? 1 : 0;
+		covered += held > 0.0 ? held : 0.0;
 	}
 	return fabs( area - covered ) <= 1e-12 * area ? 2 : 0;
 }
@@ -1538,7 +1636,7 @@ static void lpCheckSiblings( lpFractureCheck* check, const lpPoly* parent, const
 	// Exact cells are matched exactly; a face that is neither twinned nor covered so is a violation, which the float
 	// measure below then sizes (near, or unmatched)
 	bool allExact = lpAllExact( cells, count );
-	lpXPoly* xcells = allExact ? lpAlloc( sizeof( lpXPoly ) * (size_t)( count + 2 ) ) : NULL;
+	lpXPoly* xcells = allExact ? lpAlloc( sizeof( lpXPoly ) * (size_t)( count > 0 ? count : 1 ) ) : NULL;
 	for ( int i = 0; i < count && allExact; ++i )
 	{
 		lpShape_ToXPoly( cells[i], xcells + i );
@@ -1935,7 +2033,7 @@ void lpFractureCheck_Chips( lpFractureCheck* check, const lpShape* cell, lpShape
 	double overlap = 0.0;
 	lpDPoly* scratch = lpAlloc( 2 * sizeof( lpDPoly ) );
 	bool exact = cell->planes != NULL && lpAllExact( chips, count );
-	lpXPoly* xchips = exact ? lpAlloc( sizeof( lpXPoly ) * (size_t)( count + 2 ) ) : NULL;
+	lpXPoly* xchips = exact ? lpAlloc( sizeof( lpXPoly ) * (size_t)( count > 0 ? count : 1 ) ) : NULL;
 	if ( exact )
 	{
 		whole = lpXVolume( cell, xchips );
@@ -1953,7 +2051,7 @@ void lpFractureCheck_Chips( lpFractureCheck* check, const lpShape* cell, lpShape
 	{
 		for ( int j = i + 1; j < count; ++j )
 		{
-			double v = exact ? lpXOverlapVolume( xchips + i, xchips + j, xchips + count )
+			double v = exact ? lpXClippedMeasure( xchips + i, xchips + j, -1, NULL, 0, &check->measuresHalved )
 							 : lpOverlapVolume( chips[i], chips[j], scratch );
 			check->validatorOverflows += v < 0.0 ? 1 : 0;
 			overlap = lpMaxD( overlap, v );

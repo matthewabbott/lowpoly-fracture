@@ -239,8 +239,9 @@ void lpBenchFractures_Print( const lpBenchFractures* bf )
 		return;
 	}
 	const lpFractureCheck* c = &bf->total;
-	printf( "        checks of %d jobs (%.0f ms): %d exactness violations%s\n", c->jobs, bf->validateMs,
-			lpFractureCheck_Violations( c ), c->validatorOverflows > 0 ? " (VALIDATOR OVERFLOWS)" : "" );
+	printf( "        checks of %d jobs (%.0f ms): %d exactness violations (%d of them checks that could not be made; %d measures "
+			"made in halves)\n",
+			c->jobs, bf->validateMs, lpFractureCheck_Violations( c ), c->validatorOverflows, c->measuresHalved );
 	printf( "          a tiling: %d jobs off, %d by more than 1e-3 (max relative error %.3g)\n", c->tilingViolations, c->tilingGaps,
 			c->tilingMaxError );
 	printf( "          b overlap: %d of %d pairs (max %.3g m^3, %.3g of the smaller cell; total %.3g m^3)\n", c->overlapViolations,
@@ -388,9 +389,9 @@ int lpBenchFractures_Counts( const lpBenchFractures* bf, char* text, int size )
 				  c->containViolations, c->maxContainExcess );
 		lpAppend( &t,
 				  "\"chipSets\": %d, \"chipViolations\": %d, \"chipMaxTilingError\": %.9g, \"chipMaxOverlap\": %.9g, "
-				  "\"chipMismatches\": %d, \"validatorOverflows\": %d, ",
+				  "\"chipMismatches\": %d, \"validatorOverflows\": %d, \"measuresHalved\": %d, ",
 				  c->chipSets, c->chipViolations, c->chipMaxTilingError, c->chipMaxOverlap, c->chipMismatches,
-				  c->validatorOverflows );
+				  c->validatorOverflows, c->measuresHalved );
 		lpAppend( &t,
 				  "\"hulls\": {\"cells\": %d, \"faces\": %d, \"welded\": %d, \"reduced\": %d, \"none\": %d, "
 				  "\"invalid\": %d, \"maxEdges\": %d, \"reducedLoss\": %.9g, \"maxOffPlane\": %.9g, \"maxOutside\": %.9g, "
@@ -554,7 +555,7 @@ int lpBenchReplay( const char* path, int onlyJob, int repeat, bool check )
 		}
 		if ( lpFractureJob_Read( job, snapshot, snapshotSize ) == false )
 		{
-			printf( "record %d: corrupt snapshot\n", index );
+			printf( "record %d: a corrupt snapshot, or one not of version %d (record again)\n", index, LP_JOB_SNAPSHOT_VERSION );
 			broken = true;
 			break;
 		}
@@ -1019,7 +1020,7 @@ int lpBenchWholeJobs( const char* path, int onlyJob, int repeat )
 		}
 		if ( lpFractureJob_Read( job, snapshot, snapshotSize ) == false )
 		{
-			printf( "record %d: corrupt snapshot\n", index );
+			printf( "record %d: a corrupt snapshot, or one not of version %d (record again)\n", index, LP_JOB_SNAPSHOT_VERSION );
 			broken = true;
 			break;
 		}
