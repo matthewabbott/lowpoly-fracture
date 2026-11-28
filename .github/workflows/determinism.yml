@@ -278,9 +278,13 @@ jobs:
           git clone --depth 1 --branch "$BOX64_TAG" https://github.com/ptitSeb/box64 box64-src
           got=$(git -C box64-src rev-parse HEAD)
           [ "$got" = "$BOX64_COMMIT" ] || { echo "box64 $BOX64_TAG is $got, not the pinned $BOX64_COMMIT"; exit 1; }
-          cmake -S box64-src -B box64-build $BOX64_FLAGS
-          cmake --build box64-build --parallel 4
-          DESTDIR=$PWD/box64-install cmake --install box64-build
+          # The build directory inside the clone: box64 names its commit in --version by `git rev-parse` run there (from
+          # outside a repository, as this job has no checkout, the name comes out empty)
+          cmake -S box64-src -B box64-src/build $BOX64_FLAGS
+          cmake --build box64-src/build --parallel 4
+          DESTDIR=$PWD/box64-install cmake --install box64-src/build
+          mkdir -p box64-install/usr/local/share/box64
+          echo "$BOX64_COMMIT" > box64-install/usr/local/share/box64/lpf-commit
 
       - name: Install box64
         if: matrix.emu == 'box64'
@@ -296,8 +300,9 @@ jobs:
           sudo cp -r box64-install/. /
           short=$(echo "$BOX64_COMMIT" | cut -c1-7)
           version=$(box64 --version 2>&1 | head -n 1)
-          echo "$version"
-          case "$version" in *"$short"*) ;; *) echo "box64 is not the pinned commit $short"; exit 1;; esac
+          echo "$version; built from $(cat /usr/local/share/box64/lpf-commit)"
+          [ "$(cat /usr/local/share/box64/lpf-commit)" = "$BOX64_COMMIT" ] || { echo "box64 was not built from $BOX64_COMMIT"; exit 1; }
+          case "$version" in *" $short"*) ;; *) echo "box64 --version does not name the pinned commit $short"; exit 1;; esac
 
       - name: Run
         shell: bash
