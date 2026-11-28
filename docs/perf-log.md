@@ -1028,3 +1028,31 @@ MSVC baseline from 8e3a349, an older commit (town and barrage break more since):
   34.7 ms: on the floor machine, sustained siege-level destruction is where the frame budget goes.
 - The sandbox renders on the 780 Ti (`remote.py shot`, a scheduled task in the logged-on session): the town at
   1600x900, 14k triangles, 2.6 ms a frame.
+
+## 2026-11-27 Spark baseline
+
+Development moved to the Spark (`spark-d683`: NVIDIA GB10, 10 Cortex-X925 + 10 Cortex-A725, ARM64, Ubuntu 24.04), and
+the ladder's baseline split in two: `bench/hashes.json` (hashes and counts, one set for every machine; its counts
+refreshed at HEAD, some older than the hash's last changes) and `bench/timings/<machine>.json` (the laptop's old MSVC
+numbers became `laptop`). The Spark's: gcc 13.3 `gcc-release` at 3f0a1ee, `tools/bench.py --workers 1,2,8 --repeat 3
+--update`, the machine quiet (load about 1.5 of 20 cores before, no inference running). Every hash and solver hash
+equals `bench/hashes.json`, and the clang-release and gcc-portable (`LPF_INT128_PORTABLE`) builds give the same.
+Step avg ms, 600 ticks, best of 3:
+
+| rung | Spark 1 / 2 / 8 | Spark 8: p95 / max | laptop 1 / 8 (8e3a349) |
+|---|---|---|---|
+| walls | 0.38 / 0.37 / 0.35 | 0.76 / 2.07 | 0.69 / 0.47 |
+| town | 2.08 / 1.66 / 1.70 | 3.69 / 5.23 | 3.42 / 2.03 |
+| pile | 1.23 / 0.91 / 0.81 | 1.25 / 3.06 | 2.06 / 0.87 |
+| tower | 1.99 / 1.57 / 1.18 | 2.83 / 6.45 | 3.02 / 1.39 |
+| keep | 3.41 / 2.87 / 2.99 | 4.84 / 9.25 | 6.39 / 4.61 |
+| barrage | 5.20 / 4.28 / 3.69 | 6.07 / 8.75 | 8.41 / 4.41 |
+| siege | 10.61 / 7.70 / 6.25 | 10.92 / 19.14 | 17.13 / 9.37 |
+
+- One Spark worker is 1.5 to 1.9 times the laptop's i7-10870H on the heavy rungs; at 8 workers the gap narrows to
+  1.2 to 1.5 (the laptop scaled further from one worker).
+- Beyond 2 workers only the heavy rungs gain (siege 7.70 to 6.25, tower, barrage); the small ones (lumber, ruins, yard,
+  track, mech, all under 0.15 ms) get slower at 8, the pool's cost on steps with almost no work.
+- Sanitizers now run here: `gcc-asan` and `clang-asan` (ASan + UBSan, undefined behaviour fatal) pass every test
+  after three guards against NULL into `memmove`/`memcpy`/`memset` for empty arrays (hashes unchanged). gcc's
+  use-after-return fake stacks are off: they spin forever on ARM64 in the hash's parallel rehash.
