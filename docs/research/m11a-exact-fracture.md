@@ -2097,6 +2097,186 @@ falls the same way to the same heap; keep, siege, town and tower have the same c
 spread of rubble, differing as two runs of a chaotic scene do (single stones, which roof plank lies where). I saw
 no piece hanging in the air and none held to a wall across a gap in either.
 
+### C8: the plan (2026-11-28; for review, no code)
+
+What closing 11a still takes, item by item, with what was measured for it (scratch worktree `build/c5/c8wt` at
+a4cbd37; nothing here is built). The roadmap's words for 11a: integer sites and bisector planes, exact
+classification, hulls from exact topology; the plane-shift hack and every tolerance flip in fracture removed;
+quickhull and GJK into a geometry module of our own. Exit: recorded blasts fracture exactly.
+
+**Where each stands today.**
+
+| the roadmap's item | state after C7b |
+|---|---|
+| integer sites and bisector planes | done (C5: `xvoronoi`, the grain's metric bisectors, the other patterns' snapped planes) |
+| exact classification | done (C1, C5; the double filter in front of it proved in `geom.h` and asserted) |
+| hulls from exact topology | done (C6b: every hull of the runs from its cell's own faces, none from quickhull) |
+| the plane-shift hack removed | not reached on any run (0 shifts, 0 float jobs on the twelve rungs), but still in the code: the float clip (`lpPoly_ClipCounted`, `poly.c`) and the float patterns behind it, kept for a piece with no exact form |
+| every tolerance flip in fracture removed | the float path's (below, 1); one left on the exact path (3); one filter (4); authored parts' shared faces (5), which is bonding and not fracture |
+| quickhull and GJK in a module of our own | the engine's exact path calls neither; quickhull is still called for an authored part's extents and by the float path, GJK by the float weld test and the census (2) |
+| recorded blasts fracture exactly | holds: `check-fractures.py --strict` exits 0 on keep, barrage, siege and town at 1 and 8 workers (6,616 jobs, 33,315 cells, 0 violations, every hull from its faces) |
+
+**1. The float fracture path goes, and with it the plane shift and the float tolerances.** Today a piece with no
+exact form (an authored part that reaches past 128 m in its object's frame, or past the polyhedron's limits) keeps a
+float shape, breaks by the float patterns (`lpFracture`: the clip with `input->tolerance` 2e-5 and its plane shift,
+the chips' clips at 1e-5, the float merge's 2e-3 and its quickhull per pair, `lpShape_Contact` at 2e-3 for its
+bonds), gets its hull from quickhull and welds by `lpShape_NearlyOverlap` with GJK. No scene has one (0 float parts
+of 4,252, 0 float jobs) and fracture cannot make one (a cell lies inside its parent). Proposed: an object with a
+part that cannot be made exact is refused when it is made (`lpCreateObject` fails and says which part and which
+limit), so every piece is exact, and all of that code goes: about 1,000 of `fracture.c`'s 2,047 lines (the float
+Voronoi, radial, masonry, snap, chips and `lpMergeCells`), the float clip in `poly.c` (about 280 lines),
+`lpShape_CreateHullQuick`, `lpShape_NearlyOverlap`, `lpShape_Contact`'s use in a job, the job's
+`exact` flag, `lpStats.planeShifts` and the bench's float columns. Site draws, the masonry plan and the fates of
+cells stay as they are (choices on canonical floats, "What stays in floats" above). The tests of the float stages
+go with them (`TestClipBox`, `TestClipFuzz`, the float half of `test_xpoly`'s comparison, the bench's
+`--exact-voronoi` and `--exact-merge` against the float stage, `TestFractureAtRange`'s float job, which becomes
+"an object reaching past 128 m is refused"); tests that only use `lpFracture` to get cells move to the job.
+*Hashes: none change* (proof: 24 the same, and the recorded jobs replay to their digests before the snapshot
+version is bumped for the lost flag).
+
+**2. Quickhull and GJK leave the engine.** With (1) quickhull has one caller left in the engine: a points part's
+half extents in `lpMakePartShape` (the bounds of quickhull's polyhedron). Taken from the exact polyhedron's bounds
+instead, measured: *no hash changes* on the ten scenes (walls, town, pile, lumber, tower, ruins, yard, keep, track,
+mech; barrage and siege are town and keep). GJK has the census's true distance left (`lpCensusWeld`), which the
+bench can hand in as a function, so `src/` calls neither. Proposed: `lpPhys_CreateHull` and `lpPhys_HullDistance`
+leave `phys.h`, the list of what a physics backend must provide, and stay as two extras of the Box3D backend in a
+header of their own that only tests and the bench include (the build's include scan enforces it), for the tests that
+compare against quickhull or test Box3D's own (`TestQuickhullThin`) and those that take GJK's distance as the truth
+(the weld fuzz, `TestGjkFlatTetrahedron`, the census). The roadmap's "a geometry module of our own" is then met by
+having no need of one: our hulls are `whull.c` and `xhull.c`, our distance question is the grown-plane test.
+Milestone 12's backend needs neither service. *Hashes: none change.*
+
+**3. The last tolerance flip on the exact path: which cells stay anchored** (`impact.c`, `lpIntegrateFractureJob`:
+`lpShape_HasFaceOnPlane( cell, anchorPlane, 1e-3f )`, a face within 2.6 degrees and 1 mm of the parent's anchor
+plane, in floats). Exactly: a kept cell stays anchored when it holds the anchor plane itself. Measured on ten
+rungs: 321 anchored parents fractured, each with exactly one exact plane as its anchor; of their 1,855 kept cells
+the two tests anchor the same 535 and differ on none. To build it the piece carries its anchor as an `lpIPlane`
+in place of the float plane (set when the object is made, inherited by cells, hashed). *Hashes: all 24 change in
+state* (the hashed field changes its form; no decision changes on the runs), so it is its own commit. The other
+way is to leave the float test and call it a rule on canonical floats; I would take the exact one, since "no
+tolerance flip left in fracture" is the milestone's own sentence and this is one.
+
+**4. A filter that cannot decide, tightened.** `lpFindCellBonds` skips a pair of cells whose float bounds are more
+than 2 mm apart before the exact face test. Two cells on one plane have bounds that meet to within the rounding of
+their vertices (half a grid unit), so the 2 mm never decides; it becomes a grid unit so that nobody has to wonder.
+The bond's least area (1 cm^2, three places) gets a name; it is a rule about a measured patch, like the dust
+rule's 0.1 mm. *Hashes: none expected* (digests of the recorded jobs).
+
+**5. Authored parts' shared faces (C7's question 4): measured first, built only if it removes the tolerance.**
+`lpTryBond`'s first test is `lpShape_Contact` in floats (normals within 2.6 degrees, offsets within 2 mm, a patch
+of 1 cm^2). 804 of the 9,046 face bonds made with the ten scenes are not on exactly opposite planes: 692 a grid
+unit apart (keep 672), 112 tilted by 2^-23 (the town's roofs). What I found reading the code, not yet measured:
+- *The tilt.* A box part's planes are `lpIPlane_MakeSnapped( lpRotateVector( q, axis ), 23 bits, ... )`. A quarter
+  turn's quaternion in floats gives an axis like (1, 0, -1.2e-7), and 23 bits keep that last ulp as a tilt of
+  2^-23. A rule "a component under 2^-20 of the largest is zero" (1e-6 rad: 10 um over 10 m, under a grid unit)
+  would make such a normal the axis. To measure: how many of the 112 it fixes, and which hashes move.
+- *The unit.* Each face goes through the grid point nearest its own centre, computed for each part from its own
+  centre and half extent in floats; two parts meant to touch round to neighbouring units where the sum falls near
+  a half. To measure: (i) when an object is made, for each pair the bonding sweep finds with antiparallel planes
+  one unit apart, the later part takes the earlier one's plane (how many of the 692; whether chains of parts stay
+  consistent; what moves); (ii) the same at the source, the scene kits authoring on the grid, with no engine rule.
+- *The decision rule (the lead's):* taken only if every one of the 804 is fixed, so that `lpTryBond` asks
+  `lpShape_ContactExact` of two exact pieces and the three float tolerances leave it. If one tolerance has to
+  stay, nothing is built and the float face test is recorded as the one tolerance left, in bonding, outside
+  fracture. *Hashes if taken:* keep, town, barrage and siege at least (their parts' planes move by a unit or
+  lose a tilt), any scene with a turned box besides; counted before it is committed.
+
+**6. Mass and inertia from the exact form: measured, and I propose not to take it.** The engine already holds two
+masses for a body: Box3D's, from the welded hulls by density (the dynamics), and the pieces' own, shape volume
+times density (the stress solver's loads, the shove). Over the runs, every dynamic debris body sampled every 50
+ticks (`build/c5/massprobe.c`):
+
+| rung | body samples | mass off: mean | worst | over 1e-5 | centre of mass off: worst |
+|---|---|---|---|---|---|
+| walls | 2,981 | 1.2e-7 | 6.8e-6 | 0 | 3.8 um |
+| town | 6,853 | 1.4e-7 | 2.2e-5 | 2 | 5.8 um |
+| pile | 9,105 | 3.5e-7 | 1.5e-5 | 15 | 2.3 um |
+| lumber | 564 | 2.6e-7 | 3.7e-6 | 0 | 3.2 um |
+| tower | 6,797 | 2.7e-7 | 1.3e-5 | 3 | 5.0 um |
+| keep | 4,922 | 2.0e-7 | 9.2e-6 | 0 | 4.6 um |
+| barrage | 18,085 | 2.0e-7 | 1.4e-5 | 7 | 5.4 um |
+| siege | 12,751 | 2.4e-7 | 1.4e-5 | 24 | 4.3 um |
+
+The two agree to 2.2e-5 at worst (a single cell of 13 litres) and to 2e-7 on average; centres to 6 um. Taking the
+mass from the exact form would need an inertia sum of our own per piece, a sum per body and
+`b3Body_SetMassData` behind `phys.h`; it would change every hash, save nothing (Box3D still sums each hull's bulk
+when it is made), and move no body by anything one could see.
+What it would buy is a mass that does not depend on the hull's weld, which matters when the physics core is
+replaced: milestone 12's own core should weigh the exact cell from its first day. Not in 11a.
+
+**7. Box3D's GJK, the convergence test: measured, and I propose to leave it recorded.** Both orders asked of
+every call from empty caches (a wrapper in the scratch `distance.c`), twelve rungs at one worker, 1.80 million
+calls: 4 pairs answer more than 0.1 mm apart (siege 2, town 1, track 1), 2 of them more than 1 mm, both on siege
+and both the 120 m ground slab against one piece of debris: 5.95 cm one way (the true gap: the lowest vertex's
+height) and 7.06 the other, 5.65 and 6.56 a little later. Traced: in the order (debris, slab) the simplex takes a
+slab corner at a weight of 6e-6, the closest point's distance comes out at 0.0705906 where it was 0.0705903, a
+rise inside the rounding of sums over coordinates of 60 m, and "the distance did not drop" ends the search one
+vertex short. The other order rounds the other way and goes on. So it is a stall taken for convergence, on a very
+large shape, and a textbook convergence test does not address it. Two variants, hashes against today's:
+
+| variant | rungs whose hash changes | two-order answers over 0.1 mm (over 1 mm) | worst |
+|---|---|---|---|
+| today | - | 4 (2) | 7.06 against 5.95 cm |
+| stop when the new support gains under 1e-6 of the distance | 10 of 12 (not pile, mech) | 4 (3) | 17.9 against 2.8 cm (barrage) |
+| go on through a rise under 1e-4 (four times at most) | 11 of 12 (not mech) | 3 (1) | 3.9 mm against 0, a false zero (siege) |
+
+Neither is a fix, both move nearly every hash, and each trades the slab's centimetre for something worse. A GJK
+that holds in float32 against a 120 m slab is more work than a test (the search direction from the closest point
+and not from the simplex's normal, or the ground as a plane), and after (2) no code of ours asks GJK anything: it
+is Box3D's own, in CCD's time of impact and its shape casts, where a gap overestimated by a centimetre lets a
+body arrive a centimetre late. Proposed: no patch in 11a; the cause above goes into `PATCHES.md`'s known issue
+(the lead's file since 307fa24: the wording is theirs to place), and milestone 12 does not inherit it.
+
+**8. The numbers that stay, named for what they are.** Not tolerances on a geometric predicate, but rules and
+choices evaluated on exact data or on canonical floats, the same on every machine: the dust rule
+(`LP_HULL_MIN_WIDTH`, 0.1 mm), a joint within 30 um of the surface does not cut (`LP_XPATTERN_THIN`, 2 grid
+units, exact), a chip's least volume, the merge's allowance per material and the 1.001 on its volume bound, sliver
+absorption's volume, the masonry plan's course and plate thresholds, the fates of cells, the bond's least area,
+the weld margin (1,967 units, exact) and the 3 cm on bounds in front of it; the physics hull's weld widths
+(`whull.h`: the hull need not be exact), the render mesh's weld. C8's record lists them with file and line once
+(1) to (5) are in, so that the next reader does not take them for leftovers.
+
+**9. The exit check.** `lpf_bench --check-fractures` already exits 5 on an exactness violation and
+`check-fractures.py --strict` on a hull that is not from its faces; what the close adds is the breadth and the
+record: all twelve rungs, S5's script and `--growth` (stone, plaster, brick, wood, concrete), at 1 and 8 workers,
+with 0 violations, 0 float jobs (there is no such thing by then), 0 hulls not from faces; the recorded jobs of
+one machine replaying to their digests on the others (the Spark with gcc and clang, potato-pc cross-built: C0's
+gate G5 again, on today's jobs); the fuzzes at their long counts (weld check 2 million pairs, thin hulls 12
+million, with asserts 1.5 and 3 million); `CLAUDE.md`'s "report only until 11a's C5" corrected. Then the record
+(this document's summary, the perf log, the roadmap's 11a entry reworded to what was done) and the review.
+
+**The order, and which commits change hashes.**
+
+| commit | what | hashes |
+|---|---|---|
+| C8a | (2) extents from the exact form; quickhull and GJK out of `src/` and of `phys.h` as far as (1) allows; (4); the names of (8) | none |
+| C8b | (1) every piece exact: creation refuses otherwise; the float fracture path, the float clip and its shift, the float weld test and their tests deleted; snapshot version | none (24 the same; digests before the bump) |
+| C8c | (3) the anchor by exact plane | all 24, state only (a field's form; no decision changes on the runs) |
+| C8d | (5) measured; built only if all 804 are fixed | if built: keep, town, barrage, siege at least |
+| C8e | (9) the exit check, the record, docs; then the review | none |
+
+(6) and (7) are decisions with their numbers and no commit. C8a and C8b could be one commit; they are apart so
+that the deletion is a diff of deletions. If C8d is built it could share C8c's hash change; I would keep them
+apart so that each change of hashes has one cause.
+
+**Questions for the lead.**
+1. *A piece with no exact form:* refused when its object is made (proposed: no silent second path, and the
+   limits are an object's own frame, +-128 m, not the world's), or kept as a float piece that never breaks (a
+   very large ground slab stays possible as one part, but a wall that silently does not break is worse)? Today
+   a points part quickhull cannot build is skipped without a word; under the proposal that is a refusal too.
+2. *The float stages' tests and bench modes* go with the code (proposed), the gates they served staying in this
+   document as history. Or keep the float clip as a test-only reference?
+3. *The anchor (3):* every hash for a field's form and no change of decision. Take it (proposed), or leave the
+   float test and name it a rule?
+4. *The census after C8:* it has done its work for C7. Keep it with the exact test and the true distance (the
+   bench handing in GJK), dropping the float column with the float test (proposed), or drop it whole?
+5. *Mass (6) and GJK (7):* agreed that neither is built in 11a? For (7), may I add the traced cause to
+   `PATCHES.md`'s known issue, or will the lead?
+6. *The exit check in CI:* `.github/` is another agent's. Should the close ask for a leg that runs
+   `check-fractures.py --strict` (four rungs, 1 and 8 workers), or stay a tool?
+7. The owner's open questions stay open and unbuilt: the gap welds (C7a's numbers), the keeper merge's birth
+   overlap, the default N, the corner cuts.
+
 ## What is left, and the owner's decisions for it (2026-10-07; written down 2026-11-27)
 
 These decisions lived only in a session's private notes until the move to the Spark. Steps C5 to C8 are as planned
@@ -2207,6 +2387,9 @@ reviewed 2026-11-28 ("C7: the design" above, with the lead's five answers at its
   across a gap for 642. A rule "a child welds across a gap only where its parent was welded across one" keeps 29%.
 
 ### C8: close-out
+
+Planned 2026-11-28 ("C8: the plan" above: each item with its measurements, the order of commits, which change
+hashes, and questions for the lead); nothing of it is built. The list as it stood before the plan:
 
 - Every tolerance and the plane-shift workaround go from fracture. The contact tolerances of a job's bonds are gone
   since C7a (exact cells share a face where they hold one plane); `lpShape_Contact`'s three stay in `lpTryBond`.
