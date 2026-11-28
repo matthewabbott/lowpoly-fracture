@@ -12,9 +12,10 @@
 
 // ---- snapshots and digests ----
 
-// 2: the masonry plan's impact, outer radius and seed; 3: the piece's exact form; 4: whether the job is under load
-// (a snapshot of version 3 still reads: its job is not)
-#define LP_JOB_SNAPSHOT_VERSION 4
+// 2: the masonry plan's impact, outer radius and seed; 3: the piece's exact form; 4: whether the job is under load;
+// 5: no float clip's tolerance and no flag for a job without its exact form (milestone 11a's C8: there is none).
+// A snapshot of version 3 or 4 still reads if its job was exact (a version 3 job is not under load).
+#define LP_JOB_SNAPSHOT_VERSION 5
 #define LP_JOB_SNAPSHOT_MAX 8192 // bytes a snapshot takes at most
 
 // Everything lpFracture_RunJob reads (the poly and its exact form, the input, the tier thresholds, the merge slack and the chip splits),
@@ -128,7 +129,6 @@ typedef struct lpFractureCheck
 	int hullsFaces;		// from the cell's own faces
 	int hullsWelded;	// of those, with vertices welded
 	int hullsReduced;	// from fewer of its vertices: expected none (tools/check-fractures.py --strict fails on one)
-	int hullsQuick;		// quickhull's, of a float cell (counted; its planes are not measured)
 	int hullsNone;		// no hull: a violation
 	int hullsInvalid;	// a hull the physics engine's validator refuses: a violation
 	int hullMaxEdges;

@@ -3,6 +3,7 @@
 
 #include "facet.h"
 #include "test_macros.h"
+#include "test_pattern.h"
 #include "test_sim.h"
 
 // A dynamic box object; returns its body index
@@ -131,11 +132,10 @@ static int TestSliverAbsorption( void )
 		input.pattern = lp_breakImpact;
 		input.axis = (lpVec3){ 1.0f, 0.0f, 0.0f };
 		input.seed = (uint64_t)seed;
-		input.tolerance = 2e-5f;
 
 		lpShape* cells[LP_MAX_SITES];
 		int sites[LP_MAX_SITES];
-		int count = lpFracture( &input, cells, sites, LP_MAX_SITES, NULL );
+		int count = PatternCells( &input, cells, sites, NULL, NULL );
 		ENSURE( count >= 4 );
 		float sum = 0.0f;
 		for ( int i = 0; i < count; ++i )

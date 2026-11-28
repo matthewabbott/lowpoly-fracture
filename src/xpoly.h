@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
-// The exact working polyhedron (milestone 11a, C2), beside the float lpPoly that fracture still uses: faces on canonical
-// integer planes (geom.h), each vertex the meeting point of three of its faces with that point cached in homogeneous
-// int128. The clip is exact: no tolerance, no plane shift, no failure but capacity. Nothing in the engine uses it yet;
-// C5 switches fracture over to it (and decides whether it takes the name lpPoly).
+// The exact working polyhedron (milestone 11a), which every cut in the engine is made on: faces on canonical integer
+// planes (geom.h), each vertex the meeting point of three of its faces with that point cached in homogeneous int128.
+// The clip is exact: no tolerance, no plane shift, no failure but capacity. The float lpPoly (poly.h) carries a
+// polyhedron's rounded floats where floats are wanted: mass, render meshes, site draws, the masonry plan.
 //
 // Coordinates are the grid's (geom.h): grid units of 2^-16 m in the object frame, every plane in range, so every
 // vertex, classification and product stays inside geom.h's bit budget. Floats only come out of it: each vertex rounded
@@ -175,7 +175,7 @@ lpXBuild lpXPoly_FromPlanes( const lpIPlane* planes, const uint8_t* materials, c
 // A box from six snapped planes (lpIPlane_MakeSnapped), each through the grid point nearest its face's centre in metres
 lpXBuild lpXPoly_MakeBox( lpVec3 halfExtents, lpTransform transform, uint8_t material, lpXPoly* out, lpXWork* work );
 
-// A float polyhedron converted (the fracture parents of C2's prototype; authored parts take lpXPoly_FromPart, xhull.h):
+// A float polyhedron converted (for tests and tools; authored parts take lpXPoly_FromPart, xhull.h):
 // each face's plane snapped through the grid point nearest the mean of its vertices, which are offset by `origin` first
 // (metres: the poly's frame in the grid's), then lpXPoly_FromPlanes. Faces keep their material and tag; a face whose
 // snapped plane does not bound the result (redundant, or repeated) is lost.
@@ -248,9 +248,9 @@ uint64_t lpXPoly_Digest( const lpXPoly* poly );
 // where an edge or corner of each faces the other, since grown planes meet margin / sin(theta / 2) out from an edge of
 // dihedral angle theta (sqrt(2) margin for a right angle) and further at corners.
 //
-// C3 built it one way or the other, which held every pair the float test (lpShape_NearlyOverlap, poly.h) takes by its
-// vertex tests: a vertex of one within the margin of every face plane of the other is a grown-plane test of its own,
-// and passes from far off where it faces a knife edge. Both ways gives that up on purpose. Over the ladder's twelve
+// C3 built it one way or the other, which held every pair the float weld test of the time took by its vertex tests (it
+// went with milestone 11a's C8): a vertex of one within the margin of every face plane of the other is a grown-plane
+// test of its own, and passes from far off where it faces a knife edge. Both ways gives that up on purpose. Over the ladder's twelve
 // runs (2026-11-28, 16,984 pairs tried in the step, 9,565 welded by the float test) both ways leaves out 73 the float
 // test took, every one by its vertex test and every one between 3.05 and 13.8 cm apart for a margin of 3 cm, and takes
 // 51 it refused, between 3.06 and 9.2 cm (47 under 4.25 cm, edge to edge). All 9,432 pairs truly within the margin are

@@ -59,14 +59,11 @@ static void lpPrepareFractureJob( lpWorld* w, lpFractureJob* job, int pieceIndex
 	job->impact = *impact;
 	job->center = piece->shape->centroid;
 	lpShape_ToPoly( piece->shape, &job->poly );
-	// The exact form beside it (the poly's faces and vertices are the shape's, in order)
-	job->exact = piece->shape->planes != NULL;
+	// The exact form beside it (the poly's faces and vertices are the shape's, in order): every piece has one
+	LP_ASSERT( piece->shape->planes != NULL );
 	memcpy( job->grain, piece->grain, sizeof( job->grain ) );
-	if ( job->exact )
-	{
-		memcpy( job->planes, piece->shape->planes, sizeof( lpIPlane ) * (size_t)piece->shape->faceCount );
-		memcpy( job->triples, piece->shape->triples, 3 * (size_t)piece->shape->vertexCount );
-	}
+	memcpy( job->planes, piece->shape->planes, sizeof( lpIPlane ) * (size_t)piece->shape->faceCount );
+	memcpy( job->triples, piece->shape->triples, 3 * (size_t)piece->shape->vertexCount );
 	for ( int f = 0; f < job->poly.faceCount; ++f )
 	{
 		if ( job->poly.faces[f].tag >= 0 )
@@ -113,16 +110,15 @@ static void lpPrepareFractureJob( lpWorld* w, lpFractureJob* job, int pieceIndex
 	input->interiorMaterial = piece->material;
 	input->snap = snap;
 	input->seed = lpMix64( w->def.seed ^ ( w->tick << 24 ) ^ ( (uint64_t)pieceIndex << 1 ) ^ piece->generation );
-	input->tolerance = 2e-5f;
 }
 
-// Phase 2, on the task pool: each job is a pure function of its snapshot (fracture.c). An exact job cuts in its
-// worker's room, which the worker makes the first time it needs it.
+// Phase 2, on the task pool: each job is a pure function of its snapshot (fracture.c). A job cuts in its worker's
+// room, which the worker makes the first time it needs it.
 static void lpRunFractureJob( int index, int worker, void* context )
 {
 	lpWorld* w = context;
 	lpFractureJob* job = w->jobs + index;
-	if ( job->exact && w->fractureWork[worker] == NULL )
+	if ( w->fractureWork[worker] == NULL )
 	{
 		w->fractureWork[worker] = lpFractureWork_Create();
 	}
@@ -150,10 +146,6 @@ typedef LP_ARRAY( int ) lpIntArray;
 static void lpIntegrateFractureJob( lpWorld* w, lpFractureJob* job, uint32_t serial, lpIntArray* refracture )
 {
 	w->stats.clipFailures += job->stats.failureCount;
-	for ( int k = 0; k < lp_clipCallerCount; ++k )
-	{
-		w->stats.planeShifts += job->stats.clips[k].shifts;
-	}
 	w->stats.voronoiCpuMs += job->stats.voronoiMs;
 	w->stats.mergeCpuMs += job->stats.mergeMs;
 	w->stats.hullCpuMs += job->stats.hullMs;

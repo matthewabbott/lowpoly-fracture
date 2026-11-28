@@ -109,7 +109,6 @@ int lpFractureJob_Write( const lpFractureJob* job, uint8_t* bytes, int capacity 
 	lpPutF32( w, in->stretch );
 	lpPutU8( w, in->interiorMaterial );
 	lpPutU64( w, in->seed );
-	lpPutF32( w, in->tolerance );
 	lpPutU8( w, in->snap ? 1u : 0u );
 	lpPutF32( w, in->courseHeight );
 	lpPutF32( w, in->brickLength );
@@ -141,13 +140,12 @@ int lpFractureJob_Write( const lpFractureJob* job, uint8_t* bytes, int capacity 
 		lpPutU8( w, poly->indices[i] );
 	}
 
-	// The exact form: the snapped axis, then (for an exact job) a plane per face and a triple per vertex
-	lpPutU8( w, job->exact ? 1u : 0u );
+	// The exact form: the snapped axis, then a plane per face and a triple per vertex
 	for ( int k = 0; k < 3; ++k )
 	{
 		lpPutU8( w, (uint8_t)job->grain[k] );
 	}
-	for ( int f = 0; f < poly->faceCount && job->exact; ++f )
+	for ( int f = 0; f < poly->faceCount; ++f )
 	{
 		for ( int k = 0; k < 3; ++k )
 		{
@@ -155,7 +153,7 @@ int lpFractureJob_Write( const lpFractureJob* job, uint8_t* bytes, int capacity 
 		}
 		lpPutU64( w, (uint64_t)job->planes[f].d );
 	}
-	for ( int i = 0; i < poly->vertexCount && job->exact; ++i )
+	for ( int i = 0; i < poly->vertexCount; ++i )
 	{
 		for ( int k = 0; k < 3; ++k )
 		{
@@ -281,7 +279,7 @@ bool lpFractureJob_Read( lpFractureJob* job, const uint8_t* bytes, int size )
 	uint32_t magic = lpGetU32( r );
 	uint32_t version = lpGetU32( r );
 	if ( magic != ( 'L' | ( 'P' << 8 ) | ( 'F' << 16 ) | ( (uint32_t)'J' << 24 ) ) ||
-		( version != LP_JOB_SNAPSHOT_VERSION && version != 3 ) )
+		( version != LP_JOB_SNAPSHOT_VERSION && version != 4 && version != 3 ) )
 	{
 		return false;
 	}
@@ -316,7 +314,10 @@ bool lpFractureJob_Read( lpFractureJob* job, const uint8_t* bytes, int size )
 	in->stretch = lpGetF32( r, 1e3f );
 	in->interiorMaterial = (uint8_t)lpGetU8( r );
 	in->seed = lpGetU64( r );
-	in->tolerance = lpGetF32( r, 1.0f );
+	if ( version < 5 )
+	{
+		lpGetF32( r, 1.0f ); // the float clip's tolerance
+	}
 	uint32_t snap = lpGetU8( r );
 	r->bad = r->bad || snap > 1u;
 	in->snap = snap == 1u;
@@ -331,7 +332,6 @@ bool lpFractureJob_Read( lpFractureJob* job, const uint8_t* bytes, int size )
 	lpCheckRange( r, in->fragmentSize, 1e-4f, far );
 	lpCheckRange( r, in->radius, 0.0f, far );
 	lpCheckRange( r, in->outerRadius, 0.0f, far );
-	lpCheckRange( r, in->tolerance, 1e-9f, 1.0f );
 	r->bad = r->bad || ( in->courseHeight != 0.0f && ( in->courseHeight >= 1e-3f ) == false );
 	r->bad = r->bad || ( in->brickLength != 0.0f && ( in->brickLength >= 1e-3f ) == false );
 	r->bad = r->bad || in->interiorMaterial >= lp_materialCount;
@@ -366,16 +366,17 @@ bool lpFractureJob_Read( lpFractureJob* job, const uint8_t* bytes, int size )
 		r->bad = r->bad || poly->indices[i] >= poly->vertexCount;
 	}
 
-	uint32_t exact = lpGetU8( r );
-	r->bad = r->bad || exact > 1u;
-	job->exact = exact == 1u;
+	if ( version < 5 )
+	{
+		r->bad = r->bad || lpGetU8( r ) != 1u; // whether the job had its exact form: every job has
+	}
 	for ( int k = 0; k < 3; ++k )
 	{
 		job->grain[k] = (int8_t)lpGetU8( r );
 		r->bad = r->bad || job->grain[k] > LP_GRAIN_AXIS_MAX || job->grain[k] < -LP_GRAIN_AXIS_MAX;
 	}
 	r->bad = r->bad || ( job->grain[0] == 0 && job->grain[1] == 0 && job->grain[2] == 0 );
-	for ( int f = 0; f < poly->faceCount && job->exact && r->bad == false; ++f )
+	for ( int f = 0; f < poly->faceCount && r->bad == false; ++f )
 	{
 		for ( int k = 0; k < 3; ++k )
 		{
@@ -384,7 +385,7 @@ bool lpFractureJob_Read( lpFractureJob* job, const uint8_t* bytes, int size )
 		job->planes[f].d = (int64_t)lpGetU64( r );
 		r->bad = r->bad || lpIPlane_IsValid( job->planes + f ) == false;
 	}
-	for ( int i = 0; i < poly->vertexCount && job->exact && r->bad == false; ++i )
+	for ( int i = 0; i < poly->vertexCount && r->bad == false; ++i )
 	{
 		// Three faces of the polyhedron whose planes meet in one point (the job makes its vertices from them)
 		lpIVertex met;
@@ -529,22 +530,9 @@ uint64_t lpFractureJob_Digest( const lpFractureJob* job )
 	return lpMix64( h );
 }
 
-static void lpAddClipStats( lpClipStats* total, const lpClipStats* one )
-{
-	total->clips += one->clips;
-	total->shifts += one->shifts;
-	total->maxShift = one->maxShift > total->maxShift ? one->maxShift : total->maxShift;
-	total->toleranceOuts += one->toleranceOuts;
-	total->failures += one->failures;
-}
-
 void lpFractureStats_Add( lpFractureStats* total, const lpFractureStats* one )
 {
 	total->failureCount += one->failureCount;
-	for ( int k = 0; k < lp_clipCallerCount; ++k )
-	{
-		lpAddClipStats( total->clips + k, one->clips + k );
-	}
 	total->sitesDrawn += one->sitesDrawn;
 	total->siteDraws += one->siteDraws;
 	total->siteGiveUps += one->siteGiveUps;
@@ -573,15 +561,12 @@ void lpFractureStats_Add( lpFractureStats* total, const lpFractureStats* one )
 	total->hullsFaces += one->hullsFaces;
 	total->hullsWelded += one->hullsWelded;
 	total->hullsReduced += one->hullsReduced;
-	total->hullsQuick += one->hullsQuick;
 	total->reducedVolume += one->reducedVolume;
-	total->hullFailsLarge += one->hullFailsLarge;
 	total->hullFailsOther += one->hullFailsOther;
 	total->hullFailsThin += one->hullFailsThin;
 	total->thinVolume += one->thinVolume;
 	total->ghostsChipped += one->ghostsChipped;
 	total->chipsMade += one->chipsMade;
-	total->floatJobs += one->floatJobs;
 	total->exactClips += one->exactClips;
 	total->clipOverflows += one->clipOverflows;
 	total->siteDuplicates += one->siteDuplicates;
@@ -1236,7 +1221,6 @@ void lpFractureCheck_Add( lpFractureCheck* t, const lpFractureCheck* o )
 	t->hullsFaces += o->hullsFaces;
 	t->hullsWelded += o->hullsWelded;
 	t->hullsReduced += o->hullsReduced;
-	t->hullsQuick += o->hullsQuick;
 	t->hullsNone += o->hullsNone;
 	t->hullsInvalid += o->hullsInvalid;
 	t->hullMaxEdges = o->hullMaxEdges > t->hullMaxEdges ? o->hullMaxEdges : t->hullMaxEdges;
@@ -1840,17 +1824,12 @@ void lpFractureCheck_Hull( lpFractureCheck* check, const lpShape* cell, const lp
 	check->hullsInvalid += lpPhys_IsValidHull( hull ) ? 0 : 1;
 	check->hullsFaces += path == lp_hullPathFaces ? 1 : 0;
 	check->hullsWelded += path == lp_hullPathFaces && welded ? 1 : 0;
-	check->hullsQuick += path == lp_hullPathQuick ? 1 : 0;
 	if ( path == lp_hullPathReduced )
 	{
 		check->hullsReduced += 1;
 		check->hullReducedLoss += r.volume < cell->volume ? (double)cell->volume - (double)r.volume : 0.0;
 	}
 	check->hullMaxEdges = r.edgeCount > check->hullMaxEdges ? r.edgeCount : check->hullMaxEdges;
-	if ( path == lp_hullPathQuick )
-	{
-		return; // a float cell's: quickhull's planes are its own business, and the cell's vertices lie as its maker left them
-	}
 	check->hullMaxOffPlane = lpMaxD( check->hullMaxOffPlane, (double)r.offPlane );
 	check->hullMaxOutside = lpMaxD( check->hullMaxOutside, (double)r.outside );
 	check->hullMaxCut = lpMaxD( check->hullMaxCut, (double)r.cut );
@@ -1989,33 +1968,26 @@ void lpFractureJob_Validate( const lpFractureJob* job, lpFractureCheck* check )
 	check->jobs += 1;
 	check->outputCells += job->cellCount;
 
-	// a to c: the pattern again (a pure function of the snapshot), in the body frame, against the parent there: an
-	// exact job's own polyhedron, a float job's poly moved to its centre
+	// a to c: the pattern again (a pure function of the snapshot), in the body frame, against the parent there: the
+	// job's own exact polyhedron
 	lpShape** pattern = lpAlloc( sizeof( lpShape* ) * LP_MAX_SITES );
 	int* sites = lpAlloc( sizeof( int ) * LP_MAX_SITES );
-	lpFractureWork* work = job->exact ? lpFractureWork_Create() : NULL;
+	lpFractureWork* work = lpFractureWork_Create();
 	int count = lpFracture_RunPattern( job, work, pattern, sites, NULL, NULL );
 	lpFractureWork_Destroy( work );
 	check->patternCells += count;
 	lpPoly* parent = lpAlloc( sizeof( lpPoly ) );
 	*parent = job->poly;
 	lpPoly_Translate( parent, job->center );
-	if ( job->exact )
-	{
-		lpXPoly* xparent = lpAlloc( sizeof( lpXPoly ) );
-		lpXPoly_FromForm( job->poly.faces, job->poly.faceCount, job->poly.indices, job->poly.indexCount, job->poly.vertexCount,
-						  job->planes, (const uint8_t( * )[3])job->triples, xparent );
-		lpFractureCheck_TilingExact( check, xparent, pattern, count );
-		lpXPoly_Round( xparent, parent->vertices );
-		lpXPoly_ToPoly( xparent, parent->vertices, parent ); // the piece's own floats, for the siblings' surface test
-		lpFree( xparent );
-	}
-	else
-	{
-		lpFractureCheck_Tiling( check, parent, pattern, count );
-	}
+	lpXPoly* xparent = lpAlloc( sizeof( lpXPoly ) );
+	lpXPoly_FromForm( job->poly.faces, job->poly.faceCount, job->poly.indices, job->poly.indexCount, job->poly.vertexCount,
+					  job->planes, (const uint8_t( * )[3])job->triples, xparent );
+	lpFractureCheck_TilingExact( check, xparent, pattern, count );
+	lpXPoly_Round( xparent, parent->vertices );
+	lpXPoly_ToPoly( xparent, parent->vertices, parent ); // the piece's own floats, for the siblings' surface test
+	lpFree( xparent );
 	lpFractureCheck_Overlap( check, pattern, count );
-	lpCheckSiblings( check, parent, job->exact ? job->planes : NULL, job->poly.faceCount, pattern, count );
+	lpCheckSiblings( check, parent, job->planes, job->poly.faceCount, pattern, count );
 	lpFree( parent );
 
 	// The job again without its chips, from its own snapshot: the cells after the merge and before the chips

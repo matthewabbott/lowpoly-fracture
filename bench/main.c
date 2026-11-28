@@ -7,11 +7,9 @@
 //   lpf_bench --scene town --ticks 300 --host 7777   and   lpf_bench --scene town --ticks 300 --join 127.0.0.1:7777   (pair.c)
 //   lpf_bench --scene town --period 3 --workers 1,8 --check-fractures --record-fractures build/fractures/barrage.lpfr
 //   lpf_bench --replay-fractures build/fractures/barrage.lpfr --repeat 3 [--job 42] [--check-fractures]   (fractures.c)
-//   lpf_bench --replay-fractures build/fractures/keep.lpfr --exact-voronoi --repeat 3   (exact against float: C2's go/no-go)
-//   lpf_bench --replay-fractures build/fractures/keep.lpfr --exact-merge --repeat 3   (the merge on exact cells: C3)
 //   lpf_bench --replay-fractures build/fractures/keep.lpfr --whole-jobs --repeat 3   (the jobs that split nothing: C2b)
 //   lpf_bench --growth stone:6,3,3 --lineages 200 --generations 10   (a block broken generation after generation: growth.c)
-//   lpf_bench --scene keep --period 4 --workers 1 --check-welds   (every weld by the float test and the exact one: welds.c)
+//   lpf_bench --scene keep --period 4 --workers 1 --check-welds   (every weld by its true distance: welds.c)
 //
 // Also checks determinism: the final state hash must be the same for every worker count. Exit codes: 2 when worker
 // counts (or a replayed job) differ, 4 when --check-hash fails, 6 when the fracture checks or the weld census differ
@@ -72,7 +70,7 @@ typedef struct Result
 	lpStats worst; // stats of the step with the largest fracture time
 	double sumCell, sumHull, sumShape, sumBond, sumSplit;
 	double sumVoronoiCpu, sumMergeCpu, sumHullCpu, sumBondCpu, sumChipCpu;
-	int clipFailures, planeShifts; // fracture's float clips, over the run
+	int clipFailures; // fracture's cuts not made, over the run
 	double sumStress, maxStress;
 	int stressIterations, stressBreaks, stressSolves, stressJudged, stressWaiting, stressReduced, stressAudits;
 	int maxContacts, maxAwakeContacts, maxShapes;
@@ -259,7 +257,6 @@ static Result RunOnce( int scene, int workers, int ticks, int period, float frag
 		r.sumBondCpu += st.cellBondCpuMs;
 		r.sumChipCpu += st.chipCpuMs;
 		r.clipFailures = st.clipFailures;
-		r.planeShifts = st.planeShifts;
 		phys[tick] = st.physicsMs;
 		update[tick] = st.updateMs;
 		int bodies = st.structureBodies + st.debrisBodies + st.rubbleBodies;
@@ -362,8 +359,6 @@ int main( int argc, char** argv )
 	const char* replayPath = NULL; // --replay-fractures path [--job k] [--repeat n]
 	int replayJob = -1;
 	int replayRepeat = 1;
-	bool exactVoronoi = false; // --replay-fractures path --exact-voronoi (milestone 11a, C2)
-	bool exactMerge = false;   // --replay-fractures path --exact-merge (milestone 11a, C3)
 	bool wholeJobs = false;	   // --replay-fractures path --whole-jobs (milestone 11a, C2b)
 	const char* growth = NULL; // --growth material:x,y,z [--hit radius,energy] [--lineages n] [--generations n]
 	float growthRadius = 0.6f, growthEnergy = 14000.0f;
@@ -473,16 +468,6 @@ int main( int argc, char** argv )
 		{
 			growthGenerations = atoi( v );
 			++i;
-		}
-		else if ( strcmp( a, "--exact-voronoi" ) == 0 )
-		{
-			exactVoronoi = true;
-			continue;
-		}
-		else if ( strcmp( a, "--exact-merge" ) == 0 )
-		{
-			exactMerge = true;
-			continue;
 		}
 		else if ( strcmp( a, "--whole-jobs" ) == 0 )
 		{
@@ -611,7 +596,7 @@ int main( int argc, char** argv )
 					"                 [--host [127.0.0.1:]port [--peers N] | --join host:port] [--input-delay N] [--inject-desync tick]\n"
 					"                 [--net-delay ms[,jitter]] [--net-stall tick,ms] [--leave-at tick]\n"
 					"                 [--check-fractures] [--record-fractures path.lpfr] [--check-welds]\n"
-					"       lpf_bench --replay-fractures path.lpfr [--job k] [--repeat n] [--check-fractures | --exact-voronoi | --exact-merge | --whole-jobs]\n"
+					"       lpf_bench --replay-fractures path.lpfr [--job k] [--repeat n] [--check-fractures | --whole-jobs]\n"
 					"       lpf_bench --growth material:x,y,z [--hit radius,energy] [--lineages n] [--generations n]\n" );
 			return 1;
 		}
@@ -625,14 +610,6 @@ int main( int argc, char** argv )
 	if ( growth != NULL )
 	{
 		return lpBenchGrowth( growth, growthRadius, growthEnergy, growthLineages, growthGenerations );
-	}
-	if ( replayPath != NULL && exactVoronoi )
-	{
-		return lpBenchExactVoronoi( replayPath, replayJob, replayRepeat );
-	}
-	if ( replayPath != NULL && exactMerge )
-	{
-		return lpBenchExactMerge( replayPath, replayJob, replayRepeat );
 	}
 	if ( replayPath != NULL && wholeJobs )
 	{
@@ -680,9 +657,9 @@ int main( int argc, char** argv )
 				r.sumAwakeContacts, r.maxAwakeContacts );
 		double jobCpu = r.sumVoronoiCpu + r.sumMergeCpu + r.sumHullCpu + r.sumBondCpu + r.sumChipCpu;
 		printf( "        fracture job cpu ms: voronoi %.0f merge %.0f hulls %.0f bonds %.0f chips %.0f (hulls %.0f%% of job time); "
-				"float clips: %d plane shifts, %d failures\n",
+				"cuts not made: %d\n",
 				r.sumVoronoiCpu, r.sumMergeCpu, r.sumHullCpu, r.sumBondCpu, r.sumChipCpu,
-				jobCpu > 0.0 ? 100.0 * r.sumHullCpu / jobCpu : 0.0, r.planeShifts, r.clipFailures );
+				jobCpu > 0.0 ? 100.0 * r.sumHullCpu / jobCpu : 0.0, r.clipFailures );
 		printf( "        stress: avg %.3f ms, max %.2f ms, %d iterations, %d joints broke, %d solves (%d judged, %.1f steps each; "
 				"%d on reduced systems, %d audits), %d waits for budget; solver %016llx\n",
 				r.sumStress / (double)( ticks > 0 ? ticks : 1 ), r.maxStress, r.stressIterations, r.stressBreaks, r.stressSolves,
@@ -763,7 +740,7 @@ int main( int argc, char** argv )
 						 "\"loadSteps\": %d, \"jobsUnderLoad\": %d, \"piecesLeftWhole\": %d, \"piecesOutOfReach\": %d, "
 						 "\"weakened\": [%d, %d, %d, %d], "
 						 "\"awakeContactsAvg\": %.0f, \"maxContacts\": %d, \"voronoiCpuMs\": %.1f, \"mergeCpuMs\": %.1f, "
-						 "\"hullCpuMs\": %.1f, \"cellBondCpuMs\": %.1f, \"chipCpuMs\": %.1f, \"planeShifts\": %d, \"clipFailures\": %d, "
+						 "\"hullCpuMs\": %.1f, \"cellBondCpuMs\": %.1f, \"chipCpuMs\": %.1f, \"clipFailures\": %d, "
 						 "\"stressAvgMs\": %.3f, \"stressMaxMs\": %.2f, \"stressSolves\": %d, \"stressJudged\": %d, "
 						 "\"stressReduced\": %d, \"stressAudits\": %d, "
 						 "\"stressWaits\": %d, \"loadMs\": %.1f, \"settleMs\": %.1f, \"settleIterations\": %d, \"pieces\": %d, "
@@ -774,7 +751,7 @@ int main( int argc, char** argv )
 						 r.maxAwakeDebris, r.maxRubble, r.impacts, r.fractures, r.cells, r.loadSteps, r.jobsUnderLoad,
 						 r.piecesLeftWhole, r.piecesOutOfReach, r.weakened[0], r.weakened[1], r.weakened[2], r.weakened[3],
 						 r.sumAwakeContacts, r.maxContacts,
-						 r.sumVoronoiCpu, r.sumMergeCpu, r.sumHullCpu, r.sumBondCpu, r.sumChipCpu, r.planeShifts, r.clipFailures,
+						 r.sumVoronoiCpu, r.sumMergeCpu, r.sumHullCpu, r.sumBondCpu, r.sumChipCpu, r.clipFailures,
 						 r.sumStress / (double)( ticks > 0 ? ticks : 1 ), r.maxStress,
 						 r.stressSolves, r.stressJudged, r.stressReduced, r.stressAudits, r.stressWaiting, (double)r.loadMs,
 						 (double)r.settleMs, r.settleIterations, r.pieces, r.bonds, r.over16, r.over33,

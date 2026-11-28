@@ -42,10 +42,10 @@ Serves: "The fracture look", "Mess", "Everything is physical and breaks where it
 
 | id | outcome | pinned by | tolerance |
 |---|---|---|---|
-| F1 | An impact breaks an object locally: the cells tile it, smaller near the impact | `TestImpactPattern` | at least 8 cells tile the slab to 1e-3 of its volume; the cells nearest the impact smaller than the rest |
+| F1 | An impact breaks an object locally: the cells tile it, smaller near the impact | `TestImpactPattern` | at least 8 cells tile the slab to 1e-5 of its volume (they tile it exactly; the float volumes round); the cells nearest the impact smaller than the rest |
 | F2 | Wood splinters along its grain | `TestGrainPattern` | splinters at least 1.5 times longer along the grain than across |
 | F3 | Glass shatters radially | `TestRadialPattern` | at least 12 cells tile the pane |
-| F4 | Brick breaks along its mortar | `TestMasonryGrid`, `TestMasonryWallHole` | every cut on a bed or head joint (the band zone's column sides on an even course's head joint), 10 to 80 cells, volume conserved; after a grenade every bond left between bricks is mortar |
+| F4 | Brick breaks along its mortar | `TestMasonryGrid`, `TestMasonryWallHole` | every cut on a bed or head joint (the band zone's column sides on an even course's head joint), more than 10 cells and no more than a job holds (128), volume conserved; after a grenade every bond left between bricks is mortar |
 | F5 | No slivers: the small cells of an impact merge into their neighbours | `TestSliverAbsorption` | no small cell outside the impact's radius; volume conserved |
 | F6 | A log shot through leaves two rough ends | `TestLogEnds` | exactly 2 ends of 1 piece each (the count is the outcome), under 60 triangles each |
 | F7 | A wall under fire breaks up into pieces and debris | `TestWallDamage` | pieces more than double, over 10 fractures, over 20 debris bodies, no clip failures |
@@ -85,6 +85,7 @@ Serves: "Breaking in the right place", "Weight and material", "Big events".
 | S12 | A building that lost a support slumps and goes quiet, or gives out, without creaking forever | `TestBuildingGoesQuiet` | a house blasted at two corners: no joint breaks after 15 s, nothing is unsettled after 20 s, and at the 20th and the 30th second at most 4 bodies move faster than 0.5 m/s (today: 1.7 s, and none). Set from perturbed runs (11a, when Box3D's mass sums went to double and the one run flipped): with the blasts moved by up to 4 cm this holds in 311 of 312 runs (156 before that change, 156 after), where "nothing over 5 cm/s after 20 s", the measure until then, held in 139 of 156 before it and 139 after. Defect, not tuned away: in one run in nine a block of the heap is not at rest after 20 s (one of 20 litres rocks at 5 to 15 cm/s for 20 s more; one of 0.2 m³ that lay still for 25 s tips off the heap and takes thirty pieces with it), and in the one run of 312 such a fall breaks joints again at 20 s: the physics engine's resting contact |
 | S13 | A body in free fall carries nothing: falling does not break it | `TestReliefFreeFall` | utilisation under 1e-3 |
 | S14 | A beam landing across a ridge bends: a short drop holds, a long one snaps it | `TestReliefLandingSnaps` | 0.3 m holds, 4 m snaps |
+| S15 | Ground wider than one object may be (an object spans ±128 m in its own frame) is several objects side by side, and nothing marks their seam: a body rests across it and a car drives over it as on one slab | `TestGroundOfTwoObjects` | two static slabs of 60 by 200 m end to end. A car at full throttle over the seam for 5 s, against its twin on one slab: both go the same way to 5 cm, heights within 5 mm and speeds within 0.05 m/s all the way, four wheels on. A crate dropped across the seam rests within 2 mm of its twin's height |
 
 ## Links, motors and cranes
 

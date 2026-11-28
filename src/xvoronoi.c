@@ -283,7 +283,7 @@ int lpXVoronoi_Run( const lpXPoly* parent, const lpFractureInput* input, lpVec3 
 		{
 			break;
 		}
-		// Slivers outside the damage radius: their sites go, and the cells are made again (as the float pattern)
+		// Slivers outside the damage radius: their sites go, and the cells are made again
 		bool drop[LP_MAX_SITES] = { false };
 		int dropCount = 0;
 		for ( int c = 0; c < count; ++c )
@@ -331,94 +331,4 @@ int lpXVoronoi_Run( const lpXPoly* parent, const lpFractureInput* input, lpVec3 
 	}
 	stats->cells += count;
 	return count;
-}
-
-void lpXVoronoi_Check( const lpXPoly* parent, const lpXVoronoiWork* work, int count, const int* cellSites,
-					   lpXVoronoiCheck* check )
-{
-	check->jobs += 1;
-	check->cells += count;
-	int siteToCell[LP_MAX_SITES];
-	for ( int i = 0; i < LP_MAX_SITES; ++i )
-	{
-		siteToCell[i] = -1;
-	}
-	for ( int c = 0; c < count; ++c )
-	{
-		siteToCell[cellSites[c]] = c;
-	}
-
-	// Validity, and the tiling from the exact points (precise doubles)
-	double total = 0.0;
-	double centroid[3];
-	for ( int c = 0; c < count; ++c )
-	{
-		const char* why = lpXPoly_Validate( work->cells + c );
-		if ( why != NULL )
-		{
-			check->invalid += 1;
-			check->firstInvalid = check->firstInvalid != NULL ? check->firstInvalid : why;
-		}
-		double volume;
-		lpXPoly_ComputeMassPrecise( work->cells + c, &volume, centroid );
-		total += volume;
-	}
-	if ( count >= 2 )
-	{
-		double whole;
-		lpXPoly_ComputeMassPrecise( parent, &whole, centroid );
-		double error = fabs( total - whole ) / whole;
-		check->tilingMaxError = error > check->tilingMaxError ? error : check->tilingMaxError;
-		check->tilingViolations += error > LP_CHECK_TILING ? 1 : 0;
-	}
-
-	// Twins: every face on a bisector against its neighbour's face on the exactly negated plane, point by point
-	for ( int c = 0; c < count; ++c )
-	{
-		const lpXPoly* cell = work->cells + c;
-		for ( int f = 0; f < cell->faceCount; ++f )
-		{
-			const lpXFace* face = cell->faces + f;
-			if ( face->tag < 0 )
-			{
-				continue;
-			}
-			check->cutFaces += 1;
-			int d = face->tag < LP_MAX_SITES ? siteToCell[face->tag] : -1;
-			const lpXPoly* other = d >= 0 ? work->cells + d : NULL;
-			lpIPlane negated = lpIPlane_Negate( face->plane );
-			int g = 0;
-			while ( other != NULL && g < other->faceCount &&
-					( other->faces[g].tag != cellSites[c] || lpIPlane_Equal( &other->faces[g].plane, &negated ) == false ) )
-			{
-				g += 1;
-			}
-			if ( other == NULL || g == other->faceCount || other->faces[g].count != face->count )
-			{
-				check->unmatched += 1;
-				continue;
-			}
-			const lpXFace* twin = other->faces + g;
-			bool all = true;
-			for ( int k = 0; k < face->count && all; ++k )
-			{
-				int u = cell->indices[face->first + k];
-				int found = -1;
-				for ( int j = 0; j < twin->count && found < 0; ++j )
-				{
-					int w = other->indices[twin->first + j];
-					found = lpXPoly_SamePoint( cell, u, other, w ) ? w : -1;
-				}
-				all = found >= 0;
-				if ( all )
-				{
-					lpVec3 a = lpIVertex_RoundToFloat( cell->vertices + u );
-					lpVec3 b = lpIVertex_RoundToFloat( other->vertices + found );
-					check->floatMismatches += memcmp( &a, &b, sizeof( a ) ) != 0 ? 1 : 0;
-				}
-			}
-			check->twins += all ? 1 : 0;
-			check->unmatched += all ? 0 : 1;
-		}
-	}
 }

@@ -1022,9 +1022,11 @@ static int TestXBuild( void )
 	return 0;
 }
 
-// The exact clip's cost on Voronoi work (a 1 m box, 64 sites, each cell clipped by every other site's bisector) beside
-// the float clip on the same work, on this build's path (the portable build prints the portable path's): the
-// polyhedron's clip, and the cell's in a pool as the Voronoi stage clips (C2b), which makes the same cells
+// The exact clip's cost on Voronoi work (a 1 m box, 64 sites, each cell clipped by every other site's bisector), on
+// this build's path (the portable build prints the portable path's): the polyhedron's clip, and the cell's in a pool
+// as the Voronoi stage clips (C2b), which makes the same cells. (Until milestone 11a's C8 it was
+// measured beside the float clip, which went with the float fracture path: the ratios are in
+// docs/research/m11a-exact-fracture.md, C2.)
 static int TestXClipCost( void )
 {
 	enum
@@ -1035,23 +1037,20 @@ static int TestXClipCost( void )
 	lpXPoly* parent = work;
 	lpXWork* clip = malloc( sizeof( lpXWork ) );
 	lpXCell* parentCell = malloc( sizeof( lpXCell ) );
-	lpPoly* floats = malloc( 3 * sizeof( lpPoly ) );
 	lpRandom rng;
 	lpRandom_Seed( &rng, 0xC0575ull, 6 );
 	lpTransform t = { { 3.0f, 1.0f, -2.0f }, { { 0.0f, 0.38268343f, 0.0f }, 0.92387953f } };
 	lpVec3 h = { 0.5f, 0.5f, 0.5f };
 	ENSURE( lpXPoly_MakeBox( h, t, 1, parent, clip ) == lp_xBuilt );
-	lpPoly_MakeBox( floats, h, t, 1 );
 	int32_t sites[lp_sites][3];
-	lpVec3 floatSites[lp_sites];
 	for ( int i = 0; i < lp_sites; ++i )
 	{
 		lpVec3 local;
 		local.x = lpRandom_Range( &rng, -0.45f, 0.45f ); // one draw per statement
 		local.y = lpRandom_Range( &rng, -0.45f, 0.45f );
 		local.z = lpRandom_Range( &rng, -0.45f, 0.45f );
-		floatSites[i] = lpTransformPoint( t, local );
-		ENSURE( lpGeom_GridPoint( floatSites[i].x, floatSites[i].y, floatSites[i].z, sites[i] ) );
+		lpVec3 site = lpTransformPoint( t, local );
+		ENSURE( lpGeom_GridPoint( site.x, site.y, site.z, sites[i] ) );
 	}
 	lpXClipStats stats = { 0 };
 	int64_t faces = 0;
@@ -1112,33 +1111,6 @@ static int TestXClipCost( void )
 	float cellMs = lpGetMilliseconds( ticks );
 	ENSURE( cellFaces == faces && cellStats.clips == stats.clips && SamePoly( work + 3, work + 1 ) );
 
-	int64_t floatClips = 0, floatFaces = 0;
-	ticks = lpGetTicks();
-	for ( int i = 0; i < lp_sites; ++i )
-	{
-		floats[1] = floats[0];
-		lpPoly* current = floats + 1;
-		lpPoly* next = floats + 2;
-		for ( int j = 0; j < lp_sites; ++j )
-		{
-			if ( j == i )
-			{
-				continue;
-			}
-			lpVec3 normal = lpNormalize( lpSub( floatSites[j], floatSites[i] ) );
-			lpPlane plane = { normal, lpDot( normal, lpMulSV( 0.5f, lpAdd( floatSites[i], floatSites[j] ) ) ) };
-			floatClips += 1;
-			if ( lpPoly_Clip( current, plane, 1, j, 2e-5f, next ) == lp_clipCut )
-			{
-				lpPoly* swap = current;
-				current = next;
-				next = swap;
-			}
-		}
-		floatFaces += current->faceCount;
-	}
-	float floatMs = lpGetMilliseconds( ticks );
-
 	// The cells' vertices rounded to floats
 	lpVec3* rounded = malloc( LP_XPOLY_MAX_VERTICES * sizeof( lpVec3 ) );
 	int64_t roundedCount = 0;
@@ -1152,14 +1124,10 @@ static int TestXClipCost( void )
 	free( rounded );
 
 	printf( "  exact clip (%s): %.0f ns a clip (%lld clips, %lld cut, %.1f vertices classified and %.2f made a clip), %.1f "
-			"faces a cell; in a pool %.0f ns a clip (with each cell made a polyhedron); float clip: %.0f ns a clip, %.1f faces "
-			"a cell; ratio %.2f, in a pool %.2f; rounding %.1f ns a coordinate\n",
+			"faces a cell; in a pool %.0f ns a clip (with each cell made a polyhedron); rounding %.1f ns a coordinate\n",
 			lpI128_Path(), 1e6 * exactMs / (double)stats.clips, (long long)stats.clips, (long long)stats.cut,
 			(double)stats.classifications / (double)stats.clips, (double)stats.vertices / (double)stats.clips,
-			(double)faces / lp_sites, 1e6 * cellMs / (double)cellStats.clips, 1e6 * floatMs / (double)floatClips,
-			(double)floatFaces / lp_sites, (double)exactMs / (double)floatMs, (double)cellMs / (double)floatMs,
-			1e6 * roundMs / (double)roundedCount );
-	free( floats );
+			(double)faces / lp_sites, 1e6 * cellMs / (double)cellStats.clips, 1e6 * roundMs / (double)roundedCount );
 	free( parentCell );
 	free( clip );
 	free( work );

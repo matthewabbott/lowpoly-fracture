@@ -2,6 +2,8 @@
 
 #include "welds.h"
 
+#include "phys_extra.h"
+
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,69 +21,51 @@ int lpBenchWelds_Violations( const lpWeldCensus* census )
 	return (int)( census->at[0].missed + census->at[1].missed );
 }
 
-static const char* s_setNames[lp_weldSetCount] = { "float test", "exact test", "new with the exact test", "lost with it" };
-static const char* s_setKeys[lp_weldSetCount] = { "float", "exact", "new", "lost" };
-
 static void PrintTally( const lpWeldTally* t, const char* when, bool inStep )
 {
 	const lpWeldStats* s = &t->stats;
-	printf( "        welds %s: %lld pairs tried, %lld by a shared face, %lld examined (%lld with a float piece): the float test "
-			"welds %lld (%lld by GJK alone), the exact test %lld: same %lld, new %lld, lost %lld\n",
-			when, (long long)t->tried, (long long)t->byFace, (long long)t->examined, (long long)t->floatPairs,
-			(long long)t->sets[lp_weldsFloat], (long long)t->byGjk, (long long)t->sets[lp_weldsExact], (long long)t->same,
-			(long long)t->sets[lp_weldsOnlyExact], (long long)t->sets[lp_weldsOnlyFloat] );
+	printf( "        welds %s: %lld pairs tried, %lld by a shared face, %lld examined: %lld welded\n", when, (long long)t->tried,
+			(long long)t->byFace, (long long)t->examined, (long long)t->welds );
 	if ( t->examined == 0 )
 	{
 		return;
 	}
-	printf( "          by true distance (to 0.1 mm, 1 mm, 1 cm, 3 cm, 3.5 cm, 4.25 cm, 6 cm, farther):\n" );
-	for ( int k = 0; k < lp_weldSetCount; ++k )
+	printf( "          by true distance (to 0.1 mm, 1 mm, 1 cm, 3 cm, 3.5 cm, 4.25 cm, 6 cm, farther):" );
+	for ( int b = 0; b < LP_WELD_BINS; ++b )
 	{
-		printf( "            %-24s", s_setNames[k] );
-		for ( int b = 0; b < LP_WELD_BINS; ++b )
-		{
-			printf( " %6lld", (long long)t->bins[k][b] );
-		}
-		if ( t->sets[k] > 0 )
-		{
-			const lpWeldPair* p = t->farthest + k;
-			printf( "   farthest %.2f cm (tick %llu, pieces %d and %d)", 100.0 * (double)p->distance, (unsigned long long)p->tick, p->a,
-					p->b );
-		}
-		printf( "\n" );
+		printf( " %lld", (long long)t->bins[b] );
 	}
-	printf( "          the exact test, by direction: %lld a vertex inside every grown plane, %lld a grown plane with nothing "
-			"inside, %lld clipped (%lld kept a volume, %lld did not; %lld planes), %lld not asked\n",
+	if ( t->welds > 0 )
+	{
+		const lpWeldPair* p = &t->farthest;
+		printf( "; farthest %.2f cm (tick %llu, pieces %d and %d)", 100.0 * (double)p->distance, (unsigned long long)p->tick, p->a,
+				p->b );
+	}
+	printf( "\n          by direction: %lld a vertex inside every grown plane, %lld a grown plane with nothing inside, %lld "
+			"clipped (%lld kept a volume, %lld did not; %lld planes), %lld not asked\n",
 			(long long)s->directions[lp_weldCheckedYes], (long long)s->directions[lp_weldCheckedNo],
 			(long long)( s->directions[lp_weldClippedYes] + s->directions[lp_weldClippedNo] ), (long long)s->directions[lp_weldClippedYes],
 			(long long)s->directions[lp_weldClippedNo], (long long)s->clips, (long long)s->directions[lp_weldNotAsked] );
 	double clipMs = lpTicksToMilliseconds( s->clipTicks );
-	double exactMs = lpTicksToMilliseconds( t->exactTicks );
-	printf( "          time: float test %.3f ms, exact test %.3f ms (its check %.3f, its clips %.3f)",
-			lpTicksToMilliseconds( t->floatTicks ), exactMs, exactMs - clipMs, clipMs );
+	double ms = lpTicksToMilliseconds( t->ticks );
+	printf( "          time: %.3f ms (the check %.3f, the clips %.3f)", ms, ms - clipMs, clipMs );
 	if ( inStep )
 	{
-		printf( "; worst step: float %.3f ms, exact %.3f ms at tick %llu (clips up to %.3f)",
-				lpTicksToMilliseconds( t->worstFloatTicks ), lpTicksToMilliseconds( t->worstExactTicks ),
+		printf( "; worst step: %.3f ms at tick %llu (clips up to %.3f)", lpTicksToMilliseconds( t->worstTicks ),
 				(unsigned long long)t->worstTick, lpTicksToMilliseconds( t->worstClipTicks ) );
 	}
 	printf( "\n" );
 	if ( inStep )
 	{
-		for ( int k = 0; k < 2; ++k )
+		static const char* parents[3] = { "bonded by a face", "welded where they touch", "welded across more than 0.1 mm" };
+		printf( "          welds across more than 0.1 mm, by how the parent held that neighbour (to 1 mm, 1 cm, 3 cm, farther):" );
+		for ( int p = 0; p < 3; ++p )
 		{
-			static const char* parents[3] = { "bonded by a face", "welded where they touch", "welded across more than 0.1 mm" };
-			printf( "          welds across more than 0.1 mm, %s, by how the parent held that neighbour (to 1 mm, 1 cm, 3 cm, "
-					"farther):",
-					s_setNames[k] );
-			for ( int p = 0; p < 3; ++p )
-			{
-				const int64_t* g = t->gaps[k][p];
-				printf( "%s %s %lld (%lld, %lld, %lld, %lld)", p == 0 ? "" : ";", parents[p], (long long)( g[0] + g[1] + g[2] + g[3] ),
-						(long long)g[0], (long long)g[1], (long long)g[2], (long long)g[3] );
-			}
-			printf( "\n" );
+			const int64_t* g = t->gaps[p];
+			printf( "%s %s %lld (%lld, %lld, %lld, %lld)", p == 0 ? "" : ";", parents[p], (long long)( g[0] + g[1] + g[2] + g[3] ),
+					(long long)g[0], (long long)g[1], (long long)g[2], (long long)g[3] );
 		}
+		printf( "\n" );
 	}
 	if ( t->gjkTwoAnswers > 0 )
 	{
@@ -92,8 +76,7 @@ static void PrintTally( const lpWeldTally* t, const char* when, bool inStep )
 	if ( t->missed > 0 )
 	{
 		const lpWeldPair* p = &t->firstMissed;
-		printf( "          WITHIN THE MARGIN AND REFUSED by the exact test: %lld (the first %.3f cm apart, tick %llu, pieces %d "
-				"and %d)\n",
+		printf( "          WITHIN THE MARGIN AND REFUSED: %lld (the first %.3f cm apart, tick %llu, pieces %d and %d)\n",
 				(long long)t->missed, 100.0 * (double)p->distance, (unsigned long long)p->tick, p->a, p->b );
 	}
 }
@@ -126,33 +109,25 @@ int lpBenchWelds_Counts( const lpWeldCensus* census, char* out, int capacity )
 		const lpWeldTally* t = census->at + c;
 		const lpWeldStats* s = &t->stats;
 		at = Put( out, capacity, at,
-				  "%s\"%s\": {\"tried\": %lld, \"byFace\": %lld, \"examined\": %lld, \"floatPairs\": %lld, \"byGjk\": %lld, "
-				  "\"same\": %lld, \"missed\": %lld, \"gjkTwoAnswers\": %lld",
+				  "%s\"%s\": {\"tried\": %lld, \"byFace\": %lld, \"examined\": %lld, \"welds\": %lld, \"missed\": %lld, "
+				  "\"gjkTwoAnswers\": %lld, \"bins\": [",
 				  c == 0 ? "" : ", ", c == 0 ? "creation" : "step", (long long)t->tried, (long long)t->byFace, (long long)t->examined,
-				  (long long)t->floatPairs, (long long)t->byGjk, (long long)t->same, (long long)t->missed, (long long)t->gjkTwoAnswers );
-		for ( int k = 0; k < lp_weldSetCount; ++k )
+				  (long long)t->welds, (long long)t->missed, (long long)t->gjkTwoAnswers );
+		for ( int b = 0; b < LP_WELD_BINS; ++b )
 		{
-			at = Put( out, capacity, at, ", \"%s\": %lld, \"%sBins\": [", s_setKeys[k], (long long)t->sets[k], s_setKeys[k] );
-			for ( int b = 0; b < LP_WELD_BINS; ++b )
-			{
-				at = Put( out, capacity, at, "%s%lld", b == 0 ? "" : ", ", (long long)t->bins[k][b] );
-			}
-			at = Put( out, capacity, at, "], \"%sFarthest\": %.5f", s_setKeys[k], t->sets[k] > 0 ? (double)t->farthest[k].distance : 0.0 );
+			at = Put( out, capacity, at, "%s%lld", b == 0 ? "" : ", ", (long long)t->bins[b] );
 		}
 		at = Put( out, capacity, at,
-				  ", \"checkedYes\": %lld, \"checkedNo\": %lld, \"clippedYes\": %lld, \"clippedNo\": %lld, \"notAsked\": %lld, "
-				  "\"clipPlanes\": %lld, \"gaps\": [",
-				  (long long)s->directions[lp_weldCheckedYes], (long long)s->directions[lp_weldCheckedNo],
-				  (long long)s->directions[lp_weldClippedYes], (long long)s->directions[lp_weldClippedNo],
-				  (long long)s->directions[lp_weldNotAsked], (long long)s->clips );
-		for ( int k = 0; k < 2; ++k )
+				  "], \"farthest\": %.5f, \"checkedYes\": %lld, \"checkedNo\": %lld, \"clippedYes\": %lld, \"clippedNo\": %lld, "
+				  "\"notAsked\": %lld, \"clipPlanes\": %lld, \"gaps\": [",
+				  t->welds > 0 ? (double)t->farthest.distance : 0.0, (long long)s->directions[lp_weldCheckedYes],
+				  (long long)s->directions[lp_weldCheckedNo], (long long)s->directions[lp_weldClippedYes],
+				  (long long)s->directions[lp_weldClippedNo], (long long)s->directions[lp_weldNotAsked], (long long)s->clips );
+		for ( int p = 0; p < 3; ++p )
 		{
-			for ( int p = 0; p < 3; ++p )
-			{
-				const int64_t* g = t->gaps[k][p];
-				at = Put( out, capacity, at, "%s[%lld, %lld, %lld, %lld]", k + p == 0 ? "" : ", ", (long long)g[0], (long long)g[1],
-						  (long long)g[2], (long long)g[3] );
-			}
+			const int64_t* g = t->gaps[p];
+			at = Put( out, capacity, at, "%s[%lld, %lld, %lld, %lld]", p == 0 ? "" : ", ", (long long)g[0], (long long)g[1],
+					  (long long)g[2], (long long)g[3] );
 		}
 		at = Put( out, capacity, at, "]}" );
 	}
@@ -165,10 +140,9 @@ int lpBenchWelds_Times( lpWeldCensus* census, char* out, int capacity )
 	const lpWeldTally* c = census->at;
 	const lpWeldTally* t = census->at + 1;
 	return Put( out, capacity, 0,
-				"\"creationFloatMs\": %.4f, \"creationExactMs\": %.4f, \"stepFloatMs\": %.4f, \"stepExactMs\": %.4f, \"stepClipMs\": %.4f, "
-				"\"worstStepFloatMs\": %.4f, \"worstStepExactMs\": %.4f, \"worstStepClipMs\": %.4f, \"worstStepTick\": %llu",
-				lpTicksToMilliseconds( c->floatTicks ), lpTicksToMilliseconds( c->exactTicks ), lpTicksToMilliseconds( t->floatTicks ),
-				lpTicksToMilliseconds( t->exactTicks ), lpTicksToMilliseconds( t->stats.clipTicks ),
-				lpTicksToMilliseconds( t->worstFloatTicks ), lpTicksToMilliseconds( t->worstExactTicks ),
-				lpTicksToMilliseconds( t->worstClipTicks ), (unsigned long long)t->worstTick );
+				"\"creationMs\": %.4f, \"stepMs\": %.4f, \"stepClipMs\": %.4f, \"worstStepMs\": %.4f, \"worstStepClipMs\": %.4f, "
+				"\"worstStepTick\": %llu",
+				lpTicksToMilliseconds( c->ticks ), lpTicksToMilliseconds( t->ticks ), lpTicksToMilliseconds( t->stats.clipTicks ),
+				lpTicksToMilliseconds( t->worstTicks ), lpTicksToMilliseconds( t->worstClipTicks ),
+				(unsigned long long)t->worstTick );
 }

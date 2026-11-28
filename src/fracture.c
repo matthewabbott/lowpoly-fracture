@@ -22,110 +22,6 @@ typedef struct lpSiteParams
 	int firstDraws;	  // a loop of draws with no site yet gives up after this many (LP_SITE_FIRST_DRAWS)
 } lpSiteParams;
 
-static uint32_t lpFloatBits( float value )
-{
-	uint32_t bits;
-	memcpy( &bits, &value, sizeof( bits ) );
-	return bits;
-}
-
-static float lpBitsToFloat( uint32_t bits )
-{
-	float value;
-	memcpy( &value, &bits, sizeof( value ) );
-	return value;
-}
-
-// Keys are unique (the site index is in the low bits), so any correct sort gives the same order.
-static void lpSortKeys( uint64_t* keys, int count )
-{
-	for ( int i = 1; i < count; ++i )
-	{
-		uint64_t key = keys[i];
-		int j = i - 1;
-		while ( j >= 0 && keys[j] > key )
-		{
-			keys[j + 1] = keys[j];
-			j -= 1;
-		}
-		keys[j + 1] = key;
-	}
-}
-
-// Voronoi cell of site `index`, clipped to the parent. Returns the cell in `out`. Returns false if the
-// cell is empty or a clip failed. Neighbor sites are visited nearest first, and the search stops once the
-// next site is farther than twice the current cell radius (no further plane can cut).
-static bool lpComputeVoronoiCell( const lpPoly* parent, const lpVec3* sites, int siteCount, int index, uint8_t material,
-						   float tolerance, lpPoly* scratch, lpPoly* out, lpFractureStats* stats, lpClipStats* clipStats )
-{
-	lpVec3 site = sites[index];
-
-	uint64_t keys[LP_MAX_SITES];
-	int keyCount = 0;
-	for ( int j = 0; j < siteCount && keyCount < LP_MAX_SITES; ++j )
-	{
-		if ( j == index )
-		{
-			continue;
-		}
-		// Non-negative floats order like their bit patterns
-		float d2 = lpDistanceSquared( site, sites[j] );
-		keys[keyCount++] = ( (uint64_t)lpFloatBits( d2 ) << 32 ) | (uint32_t)j;
-	}
-	lpSortKeys( keys, keyCount );
-
-	*out = *parent;
-	lpPoly* current = out;
-	lpPoly* next = scratch;
-	float radiusSquared = lpPoly_MaxDistanceSquared( current, site );
-
-	for ( int k = 0; k < keyCount; ++k )
-	{
-		float d2 = lpBitsToFloat( (uint32_t)( keys[k] >> 32 ) );
-
-		// The bisector plane is at half the distance; it can only cut if that is inside the cell radius.
-		if ( d2 >= 4.0f * radiusSquared )
-		{
-			break;
-		}
-
-		int j = (int)( keys[k] & 0xFFFFFFFFu );
-		lpVec3 other = sites[j];
-		lpVec3 normal = lpNormalize( lpSub( other, site ) );
-		lpVec3 mid = lpMulSV( 0.5f, lpAdd( site, other ) );
-		lpPlane plane = { normal, lpDot( normal, mid ) };
-
-		lpClipResult result = lpPoly_ClipCounted( current, plane, material, j, tolerance, next, clipStats );
-
-		if ( result == lp_clipCut )
-		{
-			lpPoly* t = current;
-			current = next;
-			next = t;
-			radiusSquared = lpPoly_MaxDistanceSquared( current, site );
-		}
-		else if ( result == lp_clipEmpty )
-		{
-			return false;
-		}
-		else if ( result != lp_clipUnchanged )
-		{
-			// Numerical failure: skip this plane. The cell overlaps its neighbor slightly, which is harmless
-			// for rendering and physics.
-			if ( stats != NULL )
-			{
-				stats->failureCount += 1;
-			}
-		}
-	}
-
-	if ( current != out )
-	{
-		*out = *current;
-	}
-	return true;
-}
-
 // ---- site generation ----
 
 static lpVec3 lpRandomInBox( lpRandom* rng, lpAABB box )
@@ -354,152 +250,6 @@ static int lpGenerateImpactSites( const lpPoly* parent, const lpSiteParams* para
 
 // ---- patterns ----
 
-static int lpFractureVoronoi( const lpFractureInput* input, lpRandom* rng, lpShape** cells, int* cellSites, int capacity,
-							  lpFractureStats* stats )
-{
-	// The parent as it is, or squashed along the grain into a copy (C2b: no copy otherwise, and no room for cells
-	// until two sites are drawn, which a fifth to a third of the jobs never are)
-	const lpPoly* parent = input->parent;
-	lpPoly* squashed = NULL;
-	lpVec3 impact = input->impact;
-	lpMatrix3 unsquash = { 0 };
-
-	bool grain = input->pattern == lp_breakGrain && input->stretch > 1.0f;
-	if ( grain )
-	{
-		squashed = lpAlloc( sizeof( lpPoly ) );
-		*squashed = *input->parent;
-		parent = squashed;
-		// Squash along the grain: isotropic Voronoi there becomes cells `stretch` times longer after unsquashing.
-		lpVec3 a = input->axis;
-		float s = 1.0f / input->stretch;
-		float k = s - 1.0f;
-		lpMatrix3 squash = {
-			{ 1.0f + k * a.x * a.x, k * a.y * a.x, k * a.z * a.x },
-			{ k * a.x * a.y, 1.0f + k * a.y * a.y, k * a.z * a.y },
-			{ k * a.x * a.z, k * a.y * a.z, 1.0f + k * a.z * a.z },
-		};
-		float g = input->stretch - 1.0f;
-		unsquash = (lpMatrix3){
-			{ 1.0f + g * a.x * a.x, g * a.y * a.x, g * a.z * a.x },
-			{ g * a.x * a.y, 1.0f + g * a.y * a.y, g * a.z * a.y },
-			{ g * a.x * a.z, g * a.y * a.z, 1.0f + g * a.z * a.z },
-		};
-		lpPoly_ApplyLinear( squashed, squash );
-		impact = lpMulMV( squash, impact );
-	}
-
-	lpVec3 sites[LP_MAX_SITES];
-	lpSiteParams params = { 0 };
-	params.impact = impact;
-	params.radius = input->radius;
-	params.fragmentSize = input->fragmentSize;
-	params.plateSize = grain ? input->plateSize / input->stretch : input->plateSize;
-	params.maxSites = input->maxCells < capacity ? input->maxCells : capacity;
-	params.grainAxis = grain ? input->axis : lpVec3_zero;
-	params.stretch = grain ? input->stretch : 1.0f;
-	// Walls get a ring of rim cells for a jagged hole; a snapped log keeps each end whole, its broken face already
-	// jagged from the splinters that left it.
-	params.ringSites = grain ? 0 : 5;
-	params.firstDraws = LP_SITE_FIRST_DRAWS;
-	int tally[2] = { 0, 0 };
-	int siteCount = lpGenerateImpactSites( parent, &params, rng, sites, tally );
-	lpClipStats* clipStats = stats != NULL ? stats->clips + ( grain ? lp_clipGrain : lp_clipVoronoi ) : NULL;
-	if ( stats != NULL )
-	{
-		stats->siteDraws += tally[0];
-		stats->siteGiveUps += tally[1];
-		stats->sitesDrawn += siteCount;
-	}
-
-	// Compute all cells. Tiny cells outside the damage radius are slivers: drop their sites and recompute, which
-	// hands their volume to the neighbours while keeping the tiling exact and every cell convex.
-	int count = 0;
-	int dropped = 0;
-	lpPoly* work = siteCount >= 2 ? lpAlloc( 2 * sizeof( lpPoly ) ) : NULL;
-	lpPoly* cell = work;
-	lpPoly* scratch = work != NULL ? work + 1 : NULL;
-	for ( int pass = 0; pass < 3 && siteCount >= 2; ++pass )
-	{
-		count = 0;
-		dropped = 0;
-		for ( int i = 0; i < siteCount && count < capacity; ++i )
-		{
-			if ( lpComputeVoronoiCell( parent, sites, siteCount, i, input->interiorMaterial, input->tolerance, scratch,
-									   cell, stats, clipStats ) == false )
-			{
-				dropped += 1;
-				continue;
-			}
-			if ( grain )
-			{
-				lpPoly_ApplyLinear( cell, unsquash );
-			}
-			lpShape* shape = lpShape_Create( cell );
-			if ( shape != NULL )
-			{
-				if ( cellSites != NULL )
-				{
-					cellSites[count] = i;
-				}
-				cells[count++] = shape;
-			}
-			else
-			{
-				dropped += 1;
-			}
-		}
-
-		if ( pass == 2 || input->absorbVolume <= 0.0f || cellSites == NULL )
-		{
-			break;
-		}
-
-		bool drop[LP_MAX_SITES] = { false };
-		int dropCount = 0;
-		float r2 = input->radius * input->radius;
-		for ( int c = 0; c < count; ++c )
-		{
-			if ( cells[c]->volume < input->absorbVolume && lpDistanceSquared( cells[c]->centroid, input->impact ) > r2 )
-			{
-				drop[cellSites[c]] = true;
-				dropCount += 1;
-			}
-		}
-		if ( dropCount == 0 || siteCount - dropCount < 2 )
-		{
-			break;
-		}
-		if ( stats != NULL )
-		{
-			stats->sliversAbsorbed += dropCount;
-		}
-
-		for ( int c = 0; c < count; ++c )
-		{
-			lpShape_Destroy( cells[c] );
-		}
-		int kept = 0;
-		for ( int i = 0; i < siteCount; ++i )
-		{
-			if ( drop[i] == false )
-			{
-				sites[kept++] = sites[i];
-			}
-		}
-		siteCount = kept;
-		count = 0;
-	}
-	if ( stats != NULL )
-	{
-		stats->cellsDropped += dropped;
-	}
-
-	lpFree( work );
-	lpFree( squashed );
-	return count;
-}
-
 int lpFracture_VoronoiSites( const lpFractureInput* input, lpVec3* sites, int* tally )
 {
 	return lpFracture_VoronoiSitesWithin( input, sites, tally, LP_SITE_FIRST_DRAWS );
@@ -507,7 +257,7 @@ int lpFracture_VoronoiSites( const lpFractureInput* input, lpVec3* sites, int* t
 
 int lpFracture_VoronoiSitesWithin( const lpFractureInput* input, lpVec3* sites, int* tally, int firstDraws )
 {
-	// lpFracturePattern's seed and lpFractureVoronoi's first lines, kept in step with them
+	// The pattern's seed (lpXFracture, xpattern.c)
 	lpRandom rng;
 	lpRandom_Seed( &rng, input->seed, 0x5EEDu );
 	const lpPoly* parent = input->parent;
@@ -554,152 +304,6 @@ int lpFracture_VoronoiSitesWithin( const lpFractureInput* input, lpVec3* sites, 
 	}
 	lpFree( squashed );
 	return count;
-}
-
-static int lpFractureRadial( const lpFractureInput* input, lpRandom* rng, lpShape** cells, int* cellSites, int capacity,
-							 lpFractureStats* stats )
-{
-	lpPoly* work = lpAlloc( 2 * sizeof( lpPoly ) );
-	lpPoly* a = work;
-	lpPoly* b = work + 1;
-
-	lpVec3 n = input->axis;
-	lpVec3 t = lpAbsFloat( n.x ) < 0.57f ? (lpVec3){ 1.0f, 0.0f, 0.0f } : (lpVec3){ 0.0f, 1.0f, 0.0f };
-	lpVec3 u = lpNormalize( lpCross( t, n ) );
-	lpVec3 v = lpCross( n, u );
-	lpVec3 p = input->impact;
-
-	// Wedge boundaries around the impact axis, jittered
-	enum
-	{
-		lp_maxWedges = 12,
-		lp_maxRings = 8
-	};
-	int wedgeCount = 6 + (int)( lpRandom_Next( rng ) % 5u );
-	float step = 2.0f * LP_PI / (float)wedgeCount;
-	lpVec3 dirs[lp_maxWedges + 1];
-	for ( int k = 0; k < wedgeCount; ++k )
-	{
-		float angle = step * ( (float)k + lpRandom_Range( rng, -0.3f, 0.3f ) );
-		lpCosSin cs = lpComputeCosSin( angle );
-		dirs[k] = lpAdd( lpMulSV( cs.cosine, u ), lpMulSV( cs.sine, v ) );
-	}
-	dirs[wedgeCount] = dirs[0];
-
-	// Concentric ring radii, growing geometrically out to the damage radius
-	float rings[lp_maxRings];
-	int ringCount = 0;
-	float r = 1.2f * input->fragmentSize;
-	while ( ringCount < lp_maxRings && r < input->radius )
-	{
-		rings[ringCount++] = r;
-		r *= lpRandom_Range( rng, 1.6f, 2.0f );
-	}
-
-	int count = 0;
-	for ( int k = 0; k < wedgeCount && count < capacity; ++k )
-	{
-		lpVec3 d0 = dirs[k];
-		lpVec3 d1 = dirs[k + 1];
-		lpVec3 perp0 = lpCross( n, d0 );
-		lpVec3 perp1 = lpCross( n, d1 );
-		lpVec3 mid = lpNormalize( lpAdd( d0, d1 ) );
-		float cosHalf = lpDot( mid, d0 );
-
-		lpPlane side0 = { lpNeg( perp0 ), -lpDot( perp0, p ) };
-		lpPlane side1 = { perp1, lpDot( perp1, p ) };
-		int32_t tag0 = 1000 + k;
-		int32_t tag1 = 1000 + ( k + 1 ) % wedgeCount;
-
-		for ( int j = 0; j <= ringCount && count < capacity; ++j )
-		{
-			*a = *input->parent;
-			lpPoly* cur = a;
-			lpPoly* nxt = b;
-			bool empty = false;
-
-			lpPlane planes[4];
-			int32_t tags[4];
-			int planeCount = 0;
-			planes[planeCount] = side0;
-			tags[planeCount++] = tag0;
-			planes[planeCount] = side1;
-			tags[planeCount++] = tag1;
-			if ( j < ringCount )
-			{
-				planes[planeCount] = (lpPlane){ mid, lpDot( mid, p ) + rings[j] * cosHalf };
-				tags[planeCount++] = 2000 + k * 16 + j;
-			}
-			if ( j > 0 )
-			{
-				planes[planeCount] = (lpPlane){ lpNeg( mid ), -( lpDot( mid, p ) + rings[j - 1] * cosHalf ) };
-				tags[planeCount++] = 2000 + k * 16 + j - 1;
-			}
-
-			for ( int q = 0; q < planeCount; ++q )
-			{
-				lpClipResult result = lpPoly_ClipCounted( cur, planes[q], input->interiorMaterial, tags[q], input->tolerance, nxt,
-														  stats != NULL ? stats->clips + lp_clipRadial : NULL );
-				if ( result == lp_clipCut )
-				{
-					lpPoly* tmp = cur;
-					cur = nxt;
-					nxt = tmp;
-				}
-				else if ( result == lp_clipEmpty )
-				{
-					empty = true;
-					break;
-				}
-				else if ( result != lp_clipUnchanged && stats != NULL )
-				{
-					stats->failureCount += 1;
-				}
-			}
-
-			if ( empty == false )
-			{
-				lpShape* shape = lpShape_Create( cur );
-				if ( shape != NULL )
-				{
-					if ( cellSites != NULL )
-					{
-						cellSites[count] = -1;
-					}
-					cells[count++] = shape;
-				}
-				else if ( stats != NULL )
-				{
-					stats->cellsDropped += 1;
-				}
-			}
-		}
-	}
-
-
-	lpFree( work );
-	return count;
-}
-
-// Keep the part of `in` behind the plane (dot(n, x) <= d) in `out`; false if nothing is left
-static bool lpKeepBehind( const lpPoly* in, lpVec3 n, float d, const lpFractureInput* input, lpPoly* out, lpFractureStats* stats )
-{
-	lpClipResult result = lpPoly_ClipCounted( in, (lpPlane){ n, d }, input->interiorMaterial, LP_TAG_CUT, input->tolerance, out,
-											  stats != NULL ? stats->clips + lp_clipMasonry : NULL );
-	if ( result == lp_clipUnchanged )
-	{
-		*out = *in;
-		return true;
-	}
-	if ( result == lp_clipCut )
-	{
-		return true;
-	}
-	if ( result != lp_clipEmpty && stats != NULL )
-	{
-		stats->failureCount += 1;
-	}
-	return false;
 }
 
 // ---- masonry ----
@@ -856,80 +460,6 @@ static int lpMasonryRowCost( const lpMasonryPlan* p, const lpMasonryCourse* c, l
 	return n + 3 * chipCount;
 }
 
-typedef struct lpMasonryOut
-{
-	const lpFractureInput* input;
-	lpShape** cells;
-	int* cellSites;
-	int count;
-	int capacity;
-	lpFractureStats* stats;
-} lpMasonryOut;
-
-static void lpMasonryEmit( lpMasonryOut* out, const lpPoly* poly, int site )
-{
-	lpShape* shape = lpShape_Create( poly );
-	if ( shape == NULL || out->count >= out->capacity )
-	{
-		LP_ASSERT( shape == NULL ); // the plan counted its cells: never over the limit
-		if ( out->stats != NULL )
-		{
-			float volume;
-			lpVec3 centroid;
-			lpPoly_ComputeMass( poly, &volume, &centroid );
-			out->stats->cellsDropped += 1;
-			out->stats->droppedVolume += volume;
-		}
-		if ( shape != NULL )
-		{
-			lpShape_Destroy( shape );
-		}
-		return;
-	}
-	out->cellSites[out->count] = site;
-	out->cells[out->count++] = shape;
-}
-
-// A loose brick near the centre shatters into chips, seeded by the brick so any piece cut by the plan chips it alike
-static void lpMasonryEmitBrick( lpMasonryOut* out, const lpMasonryPlan* p, int k, const lpMasonrySpan* span, const lpPoly* poly )
-{
-	if ( span->chip == false || out->count + 4 > out->capacity )
-	{
-		lpMasonryEmit( out, poly, LP_SITE_LOOSE );
-		return;
-	}
-	lpShape* shape = lpShape_Create( poly );
-	if ( shape == NULL )
-	{
-		lpMasonryEmit( out, poly, LP_SITE_LOOSE ); // counted as dropped
-		return;
-	}
-	lpRandom rng;
-	lpRandom_Seed( &rng, lpMasonryPlan_BrickSeed( p, k, span->brick ), 0xC41Bu );
-	lpShape* chips[4];
-	int chipCount = lpChipCell( shape, 2, lpVec3_zero, out->input->interiorMaterial, 1e-5f, &rng, chips, 4, out->stats );
-	if ( chipCount == 0 )
-	{
-		out->cellSites[out->count] = LP_SITE_LOOSE;
-		out->cells[out->count++] = shape;
-		return;
-	}
-	lpShape_Destroy( shape );
-	for ( int c = 0; c < chipCount; ++c )
-	{
-		out->cellSites[out->count] = LP_SITE_LOOSE;
-		out->cells[out->count++] = chips[c];
-	}
-}
-
-// `in` cut by the plane dot(n, x) = d: the part behind it and the part in front (false: nothing there)
-static void lpMasonrySplit( const lpPoly* in, lpVec3 n, float d, const lpFractureInput* input, lpPoly* behind, bool* hasBehind,
-							lpPoly* front, bool* hasFront, lpFractureStats* stats )
-{
-	*hasBehind = lpKeepBehind( in, n, d, input, behind, stats );
-	*hasFront = lpKeepBehind( in, lpNeg( n ), -d, input, front, stats );
-}
-
 int lpMasonryPlan_Make( const lpFractureInput* input, int capacity, lpMasonryPlan* p )
 {
 	lpVec3 up = { 0.0f, 1.0f, 0.0f };
@@ -1069,229 +599,6 @@ uint64_t lpMasonryPlan_BrickSeed( const lpMasonryPlan* plan, int k, int brick )
 	return plan->seed ^ lpMix64( ( (uint64_t)(uint32_t)k << 32 ) | (uint32_t)brick );
 }
 
-static int lpFractureMasonry( const lpFractureInput* input, lpShape** cells, int* cellSites, int capacity, lpFractureStats* stats )
-{
-	lpMasonryPlan* p = lpAlloc( sizeof( lpMasonryPlan ) );
-	int made = lpMasonryPlan_Make( input, capacity, p );
-	if ( made <= 0 )
-	{
-		lpFree( p );
-		return made;
-	}
-	lpVec3 up = { 0.0f, 1.0f, 0.0f };
-	lpVec3 run = p->run;
-	lpVec3 o = input->gridOrigin;
-	float oy = lpDot( o, up );
-	float ou = lpDot( o, run );
-	const lpPoly* parent = input->parent;
-	float h = p->h;
-	int kz0 = p->courses[0].k, kz1 = p->courses[p->count - 1].k;
-	bool blockLo = p->blockLo, blockHi = p->blockHi, plateLo = p->plateLo, plateHi = p->plateHi;
-	bool slabs = p->slabs;
-
-	lpMasonryOut out = { input, cells, cellSites, 0, capacity, stats };
-	lpMasonrySpan* spans = lpAlloc( sizeof( lpMasonrySpan ) * lp_masonryMaxSpans );
-	lpPoly* work = lpAlloc( 6 * sizeof( lpPoly ) );
-	lpPoly* column = work;	  // then the zone, then what is left of it above the rows cut so far
-	lpPoly* row = work + 1;	  // a course, then what is left of it right of the cells cut so far
-	lpPoly* cell = work + 2;
-	lpPoly* rest = work + 3;
-	lpPoly* side = work + 4;
-	lpPoly* rowRest = work + 5;
-	bool hasColumn = true, hasSide;
-
-	*column = *parent;
-	if ( blockLo )
-	{
-		lpMasonrySplit( column, run, p->colLo + ou, input, side, &hasSide, rest, &hasColumn, stats );
-		if ( hasSide )
-		{
-			lpMasonryEmit( &out, side, LP_SITE_KEEP );
-		}
-		*column = *rest;
-	}
-	if ( blockHi && hasColumn )
-	{
-		lpMasonrySplit( column, run, p->colHi + ou, input, rest, &hasColumn, side, &hasSide, stats );
-		if ( hasSide )
-		{
-			lpMasonryEmit( &out, side, LP_SITE_KEEP );
-		}
-		*column = *rest;
-	}
-	if ( plateLo && hasColumn )
-	{
-		lpMasonrySplit( column, up, (float)kz0 * h + oy, input, side, &hasSide, rest, &hasColumn, stats );
-		if ( hasSide )
-		{
-			lpMasonryEmit( &out, side, LP_SITE_KEEP ); // the plate below the zone
-		}
-		*column = *rest;
-	}
-	if ( plateHi && hasColumn )
-	{
-		lpMasonrySplit( column, up, (float)( kz1 + 1 ) * h + oy, input, rest, &hasColumn, side, &hasSide, stats );
-		if ( hasSide )
-		{
-			lpMasonryEmit( &out, side, LP_SITE_KEEP ); // the plate above it
-		}
-		*column = *rest;
-	}
-
-	// The zone, bottom to top: a course at a time, each cut left to right
-	for ( int i = 0; i < p->count && hasColumn; ++i )
-	{
-		bool hasRow = true;
-		if ( i < p->count - 1 )
-		{
-			lpMasonrySplit( column, up, (float)( p->courses[i].k + 1 ) * h + oy, input, row, &hasRow, rest, &hasColumn, stats );
-			*column = *rest;
-		}
-		else
-		{
-			*row = *column;
-			hasColumn = false;
-		}
-		if ( hasRow == false )
-		{
-			continue;
-		}
-		if ( slabs )
-		{
-			lpMasonryEmit( &out, row, LP_SITE_REFRACTURE ); // the whole course
-			continue;
-		}
-		const lpMasonryCourse* c = p->courses + i;
-		int n = lpMasonryPlan_Row( p, c, spans );
-		for ( int s = 0; s < n && hasRow; ++s )
-		{
-			bool hasCell = true;
-			if ( s < n - 1 )
-			{
-				lpMasonrySplit( row, run, spans[s].hi + ou, input, cell, &hasCell, rowRest, &hasRow, stats );
-				*row = *rowRest;
-			}
-			else
-			{
-				*cell = *row;
-				hasRow = false;
-			}
-			if ( hasCell == false )
-			{
-				continue;
-			}
-			if ( spans[s].site == LP_SITE_LOOSE )
-			{
-				lpMasonryEmitBrick( &out, p, c->k, spans + s, cell );
-			}
-			else
-			{
-				lpMasonryEmit( &out, cell, spans[s].site );
-			}
-		}
-	}
-	if ( stats != NULL )
-	{
-		for ( int i = 0; i < out.count; ++i )
-		{
-			stats->cellsRefractured += cellSites[i] == LP_SITE_REFRACTURE ? 1 : 0;
-		}
-	}
-	lpFree( work );
-	lpFree( spans );
-	lpFree( p );
-	return out.count;
-}
-
-// A beam giving way under load: one cut across its axis through the overloaded point, tilted a little at random so
-// it reads as broken, not sawn. Two cells; the blow's damage at the cut keeps them apart.
-static int lpFractureSnap( const lpFractureInput* input, lpRandom* rng, lpShape** cells, int* cellSites, int capacity,
-						   lpFractureStats* stats )
-{
-	if ( capacity < 2 )
-	{
-		return 0;
-	}
-	lpVec3 n = input->axis;
-	lpVec3 t1, t2;
-	lpContactBasis( n, &t1, &t2 );
-	// Two draws as statements: C leaves the order of a call's arguments unspecified (MSVC and gcc on x64 took the
-	// second first, clang and gcc on ARM64 the first), so draws inside one call's arguments differ by compiler
-	float tilt2 = lpRandom_Range( rng, -0.35f, 0.35f );
-	float tilt1 = lpRandom_Range( rng, -0.35f, 0.35f );
-	n = lpNormalize( lpAdd( n, lpAdd( lpMulSV( tilt1, t1 ), lpMulSV( tilt2, t2 ) ) ) );
-	lpPlane plane = { n, lpDot( n, input->impact ) };
-	lpPlane flipped = { lpNeg( n ), -plane.offset };
-
-	lpPoly* halves = lpAlloc( 2 * sizeof( lpPoly ) );
-	lpClipStats* clipStats = stats != NULL ? stats->clips + lp_clipSnap : NULL;
-	int count = 0;
-	if ( lpPoly_ClipCounted( input->parent, plane, input->interiorMaterial, LP_TAG_CUT, input->tolerance, halves, clipStats ) ==
-			 lp_clipCut &&
-		 lpPoly_ClipCounted( input->parent, flipped, input->interiorMaterial, LP_TAG_CUT, input->tolerance, halves + 1,
-							 clipStats ) == lp_clipCut )
-	{
-		for ( int i = 0; i < 2; ++i )
-		{
-			lpShape* shape = lpShape_Create( halves + i );
-			if ( shape != NULL )
-			{
-				cellSites[count] = -1;
-				cells[count++] = shape;
-			}
-		}
-	}
-	else if ( stats != NULL )
-	{
-		stats->failureCount += 1;
-	}
-	lpFree( halves );
-	return count;
-}
-
-static int lpFracturePattern( const lpFractureInput* input, lpShape** cells, int* cellSites, int capacity, lpFractureStats* stats )
-{
-	lpRandom rng;
-	lpRandom_Seed( &rng, input->seed, 0x5EEDu );
-
-	if ( input->snap && cellSites != NULL )
-	{
-		return lpFractureSnap( input, &rng, cells, cellSites, capacity, stats );
-	}
-	if ( input->pattern == lp_breakRadial )
-	{
-		return lpFractureRadial( input, &rng, cells, cellSites, capacity, stats );
-	}
-	if ( input->pattern == lp_breakMasonry && cellSites != NULL && input->courseHeight > 0.0f && input->brickLength > 0.0f )
-	{
-		// Brick never breaks off its mortar: a plan of fewer than two cells leaves the piece whole
-		int count = lpFractureMasonry( input, cells, cellSites, capacity, stats );
-		if ( count >= 2 )
-		{
-			return count;
-		}
-		for ( int i = 0; i < count; ++i )
-		{
-			lpShape_Destroy( cells[i] );
-		}
-		if ( count >= 0 )
-		{
-			return 0;
-		}
-	}
-	return lpFractureVoronoi( input, &rng, cells, cellSites, capacity, stats );
-}
-
-int lpFracture( const lpFractureInput* input, lpShape** cells, int* cellSites, int capacity, lpFractureStats* stats )
-{
-	int count = lpFracturePattern( input, cells, cellSites, capacity, stats );
-	if ( stats != NULL )
-	{
-		stats->patternCells += count;
-	}
-	return count;
-}
-
 int lpFindCellBonds( lpShape* const* cells, const int* cellSites, int count, lpCellBond* bonds, int capacity,
 					 lpFractureStats* stats )
 {
@@ -1340,16 +647,13 @@ int lpFindCellBonds( lpShape* const* cells, const int* cellSites, int count, lpC
 		{
 			for ( int b = a + 1; b < count && n < capacity; ++b )
 			{
-				// Exact cells share a face where they hold one plane (C7: no tolerance); a float job's keep the float test
-				bool exact = cells[a]->planes != NULL && cells[b]->planes != NULL;
-				if ( lpBoxesTouch( cells[a]->bounds, cells[b]->bounds, exact ? LP_BOND_BOUNDS : 2e-3f ) == false )
+				// Cells share a face where they hold one plane (C7: no tolerance)
+				if ( lpBoxesTouch( cells[a]->bounds, cells[b]->bounds, LP_BOND_BOUNDS ) == false )
 				{
 					continue;
 				}
 				lpCellBond bond = { a, b };
-				bool shared = exact ? lpShape_ContactExact( cells[a], cells[b], &bond.contact )
-									: lpShape_Contact( cells[a], cells[b], 2e-3f, &bond.contact );
-				if ( shared && bond.contact.area > LP_BOND_MIN_AREA )
+				if ( lpShape_ContactExact( cells[a], cells[b], &bond.contact ) && bond.contact.area > LP_BOND_MIN_AREA )
 				{
 					bonds[n++] = bond;
 					byContact += 1;
@@ -1406,31 +710,6 @@ int lpFindCellBonds( lpShape* const* cells, const int* cellSites, int count, lpC
 	return n;
 }
 
-// Volume of conv(a + p) for the vertex p of b that adds the most: a's volume plus the pyramids from p over the faces
-// of a that p can see, which is exact for adding one point to a convex solid. The hull of a and b contains every
-// such solid, so this is a true lower bound on the hull's volume, found without building it.
-float lpHullVolumeLowerBound( const lpShape* a, const lpShape* b )
-{
-	float area[LP_POLY_MAX_FACES];
-	for ( int f = 0; f < a->faceCount; ++f )
-	{
-		lpVec3 centroid;
-		area[f] = lpShape_FaceArea( a, f, &centroid );
-	}
-	float added = 0.0f;
-	for ( int k = 0; k < b->vertexCount; ++k )
-	{
-		float sum = 0.0f;
-		for ( int f = 0; f < a->faceCount; ++f )
-		{
-			float d = lpDot( a->faces[f].plane.normal, b->vertices[k] ) - a->faces[f].plane.offset;
-			sum += d > 0.0f ? area[f] * d : 0.0f;
-		}
-		added = sum > added ? sum : added;
-	}
-	return a->volume + added / 3.0f;
-}
-
 // Hull of two cells into `poly`, retagged from their faces. False if it is too much bigger than the cells were, or
 // if it would fill in the space of a cell that leaves (a notch knocked out of a log must stay a notch).
 // The faces of an accepted hull that took a source face's tag, and those that found none (counted when it is accepted)
@@ -1439,315 +718,6 @@ typedef struct lpMergeTags
 	int retagged;
 	int bridges;
 } lpMergeTags;
-
-static bool lpMergePair( const lpShape* a, const lpShape* b, int siteA, int siteB, float allowedVolume,
-						 const lpVec3* keepOut, int keepOutCount, uint8_t interiorMaterial, lpPoly* poly, lpVec3* points,
-						 lpFractureStats* stats, lpMergeTags* tags )
-{
-	int n = a->vertexCount + b->vertexCount;
-	if ( n > LP_POLY_MAX_VERTICES )
-	{
-		if ( stats != NULL )
-		{
-			stats->mergeTooBig += 1;
-		}
-		return false;
-	}
-	// Cheap reject before paying for a quickhull: most pairs fail the volume test, and a lower bound on the hull's
-	// volume already proves it for most of them. The margin keeps rounding from ever rejecting a pair the exact test
-	// would accept, so merge results are the same as without this check.
-	float margin = 1.0f + 1e-3f;
-	if ( lpHullVolumeLowerBound( a, b ) > margin * allowedVolume || lpHullVolumeLowerBound( b, a ) > margin * allowedVolume )
-	{
-		if ( stats != NULL )
-		{
-			stats->mergePrerejected += 1;
-		}
-		return false;
-	}
-	memcpy( points, a->vertices, sizeof( lpVec3 ) * (size_t)a->vertexCount );
-	memcpy( points + a->vertexCount, b->vertices, sizeof( lpVec3 ) * (size_t)b->vertexCount );
-	if ( stats != NULL )
-	{
-		stats->mergeHulls += 1;
-	}
-	if ( lpPoly_MakeFromPoints( poly, points, n, interiorMaterial ) == false )
-	{
-		return false;
-	}
-	float volume;
-	lpVec3 centroid;
-	lpPoly_ComputeMass( poly, &volume, &centroid );
-	if ( ( volume <= allowedVolume ) == false )
-	{
-		return false;
-	}
-	for ( int k = 0; k < keepOutCount; ++k )
-	{
-		if ( lpPoly_SignedDistance( poly, keepOut[k] ) < 0.0f )
-		{
-			return false;
-		}
-	}
-
-	// Authored surface stays authored and a face against a third cell still names it. Faces across the filled-in
-	// gap are cut faces.
-	const lpShape* sources[2] = { a, b };
-	tags->retagged = 0;
-	tags->bridges = 0;
-	for ( int f = 0; f < poly->faceCount; ++f )
-	{
-		lpFace* face = poly->faces + f;
-		face->tag = LP_TAG_CUT;
-		face->material = interiorMaterial;
-		bool found = false;
-		for ( int s = 0; s < 2 && found == false; ++s )
-		{
-			const lpShape* src = sources[s];
-			for ( int g = 0; g < src->faceCount && found == false; ++g )
-			{
-				const lpFace* other = src->faces + g;
-				if ( other->tag == siteA || other->tag == siteB )
-				{
-					continue;
-				}
-				if ( lpDot( face->plane.normal, other->plane.normal ) > 0.9999f &&
-					 lpAbsFloat( face->plane.offset - other->plane.offset ) < 2e-3f )
-				{
-					face->tag = other->tag;
-					face->material = other->material;
-					found = true;
-				}
-			}
-		}
-		tags->retagged += found ? 1 : 0;
-		tags->bridges += found ? 0 : 1;
-	}
-	return true;
-}
-
-int lpMergeCells( lpShape** cells, int* cellSites, uint8_t* classes, int count, uint8_t mergeClass, float slack,
-				  uint8_t interiorMaterial, lpVec3 impact, lpFractureStats* stats )
-{
-	if ( ( slack > 0.0f ) == false || cellSites == NULL || count < 2 || count > LP_MAX_SITES )
-	{
-		return count;
-	}
-
-	int siteToCell[LP_MAX_SITES];
-	float trueVolume[LP_MAX_SITES];
-	lpVec3 keepOut[LP_MAX_SITES + 1]; // centroids of the cells that do not merge, and the impact point
-	int keepOutCount = 0;
-	keepOut[keepOutCount++] = impact;
-	for ( int i = 0; i < LP_MAX_SITES; ++i )
-	{
-		siteToCell[i] = -1;
-	}
-	for ( int i = 0; i < count; ++i )
-	{
-		if ( cellSites[i] >= 0 && cellSites[i] < LP_MAX_SITES )
-		{
-			siteToCell[cellSites[i]] = i;
-		}
-		trueVolume[i] = cells[i]->volume;
-		if ( classes[i] != mergeClass )
-		{
-			keepOut[keepOutCount++] = cells[i]->centroid;
-		}
-	}
-
-	lpPoly* poly = lpAlloc( sizeof( lpPoly ) );
-	lpVec3 points[LP_POLY_MAX_VERTICES];
-	int tried[LP_MAX_SITES]; // the version of `a` each neighbour was last tried against
-	int version = 0;
-	for ( int i = 0; i < LP_MAX_SITES; ++i )
-	{
-		tried[i] = -1;
-	}
-	int merged = 0;
-	for ( int a = 0; a < count; ++a )
-	{
-		if ( cells[a] == NULL || classes[a] != mergeClass || cellSites[a] < 0 )
-		{
-			continue;
-		}
-		// Grow `a` by its neighbours until none fits; the slack is against the true volume, so it never compounds
-		bool grew = true;
-		while ( grew )
-		{
-			grew = false;
-			version += 1; // a new shape for `a`: every neighbour is worth one try again
-			const lpShape* shape = cells[a];
-			for ( int f = 0; grew == false && f < shape->faceCount; ++f )
-			{
-				int tag = shape->faces[f].tag;
-				int b = tag >= 0 && tag < LP_MAX_SITES ? siteToCell[tag] : -1;
-				if ( b < 0 || b == a || cells[b] == NULL || classes[b] != mergeClass )
-				{
-					continue;
-				}
-				float allowed = ( 1.0f + slack ) * ( trueVolume[a] + trueVolume[b] );
-				if ( tried[b] == version )
-				{
-					continue; // another face of a names the same neighbour: same inputs, same answer
-				}
-				tried[b] = version;
-				if ( stats != NULL )
-				{
-					stats->mergeTried += 1;
-				}
-				lpMergeTags tags;
-				if ( lpMergePair( cells[a], cells[b], cellSites[a], cellSites[b], allowed, keepOut, keepOutCount,
-								  interiorMaterial, poly, points, stats, &tags ) == false )
-				{
-					continue;
-				}
-				lpShape* joined = lpShape_Create( poly );
-				if ( joined == NULL )
-				{
-					continue;
-				}
-				if ( stats != NULL )
-				{
-					stats->mergeAccepted += 1;
-					stats->mergeRetagged += tags.retagged;
-					stats->mergeBridges += tags.bridges;
-				}
-				int siteA = cellSites[a];
-				int siteB = cellSites[b];
-				lpShape_Destroy( cells[a] );
-				lpShape_Destroy( cells[b] );
-				cells[a] = joined;
-				cells[b] = NULL;
-				trueVolume[a] += trueVolume[b];
-				siteToCell[siteB] = a;
-				for ( int c = 0; c < count; ++c )
-				{
-					for ( int g = 0; cells[c] != NULL && g < cells[c]->faceCount; ++g )
-					{
-						if ( cells[c]->faces[g].tag == siteB )
-						{
-							cells[c]->faces[g].tag = siteA;
-						}
-					}
-				}
-				merged += 1;
-				grew = true;
-			}
-		}
-	}
-	lpFree( poly );
-
-	if ( merged == 0 )
-	{
-		return count;
-	}
-	int kept = 0;
-	for ( int i = 0; i < count; ++i )
-	{
-		if ( cells[i] != NULL )
-		{
-			cells[kept] = cells[i];
-			cellSites[kept] = cellSites[i];
-			classes[kept] = classes[i];
-			kept += 1;
-		}
-	}
-	return kept;
-}
-
-int lpChipCell( const lpShape* cell, int splits, lpVec3 grainAxis, uint8_t material, float minVolume, lpRandom* rng,
-				lpShape** chips, int capacity, lpFractureStats* stats )
-{
-	lpClipStats* clipStats = stats != NULL ? stats->clips + lp_clipChips : NULL;
-	enum
-	{
-		lp_maxChips = 4
-	};
-	splits = splits < lp_maxChips - 1 ? splits : lp_maxChips - 1;
-	if ( splits <= 0 || capacity < 2 || cell->volume < 2.0f * minVolume )
-	{
-		return 0;
-	}
-
-	lpPoly* polys = lpAlloc( ( lp_maxChips + 1 ) * sizeof( lpPoly ) );
-	lpPoly* scratch = polys + lp_maxChips;
-	float volumes[lp_maxChips];
-	lpVec3 centroids[lp_maxChips];
-	lpShape_ToPoly( cell, polys );
-	volumes[0] = cell->volume;
-	centroids[0] = cell->centroid;
-	int count = 1;
-	bool grain = lpLengthSquared( grainAxis ) > 0.0f;
-
-	for ( int s = 0; s < splits && count < capacity && count < lp_maxChips; ++s )
-	{
-		// Always split the biggest chip so far (lowest index on ties)
-		int big = 0;
-		for ( int i = 1; i < count; ++i )
-		{
-			big = volumes[i] > volumes[big] ? i : big;
-		}
-		if ( volumes[big] < 2.0f * minVolume )
-		{
-			break;
-		}
-
-		lpVec3 n = lpRandomUnitVector( rng );
-		if ( grain )
-		{
-			n = lpMulSub( n, lpDot( n, grainAxis ), grainAxis );
-			if ( lpLengthSquared( n ) < 1e-4f )
-			{
-				continue;
-			}
-			n = lpNormalize( n );
-		}
-		float reach = 0.15f * cell->radius; // no cbrtf: C-library roots are not bit-identical everywhere
-		lpPlane plane = { n, lpDot( n, centroids[big] ) + lpRandom_Range( rng, -reach, reach ) };
-		lpPlane flipped = { lpNeg( n ), -plane.offset };
-
-		lpClipResult below = lpPoly_ClipCounted( polys + big, plane, material, LP_TAG_CUT, 1e-5f, scratch, clipStats );
-		if ( below != lp_clipCut )
-		{
-			continue;
-		}
-		float va, vb;
-		lpVec3 ca, cb;
-		lpPoly_ComputeMass( scratch, &va, &ca );
-		lpPoly* other = polys + count;
-		if ( lpPoly_ClipCounted( polys + big, flipped, material, LP_TAG_CUT, 1e-5f, other, clipStats ) != lp_clipCut )
-		{
-			continue;
-		}
-		lpPoly_ComputeMass( other, &vb, &cb );
-		if ( va < minVolume || vb < minVolume )
-		{
-			continue;
-		}
-		polys[big] = *scratch;
-		volumes[big] = va;
-		centroids[big] = ca;
-		volumes[count] = vb;
-		centroids[count] = cb;
-		count += 1;
-	}
-
-	int written = 0;
-	if ( count > 1 )
-	{
-		for ( int i = 0; i < count; ++i )
-		{
-			lpShape* chip = lpShape_Create( polys + i );
-			if ( chip != NULL )
-			{
-				chips[written++] = chip;
-			}
-		}
-	}
-	lpFree( polys );
-	return written;
-}
 
 // ---- the fracture job (impact.c prepares it and integrates its output) ----
 
@@ -1782,16 +752,11 @@ int lpFracture_ChipGhost( const lpFractureJob* job, int cell, int cellCount, lpS
 	lpRandom rng;
 	lpRandom_Seed( &rng, job->input.seed, 0xC41Full + (uint64_t)cell );
 	int room = LP_MAX_SITES - cellCount + 1;
-	if ( job->exact && job->cells[cell]->planes != NULL )
-	{
-		lpFractureStats ignored;
-		memset( &ignored, 0, sizeof( ignored ) );
-		return lpXChipCell( job->cells[cell], job->chipSplits, oriented ? job->input.axis : lpVec3_zero, job->grain,
-							job->input.interiorMaterial, job->particleVolume, &rng, chips, room < 4 ? room : 4,
-							stats != NULL ? stats : &ignored );
-	}
-	return lpChipCell( job->cells[cell], job->chipSplits, oriented ? job->input.axis : lpVec3_zero, job->input.interiorMaterial,
-					   job->particleVolume, &rng, chips, room < 4 ? room : 4, stats );
+	lpFractureStats ignored;
+	memset( &ignored, 0, sizeof( ignored ) );
+	return lpXChipCell( job->cells[cell], job->chipSplits, oriented ? job->input.axis : lpVec3_zero, job->grain,
+						job->input.interiorMaterial, job->particleVolume, &rng, chips, room < 4 ? room : 4,
+						stats != NULL ? stats : &ignored );
 }
 
 // The output cells' sizes, for the bench's histograms
@@ -1820,21 +785,8 @@ int lpFracture_RunPattern( const lpFractureJob* job, lpFractureWork* work, lpSha
 	lpXPoly* voronoi = NULL;
 	lpFractureInput input = job->input;
 	input.parent = &job->poly; // the job array may have moved since the job was prepared
-	int count;
-	if ( job->exact )
-	{
-		count = lpXFracture( job, &input, work, cells, cellSites, LP_MAX_SITES, stats, &voronoi );
-		stats->patternCells += count;
-	}
-	else
-	{
-		stats->floatJobs += 1;
-		count = lpFracture( &input, cells, cellSites, LP_MAX_SITES, stats );
-		for ( int i = 0; i < count; ++i )
-		{
-			lpShape_Translate( cells[i], job->center );
-		}
-	}
+	int count = lpXFracture( job, &input, work, cells, cellSites, LP_MAX_SITES, stats, &voronoi );
+	stats->patternCells += count;
 	if ( xcells != NULL )
 	{
 		*xcells = voronoi;
@@ -1844,7 +796,7 @@ int lpFracture_RunPattern( const lpFractureJob* job, lpFractureWork* work, lpSha
 
 void lpFracture_RunJob( lpFractureJob* job )
 {
-	lpFractureWork* work = job->exact ? lpFractureWork_Create() : NULL;
+	lpFractureWork* work = lpFractureWork_Create();
 	lpFracture_RunJobIn( job, work );
 	lpFractureWork_Destroy( work );
 }
@@ -1917,11 +869,6 @@ void lpFracture_RunJobIn( lpFractureJob* job, lpFractureWork* work )
 		job->stats.mergeRetagged += merge.planesKept;
 		job->stats.mergeBridges += merge.bridges;
 	}
-	else if ( job->exact == false )
-	{
-		job->cellCount = lpMergeCells( job->cells, job->cellSites, job->cellClass, job->cellCount, lp_cellKeep, job->mergeSlack,
-									   job->input.interiorMaterial, job->localImpact, &job->stats );
-	}
 	job->stats.mergeMs = lpGetMillisecondsAndReset( &ticks );
 
 	// What is still too small to carry load does not stay on the piece: it falls as debris. Structures keep chunks,
@@ -1962,21 +909,17 @@ void lpFracture_RunJobIn( lpFractureJob* job, lpFractureWork* work )
 		if ( needsHull )
 		{
 			const lpShape* cell = job->cells[i];
-			// (a float cell's quickhull is refused past Box3D's B3_MAX_HULL_EDGES; an exact cell's hull is not)
-			bool large = cell->planes == NULL && cell->vertexCount + cell->faceCount - 2 > LP_MERGE_MAX_EDGES;
 			job->stats.hullsBuilt += job->hulls[i] != NULL ? 1 : 0;
 			job->stats.hullsFaces += path == lp_hullPathFaces ? 1 : 0;
 			job->stats.hullsWelded += path == lp_hullPathFaces && welded ? 1 : 0;
-			job->stats.hullsQuick += path == lp_hullPathQuick ? 1 : 0;
 			if ( path == lp_hullPathReduced )
 			{
 				float kept = lpPhys_GetHullVolume( job->hulls[i], NULL );
 				job->stats.hullsReduced += 1;
 				job->stats.reducedVolume += kept < cell->volume ? cell->volume - kept : 0.0f;
 			}
-			job->stats.hullFailsLarge += job->hulls[i] == NULL && large ? 1 : 0;
-			bool thin = job->hulls[i] == NULL && large == false && lpShape_IsThin( cell );
-			job->stats.hullFailsOther += job->hulls[i] == NULL && large == false && thin == false ? 1 : 0;
+			bool thin = job->hulls[i] == NULL && lpShape_IsThin( cell );
+			job->stats.hullFailsOther += job->hulls[i] == NULL && thin == false ? 1 : 0;
 			job->stats.hullFailsThin += thin ? 1 : 0;
 			job->stats.thinVolume += thin ? cell->volume : 0.0f;
 			job->stats.noHullVolume += job->hulls[i] == NULL ? cell->volume : 0.0f;

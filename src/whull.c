@@ -766,23 +766,14 @@ lpPhysHull* lpShape_CreateHull( const lpShape* shape, lpHullPath* path, bool* we
 {
 	lpHullPath localPath = lp_hullPathNone;
 	bool localWelded = false;
-	lpPhysHull* hull;
-	if ( shape->planes != NULL )
-	{
 #if !defined( NDEBUG ) || defined( LP_FORCE_ASSERT )
-		lpHullReport report; // measured, and its planes asserted
-		hull = lpShape_CreateHullWelded( shape, &report );
-		localPath = report.path;
-		localWelded = report.welded;
+	lpHullReport report; // measured, and its planes asserted
+	lpPhysHull* hull = lpShape_CreateHullWelded( shape, &report );
+	localPath = report.path;
+	localWelded = report.welded;
 #else
-		hull = lpHullBySteps( shape, &localPath, &localWelded );
+	lpPhysHull* hull = lpHullBySteps( shape, &localPath, &localWelded );
 #endif
-	}
-	else
-	{
-		hull = lpShape_CreateHullQuick( shape );
-		localPath = hull != NULL ? lp_hullPathQuick : lp_hullPathNone;
-	}
 	if ( path != NULL )
 	{
 		*path = localPath;

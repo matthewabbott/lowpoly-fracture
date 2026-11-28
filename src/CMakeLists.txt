@@ -77,6 +77,20 @@ foreach(source ${lpf_seam_sources})
 	endif()
 endforeach()
 
+# The backend's extras (phys_extra.h: Box3D's quickhull and GJK distance) are for tests and the bench: the engine, the
+# scenes and the apps build their hulls and decide their welds without them (milestone 11a's C8).
+file(GLOB_RECURSE lpf_extra_sources
+	${PROJECT_SOURCE_DIR}/src/*.[ch] ${PROJECT_SOURCE_DIR}/include/lpf/*.h ${PROJECT_SOURCE_DIR}/scenes/*.[ch]
+	${PROJECT_SOURCE_DIR}/app/*.c ${PROJECT_SOURCE_DIR}/app/*.cpp ${PROJECT_SOURCE_DIR}/app/*.h)
+foreach(source ${lpf_extra_sources})
+	if(NOT source MATCHES "phys_box3d[.]c$")
+		file(STRINGS ${source} extraIncludes REGEX "#[ \t]*include[ \t]*[<\"][^>\"]*phys_extra")
+		if(extraIncludes)
+			message(FATAL_ERROR "${source} includes phys_extra.h; only tests and the bench may (src/phys_extra.h)")
+		endif()
+	endif()
+endforeach()
+
 add_library(lpf_box3d OBJECT phys_box3d.c)
 target_include_directories(lpf_box3d PRIVATE ${PROJECT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(lpf_box3d PRIVATE box3d)

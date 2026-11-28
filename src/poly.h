@@ -50,32 +50,10 @@ typedef enum lpClipResult
 	lp_clipFailed,
 } lpClipResult;
 
+// A box in floats (a job's parent in tests; an object's parts are made exact: lpXPoly_MakeBox, xpoly.h). This
+// polyhedron is not cut: the clip is the exact one (xpoly.h), and this is its rounded result, which the draws, the
+// plans and the render mesh read.
 void lpPoly_MakeBox( lpPoly* poly, lpVec3 halfExtents, lpTransform transform, uint8_t material );
-
-// Convex hull of a point cloud (the physics backend's quickhull). Returns false if degenerate or too large.
-bool lpPoly_MakeFromPoints( lpPoly* poly, const lpVec3* points, int count, uint8_t material );
-bool lpPoly_MakeFromHull( lpPoly* poly, const lpPhysHull* hull, uint8_t material );
-
-// Keep the part with dot(normal, x) <= offset. The new cap face gets material and tag.
-// Degenerate cases (vertices within tolerance of the plane) are removed by pushing the plane outward by a
-// sub-tolerance amount, which keeps the topology exact. `out` must not alias `in`.
-lpClipResult lpPoly_Clip( const lpPoly* in, lpPlane plane, uint8_t material, int32_t tag, float tolerance, lpPoly* out );
-
-// What the float clip did, for fracture's stats (never hashed; milestone 11a's before-numbers): clips, those that
-// pushed the plane out of the way of a vertex (and the largest push, m), those whose answer only the tolerance decided
-// (a vertex within it outside: unchanged, or inside: empty), and those that failed or overflowed
-typedef struct lpClipStats
-{
-	int clips;
-	int shifts;
-	float maxShift;
-	int toleranceOuts;
-	int failures;
-} lpClipStats;
-
-// lpPoly_Clip, counted into stats (NULL: not counted)
-lpClipResult lpPoly_ClipCounted( const lpPoly* in, lpPlane plane, uint8_t material, int32_t tag, float tolerance, lpPoly* out,
-								 lpClipStats* stats );
 
 void lpPoly_Translate( lpPoly* poly, lpVec3 translation );
 
@@ -123,7 +101,8 @@ typedef struct lpShape
 	uint8_t ( *triples )[3];
 } lpShape;
 
-// Returns NULL for a degenerate polyhedron (non-positive volume). A float shape (no exact form).
+// Returns NULL for a degenerate polyhedron (non-positive volume). A float shape (no exact form): no piece has one
+// (milestone 11a's C8); tests and tools make them.
 lpShape* lpShape_Create( const lpPoly* poly );
 
 // lpShape_Create with the exact form copied in (a plane per face and a triple per vertex; both NULL: a float shape).
@@ -133,19 +112,11 @@ lpShape* lpShape_CreateWithPlanes( const lpPoly* poly, const lpIPlane* planes, c
 lpShape* lpShape_Clone( const lpShape* shape );
 void lpShape_Destroy( lpShape* shape );
 void lpShape_ToPoly( const lpShape* shape, lpPoly* poly );
-// Moves a float shape (an exact one stays in its object's grid: asserted)
-void lpShape_Translate( lpShape* shape, lpVec3 translation );
 
 // True if the shape has a face lying on the plane (same normal and offset within tolerance).
 bool lpShape_HasFaceOnPlane( const lpShape* shape, lpPlane plane, float tolerance );
 float lpShape_SignedDistance( const lpShape* shape, lpVec3 point );
 float lpShape_FaceArea( const lpShape* shape, int faceIndex, lpVec3* centroid );
-
-// True if the shapes overlap or come within `margin` of each other. Catches authored parts that meet at an angle
-// (roof on a gable) where there is no shared coplanar face. In floats, with GJK behind its vertex tests: since
-// milestone 11a's C7 the engine asks it only of a pair with a float piece (two exact pieces: lpShape_NearlyOverlapExact,
-// xpoly.h), and the weld census of what it would have said.
-bool lpShape_NearlyOverlap( const lpShape* a, const lpShape* b, float margin );
 
 // True if the boxes overlap or are within `margin` of each other on every axis
 static inline bool lpBoxesTouch( lpAABB a, lpAABB b, float margin )
@@ -155,19 +126,14 @@ static inline bool lpBoxesTouch( lpAABB a, lpAABB b, float margin )
 			  a.lowerBound.z > b.upperBound.z + margin || b.lowerBound.z > a.upperBound.z + margin );
 }
 
-// Quickhull of the shape's vertices. Caller owns the result (lpPhys_DestroyHull). NULL on failure, and for a thin
-// shape (lpShape_IsThin). Since milestone 11a's C6b this is the hull of a float shape only (and what tests compare
-// against): a piece's hull is lpShape_CreateHull's (whull.h), from an exact shape's own faces.
 #define LP_HULL_MIN_WIDTH 1e-4f
-lpPhysHull* lpShape_CreateHullQuick( const lpShape* shape );
-
 // Thinner than LP_HULL_MIN_WIDTH (0.1 mm): behind one of its faces the shape reaches no farther than that. Such a
 // shape gets no physics hull, so a fracture cell that needs one turns to dust (a rule that removes volume, counted:
 // lpFractureStats's hullFailsThin and thinVolume).
 bool lpShape_IsThin( const lpShape* shape );
 
-// The physics hull from the shape's own faces, planes and loops, without quickhull (milestone 11a: nothing calls it
-// before C6). Vertex i is the shape's vertex i and face i its face i. NULL if the backend refuses them: over its limits
+// The physics hull from the shape's own faces, planes and loops, as they are (whull.h's lpShape_CreateHull, the
+// engine's way to a hull, welds a corner's vertices first). Vertex i is the shape's vertex i and face i its face i. NULL if the backend refuses them: over its limits
 // (LP_PHYS_MAX_HULL_EDGES edges), or not one closed, consistently oriented surface with a volume.
 lpPhysHull* lpShape_CreateHullFromFaces( const lpShape* shape );
 

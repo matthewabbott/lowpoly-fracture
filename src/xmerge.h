@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: MIT
-// The keeper merge on exact cells (milestone 11a, C3; the engine's since C5: lpFracture_RunJob merges the Voronoi
-// patterns' keepers with it, and lpMergeCells of fracture.h is left to pieces without an exact form). Cells are exact
-// polyhedra in the object frame (xpoly.h).
+// The keeper merge (milestone 11a, C3; the engine's since C5): lpFracture_RunJob merges the Voronoi patterns' keepers
+// with it. Touching cells that stay on the piece merge while the convex hull of their union stays within (1 + slack)
+// of the volume the cells really had: fewer, chunkier pieces for the same look (a broken log end is one piece, not
+// four). The hull spills into neighbouring cells' space by at most the slack, and never over the centroid of a cell of
+// another class (the ejecta) or over the impact point itself, so knocked-out notches stay open and a snapped beam
+// stays snapped. Cells are exact polyhedra in the object frame (xpoly.h).
 //
-// A pair: the exact hull (xhull.h) of the grid points nearest the two cells' vertices decides, as today's quickhull of
-// their float vertices does: its volume against the allowance, and no keep-out point (the impact, the centroids of the
+// A pair: the exact hull (xhull.h) of the grid points nearest the two cells' vertices decides: its volume against the
+// allowance, and no keep-out point (the impact, the centroids of the
 // cells that do not merge) strictly inside it (both on the hull's triangulation, its faces made only for a pair taken:
 // C2b). The merged piece is then
 // - the cells' faces whose planes hold the other cell (every vertex inside or on, exactly): the union's own faces, which
-//   keep their tag and material by provenance (today retags by a 0.9999 normal test); a face between the two never
-//   holds the other;
+//   keep their tag and material by provenance; a face between the two never holds the other;
 // - and bridges for the hull's facets that no such face explains. A facet is explained when one face's plane holds a
 //   vertex nearest each of its corners, or when every corner lies within LP_XPART_FLAT grid units of one face's plane
 //   (a sliver the rounding made along the edge of a face). The facets left join where near-coplanar
@@ -20,7 +22,7 @@
 // makes the piece larger). It is the intersection of those half-spaces (lpXPoly_FromPlanes); past 64 faces or 128
 // vertices the merge is refused (counted). A bridge misses the cells' vertices by a fraction of a unit (they are not grid
 // points, and its normal is snapped), so where it meets kept faces at a hull vertex the vertex splits into a cluster, as
-// authored parts' do: pieces have about a tenth more vertices than the float merge's (the four rungs).
+// authored parts' do: pieces have about a tenth more vertices than a quickhull of their points (the four rungs).
 //
 // The clusters compound: a merged piece that breaks again hands them to its cells, whose merges add more. So a merge
 // whose piece would have more than LP_MERGE_MAX_EDGES edges is refused too, and the two cells stay two pieces.
@@ -43,9 +45,9 @@ typedef struct lpXMergeStats
 {
 	int jobs;
 	int tried;
-	int tooBig;		 // more than LP_HULL_MAX_POINTS vertices between the two (today's limit too)
+	int tooBig;		 // more than LP_HULL_MAX_POINTS vertices between the two (a hull's limit)
 	int repeated;	 // refused before with both cells as they are now: not asked again
-	int prerejected; // today's float lower bound on the hull's volume proves it too big
+	int prerejected; // a float lower bound on the hull's volume shows it too big (a filter)
 	int hulls;		 // exact hulls taken
 	int flat;		 // the grid points of both lie on one plane (never for cells with volume; counted)
 	int tooFull;	 // the hull's volume past the allowance
@@ -98,10 +100,10 @@ bool lpXMerge_PairSorted( const lpXPoly* a, const int32_t ( *gridA )[3], const u
 						  const int32_t ( *keepOut )[3], int keepOutCount, uint8_t interiorMaterial, lpXMergeWork* work,
 						  lpXMergeStats* stats );
 
-// As lpMergeCells on exact cells: cells and their float shapes (each cell's rounded, lpXPoly_ToPoly: the same faces in
-// the same order; for the pre-reject, the volumes and the keep-out centroids, and made again for each merged piece),
-// sites and classes, compacted in place; returns the new count. The same pairs in the same order as lpMergeCells; only
-// the decision (the exact hull) and the merged piece differ. groupOf (NULL: not written): for each cell as it came in,
+// Merges the cells of class mergeClass as above: cells and their float shapes (each cell's rounded, lpXPoly_ToPoly:
+// the same faces in the same order; for the pre-reject, the volumes and the keep-out centroids, and made again for
+// each merged piece), sites and classes, compacted in place; returns the new count. Deterministic: pairs are tried in
+// cell and face order. groupOf (NULL: not written): for each cell as it came in,
 // the index of the cell it ended in.
 int lpXMerge_Cells( lpXPoly* cells, lpShape** shapes, int* cellSites, uint8_t* classes, int count, uint8_t mergeClass,
 					float slack, uint8_t interiorMaterial, lpVec3 impact, lpXMergeWork* work, int* groupOf,

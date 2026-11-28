@@ -34,7 +34,7 @@ typedef struct lpGrowth
 	bool split;
 	// Every job of the runs, the neighbours' too
 	int jobs, cells, over;
-	int mergeRefusals, hullFails, floatJobs;
+	int mergeRefusals, hullFails;
 	int hullsReduced; // hulls made of fewer of their cell's vertices (whull.h's second step): expected none
 	double hullFailVolume, reducedVolume;
 } lpGrowth;
@@ -44,11 +44,10 @@ static void lpGrowthHook( void* context, const lpFractureJob* job )
 	lpGrowth* g = context;
 	g->jobs += 1;
 	g->mergeRefusals += job->stats.mergeTooManyEdges;
-	g->hullFails += job->stats.hullFailsLarge + job->stats.hullFailsOther;
+	g->hullFails += job->stats.hullFailsOther;
 	g->hullFailVolume += (double)job->stats.hullFailVolume;
 	g->hullsReduced += job->stats.hullsReduced;
 	g->reducedVolume += (double)job->stats.reducedVolume;
-	g->floatJobs += job->stats.floatJobs;
 	bool ours = job->piece == g->target && job->cellCount >= 2;
 	lpGrowthRow* row = g->rows + g->generation;
 	for ( int i = 0; i < job->cellCount && job->cellCount >= 2; ++i )
@@ -245,10 +244,9 @@ int lpBenchGrowth( const char* spec, float radius, float energy, int lineages, i
 		printf( " %d", stopped[generation] );
 	}
 	printf( "\n  every job of the runs (the neighbours' too): %d jobs, %d cells, %d of more than %d edges; %d merges refused for "
-			"their edges; %d cells without a hull, %.4f m^3 lost by no rule; %d reduced hulls, leaving out %.3g m^3; %d jobs in "
-			"floats\n",
+			"their edges; %d cells without a hull, %.4f m^3 lost by no rule; %d reduced hulls, leaving out %.3g m^3\n",
 			g->jobs, g->cells, g->over, LP_MERGE_MAX_EDGES, g->mergeRefusals, g->hullFails, g->hullFailVolume, g->hullsReduced,
-			g->reducedVolume, g->floatJobs );
+			g->reducedVolume );
 	int code = g->over > 0 || g->hullFails > 0 || g->hullsReduced > 0 ? 5 : 0;
 	free( g );
 	return code;

@@ -45,18 +45,6 @@ int lpBenchFractures_Counts( const lpBenchFractures* bf, char* text, int size );
 // violation, 1 when the file cannot be read or is truncated or corrupt
 int lpBenchReplay( const char* path, int onlyJob, int repeat, bool check );
 
-// --replay-fractures path --exact-voronoi (milestone 11a, C2's go/no-go): every impact and grain job's float pattern
-// stage against the exact Voronoi stage (src/xvoronoi.h) on the same input, each job's best of n summed, with what the
-// exact cells are worth (valid, tiling, twins), their faces and vertices beside the float cells', and where the exact
-// stage spends its time. 0 when the exact cells check out, 5 when not, 1 when the file cannot be read.
-int lpBenchExactVoronoi( const char* path, int onlyJob, int repeat );
-
-// --replay-fractures path --exact-merge (milestone 11a, C3): every impact and grain job's exact Voronoi cells (as
-// --exact-voronoi makes them) merged by lpMergeCells on their float shapes and by the exact merge (src/xmerge.h), each
-// job's best of n summed, with what the exact pieces are worth (valid, holding their cells exactly). 0 when they check
-// out, 5 when not, 1 when the file cannot be read.
-int lpBenchExactMerge( const char* path, int onlyJob, int repeat );
-
 // --replay-fractures path --whole-jobs (milestone 11a, C2b): the jobs whose pattern gives fewer than two cells, why
 // (by pattern, and for the Voronoi pattern where the focus lies against the piece), and what they cost against the
 // jobs that split, each job's best of n summed. 0, or 1 when the file cannot be read.

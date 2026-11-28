@@ -330,9 +330,11 @@ static void lpXGrid( const lpXPoly* cell, int32_t ( *grid )[3] )
 	}
 }
 
-// lpHullVolumeLowerBound( a, b ) to the bit, with a's face areas given (lpShape_FaceArea of each, kept while the cell
-// does not change): each vertex of b has the same sum over a's faces in the same order, but the loops are turned
-// inside out, a face at a time across b's vertices, which a compiler can take several at once (no sum crosses lanes)
+// A lower bound on the volume of the hull of a and b: a's volume plus, for b's vertex farthest out, the pyramids it
+// raises on the faces of a it lies in front of (a float sum: a filter, the exact hull decides). a's face areas are
+// given (lpShape_FaceArea of each, kept while the cell does not change). Each vertex of b sums over a's faces in
+// face order, with the loops turned inside out, a face at a time across b's vertices, which a compiler can take
+// several at once (no sum crosses lanes)
 static float lpXLowerBound( const lpShape* a, const float* area, const lpShape* b )
 {
 	float x[LP_POLY_MAX_VERTICES], y[LP_POLY_MAX_VERTICES], z[LP_POLY_MAX_VERTICES], sum[LP_POLY_MAX_VERTICES];

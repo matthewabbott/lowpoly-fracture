@@ -57,8 +57,9 @@
 //   If both steps are ever refused the caller gets NULL and counts it (lpFractureStats.hullFailVolume, which must
 //   stay 0).
 //
-// A float shape (no planes: a piece that reaches past the grid's +-128 m, or an authored part that could not be made
-// exact) has no faces to trust and keeps quickhull (lpShape_CreateHullQuick, poly.h).
+// Every piece's shape is exact (milestone 11a's C8: an object with a part that cannot be made so is refused), so the
+// engine calls no quickhull. A float shape (no planes: tests make them) goes through the same steps; its planes are
+// whatever made it left them, and are not asserted.
 
 #pragma once
 
@@ -79,7 +80,6 @@ typedef enum lpHullPath
 	lp_hullPathNone,	// no hull: a thin shape (by rule), or every step refused (a defect: counted)
 	lp_hullPathFaces,	// its own faces, welded at LP_HULL_WELD
 	lp_hullPathReduced, // fewer of its vertices, faces rebuilt
-	lp_hullPathQuick,	// quickhull of its vertices: a float shape only (lpShape_CreateHull)
 } lpHullPath;
 
 // What a hull is against the shape it was made for (lpPhysHull_Measure), and how it was made
@@ -97,11 +97,9 @@ typedef struct lpHullReport
 	float cut;		// the farthest a vertex of the shape lies outside the hull's planes, m (what the hull leaves out)
 } lpHullReport;
 
-// A piece's physics hull, the engine's one way to it (since C6b): the two steps above for an exact shape; quickhull, as
-// before, for a float one (a piece that reaches past the grid's +-128 m in its body's frame, or an authored part that
-// could not be made exact: lpWorld.floatParts, none in the scenes), which has no planes of its own to build from. NULL
-// for a thin shape (by rule) or when nothing built one. path and welded (NULL: not wanted) say how it was made.
-// Thread-safe; a function of the shape alone.
+// A piece's physics hull, the engine's one way to it (since C6b): the two steps above. NULL for a thin shape (by rule)
+// or when neither step built one. path and welded (NULL: not wanted) say how it was made. Thread-safe; a function of
+// the shape alone.
 lpPhysHull* lpShape_CreateHull( const lpShape* shape, lpHullPath* path, bool* welded );
 
 // The hull as above: step 1, then step 2. NULL for a thin shape, or if both steps are refused (a needle past what the

@@ -53,13 +53,20 @@ differs.
   out of (in full they crack into plates that stay) and marks them (`lpPieceInfo.weakened`, hashed); what it throws
   out is the same to the bit. The rung is a count, fixed job by job before any job runs, the same on every machine.
 
-## Geometry (`poly.c`, `fracture.c`)
+## Geometry (`geom.c`, `xpoly.c`, `xpattern.c`, `xvoronoi.c`, `xmerge.c`, `fracture.c`, `poly.c`)
 
-- `lpPoly`: a convex polyhedron (planes + vertex loops, fixed capacity, no allocation). Faces carry a material and a
-  tag: negative for authored surface, otherwise the id of the cut that made it.
-- `lpPoly_Clip`: keep one side of a plane. Degenerate cases (vertices on the plane) are removed by pushing the plane
-  outward by a sub-tolerance amount; intersection vertices are keyed by sorted edge so both faces sharing an edge
-  get bit-identical points. Cap faces are chained from the cut edges.
+- Every piece is exact (milestone 11a): its faces lie on integer planes of a 2^-16 m grid in its object's frame
+  (`lpIPlane`, `geom.h`) and each vertex is the meeting point of three of them (`lpXPoly`, `xpoly.h`). `lpPoly` is
+  the same polyhedron's rounded floats (planes + vertex loops, fixed capacity, no allocation), read for mass,
+  bounds, render meshes and where to cut; `lpShape` is a piece's immutable copy of both. Faces carry a material and
+  a tag: negative for authored surface, otherwise the id of the cut that made it. An object's parts are made exact
+  when it is made, so an object spans +-128 m in its own frame, and `lpCreateObject` refuses an object with a part
+  that cannot be made exact or cannot have a physics hull (it names the part and the limit): no piece is ever left
+  to a second, float path.
+- The clip (`lpXPoly_Clip`): keep one side of an integer plane. Each vertex is classified exactly (a double filter
+  in front of int128), so there is no tolerance, no plane pushed outward and no degenerate case; a vertex on the
+  plane is on it. A cell's siblings share the cut's plane to the bit, so cells tile their piece exactly (`lpf_bench
+  --check-fractures` proves it on every job of a run).
 - Patterns: **impact Voronoi** (sites dense near the hit, a ring at the damage radius, a few far sites for big
   plates), **grain Voronoi** (the same in space squashed along the grain, then unsquashed: long convex splinters;
   distances to the hit are still measured in real space, and an anchor site on each side keeps a log end whole),
@@ -72,13 +79,14 @@ differs.
   than 0.1 mm along an edge) welded (`src/whull.h`).
 - Sliver absorption: tiny cells outside the damage radius have their sites dropped and the cells recomputed, which
   keeps the tiling exact.
-- Keeper merging (`lpMergeCells`): cells that stay on the piece merge while the convex hull of the pair is within
-  the material's `mergeSlack` of their true volume and covers no ejecta centroid. Fewer, chunkier pieces for the
-  same look: a shot log leaves two ends of about 40 triangles each. Before any quickhull, an exact lower bound on
-  the hull volume (the solid spanned by the other cell's most distant vertex) rejects pairs that cannot fit.
+- Keeper merging (`lpXMerge_Cells`): cells that stay on the piece merge while the convex hull of the pair (exact,
+  `xhull.c`) is within the material's `mergeSlack` of their true volume and covers no ejecta centroid. Fewer,
+  chunkier pieces for the same look: a shot log leaves two ends of about 40 triangles each. Before any hull, a
+  lower bound on the hull volume (the solid spanned by the other cell's most distant vertex) rejects pairs that
+  cannot fit.
   A merged piece of more than 128 edges is refused (`LP_MERGE_MAX_EDGES`): it is what a physics hull holds, and
   without it a piece broken again and again grew past it and was lost.
-- Ejecta chipping (`lpChipCell`): ghost-sized ejecta are split by the material's `chipSplits` random planes into
+- Ejecta chipping (`lpXChipCell`): ghost-sized ejecta are split by the material's `chipSplits` random planes into
   real chips (along the grain for wood, across the pane for glass), so a blast leaves a dirty spray of real
   fragments that land as scrap. Only chips smaller than about 1.5 cm become particles; a sliver left on the piece
   still turns to dust.
@@ -97,8 +105,8 @@ differs.
   share a face where they hold one exact plane (no tolerance; milestone 11a, C7). Bonds to former neighbours
   use 2D polygon overlap of coplanar opposing faces; parts that meet at an angle (roof on gable) are welded if they
   touch within 3 cm: for two exact pieces that is decided exactly, with no GJK (neither one's faces, pushed out 3 cm,
-  separate the two: `lpShape_NearlyOverlapExact`, milestone 11a, C7; `lpf_bench --check-welds` counts it against the
-  float test). A new object's parts are paired by a sweep along x and bonded in the order of a double loop over
+  separate the two: `lpShape_NearlyOverlapExact`, milestone 11a, C7; `lpf_bench --check-welds` counts the welds by
+  their true distance). A new object's parts are paired by a sweep along x and bonded in the order of a double loop over
   its parts, so bond indices do not depend on the sweep.
 - Damage model: an impact of energy E and radius R delivers `E (1 - d/R)^2 / (pi R^2)` J/m^2 at distance d. A piece
   refractures above its material's `fractureEnergy`; a bond loses that much health and breaks at zero. Strengths
@@ -497,14 +505,15 @@ hold:
 [Holz231/Nebenan](https://github.com/Holz231/Nebenan) (MIT) is an independent project with the same basic idea on
 Box3D. It was read for ideas; no files were copied. Ideas taken from it, credited in code where they appear:
 
-- pushing a clip plane outward to eliminate degenerate cases (`lpPoly_Clip`)
+- pushing a clip plane outward to eliminate degenerate cases (the float clip, until milestone 11a made the clip
+  exact and there were none left)
 - visiting Voronoi neighbours nearest first with the "twice the cell radius" stop
 - making every cell a pure function of the job so fracture can run on any thread count deterministically
 - freezing settled debris into static rubble that wakes on nearby events
 - the three-part site distribution (dense near the hit, a ring at the rim, far plates)
 
 Not taken: its renderer, stress solver, scheduler, hull builder (a piece's hull is built from its own faces and
-cached per piece, `src/whull.h`; Box3D's quickhull is left to shapes without an exact form).
+cached per piece, `src/whull.h`; since milestone 11a's C8 the engine calls no quickhull and no GJK of its own).
 
 ## Where to go next
 

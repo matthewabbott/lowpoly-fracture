@@ -110,27 +110,22 @@ def main():
         failed = failed or bad
 
     print()
-    print('what the jobs did (clips: exact+float; shifts: float clips that pushed their plane; fails: clips or planes '
-          'not made;')
-    print(' float: jobs on a piece with no exact form; merges: tried/accepted; bonds: by tag/by contact; hullX: cells '
-          'whose hull failed')
-    print(' and their volume in m^3, lost by no rule (must be 0), then cells under 0.1 mm, dust by rule; qhulls: the '
-          "merge's)")
-    row = '{:<8} {:>2} | {:>6} {:>7} | {:>14} {:<17} {:>5} {:>5} | {:<13} {:>6} | {:<13} {:<7} {:<11} | {}'
-    print(row.format('rung', 'w', 'jobs', 'cells', 'clips', 'shifts (%, mm)', 'fails', 'float', 'merges', 'qhulls',
-                     'bonds', 'hullX', 'chips', 'hash'))
+    print('what the jobs did (clips: every one exact; fails: clips or planes not made; merges: tried/accepted; hulls: '
+          "the merge's exact")
+    print(' hulls; bonds: by tag/by contact; hullX: cells whose hull failed and their volume in m^3, lost by no rule '
+          '(must be 0),')
+    print(' then cells under 0.1 mm, dust by rule)')
+    row = '{:<8} {:>2} | {:>6} {:>7} | {:>8} {:>5} | {:<13} {:>6} | {:<13} {:<7} {:<11} | {}'
+    print(row.format('rung', 'w', 'jobs', 'cells', 'clips', 'fails', 'merges', 'hulls', 'bonds', 'hullX', 'chips',
+                     'hash'))
     for rung, runs in results.items():
         for run in runs:
             f = run['fractures']
-            clips = sum(f['clips'])
-            shifts = sum(f['planeShifts'])
-            share = 100.0 * shifts / clips if clips else 0.0
             thin = f.get('hullFailsThin', 0)
-            print(row.format(rung, run['workers'], f['jobs'], f['outputCells'], f"{f.get('exactClips', 0)}+{clips}",
-                             f"{shifts} ({share:.2f}, {1000.0 * f['maxShift']:.3f})", f['failureCount'],
-                             f.get('floatJobs', 0), f"{f['mergeTried']}/{f['mergeAccepted']}", f['mergeHulls'],
+            print(row.format(rung, run['workers'], f['jobs'], f['outputCells'], f['exactClips'], f['failureCount'],
+                             f"{f['mergeTried']}/{f['mergeAccepted']}", f['mergeHulls'],
                              f"{f['bondsByTag']}/{f['bondsByContact']}",
-                             f"{f['hullFailsLarge'] + f['hullFailsOther']} ({f.get('hullFailVolume', 0.0):.3g}) {thin}",
+                             f"{f['hullFailsOther']} ({f.get('hullFailVolume', 0.0):.3g}) {thin}",
                              f"{f['ghostsChipped']}->{f['chipsMade']}", run['hash']))
     print()
     print('what the checks found (violations; siblings: exact/covered/near/unmatched; census of the cells out)')
@@ -150,13 +145,12 @@ def main():
                              f"{f['chipViolations']}/{f['chipSets']}", f"{c['maxCoordinate']:.2f}",
                              g(c['minEdge'], 3), c['closePairs']))
     print()
-    print("the jobs' physics hulls (C6; cells that need one: from their faces/of them welded/reduced/by quickhull (float "
-          'cells)/none/invalid;')
+    print("the jobs' physics hulls (C6; cells that need one: from their faces/of them welded/reduced/none/invalid;")
     print(' red. m^3: what the reduced hulls leave out (expected 0, --strict fails on one); mm: a face\'s vertex off '
           'its plane, a hull')
     print(' vertex outside a plane, a cell vertex outside the hull; the hull\'s volume against the cell\'s)')
     row = '{:<8} {:>2} | {:>6} | {:<26} {:>9} {:>9} | {:>9} {:>9} {:>9} | {}'
-    print(row.format('rung', 'w', 'cells', 'faces/weld/red/quick/none/inv', 'red. m^3', 'max edges', 'off plane',
+    print(row.format('rung', 'w', 'cells', 'faces/weld/red/none/inv', 'red. m^3', 'max edges', 'off plane',
                      'outside', 'cut', 'volume off'))
     for rung, runs in results.items():
         for run in runs:
@@ -164,7 +158,7 @@ def main():
             if h is None:
                 continue
             print(row.format(rung, run['workers'], h['cells'],
-                             f"{h['faces']}/{h['welded']}/{h['reduced']}/{h.get('quick', 0)}/{h['none']}/{h['invalid']}",
+                             f"{h['faces']}/{h['welded']}/{h['reduced']}/{h['none']}/{h['invalid']}",
                              g(h.get('reducedLoss', 0.0), 3), h['maxEdges'],
                              f"{1000.0 * h['maxOffPlane']:.4f}", f"{1000.0 * h['maxOutside']:.4f}",
                              f"{1000.0 * h['maxCut']:.4f}", g(h['maxVolumeOff'], 2)))

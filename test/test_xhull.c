@@ -3,6 +3,7 @@
 // milestone 11a's C3). Part of suite `geom`.
 
 #include "test_macros.h"
+#include "test_quick.h"
 #include "test_sim.h"
 #include "xhull.h"
 #include "xmerge.h"
@@ -793,7 +794,8 @@ static void AddPartStats( lpXPartStats* total, const lpXPartStats* one )
 }
 
 // lpTryBond's (world.c): pieces whose bounds come within the weld margin are tried; a shared face of at least 1 cm^2
-// within 2 mm bonds them; the rest are welded when lpShape_NearlyOverlap takes them
+// within 2 mm bonds them; the rest are welded when the grown-plane test takes them. Here it is held against the true
+// distance (Box3D's GJK, the larger of its two orders): within the margin or not
 #define WELD_MARGIN 0.03f
 #define WELD_GRID 1967 // ceil( 0.03 * 2^16 ): the margin in grid units, rounded up
 
@@ -840,11 +842,11 @@ static void TallyPart( PartRun* run, const lpPartDef* part, int index, lpXPoly* 
 		lpPoly_MakeBox( poly, part->halfExtents, part->transform, part->material );
 		lpVec3 corners[8];
 		memcpy( corners, poly->vertices, sizeof( corners ) );
-		qh = lpPoly_MakeFromPoints( poly, corners, 8, part->material );
+		qh = QuickPoly( poly, corners, 8, part->material );
 	}
 	else
 	{
-		qh = lpPoly_MakeFromPoints( poly, part->points, part->pointCount, part->material );
+		qh = QuickPoly( poly, part->points, part->pointCount, part->material );
 	}
 	t->box3dFailed += qh ? 0 : 1;
 	if ( built != lp_xBuilt )
@@ -941,7 +943,10 @@ static void PartHook( void* context, const lpWorld* world, const lpObjectDef* de
 				continue;
 			}
 			t->examined += 1;
-			bool gjk = lpShape_NearlyOverlap( pa->shape, pb->shape, WELD_MARGIN );
+			float d = lpPhys_HullDistance( pa->shape->vertices, pa->shape->vertexCount, pb->shape->vertices, pb->shape->vertexCount );
+			float back = lpPhys_HullDistance( pb->shape->vertices, pb->shape->vertexCount, pa->shape->vertices, pa->shape->vertexCount );
+			d = back > d ? back : d;
+			bool gjk = d < WELD_MARGIN;
 			bool grown = haveExact && lpXPoly_NearlyOverlap( xa, xb, WELD_GRID, work );
 			t->both += gjk && grown ? 1 : 0;
 			t->onlyGjk += gjk && grown == false ? 1 : 0;
@@ -949,12 +954,11 @@ static void PartHook( void* context, const lpWorld* world, const lpObjectDef* de
 			if ( grown && gjk == false )
 			{
 				t->onlyGrown += 1;
-				float d = lpPhys_HullDistance( pa->shape->vertices, pa->shape->vertexCount, pb->shape->vertices, pb->shape->vertexCount );
 				t->onlyGrownFar = (double)d > t->onlyGrownFar ? (double)d : t->onlyGrownFar;
 			}
 			if ( gjk && grown == false )
 			{
-				printf( "  %s: pieces of parts %d and %d: GJK welds them, grown planes do not\n", t->scene, pa->part, pb->part );
+				printf( "  %s: pieces of parts %d and %d: within the margin by GJK, and grown planes do not weld them\n", t->scene, pa->part, pb->part );
 			}
 		}
 	}
@@ -1073,7 +1077,9 @@ static int TestAuthoredHulls( void )
 	// every point up to 0.87 u can do (thin boxes: a face snapped through a grid point moves up to 0.5 u); welds as GJK's
 	ENSURE( total.failed == total.box3dFailed && total.invalid == 0 );
 	ENSURE( total.faceDiffs == total.faceDiffsMerged && total.overFloor == 0 );
-	ENSURE( total.onlyGjk == 0 && total.onlyGrown == 0 ); // both ways since C7: at creation the two tests weld the same
+	// Every pair within the margin is welded; of the scenes' own parts none beyond it is (the test may take such a
+	// pair, xpoly.h: the scenes have none)
+	ENSURE( total.onlyGjk == 0 && total.onlyGrown == 0 );
 	return 0;
 }
 
@@ -1095,7 +1101,6 @@ static int TestExactShapes( void )
 		lpWorldDef def = lpDefaultWorldDef();
 		lpWorld* world = lpCreateWorld( &def );
 		lpBuildScene( world, scene );
-		floats += world->floatParts;
 		reduced += world->reducedHulls;
 		for ( int i = 0; i < world->pieces.count; ++i )
 		{
@@ -1105,6 +1110,7 @@ static int TestExactShapes( void )
 			{
 				continue;
 			}
+			floats += shape->planes == NULL ? 1 : 0;
 			pieces += 1;
 			if ( lpShape_ToXPoly( shape, x ) == false )
 			{
@@ -1234,9 +1240,8 @@ static int TestGrownFuzz( void )
 
 	// Random shapes whose distance is known: A in u.x <= 0 holding the origin, B in u.x >= t u.u holding t u, so the
 	// slab between them is t |u| wide and the origin and t u are that far apart. Grown planes (both ways) must take
-	// every pair within the margin, and so every pair GJK takes. The float test (lpShape_NearlyOverlap) also takes
-	// pairs beyond the margin by its vertex tests, which both ways need not: counted.
-	int pairs = 0, within = 0, beyondTaken = 0, beyond = 0, gjkTaken = 0, onlyGjk = 0, todayTaken = 0, onlyToday = 0;
+	// every pair within the margin, and so every pair GJK takes.
+	int pairs = 0, within = 0, beyondTaken = 0, beyond = 0, gjkTaken = 0, onlyGjk = 0;
 	int skipped = 0;
 	double worstRatio = 0.0;
 	for ( int round = 0; round < 6000; ++round )
@@ -1319,11 +1324,8 @@ static int TestGrownFuzz( void )
 		ENSURE( sa != NULL && sb != NULL );
 		float m = (float)margin / 65536.0f;
 		bool gjk = lpPhys_HullDistance( sa->vertices, sa->vertexCount, sb->vertices, sb->vertexCount ) < m;
-		bool today = lpShape_NearlyOverlap( sa, sb, m );
 		gjkTaken += gjk ? 1 : 0;
-		todayTaken += today ? 1 : 0;
 		onlyGjk += gjk && grown == false ? 1 : 0;
-		onlyToday += today && grown == false ? 1 : 0;
 		lpShape_Destroy( sa );
 		lpShape_Destroy( sb );
 		lpShape* ea = lpShape_CreateExact( x );
@@ -1335,9 +1337,8 @@ static int TestGrownFuzz( void )
 	}
 	printf( "  boxes: %d pairs, %d taken, each exactly when within the margin on every axis\n", boxes, boxAccepted );
 	printf( "  shapes of known distance: %d pairs (%d not solid), %d within the margin, all taken; %d beyond it, %d taken "
-			"(up to %.3f margins away); GJK takes %d, the float test %d; only GJK %d, only the float test %d (all beyond "
-			"the margin)\n",
-			pairs, skipped, within, beyond, beyondTaken, worstRatio, gjkTaken, todayTaken, onlyGjk, onlyToday );
+			"(up to %.3f margins away); GJK takes %d, only GJK %d\n",
+			pairs, skipped, within, beyond, beyondTaken, worstRatio, gjkTaken, onlyGjk );
 	ENSURE( onlyGjk == 0 );
 	free( weld );
 	free( poly );

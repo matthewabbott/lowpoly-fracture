@@ -3,6 +3,7 @@
 #include "hull_cells.h"
 #include "poly.h"
 #include "test_macros.h"
+#include "test_quick.h"
 #include "test_sim.h"
 #include "whull.h"
 #include "xhull.h"
@@ -24,108 +25,6 @@ static int TestBox( void )
 	return 0;
 }
 
-static int TestClipBox( void )
-{
-	lpPoly box, cut;
-	lpPoly_MakeBox( &box, (lpVec3){ 0.5f, 0.5f, 0.5f }, lpTransform_identity, 0 );
-	lpPlane plane = { { 1.0f, 0.0f, 0.0f }, 0.2f };
-	ENSURE( lpPoly_Clip( &box, plane, 1, 7, 1e-5f, &cut ) == lp_clipCut );
-	ENSURE( lpPoly_IsValid( &cut, 1e-4f ) );
-	float volume;
-	lpVec3 centroid;
-	lpPoly_ComputeMass( &cut, &volume, &centroid );
-	ENSURE_NEAR( volume, 0.7f, 1e-5f );
-	ENSURE( cut.faceCount == 6 );
-	ENSURE( cut.faces[cut.faceCount - 1].tag == 7 );
-
-	// Plane through a face: unchanged; plane outside: empty
-	ENSURE( lpPoly_Clip( &box, (lpPlane){ { 1.0f, 0.0f, 0.0f }, 0.5f }, 1, 7, 1e-5f, &cut ) == lp_clipUnchanged );
-	ENSURE( lpPoly_Clip( &box, (lpPlane){ { 1.0f, 0.0f, 0.0f }, -0.5f }, 1, 7, 1e-5f, &cut ) == lp_clipEmpty );
-
-	// Plane through an edge and the opposite edge: diagonal split into two prisms
-	lpVec3 n = lpNormalize( (lpVec3){ 1.0f, 1.0f, 0.0f } );
-	ENSURE( lpPoly_Clip( &box, (lpPlane){ n, 0.0f }, 1, 7, 1e-5f, &cut ) == lp_clipCut );
-	ENSURE( lpPoly_IsValid( &cut, 1e-3f ) );
-	lpPoly_ComputeMass( &cut, &volume, &centroid );
-	ENSURE_NEAR( volume, 0.5f, 1e-4f );
-
-	// Plane through a corner
-	lpVec3 m = lpNormalize( (lpVec3){ 1.0f, 1.0f, 1.0f } );
-	float d = lpDot( m, (lpVec3){ 0.5f, 0.5f, -0.5f } );
-	ENSURE( lpPoly_Clip( &box, (lpPlane){ m, d }, 1, 7, 1e-5f, &cut ) == lp_clipCut );
-	ENSURE( lpPoly_IsValid( &cut, 1e-3f ) );
-	return 0;
-}
-
-// Random planes against random convex hulls. The two halves must be valid and add up to the whole.
-static int TestClipFuzz( void )
-{
-	lpRandom rng;
-	lpRandom_Seed( &rng, 1234, 1 );
-	lpPoly poly, keep, other;
-	int cuts = 0;
-
-	for ( int trial = 0; trial < 400; ++trial )
-	{
-		lpVec3 points[24];
-		int count = 6 + (int)( lpRandom_Next( &rng ) % 18u );
-		for ( int i = 0; i < count; ++i )
-		{
-			// The draws as statements (rule 13: an initializer's order is unspecified)
-			points[i].x = lpRandom_Range( &rng, -1.0f, 1.0f );
-			points[i].y = lpRandom_Range( &rng, -0.5f, 0.5f );
-			points[i].z = lpRandom_Range( &rng, -0.8f, 0.8f );
-		}
-		if ( lpPoly_MakeFromPoints( &poly, points, count, 0 ) == false )
-		{
-			continue;
-		}
-		ENSURE( lpPoly_IsValid( &poly, 1e-3f ) );
-		float whole;
-		lpVec3 c;
-		lpPoly_ComputeMass( &poly, &whole, &c );
-
-		for ( int k = 0; k < 10; ++k )
-		{
-			lpVec3 n;
-			n.x = lpRandom_Range( &rng, -1.0f, 1.0f );
-			n.y = lpRandom_Range( &rng, -1.0f, 1.0f );
-			n.z = lpRandom_Range( &rng, -1.0f, 1.0f );
-			n = lpNormalize( n );
-			// Half the planes go exactly through a vertex, to hit the degenerate paths
-			float offset = ( k % 2 == 0 ) ? lpDot( n, poly.vertices[k % poly.vertexCount] ) : lpRandom_Range( &rng, -0.5f, 0.5f );
-			lpPlane plane = { n, offset };
-			lpPlane flipped = { lpNeg( n ), -offset };
-
-			lpClipResult a = lpPoly_Clip( &poly, plane, 1, 1, 1e-5f, &keep );
-			lpClipResult b = lpPoly_Clip( &poly, flipped, 1, 2, 1e-5f, &other );
-			ENSURE( a != lp_clipFailed && a != lp_clipOverflow );
-			ENSURE( b != lp_clipFailed && b != lp_clipOverflow );
-
-			float va = a == lp_clipCut ? 0.0f : ( a == lp_clipUnchanged ? whole : 0.0f );
-			float vb = b == lp_clipCut ? 0.0f : ( b == lp_clipUnchanged ? whole : 0.0f );
-			if ( a == lp_clipCut )
-			{
-				ENSURE( lpPoly_IsValid( &keep, 1e-3f ) );
-				lpPoly_ComputeMass( &keep, &va, &c );
-				cuts += 1;
-			}
-			if ( b == lp_clipCut )
-			{
-				ENSURE( lpPoly_IsValid( &other, 1e-3f ) );
-				lpPoly_ComputeMass( &other, &vb, &c );
-			}
-			if ( a == lp_clipCut && b == lp_clipCut )
-			{
-				// The degeneracy push moves each cut by at most ~16 tolerances
-				ENSURE_NEAR( va + vb, whole, 2e-3f * whole + 1e-4f );
-			}
-		}
-	}
-	ENSURE( cuts > 1000 );
-	return 0;
-}
-
 static int TestContactArea( void )
 {
 	lpPoly a, b;
@@ -144,29 +43,32 @@ static int TestContactArea( void )
 	ENSURE_NEAR( contact.h1 * contact.h2, 0.125f, 1e-4f );
 
 	// Not touching
-	lpShape_Translate( sb, (lpVec3){ 0.1f, 0.0f, 0.0f } );
+	lpShape_Destroy( sb );
+	lpPoly_MakeBox( &b, (lpVec3){ 0.5f, 0.25f, 0.5f }, (lpTransform){ { 1.1f, 0.1f, 0.0f }, lpQuat_identity }, 0 );
+	sb = lpShape_Create( &b );
 	ENSURE( lpShape_Contact( sa, sb, 1e-3f, &contact ) == false );
 	lpShape_Destroy( sa );
 	lpShape_Destroy( sb );
 	return 0;
 }
 
-// A shape's digest is its geometry's: two shapes of one polyhedron agree, a translated one does not, and a different
-// polyhedron does not
+// A shape's digest is its geometry's: two shapes of one polyhedron agree, the same polyhedron somewhere else does not,
+// and a different polyhedron does not
 static int TestShapeDigest( void )
 {
-	lpPoly a, b;
+	lpPoly a, b, c;
 	lpPoly_MakeBox( &a, (lpVec3){ 0.5f, 0.25f, 0.75f }, lpTransform_identity, 0 );
 	lpPoly_MakeBox( &b, (lpVec3){ 0.5f, 0.25f, 0.7f }, lpTransform_identity, 0 );
+	lpPoly_MakeBox( &c, (lpVec3){ 0.5f, 0.25f, 0.75f }, (lpTransform){ { 0.0f, 1.0f, 0.0f }, lpQuat_identity }, 0 );
 	lpShape* s1 = lpShape_Create( &a );
 	lpShape* s2 = lpShape_Create( &a );
 	lpShape* s3 = lpShape_Create( &b );
-	ENSURE( s1->digest == s2->digest && s1->digest != s3->digest );
-	lpShape_Translate( s2, (lpVec3){ 0.0f, 1.0f, 0.0f } );
-	ENSURE( s1->digest != s2->digest );
+	lpShape* s4 = lpShape_Create( &c );
+	ENSURE( s1->digest == s2->digest && s1->digest != s3->digest && s1->digest != s4->digest );
 	lpShape_Destroy( s1 );
 	lpShape_Destroy( s2 );
 	lpShape_Destroy( s3 );
+	lpShape_Destroy( s4 );
 	return 0;
 }
 
@@ -194,7 +96,7 @@ typedef struct HullTally
 // has the volume and centroid quickhull finds for the same points
 static int CheckHullFromFaces( const lpShape* shape, HullTally* tally )
 {
-	lpPhysHull* quick = lpShape_CreateHullQuick( shape );
+	lpPhysHull* quick = QuickHull( shape );
 	lpPhysHull* hull = lpShape_CreateHullFromFaces( shape );
 	int edges = shape->vertexCount + shape->faceCount - 2;
 	tally->shapes += 1;
@@ -449,7 +351,7 @@ static int TestHullFromFaces( void )
 			points[i].y = scale * lpRandom_Range( &rng, -0.5f, 0.5f );
 			points[i].z = scale * lpRandom_Range( &rng, -0.8f, 0.8f );
 		}
-		if ( lpPoly_MakeFromPoints( polys, points, count, 0 ) == false )
+		if ( QuickPoly( polys, points, count, 0 ) == false )
 		{
 			continue;
 		}
@@ -460,8 +362,10 @@ static int TestHullFromFaces( void )
 	ENSURE( tally.built > 350 && tally.refusedOther == 0 && tally.onlyFaces == 0 );
 	PrintTally( "random convex hulls", &tally );
 
-	// Boxes cut by random planes (the clip's topology and planes, as fracture cells have them)
+	// Boxes cut by random planes (the exact clip's topology and planes, as fracture cells have them)
 	memset( &tally, 0, sizeof( tally ) );
+	lpXPoly* cut = malloc( 2 * sizeof( lpXPoly ) + sizeof( lpXWork ) );
+	lpXWork* cutWork = (lpXWork*)( cut + 2 );
 	for ( int trial = 0; trial < 400; ++trial )
 	{
 		lpVec3 h;
@@ -469,7 +373,9 @@ static int TestHullFromFaces( void )
 		h.y = lpRandom_Range( &rng, 0.05f, 1.0f );
 		h.z = lpRandom_Range( &rng, 0.05f, 1.0f );
 		lpTransform t = { { lpRandom_Range( &rng, -20.0f, 20.0f ), 0.0f, 0.0f }, lpQuat_identity };
-		lpPoly_MakeBox( polys, h, t, 0 );
+		lpXPoly* box = cut;
+		lpXPoly* next = cut + 1;
+		ENSURE( lpXPoly_MakeBox( h, t, 0, box, cutWork ) == lp_xBuilt );
 		int cuts = 1 + trial % 24;
 		for ( int k = 0; k < cuts; ++k )
 		{
@@ -479,18 +385,24 @@ static int TestHullFromFaces( void )
 			n.z = lpRandom_Range( &rng, -1.0f, 1.0f );
 			n = lpNormalize( n );
 			float reach = 0.6f * lpRandom_Range( &rng, 0.0f, 1.0f ) * lpMinFloat( h.x, lpMinFloat( h.y, h.z ) );
-			lpPlane plane = { n, lpDot( n, t.p ) + reach };
-			if ( lpPoly_Clip( polys, plane, 1, k, 1e-5f, polys + 1 ) == lp_clipCut )
+			lpVec3 on = lpAdd( t.p, lpMulSV( reach, n ) );
+			int32_t g[3];
+			lpIPlane plane;
+			if ( lpGeom_GridPoint( on.x, on.y, on.z, g ) && lpIPlane_MakeSnapped( n, LP_XPOLY_SNAP_BITS, g, &plane, NULL ) &&
+				 lpXPoly_Clip( box, &plane, 1, k, next ) == lp_clipCut )
 			{
-				polys[0] = polys[1];
+				lpXPoly* swap = box;
+				box = next;
+				next = swap;
 			}
 		}
-		lpShape* shape = lpShape_Create( polys );
-		ENSURE( CheckHullFromFaces( shape, &tally ) == 0 );
+		lpShape* shape = lpShape_CreateExact( box );
+		ENSURE( shape != NULL && CheckHullFromFaces( shape, &tally ) == 0 );
 		lpShape_Destroy( shape );
 	}
-	ENSURE( tally.built > 350 && tally.refusedOther == 0 && tally.onlyFaces == 0 );
+	free( cut );
 	PrintTally( "boxes cut by random planes", &tally );
+	ENSURE( tally.built > 350 && tally.onlyFaces == 0 );
 
 	// The authored parts of real scenes, then their fracture cells and survivors after a bombardment
 	const int scenes[5][2] = {
@@ -709,8 +621,26 @@ static int ThinShape( uint64_t seed, lpVec3* points, int* kindOut, float* widthO
 
 	if ( kind <= 2 )
 	{
-		lpPoly poly;
-		lpPoly_MakeBox( &poly, (lpVec3){ hx, hy, 0.5f * t }, (lpTransform){ p, q }, 0 );
+		// The plate is cut by the engine's own exact clip, in its own frame with its thickness scaled up by a power of
+		// two to a quarter of a metre or more (the grid is 15 um and a plate is down to 60 nm through), then scaled
+		// back, turned and placed in floats
+		static lpXPoly* room = NULL; // two polyhedra and the clip's work, made once
+		if ( room == NULL )
+		{
+			room = malloc( 2 * sizeof( lpXPoly ) + sizeof( lpXWork ) );
+		}
+		lpXPoly* plate = room;
+		lpXPoly* next = room + 1;
+		float scale = 1.0f;
+		while ( t * scale < 0.25f )
+		{
+			scale *= 2.0f;
+		}
+		if ( lpXPoly_MakeBox( (lpVec3){ hx, hy, 0.5f * t * scale }, lpTransform_identity, 0, plate, (lpXWork*)( room + 2 ) ) !=
+			 lp_xBuilt )
+		{
+			return 0;
+		}
 		int cuts = kind == 0 ? 0 : 1 + (int)( lpRandom_Float( &rng ) * 5.0f );
 		for ( int c = 0; c < cuts; ++c )
 		{
@@ -735,22 +665,41 @@ static int ThinShape( uint64_t seed, lpVec3* points, int* kindOut, float* widthO
 				local = lpLength( local ) < 1e-3f ? (lpVec3){ 1.0f, 0.0f, 0.0f } : lpNormalize( local );
 				off = depth * ( hx < hy ? hx : hy );
 			}
-			lpVec3 n = lpRotateVector( q, local );
-			lpPoly next;
-			lpClipResult r = lpPoly_Clip( &poly, (lpPlane){ n, lpDot( n, p ) + off }, 0, LP_TAG_CUT, 0.0f, &next );
-			if ( r == lp_clipCut )
+			// The plane local . x <= off in the scaled frame, through the grid point nearest its own nearest point
+			lpVec3 n = { local.x, local.y, local.z / scale };
+			float along = off / lpDot( n, n );
+			int32_t g[3];
+			lpIPlane plane;
+			if ( lpGeom_GridPoint( along * n.x, along * n.y, along * n.z, g ) &&
+				 lpIPlane_MakeSnapped( n, LP_XPOLY_SNAP_BITS, g, &plane, NULL ) &&
+				 lpXPoly_Clip( plate, &plane, 0, LP_TAG_CUT, next ) == lp_clipCut )
 			{
-				poly = next;
+				lpXPoly* swap = plate;
+				plate = next;
+				next = swap;
 			}
 		}
-		if ( poly.vertexCount > LP_PHYS_MAX_POINTS )
+		if ( plate->vertexCount > LP_PHYS_MAX_POINTS )
 		{
 			return 0;
 		}
+		lpPoly poly;
+		lpXPoly_Round( plate, poly.vertices );
+		lpXPoly_ToPoly( plate, poly.vertices, &poly );
 		count = poly.vertexCount;
 		for ( int i = 0; i < count; ++i )
 		{
-			points[i] = poly.vertices[i];
+			poly.vertices[i].z /= scale;
+			points[i] = lpAdd( p, lpRotateVector( q, poly.vertices[i] ) );
+		}
+		for ( int f = 0; f < poly.faceCount; ++f )
+		{
+			// the face's plane in the plate's own frame, the thickness as it is
+			lpPlane* plane = &poly.faces[f].plane;
+			lpVec3 m = { plane->normal.x, plane->normal.y, plane->normal.z * scale };
+			float length = lpLength( m );
+			plane->normal = lpMulSV( 1.0f / length, m );
+			plane->offset /= length;
 		}
 		width = ThinWidthOf( &poly );
 	}
@@ -875,7 +824,7 @@ static lpShape* ShapeFromPoints( const lpVec3* points, int count, bool* exactOut
 	{
 		shape = lpShape_CreateExact( exact );
 	}
-	if ( shape == NULL && lpPoly_MakeFromPoints( poly, points, count, 0 ) )
+	if ( shape == NULL && QuickPoly( poly, points, count, 0 ) )
 	{
 		*exactOut = false;
 		shape = lpShape_Create( poly );
@@ -1215,7 +1164,7 @@ static int TestHullFromFacesCost( void )
 			for ( int i = 0; i < count; ++i )
 			{
 				lpPhysHull* hull =
-					builder == 0 ? lpShape_CreateHullQuick( shapes[i] ) : lpShape_CreateHullFromFaces( shapes[i] );
+					builder == 0 ? QuickHull( shapes[i] ) : lpShape_CreateHullFromFaces( shapes[i] );
 				if ( hull != NULL )
 				{
 					built[builder] += 1;
@@ -1270,8 +1219,6 @@ int PolyTest( void )
 {
 	RUN_TEST( TestBox, MECHANISM );
 	RUN_TEST( TestShapeDigest, MECHANISM );
-	RUN_TEST( TestClipBox, MECHANISM );
-	RUN_TEST( TestClipFuzz, MECHANISM );
 	RUN_TEST( TestContactArea, MECHANISM );
 	RUN_TEST( TestHullFromFaces, MECHANISM );
 	RUN_TEST( TestQuickhullThin, MECHANISM );

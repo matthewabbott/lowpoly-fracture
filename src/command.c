@@ -84,7 +84,12 @@ int lpWorld_AddTemplate( lpWorld* w, const lpObjectDef* def )
 		}
 	}
 	t.def.parts = t.parts;
-	lpBuildTemplateShapes( &t );
+	if ( lpBuildTemplateShapes( &t ) == false )
+	{
+		lpFree( t.parts );
+		lpFree( t.points );
+		return -1;
+	}
 	lpArray_Push( w->templates, t );
 	return w->templates.count - 1;
 }

@@ -6,18 +6,31 @@
 
 #include <math.h>
 
-// A flat static strip of ground along z, from z0 to z1, top at y = 0
+// A flat static strip of ground along z, from z0 to z1, top at y = 0. An object spans +-128 m in its own frame, so a
+// strip longer than 200 m is several objects end to end, each with its own transform: a car crosses their seams as it
+// crosses plain ground (TestWheelHighSpeedStable does at 40 m/s; TestGroundOfTwoObjects, suite fracture, has a twin
+// to compare)
 static void AddStrip( Sim* s, float halfWidth, float z0, float z1 )
 {
-	lpPartDef part = lpDefaultPartDef();
-	part.halfExtents = (lpVec3){ halfWidth, 0.5f, 0.5f * ( z1 - z0 ) };
-	part.material = lp_ground;
-	part.anchored = true;
-	lpObjectDef def = lpDefaultObjectDef();
-	def.transform.p = (lpPos){ 0.0f, -0.5f, 0.5f * ( z0 + z1 ) };
-	def.parts = &part;
-	def.partCount = 1;
-	lpCreateObject( s->world, &def );
+	int count = (int)ceilf( ( z1 - z0 ) / 200.0f );
+	count = count < 1 ? 1 : count;
+	float length = ( z1 - z0 ) / (float)count;
+	for ( int k = 0; k < count; ++k )
+	{
+		float a = k == 0 ? z0 : z0 + (float)k * length;
+		float b = k == count - 1 ? z1 : z0 + (float)( k + 1 ) * length;
+		lpPartDef part = lpDefaultPartDef();
+		part.halfExtents = (lpVec3){ halfWidth, 0.5f, 0.5f * ( b - a ) };
+		part.material = lp_ground;
+		part.anchored = true;
+		lpObjectDef def = lpDefaultObjectDef();
+		def.transform.p = (lpPos){ 0.0f, -0.5f, 0.5f * ( a + b ) };
+		def.parts = &part;
+		def.partCount = 1;
+		int body = lpCreateObject( s->world, &def );
+		LP_ASSERT( body >= 0 );
+		(void)body;
+	}
 }
 
 static int AddStatic( Sim* s, lpVec3 center, lpVec3 half, lpQuat q, int material )
@@ -181,7 +194,7 @@ static int TestWheelSteerNoFlip( void )
 {
 	lpWorldDef ld = lpDefaultWorldDef();
 	Sim s = CreateSimDef( ld, -1 );
-	AddStatic( &s, (lpVec3){ 0.0f, -0.5f, 0.0f }, (lpVec3){ 150.0f, 0.5f, 150.0f }, lpQuat_identity, lp_ground );
+	AddStatic( &s, (lpVec3){ 0.0f, -0.5f, 0.0f }, (lpVec3){ 120.0f, 0.5f, 120.0f }, lpQuat_identity, lp_ground );
 	Car car = AddCar( &s, (lpVec3){ 0.0f, 0.0f, -100.0f }, lpQuat_identity, 0.75f, 0.4f, 1, (lpVec3){ 0.0f, 0.0f, 30.0f } );
 	Drive( &s, car.vehicle, 0.0f, 0.0f, 0.0f, false );
 	Run( &s, 30 );
@@ -651,7 +664,7 @@ static int TestWheelCost( void )
 	for ( int pass = 0; pass < 2; ++pass )
 	{
 		Sim s = CreateSim( -1 );
-		AddStatic( &s, (lpVec3){ 0.0f, -0.5f, 100.0f }, (lpVec3){ 60.0f, 0.5f, 160.0f }, lpQuat_identity, lp_ground );
+		AddStrip( &s, 60.0f, -60.0f, 260.0f ); // 320 m: two objects end to end
 		Car cars[64];
 		for ( int i = 0; i < counts[pass]; ++i )
 		{

@@ -368,25 +368,15 @@ typedef struct lpBond
 
 // ---- the weld census (milestone 11a, C7; lpf_bench --check-welds) ----
 //
-// Every pair lpTryBond tries, by the float weld test (lpShape_NearlyOverlap) and by the exact one
-// (lpShape_NearlyOverlapExact), with the pair's true distance (GJK) and each test's time. It counts and never
-// decides: a world with a census steps as one without. Since C7b the exact test is lpTryBond's own for two exact
-// pieces, so "new" and "lost" say what the float test would have done with the pairs the run really had.
+// Every pair lpTryBond tries: bonded by a shared face, or asked the weld test (lpShape_NearlyOverlapExact), with the
+// pair's true distance (the tool's GJK) and the test's time. It counts and never decides: a world with a census steps
+// as one without. (C7 counted the float weld test beside the exact one; it went with the float pieces in C8.)
 
 // lpTryBond's weld margin (3 cm) in grid units, rounded up: the exact test's. And lpWorld_ValidateBondGeometry's 3.5 cm
 #define LP_WELD_MARGIN_GRID 1967
 #define LP_WELD_CHECK_GRID 2294
 
 #define LP_WELD_BINS 8 // true distances: to 0.1 mm, 1 mm, 1 cm, 3 cm, 3.5 cm, 4.25 cm, 6 cm, farther
-
-typedef enum lpWeldSet
-{
-	lp_weldsFloat,	   // welds by the float test
-	lp_weldsExact,	   // by the exact test
-	lp_weldsOnlyExact, // new with the exact test
-	lp_weldsOnlyFloat, // lost with it
-	lp_weldSetCount
-} lpWeldSet;
 
 typedef struct lpWeldPair
 {
@@ -397,41 +387,37 @@ typedef struct lpWeldPair
 
 typedef struct lpWeldTally
 {
-	int64_t tried;		// pairs whose bounds come within the margin
-	int64_t byFace;		// bonded by a shared face
-	int64_t examined;	// the rest, asked the weld test
-	int64_t floatPairs; // of them, pairs with a float piece: the float test alone, the exact one not asked
-	int64_t byGjk;		// welds of the float test that only its GJK distance finds
-	int64_t same;		// welds of both tests
-	int64_t sets[lp_weldSetCount];
-	int64_t bins[lp_weldSetCount][LP_WELD_BINS];
-	lpWeldPair farthest[lp_weldSetCount];
-	int64_t missed; // within the margin by GJK's distance (less 0.1 mm) and refused by the exact test: none, by proof
+	int64_t tried;	  // pairs whose bounds come within the margin
+	int64_t byFace;	  // bonded by a shared face
+	int64_t examined; // the rest, asked the weld test
+	int64_t welds;	  // of them, welded
+	int64_t bins[LP_WELD_BINS]; // the welds by true distance
+	lpWeldPair farthest;
+	int64_t missed; // within the margin by the true distance (less 0.1 mm) and refused: none, by proof
 	lpWeldPair firstMissed;
-	// Pairs whose GJK distance differs by more than 0.1 mm with the two shapes exchanged (Box3D's GJK is not symmetric
-	// and can return 0 for two solids well apart: PATCHES.md); the census takes the larger for the true distance
+	// Pairs whose GJK distance differs by more than 0.1 mm with the two shapes exchanged (Box3D's GJK is not symmetric:
+	// PATCHES.md); the census takes the larger for the true distance
 	int64_t gjkTwoAnswers;
-	// Welds across more than 0.1 mm of air in the step: [by the float test, by the exact test][the fractured parent was
-	// bonded to this neighbour by a face, by a weld where they touch, by a weld across more than 0.1 mm][to 1 mm, to
-	// 1 cm, to 3 cm, farther]
-	int64_t gaps[2][3][4];
-	lpWeldStats stats; // the exact test's
-	uint64_t floatTicks, exactTicks;
-	uint64_t worstFloatTicks, worstExactTicks, worstClipTicks; // in one step
-	uint64_t worstTick;										   // the step of worstExactTicks
+	// Welds across more than 0.1 mm of air in the step: [the fractured parent was bonded to this neighbour by a face,
+	// by a weld where they touch, by a weld across more than 0.1 mm][to 1 mm, to 1 cm, to 3 cm, farther]
+	int64_t gaps[3][4];
+	lpWeldStats stats; // the weld test's: what decided each direction
+	uint64_t ticks;
+	uint64_t worstTicks, worstClipTicks; // in one step
+	uint64_t worstTick;					 // the step of worstTicks
 } lpWeldTally;
 
 typedef struct lpWeldCensus
 {
-	// The distance between the hulls of two point sets, for the bins of true distance: the tool's (lpPhys_HullDistance,
-	// Box3D's GJK). NULL: every pair counts as touching.
+	// The distance between the hulls of two point sets, for the bins of true distance: the tool's (Box3D's GJK, from
+	// the backend's extras). NULL: every pair counts as touching.
 	float ( *distance )( const lpVec3* a, int countA, const lpVec3* b, int countB );
 	lpWeldTally at[2]; // when an object is made, and in the step (a fractured piece's children against its neighbours)
 	// Set by the step around its calls: 0 outside it, else 1 + how the parent was bonded to the neighbour (lpBond.weld)
 	int parent;
 	bool gap; // the pair just examined is more than 0.1 mm apart
 	uint64_t tick; // of the step being summed
-	uint64_t stepFloatTicks, stepExactTicks, stepClipTicks;
+	uint64_t stepTicks, stepClipTicks;
 } lpWeldCensus;
 
 // The last step's times folded into the worst (call before reading them)
@@ -769,8 +755,6 @@ struct lpWorld
 					  // authored parts, and pieces that had no hull yet), and the volume those hulls leave out, m^3.
 					  // Counted, not hashed; none expected (TestExactShapes)
 	float reducedHullVolume;
-	int floatParts; // authored parts that could not be made exact and kept a float shape (counted, not hashed: the
-					// shapes themselves are)
 	uint32_t impactSerial;
 	uint32_t changeSerial; // stamps pieces whose bonds or loads change (lpPiece.changed)
 	int stamp;
@@ -871,7 +855,8 @@ void lpHashTakeChanges( lpWorld* w );
 void lpHashFree( lpWorld* w );
 void lpFreeTemplates( lpWorld* w );
 // world.c: a template's shapes (after its def is copied), and lpCreateObject with them (from NULL: lpCreateObject)
-void lpBuildTemplateShapes( lpTemplate* t );
+// false, with a message on stderr, when a part cannot be made (the template then holds no shapes)
+bool lpBuildTemplateShapes( lpTemplate* t );
 int lpCreateObjectFrom( lpWorld* w, const lpObjectDef* def, const lpTemplate* from );
 // A limb's claw (rig.c): grabs what its reaching foot touches, lets go, or toggles; returns the grip made (-1: none)
 int lpApplyClaw( lpWorld* w, int rig, int limb, int mode, float maxForce, float maxTorque, float strength );

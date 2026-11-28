@@ -267,7 +267,10 @@ typedef struct lpPartSystem
 	float pressure;	 // share of its capacity a pool feeds fully down to, then less, to nothing empty (0: 0.3)
 } lpPartSystem;
 
-// One convex part of an object, in object space. A box when pointCount is zero, else the hull of points.
+// One convex part of an object, in object space. A box when pointCount is zero, else the hull of points (at most 128,
+// not all in one plane). The engine makes every part exact on its object's own grid of 2^-16 m, so a face lies within
+// half a grid unit (7.6 um) of where it is authored, and a part must lie within 128 m of its object's origin on every
+// axis, be at least 0.1 mm thick and have a volume: lpCreateObject refuses an object with a part that does not.
 typedef struct lpPartDef
 {
 	lpVec3 halfExtents;
@@ -283,6 +286,9 @@ typedef struct lpPartDef
 	lpDetonatorDef detonator; // this part goes off alone, and takes only its own pieces with it (a fuel tank)
 } lpPartDef;
 
+// An object spans +-128 m in its own frame (the range of the grid its parts are exact on; the world itself is as large
+// as lpPos reaches). Ground or a structure larger than that is several objects side by side, each with its own
+// transform: static objects need nothing between them, and a body rests on or drives across their seam as on one.
 typedef struct lpObjectDef
 {
 	lpWorldTransform transform;
@@ -307,7 +313,9 @@ typedef struct lpObjectDef
 lpObjectDef lpDefaultObjectDef( void );
 lpPartDef lpDefaultPartDef( void );
 
-// Returns the body index of the object.
+// Returns the body index of the object, or -1 when it is refused: a part that cannot be made (it reaches past 128 m
+// from the object's origin, has no volume, is thinner than 0.1 mm, or has more than 128 points) refuses the whole
+// object, nothing of it is made, and a line on stderr names the part and the limit.
 int lpCreateObject( lpWorld* world, const lpObjectDef* def );
 
 // ---- links ----
@@ -895,8 +903,9 @@ bool lpWorld_Submit( lpWorld* world, const lpCommand* command );
 // The commands the last step applied, in the order it applied them, dropped ones included: for recordings
 const lpCommand* lpWorld_GetAppliedCommands( const lpWorld* world, int* count );
 
-// An object to spawn by command (lp_commandSpawn), copied whole; returns its index. Its transform and velocities are
-// the command's. Register templates in the same order on every machine of a session.
+// An object to spawn by command (lp_commandSpawn), copied whole; returns its index, or -1 when lpCreateObject would
+// refuse it (no template is added, so a spawn never fails for its parts). Its transform and velocities are the
+// command's. Register templates in the same order on every machine of a session.
 int lpWorld_AddTemplate( lpWorld* world, const lpObjectDef* def );
 lpVec3 lpWorld_ToBodyFrame( const lpWorld* world, int piece, lpPos worldPoint );
 lpPos lpWorld_ToWorldFrame( const lpWorld* world, int piece, lpVec3 localPoint );
@@ -999,7 +1008,6 @@ typedef struct lpStats
 	int cellsThisStep;
 	int splitsThisStep;
 	int clipFailures;
-	int planeShifts; // fracture's float clips that pushed their plane out of the way of a vertex, since the world was made
 	float fractureMs;
 	float physicsMs;
 	float updateMs;

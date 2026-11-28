@@ -45,7 +45,7 @@ static bool lpXGridPoint( const lpXCut* cut, lpVec3 p, int32_t out[3] )
 }
 
 // The part of `in` inside the plane, in out: false when nothing is left there, or when the clip ran out of room (counted
-// as a failure: that part is lost, as the float patterns lose it)
+// as a failure: that part is lost)
 static bool lpXKeep( lpXCut* cut, const lpXPoly* in, const lpIPlane* plane, int32_t tag, lpXPoly* out )
 {
 	lpClipResult result = lpXPoly_ClipCounted( in, plane, cut->input->interiorMaterial, tag, out, &cut->clips );
@@ -217,7 +217,7 @@ static int lpXSnap( lpXCut* cut, const lpXPoly* parent, lpRandom* rng, lpXPoly* 
 	lpVec3 n = input->axis;
 	lpVec3 t1, t2;
 	lpContactBasis( n, &t1, &t2 );
-	float tilt2 = lpRandom_Range( rng, -0.35f, 0.35f ); // one draw per statement (and in the float pattern's order)
+	float tilt2 = lpRandom_Range( rng, -0.35f, 0.35f ); // one draw per statement (the order is the pattern's: do not swap)
 	float tilt1 = lpRandom_Range( rng, -0.35f, 0.35f );
 	n = lpNormalize( lpAdd( n, lpAdd( lpMulSV( tilt1, t1 ), lpMulSV( tilt2, t2 ) ) ) );
 	int32_t p[3];
@@ -244,7 +244,7 @@ static int lpXSnap( lpXCut* cut, const lpXPoly* parent, lpRandom* rng, lpXPoly* 
 
 // ---- radial ----
 
-// lpFractureRadial's wedges and rings, from the same draws. The wedges' sides are planes about the piece's snapped axis
+// The radial pattern's wedges and rings (glass). The wedges' sides are planes about the piece's snapped axis
 // through one grid point, so they all hold one line and the wedges tile the piece round it; each wedge is cut once from
 // the piece and its rings from what is left of it, inside out. A side or a ring the constructors refuse (never, for an
 // impact inside the grid) leaves the piece whole.
@@ -301,7 +301,7 @@ static int lpXRadial( lpXCut* cut, const lpXPoly* parent, const int8_t* grain, l
 	lpXPoly* next = polys + 3;
 	for ( int k = 0; k < wedgeCount; ++k )
 	{
-		// Inside side k + 1 and outside side k (the float pattern's side1 and side0)
+		// Inside side k + 1 and outside side k
 		lpIPlane side0 = lpIPlane_Negate( sides[k] );
 		if ( lpXKeep( cut, parent, &side0, 1000 + k, wedge ) == false ||
 			 lpXKeep( cut, wedge, sides + k + 1, 1000 + ( k + 1 ) % wedgeCount, rest ) == false )
@@ -344,9 +344,9 @@ static int lpXRadial( lpXCut* cut, const lpXPoly* parent, const int8_t* grain, l
 
 // A joint that passes within this of the piece's surface does not cut it (grid units: 30 um). The plan puts joints
 // where the piece ends (a head joint at a wall's end, a bed joint at its top), in floats: off the piece's own face by
-// rounding, up to a float's step at 128 m (15 um), and by the snap of two directions (1.2e-7 rad). The float clip's
-// tolerance (20 um) took such a joint for the face; cut exactly, it would shave a slab a micrometre thick off the
-// piece, a cell of its own. Decided exactly, on the piece's vertices against the joint moved by this either way.
+// rounding, up to a float's step at 128 m (15 um), and by the snap of two directions (1.2e-7 rad). Cut exactly, such
+// a joint would shave a slab a micrometre thick off the piece, a cell of its own. A rule, decided exactly: on the
+// piece's vertices against the joint moved by this either way.
 #define LP_XPATTERN_THIN 2
 
 // 1 when `in` reaches more than LP_XPATTERN_THIN past the plane on both sides (cut it), else which side has it all: 0
@@ -426,7 +426,7 @@ static void lpXEmitBrick( lpXCut* cut, const lpMasonryPlan* plan, int k, const l
 	}
 }
 
-// lpFractureMasonry's cuts, by the same plan: the blocks either side of the column, the plates below and above the
+// The masonry pattern's cuts, by the plan (lpMasonryPlan_Make, fracture.c): the blocks either side of the column, the plates below and above the
 // zone, then the zone a course at a time, each cut left to right. In the body frame the bed joint under course k is the
 // plane y = k h, and a head joint the plane run.x = u. Returns the plan's verdict when it made no cells (0 or -1).
 static int lpXMasonry( lpXCut* cut, const lpXPoly* parent, lpXPoly* polys )
@@ -564,7 +564,7 @@ int lpXFracture( const lpFractureJob* job, const lpFractureInput* input, lpFract
 					  job->planes, (const uint8_t( * )[3])job->triples, parent );
 
 	lpRandom rng;
-	lpRandom_Seed( &rng, input->seed, 0x5EEDu ); // as the float patterns
+	lpRandom_Seed( &rng, input->seed, 0x5EEDu ); // the site draws' too (lpFracture_VoronoiSitesWithin)
 	lpXCut cut = { input, job->center, stats, { 0 }, cells, cellSites, 0, capacity };
 
 	if ( input->snap )

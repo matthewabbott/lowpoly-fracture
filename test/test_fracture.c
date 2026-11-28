@@ -3,9 +3,12 @@
 #include "fcheck.h"
 #include "fracture.h"
 #include "test_macros.h"
+#include "test_pattern.h"
+#include "test_quick.h"
 #include "test_sim.h"
 #include "whull.h"
 #include "xmerge.h"
+#include "xpattern.h"
 
 #include <limits.h>
 #include <string.h>
@@ -51,7 +54,6 @@ static lpFractureInput SlabInput( lpPoly* slab, int pattern )
 	input.stretch = 5.0f;
 	input.interiorMaterial = 3;
 	input.seed = 99;
-	input.tolerance = 1e-4f;
 	return input;
 }
 
@@ -61,10 +63,11 @@ static int TestImpactPattern( void )
 	lpFractureInput input = SlabInput( &slab, lp_breakImpact );
 	lpShape* cells[LP_MAX_SITES];
 	lpFractureStats stats = { 0 };
-	int count = lpFracture( &input, cells, NULL, LP_MAX_SITES, &stats );
+	lpPoly made;
+	int count = PatternCells( &input, cells, NULL, &stats, &made );
 	ENSURE( count >= 8 );
 	ENSURE( stats.failureCount == 0 );
-	ENSURE( CheckTiling( &slab, cells, count, 1e-3f ) == 0 );
+	ENSURE( CheckTiling( &made, cells, count, 1e-5f ) == 0 );
 
 	// Fragments near the impact are smaller than far ones
 	float nearVolume = 0.0f, farVolume = 0.0f;
@@ -95,9 +98,10 @@ static int TestGrainPattern( void )
 	lpFractureInput input = SlabInput( &slab, lp_breakGrain );
 	lpShape* cells[LP_MAX_SITES];
 	lpFractureStats stats = { 0 };
-	int count = lpFracture( &input, cells, NULL, LP_MAX_SITES, &stats );
+	lpPoly made;
+	int count = PatternCells( &input, cells, NULL, &stats, &made );
 	ENSURE( count >= 4 );
-	ENSURE( CheckTiling( &slab, cells, count, 2e-3f ) == 0 );
+	ENSURE( CheckTiling( &made, cells, count, 1e-5f ) == 0 );
 
 	// Splinters: cells are longer along the grain (x) than across it (y)
 	float along = 0.0f, across = 0.0f;
@@ -125,12 +129,12 @@ static int TestRadialPattern( void )
 	input.pattern = lp_breakRadial;
 	input.axis = (lpVec3){ 0.0f, 0.0f, 1.0f };
 	input.seed = 5;
-	input.tolerance = 1e-4f;
 
 	lpShape* cells[LP_MAX_SITES];
-	int count = lpFracture( &input, cells, NULL, LP_MAX_SITES, NULL );
+	lpPoly made;
+	int count = PatternCells( &input, cells, NULL, NULL, &made );
 	ENSURE( count >= 12 );
-	ENSURE( CheckTiling( &pane, cells, count, 1e-3f ) == 0 );
+	ENSURE( CheckTiling( &made, cells, count, 1e-5f ) == 0 );
 	FreeCells( cells, count );
 	return 0;
 }
@@ -148,9 +152,9 @@ static int TestFractureDeterminism( void )
 		}
 		lpShape* a[LP_MAX_SITES];
 		lpShape* b[LP_MAX_SITES];
-		int na = lpFracture( &input, a, NULL, LP_MAX_SITES, NULL );
-		int nb = lpFracture( &input, b, NULL, LP_MAX_SITES, NULL );
-		ENSURE( na == nb );
+		int na = PatternCells( &input, a, NULL, NULL, NULL );
+		int nb = PatternCells( &input, b, NULL, NULL, NULL );
+		ENSURE( na == nb && na >= 2 );
 		uint64_t ha = LP_HASH_INIT, hb = LP_HASH_INIT;
 		for ( int i = 0; i < na; ++i )
 		{
@@ -164,12 +168,13 @@ static int TestFractureDeterminism( void )
 	return 0;
 }
 
-// Many seeds and impact points: no clip failures, always a valid tiling
+// Many seeds and impact points: no cut left unmade, always a valid tiling (in floats here, to their rounding: the
+// exact checks are fcheck.h's)
 static int TestFractureFuzz( void )
 {
 	lpRandom rng;
 	lpRandom_Seed( &rng, 77, 3 );
-	int failures = 0;
+	int failures = 0, broken = 0;
 	float maxError = 0.0f;
 	for ( int trial = 0; trial < 60; ++trial )
 	{
@@ -182,7 +187,7 @@ static int TestFractureFuzz( void )
 			points[i].y = lpRandom_Range( &rng, -0.6f, 0.6f );
 			points[i].z = lpRandom_Range( &rng, -0.4f, 0.4f );
 		}
-		if ( lpPoly_MakeFromPoints( &parent, points, 16, 0 ) == false )
+		if ( QuickPoly( &parent, points, 16, 0 ) == false )
 		{
 			continue;
 		}
@@ -196,33 +201,36 @@ static int TestFractureFuzz( void )
 		input.axis = lpNormalize( (lpVec3){ 1.0f, lpRandom_Range( &rng, -0.3f, 0.3f ), 0.0f } );
 		input.stretch = 4.0f;
 		input.seed = (uint64_t)trial;
-		input.tolerance = 2e-5f;
 
 		lpShape* cells[LP_MAX_SITES];
 		lpFractureStats stats = { 0 };
-		int count = lpFracture( &input, cells, NULL, LP_MAX_SITES, &stats );
+		lpPoly made;
+		int count = PatternCells( &input, cells, NULL, &stats, &made );
+		ENSURE( count >= 0 ); // the parent was made exact
 		failures += stats.failureCount;
+		broken += count >= 2 ? 1 : 0;
 		if ( count > 0 )
 		{
 			float pv, sum = 0.0f;
 			lpVec3 pc;
-			lpPoly_ComputeMass( &parent, &pv, &pc );
+			lpPoly_ComputeMass( &made, &pv, &pc );
 			for ( int i = 0; i < count; ++i )
 			{
 				sum += cells[i]->volume;
 			}
 			float err = fabsf( sum - pv ) / pv;
 			maxError = err > maxError ? err : maxError;
-			if ( err > 1e-3f )
+			if ( err > 1e-5f )
 			{
-				printf( "  trial %d pattern %d cells %d failures %d error %.5f\n", trial, trial % 3, count, stats.failureCount, err );
+				printf( "  trial %d pattern %d cells %d failures %d error %.7f\n", trial, trial % 3, count, stats.failureCount,
+						(double)err );
 			}
-			ENSURE( CheckTiling( &parent, cells, count, 1e-3f ) == 0 );
+			ENSURE( CheckTiling( &made, cells, count, 1e-5f ) == 0 );
 		}
 		FreeCells( cells, count );
 	}
-	printf( "  max tiling error %.6f, clip failures %d\n", maxError, failures );
-	ENSURE( failures == 0 );
+	printf( "  %d parents broken, max tiling error %.2g, cuts not made %d\n", broken, (double)maxError, failures );
+	ENSURE( failures == 0 && broken >= 40 );
 	return 0;
 }
 
@@ -231,13 +239,14 @@ static int TestFractureFuzz( void )
 // or a head joint (across the run, at a brick line of that course). Volume is conserved.
 static int TestMasonryGrid( void )
 {
+	// The course grid starts at the origin of the frame the wall is in (its body's): the slab's lower corner here
 	lpPoly slab;
-	lpPoly_MakeBox( &slab, (lpVec3){ 1.6f, 0.8f, 0.15f }, lpTransform_identity, 0 );
+	lpPoly_MakeBox( &slab, (lpVec3){ 1.6f, 0.8f, 0.15f }, (lpTransform){ { 1.6f, 0.8f, 0.0f }, lpQuat_identity }, 0 );
 	float h = 0.15f, l = 0.3f;
-	lpVec3 origin = { -1.6f, -0.8f, 0.0f }; // the grid's origin: the slab's lower corner, in its own frame
+	lpVec3 origin = lpVec3_zero;
 	lpFractureInput input = { 0 };
 	input.parent = &slab;
-	input.impact = (lpVec3){ 0.1f, 0.05f, 0.15f };
+	input.impact = (lpVec3){ 1.7f, 0.85f, 0.15f };
 	input.radius = 0.7f;
 	input.fragmentSize = 0.16f;
 	input.maxCells = 80;
@@ -245,18 +254,17 @@ static int TestMasonryGrid( void )
 	input.axis = (lpVec3){ 1.0f, 0.0f, 0.0f };
 	input.courseHeight = h;
 	input.brickLength = l;
-	input.gridOrigin = origin;
 	input.seed = 3;
-	input.tolerance = 2e-5f;
 
 	lpShape* cells[LP_MAX_SITES];
 	int sites[LP_MAX_SITES];
 	lpFractureStats stats = { 0 };
-	int count = lpFracture( &input, cells, sites, LP_MAX_SITES, &stats );
+	lpPoly made;
+	int count = PatternCells( &input, cells, sites, &stats, &made );
 	printf( "  %d masonry cells\n", count );
-	ENSURE( count > 10 && count <= 80 );
+	ENSURE( count > 10 && count <= LP_MAX_SITES ); // the plan fits the job's room, not the material's maxCells
 	ENSURE( stats.failureCount == 0 );
-	ENSURE( CheckTiling( &slab, cells, count, 1e-3f ) == 0 );
+	ENSURE( CheckTiling( &made, cells, count, 1e-5f ) == 0 );
 	float brick = h * l * 0.3f;
 	for ( int i = 0; i < count; ++i )
 	{
@@ -294,10 +302,14 @@ static int TestMasonryGrid( void )
 static int TestChipCell( void )
 {
 	lpPoly box;
-	lpPoly_MakeBox( &box, (lpVec3){ 0.3f, 0.05f, 0.08f }, lpTransform_identity, 0 );
-	lpShape* cell = lpShape_Create( &box );
+	lpXPoly* exact = malloc( sizeof( lpXPoly ) + sizeof( lpXWork ) );
+	ENSURE( lpXPoly_MakeBox( (lpVec3){ 0.3f, 0.05f, 0.08f }, lpTransform_identity, 0, exact, (lpXWork*)( exact + 1 ) ) == lp_xBuilt );
+	lpShape* cell = lpShape_CreateExact( exact );
+	free( exact );
 	ENSURE( cell != NULL );
+	lpShape_ToPoly( cell, &box );
 	lpVec3 grain = { 1.0f, 0.0f, 0.0f };
+	const int8_t snapped[3] = { 1, 0, 0 };
 	int total = 0;
 	for ( int trial = 0; trial < 40; ++trial )
 	{
@@ -306,11 +318,12 @@ static int TestChipCell( void )
 		int splits = 1 + trial % 3;
 		lpVec3 axis = trial % 2 == 0 ? grain : lpVec3_zero;
 		lpShape* chips[8];
-		int count = lpChipCell( cell, splits, axis, 0, 1e-6f, &rng, chips, 8, NULL );
+		lpFractureStats stats = { 0 };
+		int count = lpXChipCell( cell, splits, axis, snapped, 0, 1e-6f, &rng, chips, 8, &stats );
 		ENSURE( count == 0 || ( count >= 2 && count <= splits + 1 ) );
 		if ( count > 0 )
 		{
-			ENSURE( CheckTiling( &box, chips, count, 1e-3f ) == 0 );
+			ENSURE( CheckTiling( &box, chips, count, 1e-5f ) == 0 );
 			for ( int i = 0; i < count && trial % 2 == 0; ++i )
 			{
 				for ( int f = 0; f < chips[i]->faceCount; ++f )
@@ -613,10 +626,12 @@ static int TestSiteDrawsGiveUp( void )
 		input.maxCells = 64;
 		input.pattern = lp_breakImpact;
 		input.seed = (uint64_t)seed;
-		input.tolerance = 1e-4f;
+		// The job a piece of that pane gives (its corners on the grid, the cut in its own frame)
+		lpFractureJob* job = PatternJob( &input, NULL );
+		ENSURE( job != NULL );
 		int a[2] = { 0, 0 }, b[2] = { 0, 0 };
-		wholeWithout += lpFracture_VoronoiSitesWithin( &input, without, a, INT_MAX ) < 2 ? 1 : 0;
-		wholeWith += lpFracture_VoronoiSitesWithin( &input, with, b, LP_SITE_FIRST_DRAWS ) < 2 ? 1 : 0;
+		wholeWithout += lpFracture_VoronoiSitesWithin( &job->input, without, a, INT_MAX ) < 2 ? 1 : 0;
+		wholeWith += lpFracture_VoronoiSitesWithin( &job->input, with, b, LP_SITE_FIRST_DRAWS ) < 2 ? 1 : 0;
 		drawsWithout += a[0];
 		drawsWith += b[0];
 		gaveUp += b[1];
@@ -624,8 +639,12 @@ static int TestSiteDrawsGiveUp( void )
 
 		// and the job itself: no cells, and it counts what it drew
 		lpShape* cells[LP_MAX_SITES];
+		int cellSites[LP_MAX_SITES];
 		lpFractureStats stats = { 0 };
-		int count = lpFracture( &input, cells, NULL, LP_MAX_SITES, &stats );
+		lpFractureWork* work = lpFractureWork_Create();
+		int count = lpFracture_RunPattern( job, work, cells, cellSites, &stats, NULL );
+		lpFractureWork_Destroy( work );
+		lpFractureJob_Destroy( job );
 		FreeCells( cells, count );
 		ENSURE( count == 0 );
 		ENSURE( stats.siteDraws == b[0] && stats.siteGiveUps == b[1] );
@@ -959,7 +978,6 @@ typedef struct GrowthRun
 	int hullFails;
 	float hullFailVolume;
 	int hullsReduced; // hulls of fewer of their cell's vertices (whull.h's second step)
-	int floatJobs;
 	int target;	   // the piece being hit
 	bool split;	   // it broke
 	int generation; // being made
@@ -972,10 +990,9 @@ static void GrowthHook( void* context, const lpFractureJob* job )
 	GrowthRun* run = context;
 	run->jobs += 1;
 	run->mergeRefusals += job->stats.mergeTooManyEdges;
-	run->hullFails += job->stats.hullFailsLarge + job->stats.hullFailsOther;
+	run->hullFails += job->stats.hullFailsOther;
 	run->hullFailVolume += job->stats.hullFailVolume;
 	run->hullsReduced += job->stats.hullsReduced;
-	run->floatJobs += job->stats.floatJobs;
 	for ( int i = 0; i < job->cellCount && job->cellCount >= 2; ++i )
 	{
 		const lpShape* cell = job->cells[i];
@@ -1130,7 +1147,6 @@ static int TestMergedPiecesBounded( void )
 	printf( "\n" );
 	// The lineages go deep, and the rule had work to do
 	ENSURE( deep >= lineages * 3 / 4 );
-	ENSURE( run.floatJobs == 0 );
 	ENSURE( run.mergeRefusals >= 1 );
 	// No piece of more edges than a physics hull holds, no stone lost for want of a hull, and every hull from its
 	// cell's own faces (none of fewer of its vertices)
@@ -1232,8 +1248,8 @@ static int TestCellHulls( void )
 }
 
 // The weld census of milestone 11a's C7 (lpf_bench --check-welds): a world with one steps as a world without; on the
-// keep under bombardment the exact weld test takes every pair that is within the margin, and differs from the float
-// test only on pairs beyond it
+// keep under bombardment the weld test takes every pair that is within the margin by its true distance (Box3D's GJK,
+// which only the census asks), and none beyond 6 cm
 static int TestWeldCensus( void )
 {
 	uint64_t hashes[2];
@@ -1261,24 +1277,17 @@ static int TestWeldCensus( void )
 	lpWeldCensus_Finish( &census );
 	const lpWeldTally* made = census.at;
 	const lpWeldTally* step = census.at + 1;
-	printf( "  the keep's own welds: %lld pairs examined, the float test welds %lld, the exact test %lld (new %lld, lost %lld); "
-			"in 240 steps: %lld examined, float %lld, exact %lld, same %lld, new %lld, lost %lld; within the margin and "
-			"refused %lld\n",
-			(long long)made->examined, (long long)made->sets[lp_weldsFloat], (long long)made->sets[lp_weldsExact],
-			(long long)made->sets[lp_weldsOnlyExact], (long long)made->sets[lp_weldsOnlyFloat], (long long)step->examined,
-			(long long)step->sets[lp_weldsFloat], (long long)step->sets[lp_weldsExact], (long long)step->same,
-			(long long)step->sets[lp_weldsOnlyExact], (long long)step->sets[lp_weldsOnlyFloat],
-			(long long)( made->missed + step->missed ) );
+	printf( "  the keep's own welds: %lld pairs examined, %lld welded (farthest %.2f cm); in 240 steps: %lld examined, %lld "
+			"welded (farthest %.2f cm); within the margin and refused %lld\n",
+			(long long)made->examined, (long long)made->welds, 100.0 * (double)made->farthest.distance, (long long)step->examined,
+			(long long)step->welds, 100.0 * (double)step->farthest.distance, (long long)( made->missed + step->missed ) );
 	ENSURE( hashes[0] == hashes[1] );
-	ENSURE( made->examined > 100 && made->floatPairs == 0 );
-	ENSURE( made->sets[lp_weldsOnlyExact] == 0 && made->sets[lp_weldsOnlyFloat] == 0 );
-	ENSURE( step->examined > 500 && step->floatPairs == 0 && step->same > 200 );
+	ENSURE( made->examined > 100 && made->welds > 100 );
+	ENSURE( step->examined > 500 && step->welds > 200 );
 	ENSURE( made->missed == 0 && step->missed == 0 );
-	// What the two tests do not share is beyond the margin (bins 0 to 3 are within 3 cm)
-	for ( int bin = 0; bin < 4; ++bin )
-	{
-		ENSURE( step->bins[lp_weldsOnlyExact][bin] == 0 && step->bins[lp_weldsOnlyFloat][bin] == 0 );
-	}
+	// Bins 0 to 3 are within 3 cm; the last is beyond 6 cm
+	ENSURE( made->bins[0] + made->bins[1] + made->bins[2] + made->bins[3] == made->welds );
+	ENSURE( step->bins[LP_WELD_BINS - 1] == 0 );
 	const lpWeldStats* did = &step->stats;
 	ENSURE( did->directions[lp_weldCheckedYes] > 0 && did->directions[lp_weldCheckedNo] > 0 && did->overflows == 0 );
 	return 0;
@@ -1307,14 +1316,14 @@ static int TestFractureStatsWorkers( void )
 			p->siblingMaxDistance == q->siblingMaxDistance && p->maxConvexExcess == q->maxConvexExcess &&
 			p->maxContainExcess == q->maxContainExcess && p->chipMaxTilingError == q->chipMaxTilingError &&
 			p->census.minEdge == q->census.minEdge && p->census.closePairs == q->census.closePairs );
-	ENSURE( stOne.planeShifts == stEight.planeShifts && stOne.clipFailures == stEight.clipFailures );
-	printf( "  %d jobs, %d cells, %d clips, %d violations at 1 and 8 workers alike\n", one.jobs, x.outputCells,
-			x.clips[lp_clipVoronoi].clips, lpFractureCheck_Violations( p ) );
+	ENSURE( stOne.clipFailures == stEight.clipFailures );
+	printf( "  %d jobs, %d cells, %d clips, %d violations at 1 and 8 workers alike\n", one.jobs, x.outputCells, x.exactClips,
+			lpFractureCheck_Violations( p ) );
 	return 0;
 }
 
 // One anchored piece of a static object, its centre at p in the object's frame
-static void RangePiece( lpWorld* w, lpVec3 p, lpVec3 halfExtents, uint8_t material )
+static int RangePiece( lpWorld* w, lpVec3 p, lpVec3 halfExtents, uint8_t material )
 {
 	lpPartDef part = lpDefaultPartDef();
 	part.halfExtents = halfExtents;
@@ -1326,7 +1335,7 @@ static void RangePiece( lpWorld* w, lpVec3 p, lpVec3 halfExtents, uint8_t materi
 	def.isStatic = true;
 	def.parts = &part;
 	def.partCount = 1;
-	lpCreateObject( w, &def );
+	return lpCreateObject( w, &def );
 }
 
 static void RangeBlast( lpWorld* w, lpVec3 p, float radius, float energy )
@@ -1342,17 +1351,17 @@ static void RangeBlast( lpWorld* w, lpVec3 p, float radius, float energy )
 }
 
 // Exact fracture holds to the edge of its range: pieces 120 m from their body's origin (the grid ends at 128 m) break
-// by every pattern into cells that tile exactly, none of them in floats. A piece that reaches past 128 m keeps its
-// float shape and breaks with the float patterns, counted.
+// by every pattern into cells that tile exactly. Past the range there is no second path (milestone 11a, C8: every
+// piece is exact): an object with a part that cannot be made exact is refused whole, and nothing of it is made. Ground
+// larger than the range is several objects (TestGroundOfTwoObjects).
 static int TestFractureAtRange( void )
 {
 	const lpVec3 at[4] = { { 120.0f, 1.5f, 120.0f }, { 120.0f, 1.5f, -120.0f }, { -120.0f, 1.5f, 120.0f }, { -120.0f, 1.5f, -120.0f } };
 	Sim s = CreateSimWorkers( -1, 1 );
-	RangePiece( s.world, at[0], (lpVec3){ 3.0f, 1.5f, 0.2f }, lp_concrete );
-	RangePiece( s.world, at[1], (lpVec3){ 3.0f, 0.15f, 0.15f }, lp_wood );
-	RangePiece( s.world, at[2], (lpVec3){ 1.5f, 1.0f, 0.02f }, lp_glass );
-	RangePiece( s.world, at[3], (lpVec3){ 3.0f, 1.5f, 0.15f }, lp_brick );
-	ENSURE( s.world->floatParts == 0 );
+	ENSURE( RangePiece( s.world, at[0], (lpVec3){ 3.0f, 1.5f, 0.2f }, lp_concrete ) >= 0 );
+	ENSURE( RangePiece( s.world, at[1], (lpVec3){ 3.0f, 0.15f, 0.15f }, lp_wood ) >= 0 );
+	ENSURE( RangePiece( s.world, at[2], (lpVec3){ 1.5f, 1.0f, 0.02f }, lp_glass ) >= 0 );
+	ENSURE( RangePiece( s.world, at[3], (lpVec3){ 3.0f, 1.5f, 0.15f }, lp_brick ) >= 0 );
 	lpWorld_SettleStructures( s.world );
 	static CheckRun run;
 	memset( &run, 0, sizeof( run ) );
@@ -1372,37 +1381,168 @@ static int TestFractureAtRange( void )
 	}
 	const lpFractureStats* st = &run.stats;
 	const lpFractureCheck* c = &run.check;
-	printf( "  at 120 m: %d jobs (impact %d, grain %d, radial %d, masonry %d), %d cells out, %d exact clips, %d in floats; %d violations, "
-			"tiling within %.2g, the farthest vertex at %.2f m\n",
+	printf( "  at 120 m: %d jobs (impact %d, grain %d, radial %d, masonry %d), %d cells out, %d clips; %d violations, tiling "
+			"within %.2g, the farthest vertex at %.2f m\n",
 			run.jobs, run.patterns[lp_breakImpact], run.patterns[lp_breakGrain], run.patterns[lp_breakRadial],
-			run.patterns[lp_breakMasonry], st->outputCells, st->exactClips, st->floatJobs, lpFractureCheck_Violations( c ),
-			c->tilingMaxError, c->census.maxCoordinate );
+			run.patterns[lp_breakMasonry], st->outputCells, st->exactClips, lpFractureCheck_Violations( c ), c->tilingMaxError,
+			c->census.maxCoordinate );
 	printf( "  violations: tiling %d, overlap %d, siblings near %d unmatched %d, invalid %d, convex %d, contain %d, chips %d %d\n", c->tilingViolations,
 			c->overlapViolations, c->siblingNear, c->siblingUnmatched, c->invalidCells, c->convexViolations, c->containViolations,
 			c->chipViolations, c->chipMismatches );
 	ENSURE( run.patterns[lp_breakImpact] > 0 && run.patterns[lp_breakGrain] > 0 && run.patterns[lp_breakRadial] > 0 &&
 			run.patterns[lp_breakMasonry] > 0 );
-	ENSURE( st->floatJobs == 0 && st->clipOverflows == 0 && st->failureCount == 0 );
+	ENSURE( st->clipOverflows == 0 && st->failureCount == 0 );
 	ENSURE( c->jobs >= 8 && c->exactCells == c->outputCells && lpFractureCheck_Violations( c ) == 0 );
 	ENSURE( c->census.maxCoordinate > 119.0 && c->census.beyondRange == 0 );
 	DestroySim( &s );
 
-	// Past the range: the wall's far end is at 130 m
+	// Refused, each with its line on stderr, and the world as it was: no body, no piece, the same hash
 	s = CreateSimWorkers( -1, 1 );
-	RangePiece( s.world, (lpVec3){ 127.0f, 1.5f, 0.0f }, (lpVec3){ 3.0f, 1.5f, 0.2f }, lp_concrete );
-	ENSURE( s.world->floatParts == 1 );
-	lpWorld_SettleStructures( s.world );
-	memset( &run, 0, sizeof( run ) );
-	lpFractureCheck_Init( &run.check );
-	lpWorld_SetFractureHook( s.world, CheckHook, &run );
-	RangeBlast( s.world, (lpVec3){ 127.0f, 1.7f, 0.0f }, 1.2f, 60000.0f );
-	for ( int tick = 0; tick < 20; ++tick )
+	ENSURE( RangePiece( s.world, (lpVec3){ 0.0f, 1.5f, 0.0f }, (lpVec3){ 3.0f, 1.5f, 0.2f }, lp_concrete ) >= 0 );
+	int bodies = lpWorld_GetBodyCapacity( s.world );
+	int pieces = s.world->pieces.count;
+	int detonators = s.world->detonators.count;
+	uint64_t hash = lpWorld_Hash( s.world );
+	printf( "  five objects and a template that must be refused (their lines are on stderr):\n" );
+	fflush( stdout );
+
+	// a wall whose far end is at 130 m from its object's origin
+	ENSURE( RangePiece( s.world, (lpVec3){ 127.0f, 1.5f, 0.0f }, (lpVec3){ 3.0f, 1.5f, 0.2f }, lp_concrete ) == -1 );
+	// a ground slab 300 m across as one part
+	ENSURE( RangePiece( s.world, (lpVec3){ 0.0f, -0.5f, 0.0f }, (lpVec3){ 150.0f, 0.5f, 150.0f }, lp_ground ) == -1 );
+
+	// points that lie in one plane, a part thinner than 0.1 mm, and a good part beside a bad one: the whole object
+	lpVec3 flat[5] = { { 0.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, 1.0f }, { 0.5f, 0.0f, 0.3f } };
+	lpPartDef parts[2];
+	parts[0] = lpDefaultPartDef();
+	parts[0].halfExtents = (lpVec3){ 0.5f, 0.5f, 0.5f };
+	parts[0].transform.p = (lpVec3){ 0.0f, 3.0f, 0.0f };
+	parts[0].material = lp_concrete;
+	parts[0].detonator.radius = 2.0f; // a detonator of a refused object is not made either
+	parts[0].detonator.energy = 1000.0f;
+	parts[1] = lpDefaultPartDef();
+	parts[1].material = lp_concrete;
+	parts[1].points = flat;
+	parts[1].pointCount = 5;
+	lpObjectDef def = lpDefaultObjectDef();
+	def.parts = parts + 1;
+	def.partCount = 1;
+	ENSURE( lpCreateObject( s.world, &def ) == -1 );
+	def.parts = parts;
+	def.partCount = 2;
+	ENSURE( lpCreateObject( s.world, &def ) == -1 );
+	ENSURE( lpWorld_AddTemplate( s.world, &def ) == -1 );
+	parts[1].points = NULL;
+	parts[1].pointCount = 0;
+	parts[1].halfExtents = (lpVec3){ 0.5f, 2e-5f, 0.5f };
+	ENSURE( lpCreateObject( s.world, &def ) == -1 );
+	fflush( stderr );
+
+	ENSURE( lpWorld_GetBodyCapacity( s.world ) == bodies && s.world->pieces.count == pieces );
+	ENSURE( s.world->detonators.count == detonators && s.world->templates.count == 0 );
+	ENSURE( lpWorld_Hash( s.world ) == hash && lpWorld_Validate( s.world ) );
+
+	// and the same parts made right are taken: the good one alone, as an object and as a template
+	def.partCount = 1;
+	ENSURE( lpCreateObject( s.world, &def ) >= 0 );
+	ENSURE( lpWorld_AddTemplate( s.world, &def ) == 0 );
+	ENSURE( s.world->pieces.count == pieces + 1 && lpWorld_Validate( s.world ) );
+	DestroySim( &s );
+	return 0;
+}
+
+// Ground wider than an object may be (+-128 m in its own frame) is several objects: two static slabs of 60 m by
+// 200 m, each its own object with its own transform, end to end along z, 400 m of ground in all. A crate dropped
+// across their seam comes to rest on both as its twin does on one slab, and a car driven over the seam at full
+// throttle goes as its twin does over plain ground: nothing marks the seam.
+static int TestGroundOfTwoObjects( void )
+{
+	lpWorldDef ld = lpDefaultWorldDef();
+	ld.workerCount = 1;
+	Sim s;
+	s.world = lpCreateWorld( &ld );
+	for ( int k = 0; k < 2; ++k )
 	{
-		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
-		ENSURE( lpWorld_Validate( s.world ) );
+		lpPartDef part = lpDefaultPartDef();
+		part.halfExtents = (lpVec3){ 30.0f, 0.5f, 100.0f };
+		part.transform.p = (lpVec3){ 0.0f, -0.5f, 0.0f };
+		part.material = lp_ground;
+		part.anchored = true;
+		lpObjectDef def = lpDefaultObjectDef();
+		def.isStatic = true;
+		def.parts = &part;
+		def.partCount = 1;
+		def.transform.p = (lpPos){ 0.0, 0.0, k == 0 ? -100.0 : 100.0 };
+		ENSURE( lpCreateObject( s.world, &def ) >= 0 );
 	}
-	printf( "  past 128 m: %d jobs, %d of them in floats, %d cells out\n", run.jobs, run.stats.floatJobs, run.stats.outputCells );
-	ENSURE( run.jobs > 0 && run.stats.floatJobs == run.jobs && run.stats.outputCells > 4 );
+
+	// A crate across the seam at z = 0, and its twin in the middle of a slab
+	int crates[2];
+	for ( int k = 0; k < 2; ++k )
+	{
+		lpPartDef part = lpDefaultPartDef();
+		part.halfExtents = (lpVec3){ 0.4f, 0.3f, 0.6f };
+		part.material = lp_wood;
+		lpObjectDef def = lpDefaultObjectDef();
+		def.isStatic = false;
+		def.parts = &part;
+		def.partCount = 1;
+		def.transform.p = (lpPos){ -8.0, 0.8, k == 0 ? 0.0 : 64.0 };
+		crates[k] = lpCreateObject( s.world, &def );
+		ENSURE( crates[k] >= 0 );
+	}
+	// A car that starts 12 m short of the seam and drives over it (forward is +z), and its twin on the far slab
+	int cars[2];
+	const float starts[2] = { -12.0f, 52.0f };
+	for ( int k = 0; k < 2; ++k )
+	{
+		cars[k] = lpAddCar( s.world, (lpVec3){ 6.0f, 0.0f, starts[k] }, 0.0f, 0 );
+		ENSURE( cars[k] >= 0 );
+	}
+	ENSURE( lpWorld_Validate( s.world ) );
+	Run( &s, 30 );
+	lpVehicleControl go = { 1.0f, 0.0f, 0.0f, false };
+	lpWorld_SetVehicleControl( s.world, cars[0], &go );
+	lpWorld_SetVehicleControl( s.world, cars[1], &go );
+	float worstHeight = 0.0f, worstSpeed = 0.0f;
+	int grounded[2] = { 4, 4 };
+	lpWorldTransform rest[2]; // where each crate lay when last seen as a body of its own (at rest it joins the rubble)
+	int seen[2] = { 0, 0 };
+	float crateSpeed[2] = { 1.0f, 1.0f };
+	for ( int tick = 0; tick < 300; ++tick )
+	{
+		Run( &s, 1 );
+		for ( int k = 0; k < 2; ++k )
+		{
+			if ( lpWorld_GetBodyTransform( s.world, crates[k], &rest[k] ) )
+			{
+				seen[k] = tick;
+				crateSpeed[k] = lpLength( lpWorld_GetBodyInfo( s.world, crates[k] ).linearVelocity );
+			}
+		}
+		lpVehicleState a = lpWorld_GetVehicleState( s.world, cars[0] );
+		lpVehicleState b = lpWorld_GetVehicleState( s.world, cars[1] );
+		worstHeight = lpMaxFloat( worstHeight, fabsf( (float)( a.position.y - b.position.y ) ) );
+		worstSpeed = lpMaxFloat( worstSpeed, fabsf( a.speed - b.speed ) );
+		grounded[0] = a.grounded < grounded[0] ? a.grounded : grounded[0];
+		grounded[1] = b.grounded < grounded[1] ? b.grounded : grounded[1];
+	}
+	lpVehicleState a = lpWorld_GetVehicleState( s.world, cars[0] );
+	lpVehicleState b = lpWorld_GetVehicleState( s.world, cars[1] );
+	double wentA = a.position.z - (double)starts[0], wentB = b.position.z - (double)starts[1];
+	ENSURE( seen[0] > 30 && seen[1] > 30 && crateSpeed[0] < 0.05f && crateSpeed[1] < 0.05f );
+	printf( "  the car over the seam went %.2f m and does %.2f m/s, its twin on one slab %.2f m and %.2f m/s; on the way "
+			"their heights differ by %.4f m at most, their speeds by %.3f m/s; the crate across the seam rests at y %.4f, "
+			"its twin at %.4f\n",
+			wentA, (double)a.speed, wentB, (double)b.speed, (double)worstHeight, (double)worstSpeed, rest[0].p.y, rest[1].p.y );
+	// The car crossed the seam (it started 12 m short of it), on four wheels all the way, as its twin went
+	ENSURE( a.position.z > 5.0 && a.attached == 4 && b.attached == 4 && grounded[0] == grounded[1] );
+	ENSURE( fabs( wentA - wentB ) < 0.05 && worstHeight < 0.005f && worstSpeed < 0.05f );
+	ENSURE( fabs( a.position.x - b.position.x ) < 0.05 );
+	// The crate lies flat on both slabs where it fell, as its twin on one
+	ENSURE( fabs( rest[0].p.y - rest[1].p.y ) < 0.002 && fabs( rest[0].p.y - 0.3 ) < 0.02 );
+	ENSURE( fabs( rest[0].p.z ) < 0.02 && fabs( rest[0].p.x + 8.0 ) < 0.02 );
+	ENSURE( lpWorld_Validate( s.world ) );
 	DestroySim( &s );
 	return 0;
 }
@@ -1571,6 +1711,7 @@ int FractureTest( void )
 	RUN_TEST( TestMasonryGrid, OUTCOME );
 	RUN_TEST( TestBlastStaysLocal, OUTCOME );
 	RUN_TEST( TestFractureAtRange, MECHANISM );
+	RUN_TEST( TestGroundOfTwoObjects, OUTCOME );
 	RUN_TEST( TestCheckCatchesFaults, MECHANISM );
 	RUN_TEST( TestJobSnapshotRoundTrip, MECHANISM );
 	RUN_TEST( TestFractureHookChangesNothing, MECHANISM );

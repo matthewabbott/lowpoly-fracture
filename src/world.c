@@ -692,19 +692,17 @@ static lpWeldWork* lpGetWeldWork( lpWorld* w )
 void lpWeldCensus_Finish( lpWeldCensus* census )
 {
 	lpWeldTally* t = census->at + 1;
-	t->worstFloatTicks = census->stepFloatTicks > t->worstFloatTicks ? census->stepFloatTicks : t->worstFloatTicks;
 	t->worstClipTicks = census->stepClipTicks > t->worstClipTicks ? census->stepClipTicks : t->worstClipTicks;
-	if ( census->stepExactTicks > t->worstExactTicks )
+	if ( census->stepTicks > t->worstTicks )
 	{
-		t->worstExactTicks = census->stepExactTicks;
+		t->worstTicks = census->stepTicks;
 		t->worstTick = census->tick;
 	}
-	census->stepFloatTicks = 0;
-	census->stepExactTicks = 0;
+	census->stepTicks = 0;
 	census->stepClipTicks = 0;
 }
 
-// One pair that shares no face, by both tests
+// One pair that shares no face: the weld test, and what it decided by true distance
 static void lpCensusWeld( lpWorld* w, int a, int b )
 {
 	lpWeldCensus* census = w->weldCensus;
@@ -720,40 +718,17 @@ static void lpCensusWeld( lpWorld* w, int a, int b )
 	t->examined += 1;
 
 	uint64_t t0 = lpGetTicks();
-	bool byFloat = lpShape_NearlyOverlap( sa, sb, lp_weldMargin );
-	uint64_t t1 = lpGetTicks();
-	bool exactPair = sa->planes != NULL && sb->planes != NULL;
-	bool byExact = byFloat;
 	uint64_t clipTicks = t->stats.clipTicks;
-	if ( exactPair )
-	{
-		byExact = lpShape_NearlyOverlapExact( sa, sb, LP_WELD_MARGIN_GRID, lpGetWeldWork( w ), &t->stats, NULL );
-	}
-	uint64_t t2 = lpGetTicks();
-	t->floatPairs += exactPair ? 0 : 1;
-	t->floatTicks += t1 - t0;
-	t->exactTicks += exactPair ? t2 - t1 : 0;
+	bool welds = lpShape_NearlyOverlapExact( sa, sb, LP_WELD_MARGIN_GRID, lpGetWeldWork( w ), &t->stats, NULL );
+	uint64_t t1 = lpGetTicks();
+	t->ticks += t1 - t0;
 	if ( inStep )
 	{
-		census->stepFloatTicks += t1 - t0;
-		census->stepExactTicks += exactPair ? t2 - t1 : 0;
+		census->stepTicks += t1 - t0;
 		census->stepClipTicks += t->stats.clipTicks - clipTicks;
 	}
 
-	// The float test's vertex tests alone, to tell what only its GJK finds
-	bool byVertex = false;
-	for ( int i = 0; i < sa->vertexCount && byVertex == false; ++i )
-	{
-		byVertex = lpShape_SignedDistance( sb, sa->vertices[i] ) < lp_weldMargin;
-	}
-	for ( int i = 0; i < sb->vertexCount && byVertex == false; ++i )
-	{
-		byVertex = lpShape_SignedDistance( sa, sb->vertices[i] ) < lp_weldMargin;
-	}
-	t->byGjk += byFloat && byVertex == false ? 1 : 0;
-	t->same += byFloat && byExact ? 1 : 0;
-
-	// The true distance is the tool's to give (GJK, which the engine does not call for this)
+	// The true distance is the tool's to give (GJK, which the engine does not call), in both orders: the larger
 	bool fits = census->distance != NULL && sa->vertexCount <= LP_PHYS_MAX_POINTS && sb->vertexCount <= LP_PHYS_MAX_POINTS;
 	float forth = fits ? census->distance( sa->vertices, sa->vertexCount, sb->vertices, sb->vertexCount ) : 0.0f;
 	float back = fits ? census->distance( sb->vertices, sb->vertexCount, sa->vertices, sa->vertexCount ) : 0.0f;
@@ -766,33 +741,28 @@ static void lpCensusWeld( lpWorld* w, int a, int b )
 		bin += 1;
 	}
 	census->gap = bin > 0;
-	lpWeldPair pair = { w->tick, a, b, distance };
-	bool in[lp_weldSetCount] = { byFloat, byExact, byExact && byFloat == false, byFloat && byExact == false };
-	for ( int s = 0; s < lp_weldSetCount; ++s )
+	if ( welds )
 	{
-		if ( in[s] )
+		lpWeldPair pair = { w->tick, a, b, distance };
+		t->welds += 1;
+		t->bins[bin] += 1;
+		if ( t->welds == 1 || distance > t->farthest.distance )
 		{
-			t->sets[s] += 1;
-			t->bins[s][bin] += 1;
-			if ( t->sets[s] == 1 || distance > t->farthest[s].distance )
-			{
-				t->farthest[s] = pair;
-			}
+			t->farthest = pair;
 		}
 	}
-	if ( exactPair && byExact == false && fits && distance < lp_weldMargin - 1e-4f )
+	else if ( fits && distance < lp_weldMargin - 1e-4f )
 	{
 		t->missed += 1;
 		if ( t->missed == 1 )
 		{
-			t->firstMissed = pair;
+			t->firstMissed = (lpWeldPair){ w->tick, a, b, distance };
 		}
 	}
-	if ( inStep && bin > 0 )
+	if ( inStep && bin > 0 && welds )
 	{
 		int reach = bin - 1 < 3 ? bin - 1 : 3;
-		t->gaps[0][census->parent - 1][reach] += byFloat ? 1 : 0;
-		t->gaps[1][census->parent - 1][reach] += byExact ? 1 : 0;
+		t->gaps[census->parent - 1][reach] += 1;
 	}
 }
 
@@ -830,12 +800,9 @@ void lpTryBond( lpWorld* w, int a, int b )
 		lpCensusWeld( w, a, b );
 	}
 
-	// Two exact pieces by the exact test: grown planes both ways, so neither one's faces separate the two by more than
-	// the margin (xpoly.h; milestone 11a, C7). A pair with a float piece by the float test, GJK and all.
-	bool exact = pa->shape->planes != NULL && pb->shape->planes != NULL;
-	bool near = exact ? lpShape_NearlyOverlapExact( pa->shape, pb->shape, LP_WELD_MARGIN_GRID, lpGetWeldWork( w ), NULL, NULL )
-					  : lpShape_NearlyOverlap( pa->shape, pb->shape, weldMargin );
-	if ( near )
+	// The exact test: grown planes both ways, so neither one's faces separate the two by more than the margin (xpoly.h;
+	// milestone 11a, C7)
+	if ( lpShape_NearlyOverlapExact( pa->shape, pb->shape, LP_WELD_MARGIN_GRID, lpGetWeldWork( w ), NULL, NULL ) )
 	{
 		// A weld: a nominal square patch facing from one centroid to the other
 		float v = pa->shape->volume < pb->shape->volume ? pa->shape->volume : pb->shape->volume;
@@ -1066,56 +1033,95 @@ static int lpAddDetonator( lpWorld* w, const lpDetonatorDef* def )
 	return w->detonators.count;
 }
 
-// A part's shape as an object gets it, NULL when the part makes none; extents gets its half extents (a box's own,
-// the bounds of points' exact polyhedron: no quickhull decides anything of an exact part). poly and exact (with an
-// lpXWork after it) are the caller's scratch.
-// The part made exact (milestone 11a, C5): a box from six snapped planes, points through the exact hull, on the
-// object frame's grid (xhull.h). Its shape is that polyhedron's, floats and all: a face lies within half a grid
-// unit (7.6 um) of where it was authored. A part that cannot be made exact (off the grid's +-128 m, or past the
-// polyhedron's limits) keeps its float shape (no planes: the world counts those).
-static lpShape* lpMakePartShape( const lpPartDef* part, lpPoly* poly, lpXPoly* exact, lpVec3* extents )
+// A part's shape as an object gets it: the part made exact (milestone 11a, C5), a box from six snapped planes, points
+// through the exact hull, on the object frame's grid (xhull.h). Its shape is that polyhedron's, floats and all: a face
+// lies within half a grid unit (7.6 um) of where it was authored. extents gets its half extents (a box's own, the
+// bounds of points' polyhedron). exact (with an lpXWork after it) is the caller's scratch.
+// Every piece is exact (C8): a part that cannot be made so makes no shape, and the object is refused. Returns NULL
+// when the shape is made, else what is wrong with the part, for the message.
+static const char* lpMakePartShape( const lpPartDef* part, lpXPoly* exact, lpVec3* extents, lpShape** shape )
 {
-	if ( part->pointCount == 0 )
+	*shape = NULL;
+	lpXBuild built = lpXPoly_FromPart( part, exact, (lpXWork*)( exact + 1 ), NULL );
+	if ( built == lp_xUnbounded || built == lp_xBadPlane )
 	{
-		lpPoly_MakeBox( poly, part->halfExtents, part->transform, part->material );
-		*extents = part->halfExtents;
+		return "it reaches past 128 m from its object's origin, or is not finite (an object spans +-128 m in its own "
+			   "frame: ground larger than that is several objects)";
 	}
-	else
+	if ( built == lp_xOverflow )
 	{
-		if ( lpPoly_MakeFromPoints( poly, part->points, part->pointCount, part->material ) == false )
-		{
-			return NULL;
-		}
-		lpAABB box = lpPoly_ComputeBounds( poly );
-		*extents = lpMulSV( 0.5f, lpSub( box.upperBound, box.lowerBound ) );
+		return "it has more than 128 points, or its polyhedron more than 128 vertices or 64 faces";
 	}
-	lpShape* shape = NULL;
-	if ( lpXPoly_FromPart( part, exact, (lpXWork*)( exact + 1 ), NULL ) == lp_xBuilt )
+	if ( built == lp_xBuilt )
 	{
-		shape = lpShape_CreateExact( exact );
-		if ( shape != NULL && part->pointCount > 0 )
-		{
-			*extents = lpMulSV( 0.5f, lpSub( shape->bounds.upperBound, shape->bounds.lowerBound ) );
-		}
+		*shape = lpShape_CreateExact( exact );
 	}
-	return shape != NULL ? shape : lpShape_Create( poly );
+	if ( *shape == NULL )
+	{
+		return "it has no volume (a box with an extent of zero, or points that lie in one plane)";
+	}
+	*extents = part->pointCount == 0 ? part->halfExtents
+									 : lpMulSV( 0.5f, lpSub( ( *shape )->bounds.upperBound, ( *shape )->bounds.lowerBound ) );
+	return NULL;
 }
 
-void lpBuildTemplateShapes( lpTemplate* t )
+// A part's physics hull, with how it was made; NULL and what is wrong with the part when it gets none
+static lpPhysHull* lpMakePartHull( const lpShape* shape, lpHullPath* path, const char** wrong )
+{
+	lpPhysHull* hull = lpShape_CreateHull( shape, path, NULL );
+	if ( hull == NULL )
+	{
+		*wrong = lpShape_IsThin( shape ) ? "it is thinner than 0.1 mm, which gets no physics hull"
+										 : "its polyhedron gets no physics hull";
+	}
+	return hull;
+}
+
+static void lpRefuseObject( const char* who, int part, int partCount, const char* wrong )
+{
+	fprintf( stderr, "%s: refused, parts[%d] (of %d) cannot be made: %s\n", who, part, partCount, wrong );
+}
+
+bool lpBuildTemplateShapes( lpTemplate* t )
 {
 	int count = t->def.partCount > 0 ? t->def.partCount : 1;
 	t->shapes = lpAlloc( sizeof( lpShape* ) * (size_t)count );
 	t->extents = lpAlloc( sizeof( lpVec3 ) * (size_t)count );
-	lpPoly* poly = lpAlloc( sizeof( lpPoly ) );
 	lpXPoly* exact = lpAlloc( sizeof( lpXPoly ) + sizeof( lpXWork ) );
 	t->shapes[0] = NULL;
-	for ( int i = 0; i < t->def.partCount; ++i )
+	const char* wrong = NULL;
+	int made = 0;
+	while ( made < t->def.partCount && wrong == NULL )
 	{
-		t->extents[i] = (lpVec3){ 0.5f, 0.5f, 0.5f };
-		t->shapes[i] = lpMakePartShape( t->def.parts + i, poly, exact, t->extents + i );
+		t->extents[made] = (lpVec3){ 0.5f, 0.5f, 0.5f };
+		wrong = lpMakePartShape( t->def.parts + made, exact, t->extents + made, t->shapes + made );
+		if ( wrong == NULL )
+		{
+			// The hull a spawn will build from this shape, once here: a spawn (a command, in the step) never fails
+			lpHullPath path;
+			lpPhysHull* hull = lpMakePartHull( t->shapes[made], &path, &wrong );
+			if ( hull != NULL )
+			{
+				lpPhys_DestroyHull( hull );
+			}
+		}
+		made += t->shapes[made] != NULL ? 1 : 0;
 	}
-	lpFree( poly );
 	lpFree( exact );
+	if ( wrong != NULL )
+	{
+		lpRefuseObject( "lpWorld_AddTemplate", made, t->def.partCount, wrong );
+		for ( int i = 0; i < made; ++i )
+		{
+			lpShape_Destroy( t->shapes[i] );
+		}
+		lpFree( t->shapes );
+		lpFree( t->extents );
+		t->shapes = NULL;
+		t->extents = NULL;
+		return false;
+	}
+	return true;
 }
 
 int lpCreateObject( lpWorld* w, const lpObjectDef* def )
@@ -1126,45 +1132,97 @@ int lpCreateObject( lpWorld* w, const lpObjectDef* def )
 int lpCreateObjectFrom( lpWorld* w, const lpObjectDef* def, const lpTemplate* from )
 {
 	lpGuardFp( w ); // computes in float between steps, on the caller's thread
+
+	// Every part's shape and physics hull first: an object with a part that cannot be made is refused whole, before it
+	// has touched the world. (A spawn's template was checked when it was made, so a command never fails here.)
+	typedef struct lpMadePart
+	{
+		lpShape* shape;
+		lpPhysHull* hull;
+		lpVec3 extents;
+		lpHullPath path;
+	} lpMadePart;
+	lpMadePart* made = lpAlloc( sizeof( lpMadePart ) * (size_t)( def->partCount > 0 ? def->partCount : 1 ) );
+	lpXPoly* exact = NULL; // and the room to build it in
+	const char* wrong = NULL;
+	int madeCount = 0;
+	uint64_t hullTicks = 0;
+	while ( madeCount < def->partCount && wrong == NULL )
+	{
+		lpMadePart* m = made + madeCount;
+		*m = (lpMadePart){ NULL, NULL, { 0.5f, 0.5f, 0.5f }, lp_hullPathNone };
+		if ( from != NULL )
+		{
+			// A spawn (a command, applied in the step): the shapes its template made once, copied
+			m->shape = lpShape_Clone( from->shapes[madeCount] );
+			m->extents = from->extents[madeCount];
+		}
+		else
+		{
+			if ( exact == NULL )
+			{
+				exact = lpAlloc( sizeof( lpXPoly ) + sizeof( lpXWork ) );
+			}
+			wrong = lpMakePartShape( def->parts + madeCount, exact, &m->extents, &m->shape );
+		}
+		if ( wrong == NULL )
+		{
+			uint64_t t0 = lpGetTicks();
+			m->hull = lpMakePartHull( m->shape, &m->path, &wrong );
+			hullTicks += lpGetTicks() - t0;
+		}
+		if ( wrong != NULL )
+		{
+			lpRefuseObject( "lpCreateObject", madeCount, def->partCount, wrong );
+		}
+		madeCount += 1;
+	}
+	if ( exact != NULL )
+	{
+		lpFree( exact );
+	}
+	if ( wrong != NULL )
+	{
+		for ( int i = 0; i < madeCount; ++i )
+		{
+			if ( made[i].hull != NULL )
+			{
+				lpPhys_DestroyHull( made[i].hull );
+			}
+			if ( made[i].shape != NULL )
+			{
+				lpShape_Destroy( made[i].shape );
+			}
+		}
+		lpFree( made );
+		return -1;
+	}
+	w->stats.hullMs += lpTicksToMilliseconds( hullTicks );
+
 	uint8_t kind = def->isStatic ? lp_kindStructure : lp_kindDebris;
 	int bodyIndex = lpCreateBodyInternal( w, def->transform, def->isStatic == false, kind, lp_tierFull, def->linearVelocity,
 										  def->angularVelocity, def->gravityScale );
 	int objectDetonator = lpAddDetonator( w, &def->detonator ); // shared by the parts without one of their own
 	w->bodies.data[bodyIndex].solveStress = def->solveStress && def->isStatic == false;
 
-	lpPoly* poly = NULL;
-	lpXPoly* exact = NULL; // and the room to build it in
 	int first = w->bodies.data[bodyIndex].pieces.count;
 
 	for ( int i = 0; i < def->partCount; ++i )
 	{
 		const lpPartDef* part = def->parts + i;
-		lpVec3 extents = { 0.5f, 0.5f, 0.5f };
-		lpShape* shape = NULL;
-		if ( from != NULL && from->shapes[i] != NULL )
+		lpVec3 extents = made[i].extents;
+		lpShape* shape = made[i].shape;
+		if ( made[i].path == lp_hullPathReduced )
 		{
-			// A spawn (a command, applied in the step): the shapes its template made once, copied
-			shape = lpShape_Clone( from->shapes[i] );
-			extents = from->extents[i];
+			float kept = lpPhys_GetHullVolume( made[i].hull, NULL );
+			w->reducedHulls += 1;
+			w->reducedHullVolume += kept < shape->volume ? shape->volume - kept : 0.0f;
 		}
-		else
-		{
-			if ( poly == NULL )
-			{
-				poly = lpAlloc( sizeof( lpPoly ) );
-				exact = lpAlloc( sizeof( lpXPoly ) + sizeof( lpXWork ) );
-			}
-			shape = lpMakePartShape( part, poly, exact, &extents );
-		}
-		if ( shape == NULL )
-		{
-			continue;
-		}
-		w->floatParts += shape->planes == NULL ? 1 : 0;
 
 		int pieceIndex = lpAllocPiece( w );
 		lpPiece* p = w->pieces.data + pieceIndex;
 		p->shape = shape;
+		p->hull = made[i].hull;
 		p->material = part->material;
 		p->joint = lpResolveJoint( w, part->joint, part->material );
 		p->color = part->color;
@@ -1238,16 +1296,11 @@ int lpCreateObjectFrom( lpWorld* w, const lpObjectDef* def, const lpTemplate* fr
 			p->anchorPlane = shape->faces[best].plane;
 		}
 
-		if ( lpAttachPiece( w, pieceIndex, bodyIndex ) == false )
-		{
-			lpFreePieceSlot( w, pieceIndex );
-		}
+		bool attached = lpAttachPiece( w, pieceIndex, bodyIndex ); // its hull is made: nothing to fail
+		LP_ASSERT( attached );
+		(void)attached;
 	}
-	if ( poly != NULL )
-	{
-		lpFree( poly );
-		lpFree( exact );
-	}
+	lpFree( made );
 
 	// Each source's share of the object's sources of the same channels, by volume
 	lpBody* body = w->bodies.data + bodyIndex;
@@ -1789,11 +1842,8 @@ bool lpWorld_ValidateBondGeometry( const lpWorld* w )
 		const lpShape* a = w->pieces.data[bond->a].shape;
 		const lpShape* b = w->pieces.data[bond->b].shape;
 		// lpTryBond's question, with half a centimetre to spare
-		bool exact = a->planes != NULL && b->planes != NULL;
-		work = exact && work == NULL ? lpAlloc( sizeof( lpWeldWork ) ) : work;
-		bool near = exact ? lpShape_NearlyOverlapExact( a, b, LP_WELD_CHECK_GRID, work, NULL, NULL )
-						  : lpShape_NearlyOverlap( a, b, 0.035f );
-		if ( near == false )
+		work = work == NULL ? lpAlloc( sizeof( lpWeldWork ) ) : work;
+		if ( lpShape_NearlyOverlapExact( a, b, LP_WELD_CHECK_GRID, work, NULL, NULL ) == false )
 		{
 			lpFree( work );
 			return lpFail( "bond %d joins pieces %d and %d that do not touch", i, bond->a, bond->b );

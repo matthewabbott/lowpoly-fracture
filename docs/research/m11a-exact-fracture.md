@@ -786,6 +786,8 @@ where it started.
 - **A piece with no exact form**: one that reaches past 128 m in its body's frame keeps its float shape and breaks with
   the float patterns, clips and merge, counted (`floatJobs`; none in any scene). `TestFractureAtRange` breaks pieces of
   all four patterns 120 m out exactly (0 violations, the farthest vertex at 123 m) and one reaching to 130 m in floats.
+  (Until C8b, 2026-11-28: there is no such piece now, an object with a part past the range is refused when it is
+  made, and the float patterns, clip and merge are deleted.)
 - **Physics hulls** (quickhull of the cells' floats, until C6), **welds** (GJK, until C7), **bonds by contact**
   (`lpShape_Contact`, for cells without shared tags), **render meshes**.
 
@@ -2332,6 +2334,97 @@ jobs, replay to their digests).
 Recorded with it: the traced cause of GJK's two answers and the two variants' table, in `extern/box3d/PATCHES.md`'s
 known issue; the roadmap's milestone 12, which weighs the exact cell.
 
+### C8b: every piece exact, and the float path gone (2026-11-28; no hash changes)
+
+The plan's (1) and the rest of its (2). All 24 hashes are the same (strict-solver), and the 14 recordings of C7a
+(14,356 jobs, written at snapshot version 4) replay to their digests with the float path deleted: on the runs
+nothing ever took it. The core loses 1,628 lines (`tools/size.py`: 32,940 to 31,312): `fracture.c` 2,047 to 990,
+`poly.c` 1,092 to 705, `xvoronoi.c` 424 to 334; `bench/fractures.c` 1,848 to 1,183.
+
+*The refusal.* `lpCreateObject` makes every part's exact shape and its physics hull before it touches the world. If
+one part cannot be made, the whole object is refused: it returns -1, nothing of the object exists (no body, no
+piece, no detonator; the hash is the same as before the call), and one line on stderr names the part and the limit,
+for example `lpCreateObject: refused, parts[0] (of 1) cannot be made: it reaches past 128 m from its object's
+origin, or is not finite (an object spans +-128 m in its own frame: ground larger than that is several objects)`.
+The limits: within 128 m of the object's origin on every axis and finite; at most 128 points, and a polyhedron of at
+most 128 vertices and 64 faces; a volume (not a box with an extent of zero, not points in one plane: the points part
+quickhull once failed on is refused here, by the exact hull); at least 0.1 mm thick (the dust rule: thinner gets no
+physics hull). `lpWorld_AddTemplate` refuses the same parts the same way (-1, no template), so a spawn command,
+which copies its template's shapes, never fails for its parts. `lpf.h` says it at `lpPartDef`, `lpObjectDef`,
+`lpCreateObject` and `lpWorld_AddTemplate`: an object spans +-128 m in its own frame, and ground or a structure
+larger than that is several objects side by side, each with its own transform. `lpWorld.floatParts` is gone: there
+is nothing to count.
+
+*What went.* From `fracture.c`: the float Voronoi and grain cells, the radial, masonry and snap patterns, the float
+keeper merge with its volume bound, the float chips, and the job's `exact` flag; `lpFracture_RunPattern` now is the
+job's pattern stage for tools and tests (`lpXFracture` on the job's exact parent). From `poly.c`: the float clip
+with its plane shift and its tolerance counters (`lpPoly_Clip`, `lpPoly_ClipCounted`, `lpClipStats`),
+`lpPoly_MakeFromPoints`, `lpShape_NearlyOverlap` (the float weld test, with its GJK), `lpShape_CreateHullQuick`,
+`lpShape_Translate`. With them: `lpFractureInput.tolerance`, `lpStats.planeShifts`, the stats `floatJobs`,
+`hullsQuick`, `hullFailsLarge` and the per-caller clip counts, `lp_hullPathQuick`, the float tiling check in
+`fcheck.c`, `lpXVoronoi_Check` (C2's go/no-go check, which only the bench mode called). `lpTryBond` and
+`lpWorld_ValidateBondGeometry` ask the exact weld test alone; `lpShape_CreateHull` has one way, the shape's faces.
+What stays in floats is what C5 listed without its third item: the draws and the masonry plan, the fates of cells,
+bonds between former neighbours by `lpShape_Contact` (C8d), render meshes.
+
+*Quickhull and GJK* are out of `phys.h`. `src/phys_extra.h` declares the two (`lpPhys_CreateHull`,
+`lpPhys_HullDistance`) as extras of the Box3D backend, and the build refuses a file under `src/`, `include/lpf/`,
+`scenes/` or `app/` that includes it (a scan at configure time, beside the one that keeps Box3D's headers in the
+backend; tried with an include in `world.c`: CMake stops and names the file). Who includes it: `bench/welds.c` (the
+census's true distance), and the tests through `test/test_quick.h` (`TestQuickhullThin`, `TestGjkFlatTetrahedron`,
+the weld fuzzes' GJK truth, and the hull comparisons of `TestWeldedHull` and `TestHullFromFaces`).
+
+*The job's snapshot* is version 5: no tolerance, no exact flag. The reader still takes versions 3 and 4 (the flag
+must be 1: a float job's recording is refused), so C7a's recordings stay a proof; C8e's are written at 5.
+
+*The census* (`lpf_bench --check-welds`, `lpWorld_SetWeldCensus`) counts the engine's test alone: pairs tried, by a
+shared face, examined, welded; the welds by true distance in eight bins with the farthest named; what decided each
+direction; the time and the worst step's; the step's welds across a gap by how the parent held the neighbour (the
+owner's question reads these); a pair within the margin and refused (exit 5). The columns of the float test (same,
+new, lost) went with it. The keep at period 4, 300 ticks, 1 and 8 workers alike: when it is made 532 examined and
+532 welded (farthest 2.50 cm); in the step 9,111 tried, 5,681 by a face, 3,430 examined, 1,367 welded (792 touching,
+14 to 1 mm, 137 to 1 cm, 393 to 3 cm, 31 beyond, the farthest 4.41 cm), none within the margin refused.
+
+*The bench* loses `--exact-voronoi` and `--exact-merge` (each timed an exact stage against the float one it
+replaced; their numbers are in C2, C2b and C5 above) and the float columns of `--check-fractures`;
+`tools/check-fractures.py` prints clips (all exact), cuts not made, merges, hulls and bonds, and its hull table has
+no quickhull column.
+
+*The tests.*
+
+- `TestClipBox` and `TestClipFuzz` (the float clip) are gone, as is the float half of `TestXClipCost`. The exact
+  clip has its own (`TestXClipFuzz`, `TestXHalfSpaces`, suite geom).
+- The pattern tests (`TestImpactPattern`, `TestGrainPattern`, `TestRadialPattern`, `TestMasonryGrid`,
+  `TestFractureDeterminism`, `TestFractureFuzz`, `TestSiteDrawsGiveUp`, the debris suite's) called `lpFracture` on a
+  float polyhedron. They now build the job a piece would give (`test/test_pattern.h`: the parent made exact from its
+  corners, the job's frame at its centre, the grain snapped, the masonry grid at the frame's origin) and run the
+  engine's pattern stage. Their cells tile the exact parent to 1e-5 of its volume where the float cells were asked
+  for 1e-3 (the fuzz's worst is 4.1e-7, float rounding of exact tilings). `TestMasonryGrid` has 91 cells where it
+  had 43: its band plan is now laid about the impact, as a piece's is (the old test left the plan's impact at the
+  grid's origin); the row F4 reads "more than 10 and no more than a job holds".
+- Test shapes that were cut with the float clip (`TestHullFromFaces`' cut boxes, the thin plates and wedges of
+  `TestQuickhullThin` and `TestWeldedHullThin`) are cut with the exact clip; a plate thinner than the grid is cut in
+  its own frame scaled up by a power of two and scaled back.
+- `TestFractureAtRange` is the test of both halves of the limit. Four pieces 120 m from their object's origin break
+  by every pattern exactly (43 jobs, 261 cells, 0 violations, tiling within 2.9e-16, the farthest vertex at 123 m).
+  Then the refusals, each -1 with its line: a wall whose far end is at 130 m, a 300 m ground slab as one part, a
+  points part in one plane, a good part with a detonator beside a bad one, the same as a template, a part 0.04 mm
+  thick; after them the world has the bodies, pieces, detonators, templates and hash it had, and takes the good part
+  alone as an object and as a template.
+- `TestGroundOfTwoObjects` (new; outcome S15 of the catalogue): two static slabs of 60 by 200 m end to end, each its
+  own object, 400 m of ground. A car at full throttle over the seam for five seconds and its twin on one slab both
+  go 69.24 m and reach 27.79 m/s, their heights and speeds the same to the printed digit all the way; a crate
+  dropped across the seam rests at y 0.3000 and its twin at 0.2999. Nothing marks the seam.
+- The vehicle tests' own ground was too long for one object in three places (a 500 m strip, a 300 m square, a 320 m
+  strip): the strips are objects of at most 200 m end to end now (`AddStrip`), the square is 240 m.
+  `TestWheelHighSpeedStable` crosses two seams at 40 m/s with a bounce of 0.000 m.
+- `TestWeldCensus` asserts the census's own numbers (every weld made with the keep within 3 cm, none in the step in
+  the last bin, none within the margin refused) and that the run's hash is the run's without it.
+
+Gates: the full suite on gcc, clang, the portable int128 build, ASan and with asserts on; 1, 4 and 8 workers
+identical; `check-fractures.py --strict` exit 0 at 1 and 8 workers with C7b's counts; the catalogue at 208 tests,
+118 in the contract, 0 problems; potato-pc's `lpf_test`.
+
 ## What is left, and the owner's decisions for it (2026-10-07; written down 2026-11-27)
 
 These decisions lived only in a session's private notes until the move to the Spark. Steps C5 to C8 are as planned
@@ -2448,10 +2541,10 @@ hashes, and the lead's answers at its end). The commits:
 
 - C8a, done 2026-11-28, no hash changes ("C8a" above): a points part's extents from the exact form, the census's
   distance handed in, the bounds filter of a job's exact bonds at a grid unit, the bond's least area named.
-- C8b: every piece exact (an object with a part that cannot be made exact is refused when it is made); the float
-  fracture path, the float clip with its plane shift, the float weld test and their tests and bench modes go;
-  quickhull and GJK leave `phys.h` for a header of backend extras that only tests and the bench include. No hash
-  changes.
+- C8b, done 2026-11-28, no hash changes ("C8b" above): every piece exact (an object with a part that cannot be made
+  exact is refused when it is made); the float fracture path, the float clip with its plane shift, the float weld
+  test and their tests and bench modes are gone; quickhull and GJK left `phys.h` for a header of backend extras
+  that only tests and the bench include.
 - C8c: which kept cells stay anchored, by the exact plane (the piece carries its anchor as an `lpIPlane`). All 24
   hashes change in state, for the field's form; no decision changes.
 - C8d: authored parts' shared faces, measured; built only if two rules at creation fix all 804, else the float

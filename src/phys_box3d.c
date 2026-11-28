@@ -4,6 +4,7 @@
 // data is index + 1 (0 for none), and reports are re-ordered here into our own total order.
 
 #include "phys.h"
+#include "phys_extra.h"
 
 #include "core.h"
 
