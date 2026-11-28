@@ -98,8 +98,9 @@ xvfb-run -a -s "-screen 0 1920x1080x24" build/gcc-release/bin/sandbox --scene lu
 ```
 
 Visual checks: run the sandbox with `--frames N --screenshot path --hide-ui` (optionally `--camera x,y,z,yawDeg,pitchDeg`)
-and look at the PNG; on the Spark, under `xvfb-run` as above. gcc-release skips the sandbox (a CMake warning) until the
-X11/GL -dev packages are installed; until then use `LPF_SANDBOX=build/sandbox-linux/b/bin/sandbox`. Multiplayer checks:
+and look at the PNG; on the Spark, under `xvfb-run` as above (Mesa's llvmpipe; the Spark has no desktop). The Linux
+presets build the sandbox when the X11/GL -dev packages are there (on the Spark since 2026-11-28); without them CMake
+warns, naming what is missing, and skips it (after installing them run `cmake --preset <name>` again). Multiplayer checks:
 `python3 tools/coop.py launch`, then drive each player's window by its requests
 (`coop.py help` says how the sandbox plays), step the shared clock, and read `coop.py shot` and `coop.py all state`;
 several agents can each play one player with `coop.py turn pK N`.
