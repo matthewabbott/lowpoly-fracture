@@ -96,7 +96,9 @@ differs.
 - Sibling bonds of Voronoi cells come from face tags (a lookup, no polygon clipping); cells of the other patterns
   share a face where they hold one exact plane (no tolerance; milestone 11a, C7). Bonds to former neighbours
   use 2D polygon overlap of coplanar opposing faces; parts that meet at an angle (roof on gable) are welded if they
-  touch within 3 cm. A new object's parts are paired by a sweep along x and bonded in the order of a double loop over
+  touch within 3 cm: for two exact pieces that is decided exactly, with no GJK (neither one's faces, pushed out 3 cm,
+  separate the two: `lpShape_NearlyOverlapExact`, milestone 11a, C7; `lpf_bench --check-welds` counts it against the
+  float test). A new object's parts are paired by a sweep along x and bonded in the order of a double loop over
   its parts, so bond indices do not depend on the sweep.
 - Damage model: an impact of energy E and radius R delivers `E (1 - d/R)^2 / (pi R^2)` J/m^2 at distance d. A piece
   refractures above its material's `fractureEnergy`; a bond loses that much health and breaks at zero. Strengths

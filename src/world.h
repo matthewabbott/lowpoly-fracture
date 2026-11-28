@@ -370,10 +370,12 @@ typedef struct lpBond
 //
 // Every pair lpTryBond tries, by the float weld test (lpShape_NearlyOverlap) and by the exact one
 // (lpShape_NearlyOverlapExact), with the pair's true distance (GJK) and each test's time. It counts and never
-// decides: a world with a census steps as one without.
+// decides: a world with a census steps as one without. Since C7b the exact test is lpTryBond's own for two exact
+// pieces, so "new" and "lost" say what the float test would have done with the pairs the run really had.
 
-// lpTryBond's weld margin (3 cm) in grid units, rounded up: the exact test's
+// lpTryBond's weld margin (3 cm) in grid units, rounded up: the exact test's. And lpWorld_ValidateBondGeometry's 3.5 cm
 #define LP_WELD_MARGIN_GRID 1967
+#define LP_WELD_CHECK_GRID 2294
 
 #define LP_WELD_BINS 8 // true distances: to 0.1 mm, 1 mm, 1 cm, 3 cm, 3.5 cm, 4.25 cm, 6 cm, farther
 

@@ -1955,11 +1955,12 @@ none that GJK takes refused. The float test takes 100 of those pairs that both w
 The parts of the 13 scenes (C3's G5) still weld the same by both: 1,590 of 1,972.
 
 **Found by the fuzz: Box3D's GJK can say 0 for two solids well apart.** One pair in four million (two 8-vertex cells
-0.75 m apart, 48 m from the origin): `b3ShapeDistance` returns distance 0 with both closest points at
-(1024, -128, 128), and 0.748 m with the two shapes exchanged; the same at the origin. It is in `PATCHES.md`'s known
-issues, not patched. It is the float weld test's last word today (for a pair whose bounds are within 3 cm and whose
-vertex tests fail), so such a pair would be welded; none of the ladder's 18,877 examined pairs has two GJK answers
-(the census asks both orders and counts them). After C7b only a pair with a float piece asks GJK at all.
+0.75 m apart, 48 m from the origin): `b3ShapeDistance` returns distance 0 with both closest points at (1024, -128,
+128), and 0.748 m with the two shapes exchanged; the same at the origin. It was recorded in `PATCHES.md`'s known
+issues and patched the same day by the lead (307fa24: `b3SolveSimplex4`'s inside region asks for four coordinates of
+one sign; no hash changes). It is the float weld test's last word today (for a pair whose bounds are within 3 cm and
+whose vertex tests fail), so such a pair would be welded; none of the ladder's 18,877 examined pairs has two GJK
+answers (the census asks both orders and counts them). After C7b only a pair with a float piece asks GJK at all.
 
 **The census** (`lpWorld_SetWeldCensus`, `src/world.h`; `lpf_bench --check-welds`, `bench/welds.c`). Every pair
 `lpTryBond` tries, when an object is made and in the step: by a shared face or examined; the float test and the
@@ -2020,6 +2021,81 @@ weld / weld across a gap: walls 23 / 3 / 6, town 75 / 16 / 33, pile 5 / 0 / 0, l
 40, ruins 3 / 1 / 1, keep 284 / 17 / 106, barrage 208 / 51 / 121, siege 700 / 60 / 304, yard 1 / 0 / 0, track 2 /
 0 / 0. Stone is mostly the first kind, logs wholly the last (their parts are authored apart). With the exact test
 the three are 1,398, 182 and 629 of 2,209. Nothing is changed by this count.
+
+### C7b: the switch (2026-11-28; eight hashes change)
+
+`lpTryBond` asks the exact test (`lpShape_NearlyOverlapExact` at 1,967 grid units) of two exact pieces, and
+`lpWorld_ValidateBondGeometry` asks the same question at 3.5 cm (2,294 units). A pair with a float piece keeps
+`lpShape_NearlyOverlap`, GJK and all; no run has one. No GJK and no float decides a weld between exact pieces any
+more; the census goes on asking the float test and says what it would have done.
+
+**Hashes.** Eight rungs change, state and solver, as the design said: walls, town, lumber, tower, ruins, keep,
+barrage, siege. Each has welds the two tests take differently (below), and the runs part from the first one. Pile,
+yard, track and mech keep theirs at 1 and 8 workers: their step's welds are the same by both tests (68, 8, 2 and
+1). Nothing changes when objects are made (1,535 welds, the same pairs).
+
+**The census after the switch** (`lpf_bench --check-welds`, twelve rungs, the runs as they are now). In the step
+16,702 pairs examined; the exact test welds 9,405; the float test would have welded 9,401 of those pairs; 9,345 the
+same, 60 the float test would have refused, 56 it would have taken that are refused now. Every pair truly within 3
+cm is welded (9,286; none within the margin refused). Beyond 3 cm:
+
+| rung | welds | of them beyond 3 cm: now (farthest) | the float test, same pairs (farthest) | only now / only the float test |
+|---|---|---|---|---|
+| walls | 265 | 2 (3.1 cm) | 4 (6.6) | 0 / 2 |
+| town | 1,077 | 3 (3.5) | 0 (2.9) | 3 / 0 |
+| lumber | 159 | 3 (3.1) | 0 (1.6) | 3 / 0 |
+| tower | 1,167 | 8 (3.7) | 15 (6.2) | 4 / 11 |
+| ruins | 24 | 0 (1.8) | 1 (4.2) | 0 / 1 |
+| keep | 871 | 31 (4.2) | 26 (5.7) | 13 / 8 |
+| barrage | 3,295 | 11 (3.7) | 6 (5.4) | 7 / 2 |
+| siege | 2,468 | 61 (5.0) | 63 (10.7) | 30 / 32 |
+| all twelve | 9,405 | 119 (5.0) | 115 (10.7) | 60 / 56 |
+
+By distance the 119 are 87 under 3.5 cm, 25 under 4.25, 7 under 6 and none farther; the float test's 115 would have
+been 65, 25, 22 and 3. So the count beyond the margin is the same and its tail is gone: the farthest weld is 5.0
+cm where it was 10.7 (13.8 on the runs of the design). What stays beyond 3 cm is what grown planes take by
+construction, an edge or corner of each facing the other.
+
+**Cost.** In `lpTryBond`, one worker, ms over 600 ticks (worst step), the exact test now against the float test on
+the same pairs: walls 0.50 / 0.32 (0.08 / 0.07), town 1.33 / 0.49 (0.12 / 0.05), lumber 0.63 / 0.19, tower 2.61 /
+1.76 (0.16 / 0.10), keep 3.09 / 2.46 (0.34 / 0.27), barrage 5.30 / 2.30 (0.39 / 0.13), siege 8.28 / 6.32 (0.38 /
+0.31): C7a's forecast, and 0.26 ms at most in a worst step. On the ladder it does not show. Medians of seven
+fragment scales, step avg (worst tick) ms, C7a / C7b, the machine otherwise idle:
+
+| rung | 1 worker | 2 workers | 8 workers |
+|---|---|---|---|
+| walls | 0.54 / 0.53 (5.0 / 5.0) | 0.52 / 0.52 (3.8 / 3.7) | 0.48 / 0.48 (3.6 / 3.4) |
+| keep | 3.10 / 3.18 (12.8 / 13.6) | 3.04 / 3.04 (10.2 / 10.8) | 2.80 / 2.77 (8.7 / 9.1) |
+| barrage | 6.73 / 6.64 (13.7 / 13.1) | 4.97 / 4.95 (10.9 / 10.2) | 4.09 / 4.08 (9.3 / 9.5) |
+| siege | 8.77 / 8.64 (22.4 / 21.5) | 6.47 / 6.45 (16.1 / 15.9) | 5.28 / 5.33 (13.4 / 12.5) |
+| town | 1.96 / 1.92 (6.6 / 7.2) | 1.73 / 1.73 (6.2 / 6.0) | 1.61 / 1.63 (5.9 / 6.1) |
+| tower | 1.73 / 1.73 (7.3 / 8.0) | 1.45 / 1.43 (6.1 / 6.2) | 1.16 / 1.16 (5.6 / 6.0) |
+| pile | 1.26 / 1.26 (5.5 / 5.7) | 1.16 / 1.14 (4.1 / 4.7) | 0.86 / 0.82 (3.8 / 3.6) |
+| lumber | 0.09 / 0.09 (1.4 / 1.4) | 0.11 / 0.11 (1.1 / 1.4) | 0.13 / 0.14 (1.5 / 1.7) |
+
+Every difference is inside the seven runs' spread (keep's worst tick at one worker 12.4 to 13.6 before, 12.9 to
+14.1 after; tower's 6.5 to 9.2 and 6.1 to 10.0); pile is the same simulation and moves as much. Counts stay where
+they were (keep 260 and 262 fractures, barrage 1,990 and 1,981, siege 691 and 690, town 621 and 620 at the median).
+
+**S5's 108 perturbed runs** (sixth set; the tower's hash changed). The tower comes down in 108 of 108 (646 of 648
+over six sets). Highest stone 7.98 m (seed 99, a stump: 2 cm under the limit, flagged and the limit not raised; it
+was 4.35 m in the fifth set, as seeds 44 and 55 were 7.86 and 7.79 in theirs and 2.9 to 4.6 since), the next 6.31;
+ten runs over 5 m. At 20 s nothing moves in 103 runs, one body at most. Fastest above the ground: median 24.9,
+largest 34.0 m/s (seed 106); 41.5 before (seed 83, the squeezed block, whose run peaks at 22.7 m/s now).
+Largest gain in a step after the shots: median 9.3, the five largest 13.4, 13.6, 13.8, 15.5 and 23.1 (seed 24: a
+0.099 m^3 block born at tick 154, from 4.7 to 27.8 m/s in the step of tick 168 at 2 m up, under the falling
+tower: the squeezed block's kind, under the 25 m/s limit, so the outcome holds in all 108). No limit is passed in
+this set.
+
+**The catalogue.** All 117 contract tests pass as they are and no row's wording moves; S5's row has the sixth set.
+The full suite passes with asserts on (the clip run behind every checked answer of the engine's own welds).
+
+**Contact sheets** (before C7a's binary, after C7b's; F19, S5, keep, siege, town, tower under bombardment; looked
+at): F19's four frames are the same files byte for byte (that script's run has no weld the tests take
+differently), and so are three of S5's four (the fourth differs in bytes and not to the eye): the scripted tower
+falls the same way to the same heap; keep, siege, town and tower have the same craters, breaches and
+spread of rubble, differing as two runs of a chaotic scene do (single stones, which roof plank lies where). I saw
+no piece hanging in the air and none held to a wall across a gap in either.
 
 ## What is left, and the owner's decisions for it (2026-10-07; written down 2026-11-27)
 
@@ -2120,10 +2196,12 @@ reviewed 2026-11-28 ("C7: the design" above, with the lead's five answers at its
   exact check on vertices in front of the clip (0 disagreements in 2,000,027 fuzzed pairs, and in 1,500,019 with
   the clip asserted behind every check); the weld census (`lpf_bench --check-welds`); a job's bonds by exact plane
   identity (14,356 recorded jobs replay to their digests). Nothing in the step asks the exact weld test yet.
-- **C7b, the switch:** `lpTryBond` asks the exact test of two exact pieces, the validator with it at 3.5 cm; a pair
-  with a float piece keeps the float test. Eight hashes change (walls, town, lumber, tower, ruins, keep, barrage,
-  siege: 51 welds new and 73 lost of 9,565 on those runs); pile, yard, track and mech should keep theirs. Expected
-  cost at one worker: 3 ms over barrage's 600 ticks, at most 0.26 ms in a worst step.
+- **C7b, done 2026-11-28, eight hashes change** ("C7b" above): `lpTryBond` asks the exact test of two exact pieces,
+  the validator with it at 3.5 cm; a pair with a float piece keeps the float test. Walls, town, lumber, tower,
+  ruins, keep, barrage and siege change; pile, yard, track and mech keep theirs. On the runs as they are now 9,405
+  welds in the step, 60 the float test would refuse and 56 it would have taken, all beyond 3 cm; the farthest weld
+  is 5.0 cm (10.7 by the float test). The ladder does not move; S5 holds in 108 of 108 (seed 99 leaves a stump of
+  7.98 m, under the limit by 2 cm: flagged).
 - **For the owner, counted in C7a and not changed:** 2,231 of the step's 9,565 welds join pieces more than 0.1 mm
   apart; the fractured parent held that neighbour by a face for 1,404 of them, by a touching weld for 185, by a weld
   across a gap for 642. A rule "a child welds across a gap only where its parent was welded across one" keeps 29%.
@@ -2136,9 +2214,13 @@ reviewed 2026-11-28 ("C7: the design" above, with the lead's five answers at its
   when an object is made: how many of the 804 face bonds that are not on exactly opposite planes it fixes (keep 672,
   a grid unit apart; town 132, a turned part's normal off an axis by 2^-23), and whether a turned part's normal can
   be made exact. Decide with those numbers; not taken if a tolerance stays in `lpTryBond` anyway.
-- Quickhull and GJK move from the physics backend into a geometry module of our own. Box3D's GJK can return 0 for
-  two solids well apart (found by C7a's fuzz; `extern/box3d/PATCHES.md`): after C7b only a pair with a float piece
-  asks it, and whether float pieces weld by the vertex tests alone is decided here.
+- Quickhull and GJK move from the physics backend into a geometry module of our own. Since C7b only a pair with a
+  float piece asks GJK for a weld; whether float pieces weld by the vertex tests alone is decided here.
+- Box3D's GJK: the false zero for two solids well apart (found by C7a's fuzz) is closed (307fa24,
+  `b3SolveSimplex4`; `extern/box3d/PATCHES.md`, local patches). What is left is its missing convergence test (one
+  order of two shapes can overestimate the distance: 8 of 1.8 million calls on the ladder, all in CCD's time of
+  impact, the worst 7.1 cm against 6.0): C8 measures a convergence test, which would likely change hashes, or
+  leaves it recorded in `PATCHES.md`'s known issues.
 - C8 decides whether mass and inertia come from the exact form (`b3Body_SetMassData`), so the weld never touches
   mass. The refusal half of that question is answered: Box3D's sums are in double since 2026-11-28, so no hull is
   refused for its mass. What is left for C8 is whose solid is weighed: the welded hull's, as now (within 7.8e-5 of

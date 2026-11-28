@@ -829,7 +829,12 @@ void lpTryBond( lpWorld* w, int a, int b )
 		lpCensusWeld( w, a, b );
 	}
 
-	if ( lpShape_NearlyOverlap( pa->shape, pb->shape, weldMargin ) )
+	// Two exact pieces by the exact test: grown planes both ways, so neither one's faces separate the two by more than
+	// the margin (xpoly.h; milestone 11a, C7). A pair with a float piece by the float test, GJK and all.
+	bool exact = pa->shape->planes != NULL && pb->shape->planes != NULL;
+	bool near = exact ? lpShape_NearlyOverlapExact( pa->shape, pb->shape, LP_WELD_MARGIN_GRID, lpGetWeldWork( w ), NULL, NULL )
+					  : lpShape_NearlyOverlap( pa->shape, pb->shape, weldMargin );
+	if ( near )
 	{
 		// A weld: a nominal square patch facing from one centroid to the other
 		float v = pa->shape->volume < pb->shape->volume ? pa->shape->volume : pb->shape->volume;
@@ -1767,6 +1772,7 @@ bool lpWorld_Validate( const lpWorld* w )
 
 bool lpWorld_ValidateBondGeometry( const lpWorld* w )
 {
+	lpWeldWork* work = NULL;
 	for ( int i = 0; i < w->bonds.count; ++i )
 	{
 		const lpBond* bond = w->bonds.data + i;
@@ -1776,10 +1782,17 @@ bool lpWorld_ValidateBondGeometry( const lpWorld* w )
 		}
 		const lpShape* a = w->pieces.data[bond->a].shape;
 		const lpShape* b = w->pieces.data[bond->b].shape;
-		if ( lpShape_NearlyOverlap( a, b, 0.035f ) == false )
+		// lpTryBond's question, with half a centimetre to spare
+		bool exact = a->planes != NULL && b->planes != NULL;
+		work = exact && work == NULL ? lpAlloc( sizeof( lpWeldWork ) ) : work;
+		bool near = exact ? lpShape_NearlyOverlapExact( a, b, LP_WELD_CHECK_GRID, work, NULL, NULL )
+						  : lpShape_NearlyOverlap( a, b, 0.035f );
+		if ( near == false )
 		{
+			lpFree( work );
 			return lpFail( "bond %d joins pieces %d and %d that do not touch", i, bond->a, bond->b );
 		}
 	}
+	lpFree( work );
 	return true;
 }

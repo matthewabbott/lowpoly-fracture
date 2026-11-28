@@ -1070,7 +1070,8 @@ section of the fallen tower gains 38.6 m/s in one step (tick 179, body 605) when
 from its body; the contact's four points carry 2900 N s between them, three of them at 8 to 16 cm of separation.
 And on the track (the ladder's own run at that commit): a wheel torn off at tick 255 is run over by its own 1.7 t
 car and leaves downward at 58.6 m/s (tick 292). The same class: a light body between heavy ones in the step a body
-is born or dies.
+is born or dies. At C7b's 108 runs (seed 24) a 0.1 m^3 block born at tick 154 goes from 4.7 to 27.8 m/s in the step
+of tick 168, 2 m up under the falling tower: the same kind, under S5's limit.
 
 Where the deep overlap after a split comes from (measured at C6b, `docs/research/m11a-exact-fracture.md`): not the
 physics hull (cells of one fracture job never overlap by more than 2 um at birth without the keeper merge), but

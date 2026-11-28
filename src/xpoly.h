@@ -265,7 +265,8 @@ bool lpXPoly_NearlyOverlap( const lpXPoly* a, const lpXPoly* b, int64_t margin, 
 // A plane's growth for a margin (grid units, at most 2^20): the least integer t > margin |n|
 int64_t lpXPoly_Growth( const lpIPlane* plane, int64_t margin );
 
-// The same answer for two shapes with their exact forms (lpTryBond's weld test, world.c), mostly without a clip. Each
+// The same answer for two shapes with their exact forms, mostly without a clip: lpTryBond's weld test for two exact
+// pieces (world.c; at 1,967 grid units, 3 cm) and lpWorld_ValidateBondGeometry's (at 3.5 cm) since C7b. Each
 // direction is first decided on a's own exact vertices (its triples' meeting points) against b's grown planes, exactly:
 //   - a vertex of a strictly inside every grown plane of b: a point of a in b's open grown region, so a keeps a volume
 //     around it there. a reaches b;

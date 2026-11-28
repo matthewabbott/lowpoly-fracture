@@ -3,7 +3,8 @@
 // lpTryBond tries, when an object is made and in the step, by the float weld test and by the exact one: welds the
 // same, new and lost, by the pair's true distance; what decided the exact test (its check on vertices, or a clip) and
 // what each test cost; and the step's welds across a gap by how the fractured parent was bonded to that neighbour.
-// It counts and never decides: the run's hash is the run's without it.
+// It counts and never decides: the run's hash is the run's without it. The exact test is the engine's for two exact
+// pieces (C7b), so new and lost are what the float test would have changed.
 #pragma once
 
 #include "world.h"

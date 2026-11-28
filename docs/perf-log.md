@@ -1335,3 +1335,23 @@ Details in `docs/research/m11a-exact-fracture.md` ("C7a").
   step), with a float filter 7.7 (0.52); built, with the exact check, 5.26 (0.39).
 - When objects are made (ten scenes): 0.25 ms by the float test, 1.07 by the exact one, once.
 - The bonds stage of the recorded jobs with exact identity: barrage 3.0 ms before and after, town 1.0, walls 0.5.
+
+## 2026-11-28 milestone 11a C7b: welds between exact pieces by the exact test (eight hashes change)
+
+`lpTryBond` asks `lpShape_NearlyOverlapExact` of two exact pieces (grown planes both ways, 3 cm), the validator
+the same at 3.5 cm; a pair with a float piece keeps the float test with its GJK. Hashes change on walls, town,
+lumber, tower, ruins, keep, barrage and siege (state and solver: welds the two tests take differently, 60 and 56
+of 9,405 on the runs as they are now, all beyond 3 cm); pile, yard, track and mech keep theirs. Details in
+`docs/research/m11a-exact-fracture.md` ("C7b").
+
+- In `lpTryBond`, one worker on the Spark, ms over 600 ticks (worst step), exact test / the float test on the same
+  pairs: walls 0.50 / 0.32, town 1.33 / 0.49, lumber 0.63 / 0.19, tower 2.61 / 1.76, keep 3.09 / 2.46 (0.34 /
+  0.27), barrage 5.30 / 2.30 (0.39 / 0.13), siege 8.28 / 6.32 (0.38 / 0.31).
+- The ladder, medians of seven fragment scales, step avg (worst tick) ms, C7a / C7b. One worker: walls 0.54 / 0.53
+  (5.0 / 5.0), keep 3.10 / 3.18 (12.8 / 13.6), barrage 6.73 / 6.64 (13.7 / 13.1), siege 8.77 / 8.64 (22.4 / 21.5),
+  town 1.96 / 1.92 (6.6 / 7.2), tower 1.73 / 1.73 (7.3 / 8.0), pile 1.26 / 1.26 (5.5 / 5.7), lumber 0.09 / 0.09.
+  Two workers: 0.52 / 0.52 (3.8 / 3.7), 3.04 / 3.04 (10.2 / 10.8), 4.97 / 4.95 (10.9 / 10.2), 6.47 / 6.45 (16.1 /
+  15.9), 1.73 / 1.73 (6.2 / 6.0), 1.45 / 1.43 (6.1 / 6.2), 1.16 / 1.14 (4.1 / 4.7), 0.11 / 0.11. Eight: 0.48 / 0.48
+  (3.6 / 3.4), 2.80 / 2.77 (8.7 / 9.1), 4.09 / 4.08 (9.3 / 9.5), 5.28 / 5.33 (13.4 / 12.5), 1.61 / 1.63 (5.9 / 6.1),
+  1.16 / 1.16 (5.6 / 6.0), 0.86 / 0.82 (3.8 / 3.6), 0.13 / 0.14. All inside the seven runs' spread; pile, the same
+  simulation in both, moves as much.

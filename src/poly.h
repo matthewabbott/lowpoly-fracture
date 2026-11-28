@@ -142,7 +142,9 @@ float lpShape_SignedDistance( const lpShape* shape, lpVec3 point );
 float lpShape_FaceArea( const lpShape* shape, int faceIndex, lpVec3* centroid );
 
 // True if the shapes overlap or come within `margin` of each other. Catches authored parts that meet at an angle
-// (roof on a gable) where there is no shared coplanar face.
+// (roof on a gable) where there is no shared coplanar face. In floats, with GJK behind its vertex tests: since
+// milestone 11a's C7 the engine asks it only of a pair with a float piece (two exact pieces: lpShape_NearlyOverlapExact,
+// xpoly.h), and the weld census of what it would have said.
 bool lpShape_NearlyOverlap( const lpShape* a, const lpShape* b, float margin );
 
 // True if the boxes overlap or are within `margin` of each other on every axis
