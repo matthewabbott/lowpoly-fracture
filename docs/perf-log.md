@@ -1000,3 +1000,31 @@ barrage, siege and town, quiet laptop, MSVC (clang-cl in brackets), before and a
 - The exact clip's cost was its face walk's mispredicted branches and the bisector's 64-bit gcd, not copying vertices.
 - MSVC x64's rounding: 20 to 12 ns a coordinate to float, 24 to 10 to the grid (branchless conversions there only).
 - Jobs that leave their piece whole: the merged-whole ones skip their physics hull; every job's site draws are cheaper.
+
+## 2026-11-27 the low-end machine: potato-pc
+
+The owner's old PC is the low-end benchmark machine, near the floor in docs/goals.md: an i5-4670 (Haswell, 4 cores,
+4 threads, 3.4 GHz, AVX2, no AVX-512), 8 GB, a GTX 780 Ti (Kepler, driver 456.71, D3D feature level 11_0, Vulkan) beside
+an Intel HD 4600, Windows 10 20H2, power plan High performance, idle when measured. Its binaries are cross-built on the
+Spark (clang-cl 18 and lld-link, MSVC CRT 14.44 and SDK 10.0.26100 from xwin, static CRT; `tools/remote.py`) at
+9886aa6. Every hash and stress solver hash of the ladder equals `bench/hashes.json` at 1, 2 and 4 workers, and
+`lpf_test` passes (50 s, against 23 s on the Spark). Step avg ms, 600 ticks, best of 3 (`bench/timings/potato-pc.json`); the
+Spark's gcc 13 build of the same commit, run alongside other agents' work (load about 3 of 20 cores); the laptop's
+MSVC baseline from 8e3a349, an older commit (town and barrage break more since):
+
+| rung | potato 1 / 2 / 4 | Spark 1 / 2 | laptop 1 / 8 |
+|---|---|---|---|
+| walls | 0.72 / 0.55 / 0.50 | 0.38 / 0.38 | 0.70 / 0.47 |
+| town | 3.92 / 2.78 / 2.38 | 2.07 / 2.04 | 3.42 / 2.03 |
+| pile | 2.23 / 1.45 / 1.01 | 1.23 / 1.12 | 2.06 / 0.87 |
+| tower | 3.72 / 2.44 / 1.82 | 1.96 / 1.59 | 3.02 / 1.39 |
+| keep | 6.77 / 5.36 / 4.75 | 3.55 / 3.26 | 6.39 / 4.61 |
+| barrage | 10.74 / 7.34 / 5.93 | 5.67 / 4.14 | 8.41 / 4.41 |
+| siege | 19.25 / 14.02 / 11.65 | 10.65 / 7.78 | 17.13 / 9.37 |
+
+- At one worker the old i5 is within about 10% of the laptop's i7-10870H where the work is the same (walls, pile,
+  keep), and about half the Spark's speed. Four workers give 1.4 to 2.2 times one (siege 1.65, barrage 1.81).
+- The heaviest rung fits a 60 Hz frame on average at 4 workers (siege 11.7 ms), but its p95 is 20.7 ms and its max
+  34.7 ms: on the floor machine, sustained siege-level destruction is where the frame budget goes.
+- The sandbox renders on the 780 Ti (`remote.py shot`, a scheduled task in the logged-on session): the town at
+  1600x900, 14k triangles, 2.6 ms a frame.
