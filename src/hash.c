@@ -436,6 +436,7 @@ static uint64_t lpHashWheelElement( const lpWorld* w, int wi )
 	LP_FIELD( h, wh->hubVelocity );
 	LP_FIELD( h, wh->bodyOmega );
 	LP_FIELD( h, wh->stressForce );
+	LP_FIELD( h, wh->stressPoint );
 	LP_FIELD( h, wh->recheckTick );
 	return lpMix64( h );
 }

@@ -349,7 +349,9 @@ static int TestWheelSplitHalfRolls( void )
 	return 0;
 }
 
-// Wheels load a structure they stand on: a heavy truck breaks a plank bridge a light car crosses
+// Wheels load a structure they stand on: a heavy truck breaks a plank bridge a light car crosses. Checked over the
+// chassis's thickness in steps of 0.1 m: 864 to 1728 kg cross and break nothing, 2160 to 4752 kg (all that reach the
+// span in 7 s) break it, 8 of 8. Before a wheel asked for a check as it rolled along the span, 2 of those 8 did.
 static int TestWheelLoadsBridge( void )
 {
 	float masses[2] = { 0.0f, 0.0f };

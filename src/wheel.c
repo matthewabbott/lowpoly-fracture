@@ -33,6 +33,7 @@
 #define LP_WHEEL_ZETA 0.5f			  // default damping ratio
 #define LP_WHEEL_RIM 8				  // points of the tyre's cast shape
 #define LP_WHEEL_RECHECK_TICKS 30	  // a structure under a wheel is re-checked at most this often for a changed load
+#define LP_WHEEL_RECHECK_DISTANCE 1.0f // and when the wheel has rolled this far over it (m): the load is somewhere else
 
 lpWheelDef lpDefaultWheelDef( void )
 {
@@ -351,8 +352,9 @@ static void lpApplyImpulse( lpVec3* v, lpVec3* omega, float invMass, lpMatrix3 i
 	*omega = lpAdd( *omega, lpMulMV( invI, lpCross( r, impulse ) ) );
 }
 
-// A structure under a wheel carries its load: check it again when the load has changed by a quarter since, or moved
-// to another structure (like a link's pull, at most every 30 steps)
+// A structure under a wheel carries its load: check it again when the load has changed by a quarter since, moved to
+// another structure, or rolled a metre over this one (the same weight at the middle of a span is another load than
+// at its end); like a link's pull, at most every 30 steps
 static void lpRecheckGround( lpWorld* w, lpWheel* wh, lpVec3 force )
 {
 	int ground = -1;
@@ -364,6 +366,8 @@ static void lpRecheckGround( lpWorld* w, lpWheel* wh, lpVec3 force )
 	float change = lpLength( lpSub( force, wh->stressForce ) );
 	bool changed = ground != wh->stressBody ||
 				   change > 0.25f * lpMaxFloat( lpLength( force ), lpLength( wh->stressForce ) ) + 10.0f;
+	lpVec3 rolled = ground >= 0 ? lpSubPos( wh->contactPoint, wh->stressPoint ) : lpVec3_zero;
+	changed = changed || lpLengthSquared( rolled ) > LP_WHEEL_RECHECK_DISTANCE * LP_WHEEL_RECHECK_DISTANCE;
 	if ( changed == false || ( wh->recheckTick != 0 && w->tick + 1 < wh->recheckTick + LP_WHEEL_RECHECK_TICKS ) )
 	{
 		return;
@@ -380,6 +384,7 @@ static void lpRecheckGround( lpWorld* w, lpWheel* wh, lpVec3 force )
 	}
 	wh->stressForce = ground >= 0 ? force : lpVec3_zero;
 	wh->stressBody = ground;
+	wh->stressPoint = ground >= 0 ? wh->contactPoint : ( lpPos ){ 0.0f, 0.0f, 0.0f };
 }
 
 // The tyre solve of one chassis body's grounded wheels (list[0..count), in wheel order), then the forces

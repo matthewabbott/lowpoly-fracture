@@ -162,6 +162,7 @@ typedef struct lpWheel
 	lpVec3 bodyOmega;
 	lpVec3 stressForce; // what its ground structure was last re-checked for (world)
 	int stressBody;		// that structure (-1: none)
+	lpPos stressPoint;	// and where on it the wheel stood then (world)
 	uint64_t recheckTick;
 	bool sliding;	// its grip gave at the last solve: it slides on with less
 	float friction; // of the ground
