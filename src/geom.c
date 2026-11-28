@@ -8,11 +8,6 @@
 #include <intrin.h>
 #endif
 
-static uint64_t lpAbs64( int64_t x )
-{
-	return x < 0 ? 0u - (uint64_t)x : (uint64_t)x;
-}
-
 // The number of trailing zero bits of x > 0
 static int lpTrailingZeros64( uint64_t x )
 {
@@ -35,7 +30,7 @@ static int lpTrailingZeros64( uint64_t x )
 
 // Stein's binary gcd: Euclid's answer (a gcd is unique) without a division. Euclid's 64-bit remainders (40 to 90 cycles
 // each on x64) made a bisector cost about 140 ns, 15 classifications (milestone 11a, C2b). gcd(0, b) = b.
-static uint64_t lpGcd64( uint64_t a, uint64_t b )
+uint64_t lpGcd64( uint64_t a, uint64_t b )
 {
 	if ( a == 0 || b == 0 )
 	{

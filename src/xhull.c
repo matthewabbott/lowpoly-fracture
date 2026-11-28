@@ -38,34 +38,6 @@ int lpGeom_Orient( const int32_t a[3], const int32_t b[3], const int32_t c[3], c
 	return lpHullSide( n, a, d, wide );
 }
 
-static int lpComparePoints( const int32_t a[3], const int32_t b[3] )
-{
-	for ( int i = 0; i < 3; ++i )
-	{
-		if ( a[i] != b[i] )
-		{
-			return a[i] < b[i] ? -1 : 1;
-		}
-	}
-	return 0;
-}
-
-static uint64_t lpHullGcd( uint64_t a, uint64_t b )
-{
-	while ( b != 0 )
-	{
-		uint64_t r = a % b;
-		a = b;
-		b = r;
-	}
-	return a;
-}
-
-static uint64_t lpHullAbs( int64_t x )
-{
-	return x < 0 ? 0u - (uint64_t)x : (uint64_t)x;
-}
-
 // ---- the hull ----
 
 enum
@@ -285,7 +257,7 @@ void lpGeom_SortPoints( const int32_t ( *points )[3], int count, uint8_t* order 
 	for ( int i = 0; i < count; ++i )
 	{
 		int j = i - 1;
-		while ( j >= 0 && lpComparePoints( points[order[j]], points[i] ) > 0 )
+		while ( j >= 0 && lpGeom_ComparePoints( points[order[j]], points[i] ) > 0 )
 		{
 			order[j + 1] = order[j];
 			j -= 1;
@@ -330,7 +302,7 @@ lpHullKind lpGeom_HullTriangulateSorted( const int32_t ( *points )[3], int count
 #if !defined( NDEBUG ) || defined( LP_FORCE_ASSERT )
 	for ( int k = 1; k < count; ++k )
 	{
-		int c = lpComparePoints( points[order[k - 1]], points[order[k]] );
+		int c = lpGeom_ComparePoints( points[order[k - 1]], points[order[k]] );
 		LP_ASSERT( c < 0 || ( c == 0 && order[k - 1] < order[k] ) );
 	}
 #endif
@@ -340,7 +312,7 @@ lpHullKind lpGeom_HullTriangulateSorted( const int32_t ( *points )[3], int count
 	for ( int k = 0; k < count; ++k )
 	{
 		const int32_t* q = points[order[k]];
-		if ( m > 0 && lpComparePoints( p[m - 1], q ) == 0 )
+		if ( m > 0 && lpGeom_ComparePoints( p[m - 1], q ) == 0 )
 		{
 			continue;
 		}
@@ -743,7 +715,7 @@ lpXBuild lpXPoly_FromHull( const lpGeomHull* hull, lpXPoly* out, lpXWork* work )
 bool lpGeomHull_FacePlane( const lpGeomHull* hull, int f, lpIPlane* plane )
 {
 	const lpHullFace* face = hull->faces + f;
-	uint64_t g = lpHullGcd( lpHullGcd( lpHullAbs( face->n[0] ), lpHullAbs( face->n[1] ) ), lpHullAbs( face->n[2] ) );
+	uint64_t g = lpGcd64( lpGcd64( lpAbs64( face->n[0] ), lpAbs64( face->n[1] ) ), lpAbs64( face->n[2] ) );
 	int64_t n[3];
 	for ( int i = 0; i < 3; ++i )
 	{

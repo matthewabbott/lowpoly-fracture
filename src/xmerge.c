@@ -33,18 +33,6 @@ static bool lpXHolds( const lpIPlane* plane, const lpXPoly* other )
 	return true;
 }
 
-static int lpXComparePoints( const int32_t a[3], const int32_t b[3] )
-{
-	for ( int i = 0; i < 3; ++i )
-	{
-		if ( a[i] != b[i] )
-		{
-			return a[i] < b[i] ? -1 : 1;
-		}
-	}
-	return 0;
-}
-
 // The hull vertex at grid point p (the hull's vertices are sorted), or -1
 static int lpXHullVertexAt( const lpGeomHull* hull, const int32_t p[3] )
 {
@@ -52,7 +40,7 @@ static int lpXHullVertexAt( const lpGeomHull* hull, const int32_t p[3] )
 	while ( lo <= hi )
 	{
 		int mid = ( lo + hi ) / 2;
-		int c = lpXComparePoints( hull->points[mid], p );
+		int c = lpGeom_ComparePoints( hull->points[mid], p );
 		if ( c == 0 )
 		{
 			return mid;
@@ -98,7 +86,7 @@ bool lpXMerge_PairSorted( const lpXPoly* a, const int32_t ( *gridA )[3], const u
 		int i = 0, j = 0, k = 0;
 		while ( i < na && j < nb )
 		{
-			if ( lpXComparePoints( gridA[orderA[i]], gridB[orderB[j]] ) <= 0 )
+			if ( lpGeom_ComparePoints( gridA[orderA[i]], gridB[orderB[j]] ) <= 0 )
 			{
 				order[k++] = orderA[i++];
 			}

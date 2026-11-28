@@ -87,6 +87,13 @@ static inline bool lpIPlane_Equal( const lpIPlane* a, const lpIPlane* b )
 // A total order (n_x, n_y, n_z, then d): -1, 0 or 1. Zero exactly when the planes are equal.
 int lpIPlane_Compare( const lpIPlane* a, const lpIPlane* b );
 
+// |x| without overflow, and the greatest common divisor (gcd( 0, b ) = b): what makes a plane canonical
+static inline uint64_t lpAbs64( int64_t x )
+{
+	return x < 0 ? 0u - (uint64_t)x : (uint64_t)x;
+}
+uint64_t lpGcd64( uint64_t a, uint64_t b );
+
 // The plane is in range (|n_i| <= A, n != 0, it meets the grid's range) and canonical (gcd 1)
 bool lpIPlane_IsValid( const lpIPlane* plane );
 

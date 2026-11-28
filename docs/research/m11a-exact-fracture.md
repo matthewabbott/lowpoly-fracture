@@ -3200,6 +3200,11 @@ recordings' digests are the same after each. The core's size is `tools/size.py`'
   that go into `lpFractureStats` stay) and the merge's (`profile` and its two timers, `repeated`, `bridgesMade`, the
   `exact` scratch array, the `merged` tally); `lpXClipStats.unchanged`. The core: 29,540 lines to 29,416.
 
+- **Duplicates.** `lpHullGcd` and `lpHullAbs` (`xhull.c`) were `lpGcd64` and `lpAbs64` (`geom.c`) again, Euclid's
+  loop for Stein's: a gcd is unique, so a hull face's plane is the same. `geom.h` gives the two now.
+  `lpComparePoints` (`xhull.c`) and `lpXComparePoints` (`xmerge.c`) are one `lpGeom_ComparePoints` in `xhull.h`. The
+  core: 29,416 lines to 29,391.
+
 ## What is left, and the owner's decisions for it (2026-10-07; written down 2026-11-27)
 
 These decisions lived only in a session's private notes until the move to the Spark. Steps C5 to C8 are as planned
