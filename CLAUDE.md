@@ -54,39 +54,49 @@ a track only when a decision needs its detail.
 | `app/net/` | lockstep co-op, outside the core: transports (`net.c`: TCP, in memory, and `lpFault`: a link delayed or stalled, for tests) and the protocol (`lockstep.c`: session handshake, the host's clock, one packet a tick, hash reports, a mismatch followed down over the wire); `bench/pair.c` runs it headless (`lpf_bench --host 7777` / `--join host:7777`, `--inject-desync`, `--net-delay ms,jitter`, `--net-stall tick,ms`, `--leave-at tick`) |
 | `bench/main.c` | headless benchmark: `lpf_bench --scene town --workers 1,8 --json out.json` (`--check-hash`: the kept hash against a full one every tick) |
 | `bench/fractures.c` | the bench's fracture tools (src/fcheck.h does the work): `--check-fractures` validates every job of a run and counts what they did (exit 5 on an exactness violation, 6 when worker counts disagree), `--record-fractures path` writes every job's snapshot and digest, `--replay-fractures path [--job k] [--repeat n]` runs recorded jobs alone (same or differs, stage times best of n, the slowest jobs), and with `--exact-voronoi` the exact Voronoi stage against the float one |
-| `test/` | `lpf_test` runs everything; `lpf_test stress` runs one suite (`poly`, `fracture`, `world`, `debris`, `stress`, `links`, `vehicles`, `systems`, `rigs`, `geom`), `lpf_test stress TestKeepBreach` one test. Each test has a kind (outcome, determinism: the contract; mechanism; timing): `--contract`, `--kind k`, `--list`, `--check-catalogue docs/catalogue.md`. `test/coop/*.py`: co-op scenarios in sandbox windows, driven by agents' tools (`python tools/coop.py test`; local, Windows) |
-| `app/sandbox/` | sokol + imgui sandbox: tools, record and replay, co-op (`--host 7777` / `--join host:7777`, lockstep through app/net), driving and walking (`drive.cpp`: keys to recorded controls, chase camera, a mech's strikes and grabs), renderer (vertex pulling; wheels drawn from their state), PNG screenshots; the control port (`control.h`, `--control 0`): an agent drives a window over loopback, one request a line, JSON back (keys, the camera, the clock held and stepped, turns, screenshots with or without the panel, state) |
-| `tools/` | `build.ps1`, `devenv.ps1` (MSVC environment), `check-determinism.ps1` (headless), `bench.ps1` (ladder), `check-fractures.ps1` (`--check-fractures` on keep, barrage, siege and town at 1 and 8 workers; `-Record`), `get-shdc.ps1`, `catalogue-shots.ps1` (the catalogue's contact sheets), `ref-frames.ps1` (reference clips beside them), `coop.py` (agent-driven co-op: launch one sandbox window per player, send them requests, step or take turns, screenshots side by side, the scenarios; `python tools/coop.py help`) |
+| `test/` | `lpf_test` runs everything; `lpf_test stress` runs one suite (`poly`, `fracture`, `world`, `debris`, `stress`, `links`, `vehicles`, `systems`, `rigs`, `geom`), `lpf_test stress TestKeepBreach` one test. Each test has a kind (outcome, determinism: the contract; mechanism; timing): `--contract`, `--kind k`, `--list`, `--check-catalogue docs/catalogue.md`. `test/coop/*.py`: co-op scenarios in sandbox windows, driven by agents' tools (`python3 tools/coop.py test`) |
+| `app/sandbox/` | sokol + imgui sandbox (GL 4.3 core on X11 on Linux, D3D11 on Windows, no macOS): tools, record and replay, co-op (`--host 7777` / `--join host:7777`, lockstep through app/net), driving and walking (`drive.cpp`: keys to recorded controls, chase camera, a mech's strikes and grabs), renderer (vertex pulling; wheels drawn from their state), PNG screenshots; the control port (`control.h`, `--control 0`): an agent drives a window over loopback, one request a line, JSON back (keys, the camera, the clock held and stepped, turns, screenshots with or without the panel, state) |
+| `tools/` | Python 3, stdlib only, Linux and Windows (`lpftools.py`: presets, `.exe`, the MSVC environment from vswhere): `build.py` (configure, build, `--test`, `--shaders`), `shaders.py` (sokol-shdc; `--check` reports a stale header), `bench.py` (the ladder; importable for remote results), `check-determinism.py` (headless), `check-fractures.py` (`--check-fractures` on keep, barrage, siege and town at 1 and 8 workers; `--record`), `catalogue-shots.py` (the catalogue's contact sheets), `ref-frames.py` (reference clips beside them), `size.py` (the core in tokens), `coop.py` (agent-driven co-op: launch one sandbox window per player, its own Xvfb when there is no display, send them requests, step or take turns, screenshots side by side, the scenarios; `python3 tools/coop.py help`), `remote.py` (Windows test machines: setup / build / test / bench / shot / run / info on potato-pc, cross-built at a commit; shots go through a scheduled task in the logged-on session) |
+| `cmake/windows-clangcl-xwin.cmake` | the cross toolchain: Windows x64 binaries built here with clang-cl and lld-link against the MSVC CRT and SDK that xwin splats (`tools/remote.py setup`) |
 | `lab/gpu/` | the GPU lab: research for milestone 11's arithmetic decision (float dialect or block-scaled integers), outside the engine, its build and its CI; read only for GPU work (`lab/gpu/README.md`). `lab.py` generates the kernels on Windows, builds, runs E11 and the toy (`toy/DESIGN.md`, `toy/NOTES.md`) and checks hashes, locally or over ssh; results per machine in `results/`, the record in `docs/research/m11-gpu-lab.md` |
-| `bench/baseline.json` | committed benchmark baseline that `tools/bench.ps1` compares against |
+| `bench/hashes.json`, `bench/timings/` | the ladder's baseline (`tools/bench.py`): hashes and counts, the same on every machine; timings per machine (`<machine>.json`: `spark-d683` the dev box, `laptop` the old i7-10870H, `potato-pc` the low-end i5-4670) |
 | `scripts/` | replay scripts of commands for the sandbox and `lpf_bench --script` (`tick[:peer] tool origin dir`, `tick drive vehicle throttle brake steer handbrake`, `tick walk rig forward strafe turn crouch`, `tick reach rig limb active x y z`, `tick grab rig limb`, `tick impact origin dir radius energy [impulse]`; the full list in `scenes/script.h`) |
 | `docs/` | goals (the north star, the kinds of game the engine serves, the feel), the outcome catalogue (`catalogue.md`: the contract, every outcome with its test or contact sheet in `catalogue/`), references (clips to aspire to; links only), feasibility, architecture, determinism rules, materials catalog, roadmap, perf log, multiplayer research (milestone 7's decisions; evidence in `docs/research/`) |
 
-## Commands (PowerShell; run from the repo root)
+## Commands (bash; run from the repo root)
 
-```powershell
-pwsh tools/build.ps1 -Test                      # build msvc-release, run all tests
-pwsh tools/build.ps1 -Preset msvc-asan -Test    # ASan build and tests, with lpf asserts on
-pwsh tools/build.ps1 -Shaders                   # after editing app/sandbox/shaders/scene.glsl
-pwsh tools/check-determinism.ps1 -Scene walls -Script scripts/walls_demo.txt   # 1/4/8 workers must match (headless)
-build/msvc-release/bin/lpf_test.exe --contract                 # the outcome catalogue's tests (docs/catalogue.md)
-build/msvc-release/bin/lpf_bench.exe --scene mech --script scripts/mech_arms.txt --period 0 --ticks 900 --dump 600:build/s.json
-pwsh tools/bench.ps1 -Repeat 3                  # perf ladder vs bench/baseline.json; exit 3 if a sim hash changed
-pwsh tools/check-fractures.ps1 -Record          # fracture checks on four rungs; recordings in build/fractures/ (report only until 11a's C5)
-build/msvc-release/bin/lpf_bench.exe --replay-fractures build/fractures/barrage.lpfr --repeat 3   # recorded jobs alone; --job k for one
-pwsh tools/bench.ps1 -StrictSolver              # also exit 3 if a stress solver hash changed (solver refactors)
-build/msvc-release/bin/lpf_bench.exe --scene pile --workers 1,8
-build/msvc-release/bin/lpf_bench.exe --scene town --period 3 --ticks 300 --check-hash   # the kept hash against a full one
-build/msvc-release/bin/lpf_bench.exe --scene town --ticks 300 --host 7777   # then, in a second shell: --join 127.0.0.1:7777
-python tools/coop.py launch --scene track --players 2   # agent-driven co-op windows, held; then p1 key V tap, step 30, shot, stop
-python tools/coop.py test                               # the co-op scenarios in test/coop (windows, so local only)
-build/msvc-release/bin/lpf_bench.exe --scene town --period 3 --ticks 600 --twin warm:200 --repair motion,warm,sleep
+Development happens on Linux (the Spark, `spark-d683`); Windows machines are test targets, reached by cross-built
+binaries over ssh. On Windows the same Python tools work (`python tools/build.py` builds `msvc-release`, `.exe` paths).
+
+```bash
+python3 tools/build.py --test                   # build gcc-release, run all tests (presets: gcc-debug, clang-release, gcc-portable)
+python3 tools/build.py --preset gcc-asan --test # ASan + UBSan (UB fails the test), lpf asserts on; clang-asan too
+python3 tools/shaders.py                        # after editing app/sandbox/shaders/scene.glsl (or build.py --shaders)
+python3 tools/check-determinism.py --scene walls --script scripts/walls_demo.txt   # 1/4/8 workers must match (headless)
+build/gcc-release/bin/lpf_test --contract                 # the outcome catalogue's tests (docs/catalogue.md)
+build/gcc-release/bin/lpf_bench --scene mech --script scripts/mech_arms.txt --period 0 --ticks 900 --dump 600:build/s.json
+python3 tools/bench.py --repeat 3               # perf ladder vs bench/; exit 3 if a sim hash changed; --update records this machine
+python3 tools/check-fractures.py --record       # fracture checks on four rungs; recordings in build/fractures/ (report only until 11a's C5)
+build/gcc-release/bin/lpf_bench --replay-fractures build/fractures/barrage.lpfr --repeat 3   # recorded jobs alone; --job k for one
+python3 tools/bench.py --strict-solver          # also exit 3 if a stress solver hash changed (solver refactors)
+build/gcc-release/bin/lpf_bench --scene pile --workers 1,8
+build/gcc-release/bin/lpf_bench --scene town --period 3 --ticks 300 --check-hash   # the kept hash against a full one
+build/gcc-release/bin/lpf_bench --scene town --ticks 300 --host 7777   # then, in a second shell: --join 127.0.0.1:7777
+python3 tools/coop.py launch --scene track --players 2   # agent-driven co-op windows, held; then p1 key V tap, step 30, shot, stop
+python3 tools/coop.py test                               # the co-op scenarios in test/coop
+build/gcc-release/bin/lpf_bench --scene town --period 3 --ticks 600 --twin warm:200 --repair motion,warm,sleep
 python lab/gpu/lab.py run --machine win-laptop --quick   # the GPU lab (after lab.py gen and lab.py build); remote HOST for the Spark
-build/msvc-release/bin/sandbox.exe --scene lumber --script scripts/lumber_demo.txt --frames 120 --screenshot build/shots/x.png --hide-ui
+build/gcc-release/bin/sandbox --scene town               # on a desktop
+python3 tools/remote.py test potato-pc                    # lpf_test on the low-end Windows PC, cross-built at HEAD (-c REV)
+python3 tools/remote.py bench potato-pc --workers 1,2,4 --repeat 3   # its ladder, compared here (--update: bench/timings/potato-pc.json)
+python3 tools/remote.py shot potato-pc --scene town      # a sandbox screenshot taken there
+xvfb-run -a -s "-screen 0 1920x1080x24" build/gcc-release/bin/sandbox --scene lumber --script scripts/lumber_demo.txt --frames 120 --screenshot build/shots/x.png --hide-ui
 ```
 
 Visual checks: run the sandbox with `--frames N --screenshot path --hide-ui` (optionally `--camera x,y,z,yawDeg,pitchDeg`)
-and look at the PNG. Multiplayer checks: `python tools/coop.py launch`, then drive each player's window by its requests
+and look at the PNG; on the Spark, under `xvfb-run` as above. gcc-release skips the sandbox (a CMake warning) until the
+X11/GL -dev packages are installed; until then use `LPF_SANDBOX=build/sandbox-linux/b/bin/sandbox`. Multiplayer checks:
+`python3 tools/coop.py launch`, then drive each player's window by its requests
 (`coop.py help` says how the sandbox plays), step the shared clock, and read `coop.py shot` and `coop.py all state`;
 several agents can each play one player with `coop.py turn pK N`.
 
@@ -97,15 +107,16 @@ several agents can each play one player with `coop.py turn pK N`.
   PCG32 seeded from state, index-order iteration, total-order sorts, what the physics engine reports acted on in our
   own order, no side effects inside one call's arguments or one initializer, `lpFloatToInt` for unbounded
   conversions, pure parallel jobs, nothing reads the camera or the clock. A refactor that is meant to be
-  behaviour-preserving must keep the `lpf_bench` hashes identical (`tools/bench.ps1` checks them; `-StrictSolver` for
+  behaviour-preserving must keep the `lpf_bench` hashes identical (`tools/bench.py` checks them; `--strict-solver` for
   the stress solver's state too). The `determinism` CI (GitHub Actions, 14 legs, on every push to `sandbox`) checks
   every OS, CPU and compiler; read a run with `gh run list` / `gh run view`.
 - Performance: every per-step cap is a count, never a time budget. Log before and after numbers in docs/perf-log.md.
 - Stress solver changes: the oracle tests (`lpf_test stress TestKeepLocalHit`, `TestDriftSmallStructures`,
   `TestKeepBreach`, `TestKeepHole`) check every judgement on a reduced system against an exact solve.
 - Gotchas: the agent harness turns `\n` inside Bash heredocs and inline python strings into real newlines, so write C
-  string escapes with the Edit or Write tools. ASan binaries need the MSVC runtime on PATH: dot-source
-  `tools/devenv.ps1` first.
+  string escapes with the Edit or Write tools. Windows: the tools set up MSVC themselves, but a hand-run
+  msvc-asan binary needs the MSVC runtime on PATH (a developer prompt); a sandbox started over ssh has no desktop and
+  crashes, so start it through a one-shot scheduled task in the logged-on session.
 - Never commit `.env` (API keys), `refs/` (third-party reference art), `build/` or `tools/bin/`.
 - The engine is MIT. The games live in their own repositories under their own, more restrictive licences: never put
   game code, game assets, game-specific policy or game pitches here (docs name the games only neutrally, e.g. "a
