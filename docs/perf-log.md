@@ -1161,3 +1161,47 @@ within 3e-5 of 1, never under load (the commit before) / the default / always un
   at 16): its jobs are masonry and wood, which the rules barely touch (182 pieces left whole in 600 ticks).
 - `bench/hashes.json` and `bench/timings/spark-d683.json` updated: walls, town, pile, tower, yard, keep, barrage and
   siege change; lumber, ruins, track and mech do not.
+
+## 2026-11-28 milestone 11a C5: the speed pass (no hash changes)
+
+Five changes to the exact fracture job that give the answers it gave (`docs/research/m11a-exact-fracture.md`, "The
+speed pass"): refused merge pairs remembered, the hull's points sorted once per cell, the pre-reject bound on cached
+face areas, rounding from the ratios a polyhedron keeps, and a double filter in front of the exact side test. All 24
+hashes of the ladder are identical (`tools/bench.py --strict-solver`), and every recorded job replays to its digest.
+
+- Recorded jobs replayed alone (Spark, gcc 13, job CPU ms a rung, best of 3 rounds of `--repeat 5`), c897ee8 on its
+  own recording / C5d / now: walls 7.5 / 14.2 / 12.5, keep 67.3 / 52.0 / 40.2, barrage 102.3 / 126.6 / 113.2, siege
+  193.3 / 122.4 / 96.6, town 29.7 / 27.5 / 24.6. Never under load (`--full-jobs 48`), C5d / now: walls 10.2 / 9.0,
+  keep 65.7 / 51.4, barrage 125.3 / 108.5, siege 175.6 / 136.7, town 30.9 / 27.5. By stage on the barrage, c897ee8 /
+  C5d / now: pattern 23.0 / 35.4 / 32.1, merge 52.6 / 57.5 / 47.9, hulls 21.6 / 26.6 / 26.7 (quickhull: C6's).
+- Walls reads +67% at scale 1 because that run makes 342 jobs against 237; over seven fragment scales the job count
+  is 237 to 303 on c897ee8 and 233 to 342 now (medians 264 and 278), and a job costs 31 us never under load against
+  32.
+- Step ms, medians of seven runs at fragment scales within 3e-5 of 1, c897ee8 / C5d / now, avg (worst tick):
+  - 1 worker: walls 0.51 / 0.57 / 0.56 (3.3 / 6.5 / 5.4), keep 3.63 / 3.36 / 3.34 (17.4 / 16.3 / 14.6), barrage 6.85 /
+    6.71 / 6.65 (15.4 / 14.0 / 13.9), siege 10.67 / 8.53 / 7.65 (35.0 / 21.6 / 19.7), town 2.15 / 1.90 / 1.90 (9.1 /
+    7.0 / 6.4).
+  - 2 workers: walls 0.49 / 0.55 / 0.57 (3.2 / 4.6 / 4.9), keep 3.23 / 3.07 / 3.15 (12.3 / 11.8 / 11.2), barrage 5.20 /
+    5.62 / 5.17 (11.1 / 11.5 / 10.6), siege 8.02 / 6.55 / 6.53 (27.0 / 16.7 / 16.1), town 1.98 / 1.85 / 1.73 (7.1 /
+    6.4 / 6.0).
+  - 8 workers: walls 0.46 / 0.52 / 0.52 (3.2 / 5.0 / 4.1), keep 2.96 / 2.94 / 2.92 (10.5 / 9.6 / 8.9), barrage 4.13 /
+    4.12 / 4.05 (9.4 / 9.5 / 9.0), siege 6.23 / 5.29 / 5.20 (20.5 / 12.7 / 12.3), town 1.74 / 1.68 / 1.65 (6.2 / 6.3 /
+    5.9).
+- `lpPlanImpacts` (C5d's plan of a step's full jobs), timed inside the step at 1 worker: 14.6 us a step on the keep
+  (8.7 ms over 600 steps and 1426 impacts, half a percent of its 2.9 ms step), 3 us on walls, 14 on the town, 42 to 51
+  on the barrage, 78 on the siege. The keep's 2.97 against 2.80 ms at C5d was its spread, not the plan.
+- potato-pc (i5-4670, cross clang-cl, this commit's code, best of 3 runs at scale 1), step ms avg / p95 / worst tick,
+  never under load (`--full-jobs 48`) and at the default of 16; its hashes are the Spark's at both settings:
+
+  | rung | 1 worker, never | 1 worker, 16 | 4 workers, never | 4 workers, 16 |
+  |---|---|---|---|---|
+  | walls | 1.00 / 2.18 / 5.8 | 1.16 / 2.38 / 8.2 | 0.68 / 1.65 / 5.2 | 0.77 / 1.79 / 5.6 |
+  | keep | 6.61 / 11.83 / 25.7 | 6.33 / 11.28 / 24.5 | 4.81 / 8.91 / 15.9 | 4.60 / 8.45 / 14.8 |
+  | barrage | 12.66 / 17.91 / 26.2 | 12.68 / 18.39 / 23.1 | 6.39 / 9.91 / 14.3 | 6.68 / 10.79 / 13.0 |
+  | siege | 18.47 / 31.80 / 51.3 | 15.57 / 25.47 / 36.8 | 11.12 / 19.47 / 30.2 | 9.51 / 15.79 / 22.8 |
+  | town | 3.55 / 7.07 / 14.7 | 3.48 / 7.08 / 10.9 | 2.25 / 4.62 / 7.7 | 2.19 / 4.57 / 7.1 |
+
+  On the floor machine the default takes 28% off the siege's worst tick at one worker and 25% at four (16% and 14%
+  off its average), a quarter off the town's worst tick at one worker, and nothing off the keep's (a blast there makes
+  fewer than 16 jobs). Walls at 16 is another run than walls never under load (342 jobs against 290; see above). Only
+  the siege's worst ticks pass a 60 Hz frame at four workers.

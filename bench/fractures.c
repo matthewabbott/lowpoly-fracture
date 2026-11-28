@@ -1726,6 +1726,7 @@ int lpBenchExactMerge( const char* path, int onlyJob, int repeat )
 				xstats.tried += one.tried;
 				xstats.tooBig += one.tooBig;
 				xstats.prerejected += one.prerejected;
+				xstats.repeated += one.repeated;
 				xstats.hulls += one.hulls;
 				xstats.flat += one.flat;
 				xstats.tooFull += one.tooFull;
@@ -1785,11 +1786,13 @@ int lpBenchExactMerge( const char* path, int onlyJob, int repeat )
 			fstats.mergeTried, fstats.mergeTooBig, fstats.mergePrerejected, fstats.mergeHulls, fstats.mergeAccepted,
 			fstats.mergeRetagged, fstats.mergeBridges, outFloat, (long long)floatFaces, floatMaxFaces, (long long)floatVertices,
 			floatMaxVertices, floatMs );
-	printf( "  exact merge: tried %d, too big %d, pre-rejected %d, exact hulls %d (flat %d), too full %d, kept out %d, "
+	printf( "  exact merge: tried %d, too big %d, refused before %d, pre-rejected %d, exact hulls %d (flat %d), too full %d, "
+			"kept out %d, "
 			"overflows %d, unbounded %d, accepted %d (faces kept %d, bridges %d of %d made; accepted pieces up to %d faces, %d "
 			"vertices); cells out %d: faces %lld (max %d), vertices %lld (max %d); %.2f ms (each job's best, summed): ratio "
 			"%.2f\n",
-			xstats.tried, xstats.tooBig, xstats.prerejected, xstats.hulls, xstats.flat, xstats.tooFull, xstats.keptOut,
+			xstats.tried, xstats.tooBig, xstats.repeated, xstats.prerejected, xstats.hulls, xstats.flat, xstats.tooFull,
+			xstats.keptOut,
 			xstats.overflows, xstats.unbounded, xstats.accepted, xstats.planesKept, xstats.bridges, xstats.bridgesMade,
 			xstats.maxFaces, xstats.maxVertices, outExact, (long long)exactFaces, exactMaxFaces, (long long)exactVertices,
 			exactMaxVertices, exactMs, floatMs > 0.0 ? exactMs / floatMs : 0.0 );

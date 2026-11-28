@@ -1530,6 +1530,99 @@ static int TestCanonicalRounding( void )
 }
 
 // The rounding's cost per coordinate (fast path and exact path), printed only
+// lpIVertex_ClassifyFrom's own test: true when the sum in doubles is clear of zero by more than its error
+static bool ClearOfPlane( const lpDPlane* doubles, const double ratio[3] )
+{
+	double p0 = doubles->n[0] * ratio[0], p1 = doubles->n[1] * ratio[1], p2 = doubles->n[2] * ratio[2];
+	return fabs( p0 + p1 + p2 - doubles->d ) > ( fabs( p0 ) + fabs( p1 ) + fabs( p2 ) + fabs( doubles->d ) ) * LP_SIDE_SLACK;
+}
+
+// The answers from a vertex's ratios (lpIVertex_ClassifyFrom, lpIVertex_RoundToFloatFrom, lpIVertex_RoundToGridFrom:
+// what the fracture job calls, on the ratios an lpXPoly keeps) are the exact ones: against lpIVertex_Classify and the
+// plain rounding, on vertices of random planes against random planes, the vertex's own planes (on them: zero), and
+// planes within a few offset units of the vertex, where the double sum is at the edge of its error (the filter's
+// slack is 2^-47 of the terms' magnitude: a plane one unit off a vertex 128 m out is 2^-48 of it)
+static int TestSideFromRatios( void )
+{
+	lpRandom rng;
+	lpRandom_Seed( &rng, 0x51DEull, 5 );
+	int vertices = 0, sides = 0, clear = 0, onPlane = 0, near = 0, nearClear = 0;
+	for ( int i = 0; i < 60000; ++i )
+	{
+		lpIPlane planes[3];
+		int32_t maxNormal = i % 3 == 0 ? A_MAX : ( i % 3 == 1 ? 4096 : 64 );
+		for ( int k = 0; k < 3; ++k )
+		{
+			planes[k] = RandomPlane( &rng, maxNormal );
+		}
+		lpIVertex v;
+		if ( lpIVertex_FromPlanes( planes, planes + 1, planes + 2, &v ) == false )
+		{
+			continue;
+		}
+		vertices += 1;
+		double ratio[3] = { lpGeom_Ratio( v.x, v.w ), lpGeom_Ratio( v.y, v.w ), lpGeom_Ratio( v.z, v.w ) };
+
+		// The rounding from the ratios is the rounding
+		lpVec3 f = lpIVertex_RoundToFloat( &v );
+		lpVec3 g = lpIVertex_RoundToFloatFrom( &v, ratio );
+		ENSURE( memcmp( &f, &g, sizeof( f ) ) == 0 );
+		if ( InGridDomain( v.x, v.w ) && InGridDomain( v.y, v.w ) && InGridDomain( v.z, v.w ) )
+		{
+			int64_t a[3], b[3];
+			lpIVertex_RoundToGrid( &v, a );
+			lpIVertex_RoundToGridFrom( &v, ratio, b );
+			ENSURE( a[0] == b[0] && a[1] == b[1] && a[2] == b[2] );
+		}
+
+		// Its own planes: on them
+		for ( int k = 0; k < 3; ++k )
+		{
+			lpDPlane doubles = lpIPlane_ToDouble( planes + k );
+			ENSURE( lpIVertex_ClassifyFrom( &v, ratio, planes + k, &doubles ) == 0 );
+			onPlane += 1;
+		}
+
+		// Random planes
+		for ( int k = 0; k < 4; ++k )
+		{
+			lpIPlane p = RandomPlane( &rng, k % 2 == 0 ? A_MAX : 64 );
+			lpDPlane doubles = lpIPlane_ToDouble( &p );
+			int side = lpIVertex_Classify( &v, &p );
+			ENSURE( lpIVertex_ClassifyFrom( &v, ratio, &p, &doubles ) == side );
+			clear += ClearOfPlane( &doubles, ratio ) ? 1 : 0;
+			sides += 1;
+		}
+
+		// Planes through the vertex's neighbourhood: the offset nearest n.X and a few units either side
+		for ( int k = 0; k < 4; ++k )
+		{
+			lpIPlane p = RandomPlane( &rng, k % 2 == 0 ? A_MAX : 4096 );
+			double at = (double)p.n[0] * ratio[0] + (double)p.n[1] * ratio[1] + (double)p.n[2] * ratio[2];
+			if ( ( fabs( at ) < (double)D_MAX - 8.0 ) == false )
+			{
+				continue; // the vertex is far outside the grid: no plane in range is near it
+			}
+			int64_t nearest = (int64_t)floor( at + 0.5 );
+			for ( int64_t step = -3; step <= 3; ++step )
+			{
+				p.d = nearest + step;
+				lpDPlane doubles = lpIPlane_ToDouble( &p );
+				int side = lpIVertex_Classify( &v, &p );
+				ENSURE( lpIVertex_ClassifyFrom( &v, ratio, &p, &doubles ) == side );
+				nearClear += ClearOfPlane( &doubles, ratio ) ? 1 : 0;
+				near += 1;
+			}
+		}
+	}
+	ENSURE( vertices > 50000 && clear > sides * 9 / 10 ); // the filter decides nearly every side of a random plane
+	ENSURE( nearClear > near / 20 && nearClear < near * 19 / 20 ); // and the near planes fall on both sides of its slack
+	printf( "  %d vertices: %d sides of random planes (%d decided in doubles), %d on their own planes, %d within 3 units of a "
+			"plane (%d decided in doubles); all as lpIVertex_Classify; the rounding from the ratios as the rounding\n",
+			vertices, sides, clear, onPlane, near, nearClear );
+	return 0;
+}
+
 static int TestRoundingCost( void )
 {
 	enum
@@ -1608,6 +1701,7 @@ int GeomTest( void )
 	RUN_TEST( TestConstructors, MECHANISM );
 	RUN_TEST( TestPredicateCost, TIMING );
 	RUN_TEST( TestCanonicalRounding, MECHANISM );
+	RUN_TEST( TestSideFromRatios, MECHANISM );
 	RUN_TEST( TestRoundingCost, TIMING );
 	if ( XPolyTest() != 0 )
 	{

@@ -745,7 +745,8 @@ The fix the owner asked for before C5 (below, "The masonry fix"), in `lpFracture
 ## C5: exact fracture in the engine (2026-11-27)
 
 The switch, in commits that each say which hashes they change: C5a the grain's axis, C5b1 exact shapes on the pieces,
-C5b2 the exact job, then the early outs: C5c the site draws that give up and C5d fracture under load (both below).
+C5b2 the exact job, then the early outs: C5c the site draws that give up and C5d fracture under load (both below),
+and a speed pass that changes no hash.
 
 ### What was built
 
@@ -1014,6 +1015,82 @@ call; C5 ships N = 16 as agreed, which is "under load" only when a step holds mo
 barrage, siege. Lumber, ruins, track and mech never reach 16 jobs in a step and keep theirs, and at N = 48 every rung
 has the hash it had before this commit (the mark is a zero byte, the plan does not run).
 
+### The speed pass (2026-11-28; no hash changes)
+
+C5b2 left the town's rungs a third to a half dearer per job than floats. Five changes, each giving the answers it gave
+(all 24 hashes of the ladder identical, state and solver; every recorded job replays to the same digest):
+
+- **A refused merge is not asked again.** The merge loop asks about pairs of neighbours again after every merge that
+  is taken, though only the merged cell has changed. Each cell now has a number that is renewed when it merges, and a
+  pair that the bound or the hull refused is remembered with its two numbers (`lpXMergeWork.refused`); asked again
+  with both cells as they were, it is refused without the hull (`lpXMergeStats.repeated`: 441 of 1343 pairs on
+  walls, 3702 of 9604 on keep, 3578 of 12414 on barrage, 8727 of 22774 on siege, 496 of 2221 on town). A refusal for
+  size (xpoly's limits) is not remembered. With asserts on, every remembered refusal is asked anyway and must refuse.
+- **The hull's points come sorted.** The exact hull sorts its points by x, y, z; each cell's grid points are now
+  sorted once, when they are made, and a pair's two lists are merged (`lpGeom_SortPoints`,
+  `lpGeom_HullTriangulateSorted`, `lpXMerge_PairSorted`).
+- **The pre-reject bound keeps each cell's face areas** (`lpXLowerBound`: bit for bit `lpHullVolumeLowerBound`'s
+  value, the areas made once per cell and its loops turned inside out).
+- **Rounding from the ratios an `lpXPoly` already keeps.** Rounding to floats and to the grid was filtered since C2b
+  (the double quotient decides unless it is within 2^-45 of a boundary), so the cost left was the int128 to double
+  conversions and divisions; a polyhedron keeps those quotients for each vertex (`approx`), and
+  `lpIVertex_RoundToFloatFrom` and `lpIVertex_RoundToGridFrom` start from them: 8.7 to 6.1 ns a vertex.
+- **A double filter in front of the exact side test.** `lpIVertex_ClassifyFrom` (geom.h): from the same ratios, in
+  doubles, s = n.r - d and m = sum of |terms|; the error of s is below 1.63 2^-50 m (derived in the header), so when
+  |s| > 2^-47 m its sign is the exact sign, and anything nearer the plane falls back to `lpIVertex_Classify` on
+  int128. Used by both clips, the merge's "this plane holds the other cell" and the patterns' inner and outer tests.
+  The answer is the exact one by the bound, never a different rule: with asserts on, every fast answer is checked
+  against the exact one (the ladder's nine scenes run that way, none fired), and `TestSideFromRatios` does it for
+  60,000 vertices, half of them placed within a few units of a plane.
+
+Tried and dropped: stopping the hull as soon as its volume passes the allowance (a pair that is too full passes it
+after nine tenths of its points, so there is nothing to save), a faster start for the hull's point location (2.3 tests
+an insertion already), and skipping `lpPlanImpacts` for impacts too weak to break anything (C5d's plan costs 15 us a
+step on the keep, 45 on the barrage and 78 on the siege: half a percent of a step).
+
+Recorded jobs replayed alone (`--replay-fractures --repeat 5`, best of 3 rounds, Spark, gcc 13; job CPU ms summed;
+base is c897ee8 on its own recording, C5d and the speed pass on C5d's):
+
+| rung | jobs base / C5d | pattern base / C5d / now | merge | hulls | total | now against base |
+|---|---|---|---|---|---|---|
+| walls | 237 / 342 | 1.9 / 3.7 / 3.4 | 3.0 / 6.7 / 5.4 | 2.1 / 3.1 / 3.0 | 7.5 / 14.2 / 12.5 | +67% (per job +16%) |
+| keep | 626 / 553 | 9.9 / 11.7 / 10.0 | 48.0 / 31.5 / 21.6 | 8.5 / 8.2 / 8.0 | 67.3 / 52.0 / 40.2 | -40% |
+| barrage | 3165 / 3254 | 23.0 / 35.4 / 32.1 | 52.6 / 57.5 / 47.9 | 21.6 / 26.6 / 26.7 | 102.3 / 126.6 / 113.2 | +11% |
+| siege | 2427 / 2001 | 30.2 / 32.1 / 27.9 | 137.3 / 68.2 / 47.6 | 24.0 / 20.5 / 19.8 | 193.3 / 122.4 / 96.6 | -50% |
+| town | 850 / 768 | 6.6 / 7.7 / 6.7 | 14.1 / 10.7 / 9.1 | 6.7 / 6.1 / 6.1 | 29.7 / 27.5 / 24.6 | -17% |
+
+Never under load (`--full-jobs 48`, the like-for-like comparison with base; C5d / now): walls 10.2 / 9.0 (290 jobs:
+31 us a job, base's 32), keep 65.7 / 51.4, barrage 125.3 / 108.5 (+6% on base), siege 175.6 / 136.7, town 30.9 / 27.5.
+The speed pass takes 11 to 23% off C5d's jobs, and exact fracture now costs what floats did or less everywhere but
+the barrage, whose pattern stage is the difference (23.0 to 32.1 ms: the exact clip of masonry and of wood along the
+grain, on parents that carry more vertices than float ones did) with the hulls (21.6 to 26.7: quickhull on cells with
+vertex clusters, which C6 replaces).
+
+**Walls' 342 jobs against 237** is the spread of a chaotic rung, not a rule: over seven fragment scales within 3e-5 of
+1 the walls make 237 to 303 jobs on base (median 264) and 233 to 342 now (median 278; 233 to 305 never under load,
+median 280), and scale 1 happens to be base's fewest and our most. What did move is the mix: impact-pattern jobs 69
+to 144 (median 98) on base and 77 to 171 (median 117) now, snaps 8 to 16 (median 11) against 4 to 9 (median 5; the
+strain floor). The per-job rise at scale 1 (31.6 to 36.5 us) is that mix: half of this recording's jobs are impact
+jobs, which carry the merge, against a third of base's.
+
+The ladder, step ms at 1, 2 and 8 workers, medians of seven fragment scales (base / C5d / now; worst tick in brackets):
+
+| rung | 1 worker | 2 workers | 8 workers |
+|---|---|---|---|
+| walls | 0.51 / 0.57 / 0.56 (3.3 / 6.5 / 5.4) | 0.49 / 0.55 / 0.57 (3.2 / 4.6 / 4.9) | 0.46 / 0.52 / 0.52 (3.2 / 5.0 / 4.1) |
+| keep | 3.63 / 3.36 / 3.34 (17.4 / 16.3 / 14.6) | 3.23 / 3.07 / 3.15 (12.3 / 11.8 / 11.2) | 2.96 / 2.94 / 2.92 (10.5 / 9.6 / 8.9) |
+| barrage | 6.85 / 6.71 / 6.65 (15.4 / 14.0 / 13.9) | 5.20 / 5.62 / 5.17 (11.1 / 11.5 / 10.6) | 4.13 / 4.12 / 4.05 (9.4 / 9.5 / 9.0) |
+| siege | 10.67 / 8.53 / 7.65 (35.0 / 21.6 / 19.7) | 8.02 / 6.55 / 6.53 (27.0 / 16.7 / 16.1) | 6.23 / 5.29 / 5.20 (20.5 / 12.7 / 12.3) |
+| town | 2.15 / 1.90 / 1.90 (9.1 / 7.0 / 6.4) | 1.98 / 1.85 / 1.73 (7.1 / 6.4 / 6.0) | 1.74 / 1.68 / 1.65 (6.2 / 6.3 / 5.9) |
+
+The fracture jobs are a small part of a step by now (the keep's are 57 ms of a 2 s run), so the pass shows in the
+worst ticks (keep 16.3 to 14.6 ms, siege 21.6 to 19.7 at one worker), not the averages. Walls is the one rung above
+base: +10% on average at every worker count (0.05 ms), with its worst tick at 5.4 ms against 3.3. Its ranges overlap
+base's (0.45 to 0.63 against 0.50 to 0.70), its fracture time is base's (0.12 ms a step) and the difference is in
+physics (0.35 to 0.39 ms): more pieces awake after a blast, not dearer jobs. Its worst tick is the fracture phase of
+one blast on the stone wall, 3.6 to 4.6 ms at one worker against base's 2.1: 14 to 18 fractures in that step against
+base's 10, their cells 0.6 to 2.9 ms of it and the rest splitting bodies and making their shapes.
+
 ### For C6
 
 - **Vertex clusters compound.** C3 measured the exact merge's pieces at a tenth more vertices than the float merge's,
@@ -1074,11 +1151,17 @@ C2b above.
   pieces at its centre. It could ride option 1's load switch (the first N jobs of a step draw in full, the rest by A),
   so that a quiet scene never shows it.
 - **Option 1, a blast that ejects nothing leaves the piece whole: taken under load** (built at C5d, 2026-11-28: see
-  "C5d" above, with the evidence on making it the only behaviour, which is the owner's to decide). The load threshold is a count,
-  and a session-wide world setting, never per machine (lockstep). A session may set it to always-cheap. A piece left
-  whole gets a "weakened" level: a byte, no extra compute, hashed because game logic may read it. Games take the
-  location from the impact they already see, e.g. to crack the texture. Optionally the piece's bonds weaken too, so a
-  later hit or stress check finishes it. If this goes well, option 1 may become the only behaviour.
+  "C5d" above, with the evidence on making it the only behaviour, which is the owner's to decide). The load threshold
+  is a count, and a session-wide world setting, never per machine (lockstep). A session may set it to always-cheap. A
+  piece left whole gets a "weakened" level: a byte, no extra compute, hashed because game logic may read it. Games take
+  the location from the impact they already see, e.g. to crack the texture. Optionally the piece's bonds weaken too, so
+  a later hit or stress check finishes it. If this goes well, option 1 may become the only behaviour.
+  **A question for the owner: the default N.** 16 was chosen so that one blast is always in full; 8, 4 and 0 are the
+  alternatives, and "C5d" has their table. At 16 a single blast never changes and the gain is on steps that hold
+  several (siege's worst tick 28.5 to 19.4 ms). At 0 the keep's worst tick falls from 14.8 to 9.6 ms and its average
+  by a third, every contract test still passes and what a blast throws out is the same to the bit; what changes is
+  visible on the keep (less loose plate and rubble at the wall's foot after 300 ticks) and structural (the fracture
+  count halves on stone, so the rim around a crater is stronger and later collapses start elsewhere).
 - **Option 2, skipping pieces wholly beyond the break radius: taken as option 1's early test** (the lead,
   2026-11-27). It is a subset of option 1 decided before the pattern, so under the same load switch it changes nothing
   that option 1 would not, and it saves the pattern too. The owner had passed it over on 2026-10-07 as an always-on

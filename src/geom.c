@@ -625,15 +625,13 @@ lpI128 lpIVertex_Evaluate( const lpIVertex* vertex, const lpIPlane* plane )
 // 2^-45: an estimate further than this (relative) from a rounding boundary is on its side (the estimate is within 2^-50)
 #define LP_ROUND_SLACK ( 1.0 / 35184372088832.0 )
 
-// lpGeom_RoundToGrid with w's double given (dw = lpI128_ToDouble( w ): a vertex converts its w once for its three
-// coordinates). The estimate is lpGeom_Ratio's bit for bit, written out (MSVC calls lpGeom_Ratio rather than inline it,
-// through 16-byte temporaries).
-static int64_t lpRoundToGrid( const lpI128* xp, const lpI128* wp, double dw )
+// lpGeom_RoundToGrid with the estimate given: e = lpGeom_Ratio( x, w ) bit for bit (a vertex converts its w once for
+// its three coordinates, and an lpXPoly keeps its vertices' ratios: neither converts nor divides again)
+static int64_t lpRoundToGrid( const lpI128* xp, const lpI128* wp, double e )
 {
 	lpI128 x = *xp;
 	lpI128 w = *wp;
 	LP_ASSERT( lpI128_Sign( w ) > 0 );
-	double e = lpI128_ToDouble( x ) / dw;
 	double ae = e < 0.0 ? -e : e;
 	LP_ASSERT( ae <= 1125899906842624.0 ); // 2^50 (an estimate of a value just below may round to it)
 	// The nearest integer to ae, halves up (ae - f is exact)
@@ -678,15 +676,32 @@ static int64_t lpRoundToGrid( const lpI128* xp, const lpI128* wp, double dw )
 
 int64_t lpGeom_RoundToGrid( lpI128 x, lpI128 w )
 {
-	return lpRoundToGrid( &x, &w, lpI128_ToDouble( w ) );
+	return lpRoundToGrid( &x, &w, lpI128_ToDouble( x ) / lpI128_ToDouble( w ) );
 }
 
 void lpIVertex_RoundToGrid( const lpIVertex* v, int64_t out[3] )
 {
 	double dw = lpI128_ToDouble( v->w );
-	out[0] = lpRoundToGrid( &v->x, &v->w, dw );
-	out[1] = lpRoundToGrid( &v->y, &v->w, dw );
-	out[2] = lpRoundToGrid( &v->z, &v->w, dw );
+	out[0] = lpRoundToGrid( &v->x, &v->w, lpI128_ToDouble( v->x ) / dw );
+	out[1] = lpRoundToGrid( &v->y, &v->w, lpI128_ToDouble( v->y ) / dw );
+	out[2] = lpRoundToGrid( &v->z, &v->w, lpI128_ToDouble( v->z ) / dw );
+}
+
+#if !defined( NDEBUG ) || defined( LP_FORCE_ASSERT )
+// True when ratio is lpGeom_Ratio of each coordinate (for the asserts of the two below)
+static bool lpIsRatioOf( const lpIVertex* v, const double ratio[3] )
+{
+	return ratio[0] == lpGeom_Ratio( v->x, v->w ) && ratio[1] == lpGeom_Ratio( v->y, v->w ) &&
+		   ratio[2] == lpGeom_Ratio( v->z, v->w );
+}
+#endif
+
+void lpIVertex_RoundToGridFrom( const lpIVertex* v, const double ratio[3], int64_t out[3] )
+{
+	LP_ASSERT( lpIsRatioOf( v, ratio ) );
+	out[0] = lpRoundToGrid( &v->x, &v->w, ratio[0] );
+	out[1] = lpRoundToGrid( &v->y, &v->w, ratio[1] );
+	out[2] = lpRoundToGrid( &v->z, &v->w, ratio[2] );
 }
 
 static uint32_t lpBitsOfFloat( float value )
@@ -755,8 +770,8 @@ static int lpCompareToMidpoint( lpI128 a, lpI128 w, double m )
 	return lpI128_Compare( lpI128_Shl( a, -s ), wk );
 }
 
-// lpGeom_RoundToFloat with w's double given (dw = lpI128_ToDouble( w ), as lpRoundToGrid)
-static float lpRoundToFloat( const lpI128* xp, const lpI128* wp, double dw )
+// lpGeom_RoundToFloat with the estimate given: ratio = lpGeom_Ratio( x, w ) bit for bit, as lpRoundToGrid
+static float lpRoundToFloat( const lpI128* xp, const lpI128* wp, double ratio )
 {
 	lpI128 x = *xp;
 	lpI128 w = *wp;
@@ -766,9 +781,10 @@ static float lpRoundToFloat( const lpI128* xp, const lpI128* wp, double dw )
 		return 0.0f;
 	}
 	// lpGeom_Ratio of |x| and w, bit for bit, without making |x| or branching on the sign (as good as random): the
-	// conversion is odd (lpI128_ToDouble of -x is minus that of x), so |x|'s double is the magnitude of x's
+	// conversion is odd (lpI128_ToDouble of -x is minus that of x) and so is the division, so |x|'s ratio is the
+	// magnitude of x's
 	uint32_t negative = (uint32_t)( x.hi >> 63 );
-	double e = fabs( lpI128_ToDouble( x ) ) / dw * ( 1.0 / 65536.0 );
+	double e = fabs( ratio ) * ( 1.0 / 65536.0 );
 	float f = (float)e; // the float nearest the estimate; |x| / (w 2^16) is a normal float's distance from it at most
 	for ( ;; )
 	{
@@ -806,15 +822,25 @@ static float lpRoundToFloat( const lpI128* xp, const lpI128* wp, double dw )
 
 float lpGeom_RoundToFloat( lpI128 x, lpI128 w )
 {
-	return lpRoundToFloat( &x, &w, lpI128_ToDouble( w ) );
+	return lpRoundToFloat( &x, &w, lpI128_ToDouble( x ) / lpI128_ToDouble( w ) );
 }
 
 lpVec3 lpIVertex_RoundToFloat( const lpIVertex* v )
 {
 	double dw = lpI128_ToDouble( v->w );
 	lpVec3 r;
-	r.x = lpRoundToFloat( &v->x, &v->w, dw );
-	r.y = lpRoundToFloat( &v->y, &v->w, dw );
-	r.z = lpRoundToFloat( &v->z, &v->w, dw );
+	r.x = lpRoundToFloat( &v->x, &v->w, lpI128_ToDouble( v->x ) / dw );
+	r.y = lpRoundToFloat( &v->y, &v->w, lpI128_ToDouble( v->y ) / dw );
+	r.z = lpRoundToFloat( &v->z, &v->w, lpI128_ToDouble( v->z ) / dw );
+	return r;
+}
+
+lpVec3 lpIVertex_RoundToFloatFrom( const lpIVertex* v, const double ratio[3] )
+{
+	LP_ASSERT( lpIsRatioOf( v, ratio ) );
+	lpVec3 r;
+	r.x = lpRoundToFloat( &v->x, &v->w, ratio[0] );
+	r.y = lpRoundToFloat( &v->y, &v->w, ratio[1] );
+	r.z = lpRoundToFloat( &v->z, &v->w, ratio[2] );
 	return r;
 }

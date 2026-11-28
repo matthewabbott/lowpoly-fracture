@@ -38,6 +38,8 @@
 
 #include "lpf/lpmath.h"
 
+#include <math.h>
+
 #define LP_GRID_SCALE 65536.0f				 // grid units per metre: u = 2^-16 m
 #define LP_GRID_RANGE ( 1 << 23 )			 // P: a grid point's |p_i| at most
 #define LP_PLANE_NORMAL_MAX ( ( 1 << 24 ) - 1 ) // A: a plane's |n_i| at most
@@ -231,6 +233,50 @@ int64_t lpGeom_RoundToGrid( lpI128 x, lpI128 w );
 // float or zero there. One exact point rounds to one float, so siblings' shared vertices are bit-identical in float.
 float lpGeom_RoundToFloat( lpI128 x, lpI128 w );
 
+// lpIVertex_Classify for a caller that has the vertex's ratios (ratio[i] = lpGeom_Ratio of coordinate i and w: an
+// lpXPoly keeps them, xpoly.h's approx): the same answer, without the int128 evaluation for a vertex clear of the
+// plane. With the plane's fields as doubles (lpIPlane_ToDouble: the normal exact, the offset exact below 2^53 and
+// within 2^-53 of itself past it), in doubles
+//   s = n0 r0 + n1 r1 + n2 r2 - d      m = |n0 r0| + |n1 r1| + |n2 r2| + |d|
+// and s is within 2^-49 m of n.X / W - d: each product carries its ratio's error (below 2^-50) and a rounding (2^-53),
+// which is 1.126 2^-50 of the product as computed; the three sums round once each, 3.001 2^-53 m together; the offset's
+// conversion 2^-53 |d|. In all 1.63 2^-50 m, and m as computed is within 3 2^-53 of itself. So |s| > 2^-47 m leaves s the
+// sign of n.X - d W (W > 0) with a factor of two to spare, and anything nearer the plane is evaluated exactly.
+typedef struct lpDPlane
+{
+	double n[3];
+	double d;
+} lpDPlane;
+
+static inline lpDPlane lpIPlane_ToDouble( const lpIPlane* plane )
+{
+	lpDPlane p = { { (double)plane->n[0], (double)plane->n[1], (double)plane->n[2] }, (double)plane->d };
+	return p;
+}
+
+#define LP_SIDE_SLACK ( 1.0 / 140737488355328.0 ) // 2^-47
+
+static inline int lpIVertex_ClassifyFrom( const lpIVertex* vertex, const double ratio[3], const lpIPlane* plane,
+										  const lpDPlane* doubles )
+{
+	double p0 = doubles->n[0] * ratio[0];
+	double p1 = doubles->n[1] * ratio[1];
+	double p2 = doubles->n[2] * ratio[2];
+	double s = p0 + p1 + p2 - doubles->d;
+	double m = fabs( p0 ) + fabs( p1 ) + fabs( p2 ) + fabs( doubles->d );
+	if ( fabs( s ) > m * LP_SIDE_SLACK )
+	{
+		LP_ASSERT( ( s > 0.0 ? 1 : -1 ) == lpIVertex_Classify( vertex, plane ) );
+		return s > 0.0 ? 1 : -1;
+	}
+	return lpIVertex_Classify( vertex, plane );
+}
+
 // A vertex's coordinates rounded, as lpGeom_RoundToGrid and lpGeom_RoundToFloat round each (w converted once)
 void lpIVertex_RoundToGrid( const lpIVertex* v, int64_t out[3] );
 lpVec3 lpIVertex_RoundToFloat( const lpIVertex* v );
+
+// The same for a caller that has the estimates: ratio[i] = lpGeom_Ratio of coordinate i and w, bit for bit (asserted;
+// an lpXPoly keeps them for each vertex: xpoly.h's approx). The same answers, without the conversions and divisions.
+void lpIVertex_RoundToGridFrom( const lpIVertex* v, const double ratio[3], int64_t out[3] );
+lpVec3 lpIVertex_RoundToFloatFrom( const lpIVertex* v, const double ratio[3] );

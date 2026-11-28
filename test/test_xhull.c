@@ -1350,14 +1350,14 @@ static int TestMergePieces( void )
 	lpRandom rng;
 	lpRandom_Seed( &rng, 0x3E26Eull, 5 );
 	lpXPoly* x = malloc( 6 * sizeof( lpXPoly ) );
-	lpXPoly *whole = x, *a = x + 1, *b = x + 2, *cut = x + 3, *scratch = x + 4;
+	lpXPoly *whole = x, *a = x + 1, *b = x + 2, *cut = x + 3, *scratch = x + 4, *kept = x + 5;
 	lpXMergeWork* work = malloc( sizeof( lpXMergeWork ) );
 	lpXMergeStats stats;
 	memset( &stats, 0, sizeof( stats ) );
 	stats.measure = true;
 	int32_t( *gridA )[3] = malloc( sizeof( int32_t[3] ) * LP_XPOLY_MAX_VERTICES );
 	int32_t( *gridB )[3] = malloc( sizeof( int32_t[3] ) * LP_XPOLY_MAX_VERTICES );
-	int rejoined = 0, joined = 0, refusedOut = 0, refusedFull = 0, bridged = 0, rounds = 0;
+	int rejoined = 0, joined = 0, refusedOut = 0, refusedFull = 0, bridged = 0, rounds = 0, sorted = 0;
 	int64_t bridges = 0;
 	for ( int round = 0; round < 1500; ++round )
 	{
@@ -1470,6 +1470,28 @@ static int TestMergePieces( void )
 			ENSURE( vp <= volume * ( 1.0 + 1e-6 ) );
 			joined += 1;
 			bridged += stats.bridges > bridgesBefore ? 1 : 0;
+
+			// With each cell's points in the hull's order given (as the job gives them): the same piece, field for field
+			lpXPoly_Copy( kept, piece );
+			uint8_t orderA[LP_XPOLY_MAX_VERTICES], orderB[LP_XPOLY_MAX_VERTICES];
+			lpGeom_SortPoints( (const int32_t( * )[3])gridA, cut->vertexCount, orderA );
+			lpGeom_SortPoints( (const int32_t( * )[3])gridB, b->vertexCount, orderB );
+			lpXMergeStats sortedStats;
+			memset( &sortedStats, 0, sizeof( sortedStats ) );
+			ENSURE( lpXMerge_PairSorted( cut, (const int32_t( * )[3])gridA, orderA, b, (const int32_t( * )[3])gridB, orderB,
+										 2.0 * volume, NULL, 0, 7, work, &sortedStats ) );
+			ENSURE( piece->vertexCount == kept->vertexCount && piece->faceCount == kept->faceCount &&
+					piece->indexCount == kept->indexCount );
+			ENSURE( memcmp( piece->vertices, kept->vertices, sizeof( lpIVertex ) * (size_t)kept->vertexCount ) == 0 );
+			ENSURE( memcmp( piece->triples, kept->triples, sizeof( kept->triples[0] ) * (size_t)kept->vertexCount ) == 0 );
+			ENSURE( memcmp( piece->indices, kept->indices, (size_t)kept->indexCount ) == 0 );
+			for ( int f = 0; f < kept->faceCount; ++f )
+			{
+				const lpXFace *p = piece->faces + f, *q = kept->faces + f;
+				ENSURE( lpIPlane_Equal( &p->plane, &q->plane ) && p->first == q->first && p->count == q->count &&
+						p->material == q->material && p->tag == q->tag );
+			}
+			sorted += 1;
 		}
 		ENSURE( stats.accepted == before + 1 );
 
@@ -1494,9 +1516,10 @@ static int TestMergePieces( void )
 	}
 	printf( "  %d polyhedra split in two: every one rejoined face for face; %d with a corner cut off merged (%d of them "
 			"bridged, %lld bridges), each holding both exactly, valid, within the whole's volume (the largest over its "
-			"hull's by %.2g); %d refused by a keep-out point, %d by the allowance; %d overflows\n",
-			rounds, joined, bridged, (long long)bridges, stats.maxExcess, refusedOut, refusedFull, stats.overflows );
-	ENSURE( rejoined == rounds && stats.overflows == 0 && stats.unbounded == 0 );
+			"hull's by %.2g; %d again with the points' order given, the same piece); %d refused by a keep-out point, %d by "
+			"the allowance; %d overflows\n",
+			rounds, joined, bridged, (long long)bridges, stats.maxExcess, sorted, refusedOut, refusedFull, stats.overflows );
+	ENSURE( rejoined == rounds && sorted == joined && stats.overflows == 0 && stats.unbounded == 0 );
 	free( gridB );
 	free( gridA );
 	free( work );

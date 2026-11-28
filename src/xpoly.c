@@ -486,9 +486,10 @@ lpClipResult lpXPoly_ClipCounted( const lpXPoly* in, const lpIPlane* plane, uint
 {
 	LP_ASSERT( in != out );
 	int8_t side[LP_XPOLY_MAX_VERTICES];
+	lpDPlane doubles = lpIPlane_ToDouble( plane );
 	for ( int i = 0; i < in->vertexCount; ++i )
 	{
-		side[i] = (int8_t)lpIVertex_Classify( in->vertices + i, plane );
+		side[i] = (int8_t)lpIVertex_ClassifyFrom( in->vertices + i, in->approx[i], plane, &doubles );
 	}
 	lpXClipIn view = { in->vertexCount, in->faceCount, in->faces, in->indices, (const uint8_t( * )[3])in->triples };
 	lpXClipOut cut;
@@ -582,9 +583,11 @@ lpClipResult lpXCell_Clip( const lpXCell* in, lpXPool* pool, const lpIPlane* pla
 {
 	LP_ASSERT( in != out );
 	int8_t side[LP_XPOLY_MAX_VERTICES];
+	lpDPlane doubles = lpIPlane_ToDouble( plane );
 	for ( int i = 0; i < in->vertexCount; ++i )
 	{
-		side[i] = (int8_t)lpIVertex_Classify( pool->vertices + in->refs[i], plane );
+		int ref = in->refs[i];
+		side[i] = (int8_t)lpIVertex_ClassifyFrom( pool->vertices + ref, pool->approx[ref], plane, &doubles );
 	}
 	lpXClipIn view = { in->vertexCount, in->faceCount, in->faces, in->indices, (const uint8_t( * )[3])in->triples };
 	lpXClipOut cut;
@@ -819,7 +822,7 @@ void lpXPoly_Round( const lpXPoly* poly, lpVec3* rounded )
 {
 	for ( int i = 0; i < poly->vertexCount; ++i )
 	{
-		rounded[i] = lpIVertex_RoundToFloat( poly->vertices + i );
+		rounded[i] = lpIVertex_RoundToFloatFrom( poly->vertices + i, poly->approx[i] );
 	}
 }
 

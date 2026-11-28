@@ -109,6 +109,14 @@ typedef struct lpHullTriangulation
 // The triangulation of a solid hull (writes t->kind and returns it: lp_hullSolid, or what lpGeom_Hull would return)
 lpHullKind lpGeom_HullTriangulate( const int32_t ( *points )[3], int count, lpHullTriangulation* t );
 
+// The points' indices in the hull's order: by x, then y, then z, then index (count at most LP_HULL_MAX_POINTS)
+void lpGeom_SortPoints( const int32_t ( *points )[3], int count, uint8_t* order );
+
+// lpGeom_HullTriangulate for a caller that has that order already (the merge keeps each cell's and merges two): the
+// same triangulation, slot for slot. The order is the caller's to get right (asserted).
+lpHullKind lpGeom_HullTriangulateSorted( const int32_t ( *points )[3], int count, const uint8_t* order,
+										 lpHullTriangulation* t );
+
 // A solid triangulation's faces, vertices and loops: lpGeom_Hull's hull
 lpHullKind lpGeom_HullFaces( const lpHullTriangulation* t, lpGeomHull* hull );
 

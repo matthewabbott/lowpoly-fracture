@@ -32,6 +32,7 @@ typedef struct lpXMergeStats
 	int jobs;
 	int tried;
 	int tooBig;		 // more than LP_HULL_MAX_POINTS vertices between the two (today's limit too)
+	int repeated;	 // refused before with both cells as they are now: not asked again
 	int prerejected; // today's float lower bound on the hull's volume proves it too big
 	int hulls;		 // exact hulls taken
 	int flat;		 // the grid points of both lie on one plane (never for cells with volume; counted)
@@ -63,7 +64,11 @@ typedef struct lpXMergeWork
 	const lpIVertex* exact[LP_HULL_MAX_POINTS];
 	lpIVertex vertices[LP_HULL_MAX_POINTS];
 	int32_t grid[LP_MAX_SITES][LP_XPOLY_MAX_VERTICES][3]; // each cell's vertices to the grid, made when it changes
+	uint8_t order[LP_MAX_SITES][LP_XPOLY_MAX_VERTICES]; // and their order for the hull (lpGeom_SortPoints), with them
 	bool gridValid[LP_MAX_SITES];
+	float area[LP_MAX_SITES][LP_XPOLY_MAX_FACES]; // each cell's face areas (the pre-reject's), made when it changes
+	bool areaValid[LP_MAX_SITES];
+	uint16_t refused[LP_MAX_SITES][LP_MAX_SITES][2]; // [low][high]: the two cells' states when the hull refused the pair
 	lpVec3 rounded[LP_XPOLY_MAX_VERTICES];
 	lpPoly poly;
 } lpXMergeWork;
@@ -73,6 +78,12 @@ typedef struct lpXMergeWork
 bool lpXMerge_Pair( const lpXPoly* a, const int32_t ( *gridA )[3], const lpXPoly* b, const int32_t ( *gridB )[3],
 					double allowedVolume, const int32_t ( *keepOut )[3], int keepOutCount, uint8_t interiorMaterial,
 					lpXMergeWork* work, lpXMergeStats* stats );
+
+// The same with each cell's points in the hull's order given (lpGeom_SortPoints of its grid; NULL: sorted here)
+bool lpXMerge_PairSorted( const lpXPoly* a, const int32_t ( *gridA )[3], const uint8_t* orderA, const lpXPoly* b,
+						  const int32_t ( *gridB )[3], const uint8_t* orderB, double allowedVolume,
+						  const int32_t ( *keepOut )[3], int keepOutCount, uint8_t interiorMaterial, lpXMergeWork* work,
+						  lpXMergeStats* stats );
 
 // As lpMergeCells on exact cells: cells and their float shapes (each cell's rounded, lpXPoly_ToPoly: the same faces in
 // the same order; for the pre-reject, the volumes and the keep-out centroids, and made again for each merged piece),

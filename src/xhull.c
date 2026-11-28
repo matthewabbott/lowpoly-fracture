@@ -280,7 +280,31 @@ static lpHullKind lpHullTriangulationDone( lpHullTriangulation* t, lpHullKind ki
 	return kind;
 }
 
+void lpGeom_SortPoints( const int32_t ( *points )[3], int count, uint8_t* order )
+{
+	for ( int i = 0; i < count; ++i )
+	{
+		int j = i - 1;
+		while ( j >= 0 && lpComparePoints( points[order[j]], points[i] ) > 0 )
+		{
+			order[j + 1] = order[j];
+			j -= 1;
+		}
+		order[j + 1] = (uint8_t)i;
+	}
+}
+
 lpHullKind lpGeom_HullTriangulate( const int32_t ( *points )[3], int count, lpHullTriangulation* t )
+{
+	uint8_t order[LP_HULL_MAX_POINTS];
+	if ( count > 0 && count <= LP_HULL_MAX_POINTS )
+	{
+		lpGeom_SortPoints( points, count, order );
+	}
+	return lpGeom_HullTriangulateSorted( points, count, order, t );
+}
+
+lpHullKind lpGeom_HullTriangulateSorted( const int32_t ( *points )[3], int count, const uint8_t* order, lpHullTriangulation* t )
 {
 	t->wide = false;
 	t->count = 0;
@@ -303,17 +327,13 @@ lpHullKind lpGeom_HullTriangulate( const int32_t ( *points )[3], int count, lpHu
 	}
 
 	// Sorted (x, y, z, then input index), repeats dropped: the lowest index of each point kept
-	int order[LP_HULL_MAX_POINTS];
-	for ( int i = 0; i < count; ++i )
+#if !defined( NDEBUG ) || defined( LP_FORCE_ASSERT )
+	for ( int k = 1; k < count; ++k )
 	{
-		int j = i - 1;
-		while ( j >= 0 && lpComparePoints( points[order[j]], points[i] ) > 0 )
-		{
-			order[j + 1] = order[j];
-			j -= 1;
-		}
-		order[j + 1] = i;
+		int c = lpComparePoints( points[order[k - 1]], points[order[k]] );
+		LP_ASSERT( c < 0 || ( c == 0 && order[k - 1] < order[k] ) );
 	}
+#endif
 	int32_t( *p )[3] = t->p;
 	int* source = t->source;
 	int m = 0;

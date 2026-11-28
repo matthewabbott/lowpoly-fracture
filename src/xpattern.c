@@ -356,11 +356,12 @@ static int lpXJointSide( const lpXPoly* in, const lpIPlane* plane )
 	int64_t t = lpXPoly_Growth( plane, LP_XPATTERN_THIN );
 	lpIPlane inner = { { plane->n[0], plane->n[1], plane->n[2] }, plane->d - t };
 	lpIPlane outer = { { plane->n[0], plane->n[1], plane->n[2] }, plane->d + t };
+	lpDPlane innerDoubles = lpIPlane_ToDouble( &inner ), outerDoubles = lpIPlane_ToDouble( &outer );
 	bool behind = false, front = false;
 	for ( int i = 0; i < in->vertexCount && ( behind == false || front == false ); ++i )
 	{
-		behind = behind || lpIVertex_Classify( in->vertices + i, &inner ) < 0;
-		front = front || lpIVertex_Classify( in->vertices + i, &outer ) > 0;
+		behind = behind || lpIVertex_ClassifyFrom( in->vertices + i, in->approx[i], &inner, &innerDoubles ) < 0;
+		front = front || lpIVertex_ClassifyFrom( in->vertices + i, in->approx[i], &outer, &outerDoubles ) > 0;
 	}
 	return behind && front ? 1 : ( front && behind == false ? 2 : 0 );
 }
