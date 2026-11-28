@@ -753,9 +753,10 @@ static void lpCensusWeld( lpWorld* w, int a, int b )
 	t->byGjk += byFloat && byVertex == false ? 1 : 0;
 	t->same += byFloat && byExact ? 1 : 0;
 
-	bool fits = sa->vertexCount <= LP_PHYS_MAX_POINTS && sb->vertexCount <= LP_PHYS_MAX_POINTS;
-	float forth = fits ? lpPhys_HullDistance( sa->vertices, sa->vertexCount, sb->vertices, sb->vertexCount ) : 0.0f;
-	float back = fits ? lpPhys_HullDistance( sb->vertices, sb->vertexCount, sa->vertices, sa->vertexCount ) : 0.0f;
+	// The true distance is the tool's to give (GJK, which the engine does not call for this)
+	bool fits = census->distance != NULL && sa->vertexCount <= LP_PHYS_MAX_POINTS && sb->vertexCount <= LP_PHYS_MAX_POINTS;
+	float forth = fits ? census->distance( sa->vertices, sa->vertexCount, sb->vertices, sb->vertexCount ) : 0.0f;
+	float back = fits ? census->distance( sb->vertices, sb->vertexCount, sa->vertices, sa->vertexCount ) : 0.0f;
 	float distance = forth > back ? forth : back;
 	t->gjkTwoAnswers += lpAbsFloat( forth - back ) > 1e-4f ? 1 : 0;
 	static const float edges[LP_WELD_BINS - 1] = { 1e-4f, 1e-3f, 1e-2f, 0.03f, 0.035f, 0.0425f, 0.06f };
@@ -815,7 +816,7 @@ void lpTryBond( lpWorld* w, int a, int b )
 	}
 	uint8_t joint = lpWeakerJoint( w, pa->joint, pb->joint );
 	lpContact contact;
-	if ( lpShape_Contact( pa->shape, pb->shape, tolerance, &contact ) && contact.area >= 1e-4f )
+	if ( lpShape_Contact( pa->shape, pb->shape, tolerance, &contact ) && contact.area >= LP_BOND_MIN_AREA )
 	{
 		lpAddBond( w, a, b, &contact, joint );
 		if ( census != NULL )
@@ -1066,7 +1067,8 @@ static int lpAddDetonator( lpWorld* w, const lpDetonatorDef* def )
 }
 
 // A part's shape as an object gets it, NULL when the part makes none; extents gets its half extents (a box's own,
-// points' bounds). poly and exact (with an lpXWork after it) are the caller's scratch.
+// the bounds of points' exact polyhedron: no quickhull decides anything of an exact part). poly and exact (with an
+// lpXWork after it) are the caller's scratch.
 // The part made exact (milestone 11a, C5): a box from six snapped planes, points through the exact hull, on the
 // object frame's grid (xhull.h). Its shape is that polyhedron's, floats and all: a face lies within half a grid
 // unit (7.6 um) of where it was authored. A part that cannot be made exact (off the grid's +-128 m, or past the
@@ -1091,6 +1093,10 @@ static lpShape* lpMakePartShape( const lpPartDef* part, lpPoly* poly, lpXPoly* e
 	if ( lpXPoly_FromPart( part, exact, (lpXWork*)( exact + 1 ), NULL ) == lp_xBuilt )
 	{
 		shape = lpShape_CreateExact( exact );
+		if ( shape != NULL && part->pointCount > 0 )
+		{
+			*extents = lpMulSV( 0.5f, lpSub( shape->bounds.upperBound, shape->bounds.lowerBound ) );
+		}
 	}
 	return shape != NULL ? shape : lpShape_Create( poly );
 }

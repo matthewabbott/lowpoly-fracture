@@ -1239,6 +1239,7 @@ static int TestWeldCensus( void )
 	uint64_t hashes[2];
 	static lpWeldCensus census;
 	memset( &census, 0, sizeof( census ) );
+	census.distance = lpPhys_HullDistance;
 	for ( int k = 0; k < 2; ++k )
 	{
 		lpWorldDef def = lpDefaultWorldDef();

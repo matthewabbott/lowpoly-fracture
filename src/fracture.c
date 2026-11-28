@@ -1330,7 +1330,7 @@ int lpFindCellBonds( lpShape* const* cells, const int* cellSites, int count, lpC
 				}
 				lpCellBond bond = { a, b };
 				lpShape_FaceContact( shape, f, &bond.contact );
-				if ( bond.contact.area > 1e-4f )
+				if ( bond.contact.area > LP_BOND_MIN_AREA )
 				{
 					bonds[n++] = bond;
 				}
@@ -1340,16 +1340,16 @@ int lpFindCellBonds( lpShape* const* cells, const int* cellSites, int count, lpC
 		{
 			for ( int b = a + 1; b < count && n < capacity; ++b )
 			{
-				if ( lpBoxesTouch( cells[a]->bounds, cells[b]->bounds, 2e-3f ) == false )
+				// Exact cells share a face where they hold one plane (C7: no tolerance); a float job's keep the float test
+				bool exact = cells[a]->planes != NULL && cells[b]->planes != NULL;
+				if ( lpBoxesTouch( cells[a]->bounds, cells[b]->bounds, exact ? LP_BOND_BOUNDS : 2e-3f ) == false )
 				{
 					continue;
 				}
-				// Exact cells share a face where they hold one plane (C7: no tolerance); a float job's keep the float test
 				lpCellBond bond = { a, b };
-				bool exact = cells[a]->planes != NULL && cells[b]->planes != NULL;
 				bool shared = exact ? lpShape_ContactExact( cells[a], cells[b], &bond.contact )
 									: lpShape_Contact( cells[a], cells[b], 2e-3f, &bond.contact );
-				if ( shared && bond.contact.area > 1e-4f )
+				if ( shared && bond.contact.area > LP_BOND_MIN_AREA )
 				{
 					bonds[n++] = bond;
 					byContact += 1;
@@ -1392,7 +1392,7 @@ int lpFindCellBonds( lpShape* const* cells, const int* cellSites, int count, lpC
 			lpCellBond bond = { b, a };
 			lpShape_FaceContact( shape, f, &bond.contact );
 			bond.contact.normal = lpNeg( bond.contact.normal ); // the face is a's; the bond runs from b to a
-			if ( bond.contact.area > 1e-4f )
+			if ( bond.contact.area > LP_BOND_MIN_AREA )
 			{
 				bonds[n++] = bond;
 			}

@@ -9,6 +9,7 @@
 lpWeldCensus* lpBenchWelds_Begin( lpWorld* world )
 {
 	lpWeldCensus* census = calloc( 1, sizeof( lpWeldCensus ) );
+	census->distance = lpPhys_HullDistance;
 	lpWorld_SetWeldCensus( world, census );
 	return census;
 }

@@ -171,6 +171,15 @@ bool lpShape_IsThin( const lpShape* shape );
 // (LP_PHYS_MAX_HULL_EDGES edges), or not one closed, consistently oriented surface with a volume.
 lpPhysHull* lpShape_CreateHullFromFaces( const lpShape* shape );
 
+// The least patch that bonds two pieces, m^2 (1 cm^2): a rule on a measured area, not a tolerance on a predicate
+#define LP_BOND_MIN_AREA 1e-4f
+
+// How far apart the bounds of two exact cells of one job can lie when the cells share a face: each bound is a vertex
+// rounded to the nearest float (within 2^-18 m of the exact one inside the grid's +-128 m), so two that meet exactly
+// are at most 2^-17 m apart as floats, and the sum in lpBoxesTouch rounds by 2^-18 m more: under one grid unit
+// (2^-16 m). The filter in front of the exact face test never decides.
+#define LP_BOND_BOUNDS ( 1.0f / 65536.0f )
+
 // Where two pieces touch: the patch a bond sits on
 typedef struct lpContact
 {

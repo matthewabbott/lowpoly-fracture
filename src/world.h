@@ -423,6 +423,9 @@ typedef struct lpWeldTally
 
 typedef struct lpWeldCensus
 {
+	// The distance between the hulls of two point sets, for the bins of true distance: the tool's (lpPhys_HullDistance,
+	// Box3D's GJK). NULL: every pair counts as touching.
+	float ( *distance )( const lpVec3* a, int countA, const lpVec3* b, int countB );
 	lpWeldTally at[2]; // when an object is made, and in the step (a fractured piece's children against its neighbours)
 	// Set by the step around its calls: 0 outside it, else 1 + how the parent was bonded to the neighbour (lpBond.weld)
 	int parent;
@@ -850,8 +853,9 @@ void lpApplyForces( lpWorld* w );
 // simulation: the job is const, and its output digest is checked unchanged after the call (a hard failure, in every
 // build). Not in lpf.h: the job is an internal type.
 void lpWorld_SetFractureHook( lpWorld* world, lpFractureHook* fn, void* context );
-// For tools (lpf_bench --check-welds; world.c): the census (zeroed by the caller, who owns it) counts every pair
-// lpTryBond tries from now on; NULL removes it. It cannot change the simulation: it only reads.
+// For tools (lpf_bench --check-welds; world.c): the census (zeroed by the caller, who owns it and sets its distance
+// function) counts every pair lpTryBond tries from now on; NULL removes it. It cannot change the simulation: it only
+// reads.
 void lpWorld_SetWeldCensus( lpWorld* world, lpWeldCensus* census );
 // For tools (tests of milestone 11a's authored parts; world.c): fn( context, world, def, body, first ) sees every object
 // lpCreateObject makes, once its pieces are attached and bonded: the def as given (its parts in the object frame), its

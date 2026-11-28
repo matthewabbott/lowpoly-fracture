@@ -173,7 +173,26 @@
   above, 4 in 40 million fuzz pairs, all under 0.6 mm, and no false zero. We reach it through CCD (`b3TimeOfImpact`),
   shape casts (`b3World_CastShape`: wheels, footholds) and `lpPhys_HullDistance`; Box3D's other 13 callers are for
   spheres, capsules, meshes, height fields, movers, closest-point queries and `b3World_Explode`, none of which we use.
-  A convergence test would likely change hashes: milestone 11a's C8 measures it, or it stays recorded here.
+  Measured in milestone 11a's C8 (docs/research/m11a-exact-fracture.md, "C8: the plan", 7) and left as it is. Every
+  call asked again in both orders from empty caches, twelve rungs, 1.80 million calls: 4 pairs answer more than
+  0.1 mm apart (siege 2, town 1, track 1), the two over 1 mm both the 120 m ground slab (8 points, +-60 m) against
+  one 14-vertex piece of debris above it: 0.0595 m one way, which is the true gap (the lowest vertex's height), and
+  0.0706 m the other. The cause is not a missing convergence test but a stall taken for one: in the order (debris,
+  slab) the simplex takes a slab corner at a weight of 6e-6, the closest point's distance comes out at 0.0705906
+  where it was 0.0705903 (a rise inside the rounding of sums over coordinates of 60 m), and "the squared distance
+  did not drop" ends the search one vertex short; the other order rounds the other way and goes on. Two variants,
+  against today's hashes:
+
+  | variant | rungs whose hash changes | two-order answers over 0.1 mm (over 1 mm) | worst |
+  |---|---|---|---|
+  | as it is | - | 4 (2) | 7.06 against 5.95 cm |
+  | stop when the new support gains under 1e-6 of the distance | 10 of 12 | 4 (3) | 17.9 against 2.8 cm (barrage) |
+  | go on through a rise under 1e-4, four times at most | 11 of 12 | 3 (1) | 3.9 mm against 0: a false zero (siege) |
+
+  Neither is a fix. One that holds in float32 against so large a shape is more than a test (the search direction
+  from the closest point rather than the simplex's normal, or ground that is a plane). Since milestone 11a's C8 no
+  code of ours asks GJK for a decision (welds go by the exact test); what is left is Box3D's own use, where a gap
+  overestimated by a centimetre lets a body arrive a centimetre late in CCD. Milestone 12's core does not inherit it.
 
 - `solver.c:443`: CCD calls `world->preSolveFcn` without a NULL check. Never enable `enablePreSolveEvents` on a
   shape unless a presolve callback is registered.

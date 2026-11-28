@@ -2097,7 +2097,7 @@ falls the same way to the same heap; keep, siege, town and tower have the same c
 spread of rubble, differing as two runs of a chaotic scene do (single stones, which roof plank lies where). I saw
 no piece hanging in the air and none held to a wall across a gap in either.
 
-### C8: the plan (2026-11-28; for review, no code)
+### C8: the plan (2026-11-28; reviewed the same day: the lead's answers are at its end)
 
 What closing 11a still takes, item by item, with what was measured for it (scratch worktree `build/c5/c8wt` at
 a4cbd37; nothing here is built). The roadmap's words for 11a: integer sites and bisector planes, exact
@@ -2277,6 +2277,61 @@ apart so that each change of hashes has one cause.
 7. The owner's open questions stay open and unbuilt: the gap welds (C7a's numbers), the keeper merge's birth
    overlap, the default N, the corner cuts.
 
+**The lead's answers (2026-11-28).**
+
+1. *Refuse.* An object with a part that cannot be made exact fails in `lpCreateObject`, naming the part and the
+   limit; no float piece that never breaks. `lpf.h` says at the object's and the part's def that an object spans
+   +-128 m in its own frame, so ground larger than that is several objects; `TestFractureAtRange` becomes the test
+   of the refusal, with one more that two ground objects side by side work (a body resting across the seam); a
+   points part that makes no polyhedron is refused too.
+2. The float stages' tests and bench modes go with the code; no test-only float clip. The tests of Box3D's own
+   (`TestQuickhullThin`, `TestGjkFlatTetrahedron`, the weld fuzz's GJK as the truth) stay, through the header of
+   backend extras.
+3. The exact anchor is taken (C8c, its own commit, all 24 hashes in state only). The anchor plane is already a
+   part's own face, so it is set from that face's `lpIPlane`; the commit shows that no decision changes (the
+   anchored sets per rung the same).
+4. The census stays, with the exact test and the true distance handed in by the bench; the float column goes with
+   the float test. The owner's question on gap welds still reads its numbers.
+5. Neither mass from the exact form nor a GJK patch is built in 11a. The roadmap's milestone 12 gets the line that
+   its own core weighs the exact cell from its first day; the traced cause and the two variants' table go into
+   `PATCHES.md`'s known issue (C8a).
+6. The exit check becomes a CI leg in C8e: `check-fractures.py --strict` on the four rungs at 1 and 8 workers, as a
+   Linux x64 gcc leg or a step on one, without making the workflow slower than its slowest leg today (11 to 12
+   minutes); keep and barrage only if it would.
+7. The owner's questions stay open and unbuilt.
+
+On (5), the rule refined: a fix by a rule on exact or authored input when the object is made counts as a fix. Two
+such rules: a turned part's normal that is within a grid unit of an axis snaps to it (a canonical form of the
+input), and of two antiparallel planes one unit apart between parts of ONE object the later part takes the earlier
+one's (an exact integer compare, in part order, so chains are deterministic). They are rules like
+`LP_XPATTERN_THIN`, not float tolerance flips. Built only if they fix all 804, so that `lpTryBond` asks two exact
+pieces the exact contact alone and `lpShape_Contact`'s three tolerances go; the engine rule is measured first, the
+kits on the grid only if it leaves some; the measurement says whether any of the 804 lie between parts of different
+objects, which a rule at creation cannot reach. If any stays, nothing is built and the float face test is recorded
+as the one tolerance left, in bonding.
+
+The order: C8a, C8b, C8c, C8d (measured; built by the rule above, or recorded), C8e (the exit check, with the
+recorded jobs replayed on potato-pc, and the record), then the review.
+
+### C8a: what could go before the float path (2026-11-28; no hash changes)
+
+Four small things, none of which changes a hash (all 24 the same, strict-solver; the 14 recordings of C7a, 14,356
+jobs, replay to their digests).
+
+- *A points part's half extents* come from its exact polyhedron's bounds (`lpMakePartShape`), no longer from
+  quickhull's. A part that cannot be made exact still takes quickhull's until C8b refuses it.
+- *The census's true distance is handed in* (`lpWeldCensus.distance`: the bench and the test give
+  `lpPhys_HullDistance`), so `world.c` no longer calls GJK. What still does in `src/` is the float weld test
+  (`lpShape_NearlyOverlap`), which C8b deletes; quickhull is left to `lpPoly_MakeFromPoints` and
+  `lpShape_CreateHullQuick`, the same.
+- *The filter in front of a job's exact face test* is one grid unit on the cells' bounds (`LP_BOND_BOUNDS`,
+  `poly.h`, with the bound: two vertices that meet exactly are at most 2^-17 m apart as floats, and the comparison
+  rounds by 2^-18 m more); it was 2 mm. A float job's cells keep 2 mm until C8b.
+- *The bond's least area* has its name (`LP_BOND_MIN_AREA`, 1 cm^2: in a job's bonds and in `lpTryBond`).
+
+Recorded with it: the traced cause of GJK's two answers and the two variants' table, in `extern/box3d/PATCHES.md`'s
+known issue; the roadmap's milestone 12, which weighs the exact cell.
+
 ## What is left, and the owner's decisions for it (2026-10-07; written down 2026-11-27)
 
 These decisions lived only in a session's private notes until the move to the Spark. Steps C5 to C8 are as planned
@@ -2389,7 +2444,27 @@ reviewed 2026-11-28 ("C7: the design" above, with the lead's five answers at its
 ### C8: close-out
 
 Planned 2026-11-28 ("C8: the plan" above: each item with its measurements, the order of commits, which change
-hashes, and questions for the lead); nothing of it is built. The list as it stood before the plan:
+hashes, and the lead's answers at its end). The commits:
+
+- C8a, done 2026-11-28, no hash changes ("C8a" above): a points part's extents from the exact form, the census's
+  distance handed in, the bounds filter of a job's exact bonds at a grid unit, the bond's least area named.
+- C8b: every piece exact (an object with a part that cannot be made exact is refused when it is made); the float
+  fracture path, the float clip with its plane shift, the float weld test and their tests and bench modes go;
+  quickhull and GJK leave `phys.h` for a header of backend extras that only tests and the bench include. No hash
+  changes.
+- C8c: which kept cells stay anchored, by the exact plane (the piece carries its anchor as an `lpIPlane`). All 24
+  hashes change in state, for the field's form; no decision changes.
+- C8d: authored parts' shared faces, measured; built only if two rules at creation fix all 804, else the float
+  face test in `lpTryBond` is recorded as the one tolerance left, in bonding.
+- C8e: the exit check (twelve rungs, S5's script and `--growth` at 1 and 8 workers, the recorded jobs replayed on
+  the other machines, the long fuzzes, a CI leg), the record, the perf log; then the review: Fable plus a second
+  reviewer.
+
+Decided and not built in 11a: mass and inertia from the exact form (Box3D's mass and the pieces' own agree to
+2.2e-5 at worst; milestone 12's core weighs the exact cell), and a patch to Box3D's GJK (the two candidates move
+nearly every hash and trade a centimetre against the 120 m slab for something worse; `PATCHES.md`).
+
+The list as it stood before the plan:
 
 - Every tolerance and the plane-shift workaround go from fracture. The contact tolerances of a job's bonds are gone
   since C7a (exact cells share a face where they hold one plane); `lpShape_Contact`'s three stay in `lpTryBond`.

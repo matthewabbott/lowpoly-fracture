@@ -794,6 +794,9 @@ design:
   when a prediction was wrong); a short ring buffer of each changed unit's state for the last few ticks, written
   incrementally, serves repair;
 - kernels take index lists, never "the world" (the toy's rule), so one unit's lists can be stepped alone.
+- A body's mass, centre and inertia come from its pieces' exact cells from the first day, not from the collision
+  hulls (milestone 11a's C8 measured Box3D's hull masses within 2.2e-5 of the cells' and left them: a hull's weld
+  should never touch mass, and the new core has no reason to start that way).
 - Global keys for runtime objects (deferred from milestone 10): an index with its generation names an object only while
   every machine steps every unit; stepping units in isolation needs keys that do not depend on allocation order.
 - The world-wide budgets that couple units unseen today (milestone 10's E3): fracture jobs per step, the stress share,
