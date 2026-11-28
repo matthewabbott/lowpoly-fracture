@@ -3212,6 +3212,10 @@ recordings' digests are the same after each. The core's size is `tools/size.py`'
   `lpWorld_SetObjectHook` stays in the core: its hook is called from inside `lpCreateObject`, which a test cannot
   reach. The core: 29,391 lines to 29,314.
 
+- **`LP_HULL_WELD` is the hull's own constant.** It was written as `LP_FACET_WELD`, the render mesh's weld, and
+  `whull.h` included `facet.h` for that alone. It is `1e-4f` in its own right now (the same 0.1 mm; the two need not
+  agree), and the physics hull's header no longer includes the render mesh's.
+
 ## What is left, and the owner's decisions for it (2026-10-07; written down 2026-11-27)
 
 These decisions lived only in a session's private notes until the move to the Spark. Steps C5 to C8 are as planned

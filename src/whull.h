@@ -63,11 +63,12 @@
 
 #pragma once
 
-#include "facet.h"
 #include "poly.h"
 #include "xhull.h"
 
-#define LP_HULL_WELD LP_FACET_WELD // metres: loop edges shorter than this are welded
+// Metres: loop edges shorter than this are welded. The hull's own constant, at the value of the render mesh's weld
+// (LP_FACET_WELD, facet.h): they need not agree
+#define LP_HULL_WELD 1e-4f
 #define LP_HULL_WELD_REACH 3.0f	   // weld widths: the farthest a vertex may be from the one that stands for it
 #define LP_HULL_WELD_PLANE 1e-5f   // metres: and the farthest it may be from the planes of the faces that vertex is on
 #define LP_HULL_WELD_LOSS 1e-3f	   // of the shape's volume: a weld that changes the hull's by more is not used
