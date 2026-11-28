@@ -57,6 +57,40 @@ static bool CombinePlanes( const lpIPlane* const* planes, const int* c, int coun
 	return lpIPlane_IsValid( out );
 }
 
+// A float polyhedron converted (authored parts take lpXPoly_FromPart, xhull.h):
+// each face's plane snapped through the grid point nearest the mean of its vertices, which are offset by `origin` first
+// (metres: the poly's frame in the grid's), then lpXPoly_FromPlanes. Faces keep their material and tag; a face whose
+// snapped plane does not bound the result (redundant, or repeated) is lost.
+static lpXBuild PolyFromFloat( const lpPoly* poly, lpVec3 origin, lpXPoly* out, lpXWork* work )
+{
+	lpIPlane planes[LP_POLY_MAX_FACES];
+	uint8_t materials[LP_POLY_MAX_FACES];
+	int32_t tags[LP_POLY_MAX_FACES];
+	for ( int f = 0; f < poly->faceCount; ++f )
+	{
+		const lpFace* face = poly->faces + f;
+		double m[3] = { 0.0, 0.0, 0.0 };
+		for ( int k = 0; k < face->count; ++k )
+		{
+			lpVec3 v = poly->vertices[poly->indices[face->first + k]];
+			m[0] += (double)v.x;
+			m[1] += (double)v.y;
+			m[2] += (double)v.z;
+		}
+		double inv = 1.0 / (double)face->count;
+		int32_t p[3];
+		if ( lpGeom_GridPoint( m[0] * inv + (double)origin.x, m[1] * inv + (double)origin.y, m[2] * inv + (double)origin.z, p ) ==
+				 false ||
+			 lpIPlane_MakeSnapped( face->plane.normal, LP_XPOLY_SNAP_BITS, p, planes + f, NULL ) == false )
+		{
+			return lp_xBadPlane;
+		}
+		materials[f] = face->material;
+		tags[f] = face->tag;
+	}
+	return lpXPoly_FromPlanes( planes, materials, tags, poly->faceCount, out, work );
+}
+
 static lpVec3 RandomDirection( lpRandom* rng )
 {
 	for ( ;; )
@@ -988,7 +1022,7 @@ static int TestXBuild( void )
 		// The float box converted: the same, through its faces' means
 		lpPoly_MakeBox( box, h, t, 3 );
 		lpVec3 origin = { 1.5f, -2.0f, 0.25f };
-		ENSURE( lpXPoly_FromPoly( box, origin, work, scratch ) == lp_xBuilt );
+		ENSURE( PolyFromFloat( box, origin, work, scratch ) == lp_xBuilt );
 		ENSURE( EnsureValid( work ) == 0 && work->faceCount == 6 && work->faces[2].material == 3 );
 		lpXPoly_ComputeMassPrecise( work, &volume, centroid );
 		ENSURE_NEAR( volume, expected, slack + 1e-5 * expected );

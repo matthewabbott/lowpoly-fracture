@@ -72,18 +72,6 @@ static bool lpGeomOk( lpGeomReject* why )
 	return true;
 }
 
-int lpIPlane_Compare( const lpIPlane* a, const lpIPlane* b )
-{
-	for ( int i = 0; i < 3; ++i )
-	{
-		if ( a->n[i] != b->n[i] )
-		{
-			return a->n[i] < b->n[i] ? -1 : 1;
-		}
-	}
-	return a->d < b->d ? -1 : ( a->d > b->d ? 1 : 0 );
-}
-
 bool lpIPlane_IsValid( const lpIPlane* plane )
 {
 	uint64_t g = lpAbs64( plane->d );
@@ -474,18 +462,6 @@ bool lpIPlane_MakeSupport( const double normal[3], int k, const lpIVertex* point
 }
 
 // ---- the grain's metric ----
-
-bool lpIMetric_Make( lpVec3 axis, float stretch, int32_t extent, lpIMetric* metric, lpGeomReject* why )
-{
-	int32_t g[3];
-	if ( lpGeom_SnapAxis( axis, g ) == false )
-	{
-		// (a stretch or an extent out of range is reported first, as before the axis was split off)
-		bool params = !( stretch >= 1.0f ) || !( stretch - stretch == 0.0f ) || extent < 0 || extent > 2 * LP_GRID_RANGE;
-		return lpGeomFail( why, params ? lp_geomParamRange : lp_geomDegenerate );
-	}
-	return lpIMetric_MakeAxis( g, stretch, extent, metric, why );
-}
 
 bool lpIMetric_MakeAxis( const int32_t g[3], float stretch, int32_t extent, lpIMetric* metric, lpGeomReject* why )
 {

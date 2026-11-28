@@ -769,36 +769,6 @@ lpXBuild lpXPoly_MakeBox( lpVec3 h, lpTransform transform, uint8_t material, lpX
 	return lpXPoly_FromPlanes( planes, materials, NULL, 6, out, work );
 }
 
-lpXBuild lpXPoly_FromPoly( const lpPoly* poly, lpVec3 origin, lpXPoly* out, lpXWork* work )
-{
-	lpIPlane planes[LP_POLY_MAX_FACES];
-	uint8_t materials[LP_POLY_MAX_FACES];
-	int32_t tags[LP_POLY_MAX_FACES];
-	for ( int f = 0; f < poly->faceCount; ++f )
-	{
-		const lpFace* face = poly->faces + f;
-		double m[3] = { 0.0, 0.0, 0.0 };
-		for ( int k = 0; k < face->count; ++k )
-		{
-			lpVec3 v = poly->vertices[poly->indices[face->first + k]];
-			m[0] += (double)v.x;
-			m[1] += (double)v.y;
-			m[2] += (double)v.z;
-		}
-		double inv = 1.0 / (double)face->count;
-		int32_t p[3];
-		if ( lpGeom_GridPoint( m[0] * inv + (double)origin.x, m[1] * inv + (double)origin.y, m[2] * inv + (double)origin.z, p ) ==
-				 false ||
-			 lpIPlane_MakeSnapped( face->plane.normal, LP_XPOLY_SNAP_BITS, p, planes + f, NULL ) == false )
-		{
-			return lp_xBadPlane;
-		}
-		materials[f] = face->material;
-		tags[f] = face->tag;
-	}
-	return lpXPoly_FromPlanes( planes, materials, tags, poly->faceCount, out, work );
-}
-
 // ---- floats and masses ----
 
 void lpXPoly_Round( const lpXPoly* poly, lpVec3* rounded )

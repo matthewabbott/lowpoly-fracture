@@ -3205,6 +3205,13 @@ recordings' digests are the same after each. The core's size is `tools/size.py`'
   `lpComparePoints` (`xhull.c`) and `lpXComparePoints` (`xmerge.c`) are one `lpGeom_ComparePoints` in `xhull.h`. The
   core: 29,416 lines to 29,391.
 
+- **Test-only wrappers.** Four functions of the core that only tests called, and that need nothing private, are the
+  tests' own now: `lpXMerge_Pair` (`MergePair` in `test_xhull.c`; the engine calls `lpXMerge_PairSorted`),
+  `lpIMetric_Make` (`MetricMake` in `test_geom.c`; the engine calls `lpIMetric_MakeAxis` with a piece's snapped
+  axis), `lpIPlane_Compare` (`ComparePlanes` there) and `lpXPoly_FromPoly` (`PolyFromFloat` in `test_xpoly.c`).
+  `lpWorld_SetObjectHook` stays in the core: its hook is called from inside `lpCreateObject`, which a test cannot
+  reach. The core: 29,391 lines to 29,314.
+
 ## What is left, and the owner's decisions for it (2026-10-07; written down 2026-11-27)
 
 These decisions lived only in a session's private notes until the move to the Spark. Steps C5 to C8 are as planned

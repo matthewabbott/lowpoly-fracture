@@ -51,14 +51,6 @@ static int lpXHullVertexAt( const lpGeomHull* hull, const int32_t p[3] )
 	return -1;
 }
 
-bool lpXMerge_Pair( const lpXPoly* a, const int32_t ( *gridA )[3], const lpXPoly* b, const int32_t ( *gridB )[3],
-					double allowedVolume, const int32_t ( *keepOut )[3], int keepOutCount, uint8_t interiorMaterial,
-					lpXMergeWork* work, lpXMergeStats* stats )
-{
-	return lpXMerge_PairSorted( a, gridA, NULL, b, gridB, NULL, allowedVolume, keepOut, keepOutCount, interiorMaterial, work,
-								stats );
-}
-
 bool lpXMerge_PairSorted( const lpXPoly* a, const int32_t ( *gridA )[3], const uint8_t* orderA, const lpXPoly* b,
 						  const int32_t ( *gridB )[3], const uint8_t* orderB, double allowedVolume,
 						  const int32_t ( *keepOut )[3], int keepOutCount, uint8_t interiorMaterial, lpXMergeWork* work,

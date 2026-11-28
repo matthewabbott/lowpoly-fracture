@@ -1607,6 +1607,15 @@ static int TestWeldCheck( void )
 
 // ---- the merge's pieces ----
 
+// One pair merged, its points sorted there
+static bool MergePair( const lpXPoly* a, const int32_t ( *gridA )[3], const lpXPoly* b, const int32_t ( *gridB )[3],
+					   double allowedVolume, const int32_t ( *keepOut )[3], int keepOutCount, uint8_t interiorMaterial,
+					   lpXMergeWork* work, lpXMergeStats* stats )
+{
+	return lpXMerge_PairSorted( a, gridA, NULL, b, gridB, NULL, allowedVolume, keepOut, keepOutCount, interiorMaterial, work,
+								stats );
+}
+
 static void GridOf( const lpXPoly* cell, int32_t ( *grid )[3] )
 {
 	for ( int v = 0; v < cell->vertexCount; ++v )
@@ -1697,7 +1706,7 @@ static int TestMergePieces( void )
 		GridOf( b, gridB );
 
 		// Rejoined: the whole again, face for face
-		if ( lpXMerge_Pair( a, (const int32_t( * )[3])gridA, b, (const int32_t( * )[3])gridB, 2.0 * volume, NULL, 0, 7, work,
+		if ( MergePair( a, (const int32_t( * )[3])gridA, b, (const int32_t( * )[3])gridB, 2.0 * volume, NULL, 0, 7, work,
 							&stats ) )
 		{
 			const lpXPoly* piece = &work->piece;
@@ -1737,7 +1746,7 @@ static int TestMergePieces( void )
 		GridOf( cut, gridA );
 		int before = stats.accepted;
 		int64_t bridgesBefore = stats.bridges;
-		if ( lpXMerge_Pair( cut, (const int32_t( * )[3])gridA, b, (const int32_t( * )[3])gridB, 2.0 * volume, NULL, 0, 7, work,
+		if ( MergePair( cut, (const int32_t( * )[3])gridA, b, (const int32_t( * )[3])gridB, 2.0 * volume, NULL, 0, 7, work,
 							&stats ) )
 		{
 			const lpXPoly* piece = &work->piece;
@@ -1781,12 +1790,12 @@ static int TestMergePieces( void )
 		}
 		GridOf( a, gridA );
 		int keptOut = stats.keptOut;
-		bool taken = lpXMerge_Pair( a, (const int32_t( * )[3])gridA, b, (const int32_t( * )[3])gridB, 2.0 * volume,
+		bool taken = MergePair( a, (const int32_t( * )[3])gridA, b, (const int32_t( * )[3])gridB, 2.0 * volume,
 									(const int32_t( * )[3])inside, 1, 7, work, &stats );
 		ENSURE( taken == false && stats.keptOut == keptOut + 1 );
 		refusedOut += 1;
 		int tooFull = stats.tooFull;
-		taken = lpXMerge_Pair( a, (const int32_t( * )[3])gridA, b, (const int32_t( * )[3])gridB, 0.5 * volume, NULL, 0, 7, work,
+		taken = MergePair( a, (const int32_t( * )[3])gridA, b, (const int32_t( * )[3])gridB, 0.5 * volume, NULL, 0, 7, work,
 							   &stats );
 		ENSURE( taken == false && stats.tooFull == tooFull + 1 );
 		refusedFull += 1;

@@ -84,9 +84,6 @@ static inline bool lpIPlane_Equal( const lpIPlane* a, const lpIPlane* b )
 	return a->n[0] == b->n[0] && a->n[1] == b->n[1] && a->n[2] == b->n[2] && a->d == b->d;
 }
 
-// A total order (n_x, n_y, n_z, then d): -1, 0 or 1. Zero exactly when the planes are equal.
-int lpIPlane_Compare( const lpIPlane* a, const lpIPlane* b );
-
 // |x| without overflow, and the greatest common divisor (gcd( 0, b ) = b): what makes a plane canonical
 static inline uint64_t lpAbs64( int64_t x )
 {
@@ -137,11 +134,9 @@ typedef struct lpIMetric
 	int32_t span;	 // any two lattice sites at most this many steps apart on every axis get a plane
 } lpIMetric;
 
-// axis: the grain's direction (any length); stretch >= 1; extent: the largest coordinate difference between two of the
-// job's sites on any axis (grid units, at most 2^24), which sets the lattice
-bool lpIMetric_Make( lpVec3 axis, float stretch, int32_t extent, lpIMetric* metric, lpGeomReject* why );
-
-// The same from an axis already snapped (primitive, |g_i| <= LP_GRAIN_AXIS_MAX: a piece's own, lpGeom_SnapAxis's)
+// g: the grain's axis, snapped (primitive, |g_i| <= LP_GRAIN_AXIS_MAX: a piece's own, lpGeom_SnapAxis's); stretch >= 1;
+// extent: the largest coordinate difference between two of the job's sites on any axis (grid units, at most 2^24),
+// which sets the lattice
 bool lpIMetric_MakeAxis( const int32_t g[3], float stretch, int32_t extent, lpIMetric* metric, lpGeomReject* why );
 
 // b. The metric bisector of two sites on the metric's lattice: a inside, b outside

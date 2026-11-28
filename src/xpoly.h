@@ -165,17 +165,11 @@ typedef enum lpXBuild
 lpXBuild lpXPoly_FromPlanes( const lpIPlane* planes, const uint8_t* materials, const int32_t* tags, int count, lpXPoly* out,
 							 lpXWork* work );
 
-// The snap of the conversions below: a normal's largest component 2^23, within 8.4e-8 rad of the float one
+// The snap of a float normal: its largest component 2^23, within 8.4e-8 rad of the float one
 #define LP_XPOLY_SNAP_BITS 23
 
 // A box from six snapped planes (lpIPlane_MakeSnapped), each through the grid point nearest its face's centre in metres
 lpXBuild lpXPoly_MakeBox( lpVec3 halfExtents, lpTransform transform, uint8_t material, lpXPoly* out, lpXWork* work );
-
-// A float polyhedron converted (for tests and tools; authored parts take lpXPoly_FromPart, xhull.h):
-// each face's plane snapped through the grid point nearest the mean of its vertices, which are offset by `origin` first
-// (metres: the poly's frame in the grid's), then lpXPoly_FromPlanes. Faces keep their material and tag; a face whose
-// snapped plane does not bound the result (redundant, or repeated) is lost.
-lpXBuild lpXPoly_FromPoly( const lpPoly* poly, lpVec3 origin, lpXPoly* out, lpXWork* work );
 
 // Each vertex rounded to the float nearest it, in metres (lpIVertex_RoundToFloat)
 void lpXPoly_Round( const lpXPoly* poly, lpVec3* rounded );

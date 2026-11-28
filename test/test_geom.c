@@ -545,12 +545,42 @@ static int TestInt128( void )
 	return 0;
 }
 
-static int CompareForSort( const void* a, const void* b )
+// The grain's metric from an axis of any length: snapped (lpGeom_SnapAxis), then lpIMetric_MakeAxis. A stretch or an
+// extent out of range is reported before an axis that cannot be snapped.
+static bool MetricMake( lpVec3 axis, float stretch, int32_t extent, lpIMetric* metric, lpGeomReject* why )
 {
-	return lpIPlane_Compare( (const lpIPlane*)a, (const lpIPlane*)b );
+	int32_t g[3];
+	if ( lpGeom_SnapAxis( axis, g ) == false )
+	{
+		bool params = !( stretch >= 1.0f ) || !( stretch - stretch == 0.0f ) || extent < 0 || extent > 2 * LP_GRID_RANGE;
+		if ( why != NULL )
+		{
+			*why = params ? lp_geomParamRange : lp_geomDegenerate;
+		}
+		return false;
+	}
+	return lpIMetric_MakeAxis( g, stretch, extent, metric, why );
 }
 
-// Reduction, orientation, exact negation, equality and the total order
+// A total order of planes (n_x, n_y, n_z, then d): -1, 0 or 1. Zero exactly when the planes are equal.
+static int ComparePlanes( const lpIPlane* a, const lpIPlane* b )
+{
+	for ( int i = 0; i < 3; ++i )
+	{
+		if ( a->n[i] != b->n[i] )
+		{
+			return a->n[i] < b->n[i] ? -1 : 1;
+		}
+	}
+	return a->d < b->d ? -1 : ( a->d > b->d ? 1 : 0 );
+}
+
+static int CompareForSort( const void* a, const void* b )
+{
+	return ComparePlanes( (const lpIPlane*)a, (const lpIPlane*)b );
+}
+
+// Reduction, orientation, exact negation and equality (against the test's own total order)
 static int TestPlaneCanonical( void )
 {
 	lpIPlane p, q;
@@ -568,7 +598,7 @@ static int TestPlaneCanonical( void )
 	// Equal half-spaces from different constructions are equal field by field
 	ENSURE( lpIPlane_MakeBisector( (int32_t[3]){ 0, 5, 1 }, (int32_t[3]){ 2, 5, 1 }, &p, NULL ) );
 	ENSURE( lpIPlane_MakeSnapped( (lpVec3){ 0.25f, 0.0f, 0.0f }, 9, (int32_t[3]){ 1, -70, 3 }, &q, NULL ) );
-	ENSURE( lpIPlane_Equal( &p, &q ) && lpIPlane_Compare( &p, &q ) == 0 );
+	ENSURE( lpIPlane_Equal( &p, &q ) && ComparePlanes( &p, &q ) == 0 );
 	ENSURE( lpIPlane_MakeSnapped( (lpVec3){ 3.0f, 0.0f, 0.0f }, 1, (int32_t[3]){ 1, 8, 8 }, &q, NULL ) );
 	ENSURE( lpIPlane_Equal( &p, &q ) );
 
@@ -624,8 +654,8 @@ static int TestPlaneCanonical( void )
 	{
 		for ( int j = 0; j < count; j += 7 )
 		{
-			int c = lpIPlane_Compare( planes + i, planes + j );
-			ENSURE( c == -lpIPlane_Compare( planes + j, planes + i ) );
+			int c = ComparePlanes( planes + i, planes + j );
+			ENSURE( c == -ComparePlanes( planes + j, planes + i ) );
 			ENSURE( ( c == 0 ) == lpIPlane_Equal( planes + i, planes + j ) );
 		}
 	}
@@ -633,7 +663,7 @@ static int TestPlaneCanonical( void )
 	int unique = 1;
 	for ( int i = 1; i < count; ++i )
 	{
-		ENSURE( lpIPlane_Compare( planes + i - 1, planes + i ) <= 0 );
+		ENSURE( ComparePlanes( planes + i - 1, planes + i ) <= 0 );
 		unique += lpIPlane_Equal( planes + i - 1, planes + i ) ? 0 : 1;
 	}
 	int brute = 0;
@@ -765,18 +795,18 @@ static int TestPredicateBudget( void )
 
 	// b. the metric's stretch (up to 22.6), extent and axis; sites on the lattice; sites a step past the span
 	lpIMetric metric;
-	ENSURE( lpIMetric_Make( (lpVec3){ 1.0f, 1.0f, 1.0f }, 11.31f, 1000, &metric, &why ) &&
+	ENSURE( MetricMake( (lpVec3){ 1.0f, 1.0f, 1.0f }, 11.31f, 1000, &metric, &why ) &&
 			(int64_t)metric.t * 3 * LP_GRAIN_Q == 63ll * metric.s ); // c = 63/64, the largest
-	ENSURE( lpIMetric_Make( (lpVec3){ 1.0f, 1.0f, 1.0f }, 11.32f, 1000, &metric, &why ) == false &&
+	ENSURE( MetricMake( (lpVec3){ 1.0f, 1.0f, 1.0f }, 11.32f, 1000, &metric, &why ) == false &&
 			why == lp_geomParamRange );
-	ENSURE( lpIMetric_Make( (lpVec3){ 1.0f, 1.0f, 1.0f }, 0.99f, 1000, &metric, &why ) == false &&
+	ENSURE( MetricMake( (lpVec3){ 1.0f, 1.0f, 1.0f }, 0.99f, 1000, &metric, &why ) == false &&
 			why == lp_geomParamRange );
-	ENSURE( lpIMetric_Make( (lpVec3){ 1.0f, 0.0f, 0.0f }, 3.5f, 2 * P_MAX, &metric, &why ) );
-	ENSURE( lpIMetric_Make( (lpVec3){ 1.0f, 0.0f, 0.0f }, 3.5f, 2 * P_MAX + 1, &metric, &why ) == false &&
+	ENSURE( MetricMake( (lpVec3){ 1.0f, 0.0f, 0.0f }, 3.5f, 2 * P_MAX, &metric, &why ) );
+	ENSURE( MetricMake( (lpVec3){ 1.0f, 0.0f, 0.0f }, 3.5f, 2 * P_MAX + 1, &metric, &why ) == false &&
 			why == lp_geomParamRange );
-	ENSURE( lpIMetric_Make( (lpVec3){ 0.0f, 0.0f, 0.0f }, 3.5f, 1000, &metric, &why ) == false &&
+	ENSURE( MetricMake( (lpVec3){ 0.0f, 0.0f, 0.0f }, 3.5f, 1000, &metric, &why ) == false &&
 			why == lp_geomDegenerate );
-	ENSURE( lpIMetric_Make( (lpVec3){ 1.0f, 1.0f, 1.0f }, 3.5f, 33420, &metric, &why ) );
+	ENSURE( MetricMake( (lpVec3){ 1.0f, 1.0f, 1.0f }, 3.5f, 33420, &metric, &why ) );
 	ENSURE( metric.s == 192 && metric.t == 59 && metric.span == 33420 && metric.lattice == 1 );
 	{
 		// At the span: the row with the largest sum, 2 |v_0| = 2 (192 R + 59 (R - 1)) <= A; past it, beyond
@@ -790,7 +820,7 @@ static int TestPredicateBudget( void )
 											 &why ) == false &&
 				why == lp_geomOffGrid );
 		lpIMetric coarse;
-		ENSURE( lpIMetric_Make( (lpVec3){ 1.0f, 1.0f, 1.0f }, 3.5f, 33421, &coarse, &why ) && coarse.lattice == 2 );
+		ENSURE( MetricMake( (lpVec3){ 1.0f, 1.0f, 1.0f }, 3.5f, 33421, &coarse, &why ) && coarse.lattice == 2 );
 		ENSURE( lpIPlane_MakeMetricBisector( &coarse, (int32_t[3]){ 0, 0, 0 }, (int32_t[3]){ 2, 4, -6 }, &plane, &why ) );
 		ENSURE( lpIPlane_MakeMetricBisector( &coarse, (int32_t[3]){ 0, 0, 0 }, (int32_t[3]){ 2, 4, -5 }, &plane, &why ) ==
 					false &&
@@ -895,7 +925,7 @@ static int TestConstructors( void )
 		float stretch = lpRandom_Range( &rng, 1.0f, 8.0f );
 		int32_t extent = 1 << ( 8 + (int)( lpRandom_Next( &rng ) % 16u ) );
 		lpIMetric metric;
-		ENSURE( lpIMetric_Make( axis, stretch, extent, &metric, NULL ) );
+		ENSURE( MetricMake( axis, stretch, extent, &metric, NULL ) );
 		ENSURE( (int64_t)metric.span * metric.lattice >= extent );
 		const int32_t* g = metric.g;
 		int32_t norm2 = g[0] * g[0] + g[1] * g[1] + g[2] * g[2];
@@ -1071,11 +1101,11 @@ static int TestConstructors( void )
 	// geom.h's numbers for wood (3.5): along a box axis a span of 131071 steps, so a 4 m piece gets a lattice of 4 u;
 	// along the worst axis, (15, 16, 16), 134 steps: 512 u for a 1 m piece, 2048 u for a 4 m one
 	lpIMetric metric;
-	ENSURE( lpIMetric_Make( (lpVec3){ 0.0f, 0.0f, 1.0f }, 3.5f, 4 << 16, &metric, NULL ) );
+	ENSURE( MetricMake( (lpVec3){ 0.0f, 0.0f, 1.0f }, 3.5f, 4 << 16, &metric, NULL ) );
 	ENSURE( metric.s == 64 && metric.t == 59 && metric.span == 131071 && metric.lattice == 4 );
-	ENSURE( lpIMetric_Make( (lpVec3){ 15.0f, 16.0f, 16.0f }, 3.5f, 1 << 16, &metric, NULL ) );
+	ENSURE( MetricMake( (lpVec3){ 15.0f, 16.0f, 16.0f }, 3.5f, 1 << 16, &metric, NULL ) );
 	ENSURE( metric.g[0] == 15 && metric.g[1] == 16 && metric.g[2] == 16 && metric.span == 134 && metric.lattice == 512 );
-	ENSURE( lpIMetric_Make( (lpVec3){ 15.0f, 16.0f, 16.0f }, 3.5f, 4 << 16, &metric, NULL ) && metric.lattice == 2048 );
+	ENSURE( MetricMake( (lpVec3){ 15.0f, 16.0f, 16.0f }, 3.5f, 4 << 16, &metric, NULL ) && metric.lattice == 2048 );
 	// and the axis as a piece keeps it gives the same metric
 	lpIMetric cached;
 	ENSURE( lpIMetric_MakeAxis( (int32_t[3]){ 15, 16, 16 }, 3.5f, 4 << 16, &cached, NULL ) &&
