@@ -476,9 +476,15 @@ def in_worktree(a):
     tool = os.path.join(WORKTREE, 'tools', 'check.py')
     if not os.path.isfile(tool):
         sys.exit(f'{a.commit} has no tools/check.py')
-    args = list(sys.argv[1:])
-    i = args.index('--commit')
-    del args[i:i + 2]
+    args, skip = [], False
+    for x in sys.argv[1:]:  # everything but --commit REV (or --commit=REV)
+        if skip or x.startswith('--commit='):
+            skip = False
+            continue
+        if x == '--commit':
+            skip = True
+            continue
+        args.append(x)
     print(f'check: {a.commit} ({sha[:7]}) in {os.path.relpath(WORKTREE, MAIN)}', flush=True)
     return subprocess.run([sys.executable, tool, *args], cwd=WORKTREE).returncode
 

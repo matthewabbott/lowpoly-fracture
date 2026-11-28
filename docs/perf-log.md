@@ -1473,3 +1473,34 @@ worker the same within the noise (-5% to +3%); eight workers 7-21% faster (walls
 -18, tower -14, ruins -19, yard -21, keep -9, barrage -19, siege -7, track -12, mech -18), as the five-and-five
 measurement above found (-7% to -22%); two workers mostly faster (-3% to -34%, walls +17% and yard +6% the
 exceptions: two threads may land on two X925 or on an X925 and an A725 unpinned, so that column was the noisiest).
+
+## 2026-11-28 tools: `tools/check.py --full` replaces milestone 11a's hand-made gate (no hash changes)
+
+The gate before a commit was `build/c5/wt_gate.sh` (milestone 11a's, never committed): every stage in a row. Both on
+b85df68, the Spark quiet, each twice, the builds warm: the old gate 402 and 401 s; `check.py --full --commit b85df68`
+46 and 45 s (61 s the first time, four of its five presets built cold in its worktree). The fast tier: 11-12 s. The
+full tier's pool against its wall time (twice each, CPU of every process it started): 8 jobs at once 64.5 and 64.7 s
+(878 and 885 s CPU), 10 55.0 and 54.9 s (890, 892), 16 45.6 and 45.5 s (872, 867): the CPU is the same at every
+pool, and 870 s over 20 cores is 44 s, so 16 (the default) is the machine's floor.
+
+| the old gate's stage | where it went in `check.py --full` |
+|---|---|
+| gcc-release build | the five presets' builds, at once |
+| `lpf_test` (serial, 35 s) | every test ctest knows (the ten suites, the catalogue), one pool job each, on all five presets |
+| `lpf_test --contract` (16 s) | dropped: the same binary's full run has the 119 contract tests |
+| `--check-catalogue docs/catalogue.md` | ctest's `catalogue` test, on all five presets |
+| `bench.py --repeat 1 --strict-solver` (27 s, 24 same) | the 24 state and solver hashes read from the exit check's own JSON (`bench.py --results --hashes-only --strict-solver`), gcc's and now clang's |
+| clang-release, gcc-portable, gcc-asan build and ctest | the same, each test a pool job |
+| `check-determinism.py` on walls, keep, lumber (clang) | the same, each its own output directory |
+| `check-fractures.py --all --strict`, gcc then clang (127 + 111 s) | 13 rungs and 12 `--growth` cases per compiler, a job each, every growth case as two processes (workers 1 and 8) compared by digest and `checked:` line; output per preset (the old gate's two runs shared `build/fractures/`: the clang run overwrote gcc's) |
+| replays of `build/c5/c8/rec` (14 untracked recordings of an older commit) on gcc, clang, portable | the 13 recordings gcc made in the same run, replayed on clang and portable (gcc on its own recording dropped). What went: those recordings also checked today's jobs against an older commit's; a change of behaviour is the hashes' to catch |
+| `build/c5/fa` (by hand): `lpf_test`, `--growth stone:6,3,3 --lineages 40 --workers 1,8 --check-fractures` | the `gcc-assert` preset: every test, and the same growth run (it keeps lpf_bench's own comparison of worker counts in one process) |
+| (none) | CI's `ladder.sh` rung list against `bench.py`'s |
+
+The same verdicts (everything passed in both) and the same numbers: the 24 hashes; clang's exit check, 13 rungs'
+JSON without their times identical to the old gate's, and the 12 growth cases' digests and `checked:` lines at both
+worker counts identical to the old gate's one-process runs; gcc's 13 rungs identical to item 1's serial run of the
+same engine (89b6d78); the three scripted scenes' final hashes the same (walls 485cbf9dbbbbf72d, keep
+e3c37337f86f9f58, lumber 1b0a96aebe9dfc91); replays 19,482 jobs on two builds, 0 differ (the old: 43,032 on three, 0
+differ). A failing child: `--fail-stage "test gcc-asan stress"` at b85df68 reported that stage FAILED with its log,
+ran the other 190 jobs, said "24 hashes same" and exited 1.
