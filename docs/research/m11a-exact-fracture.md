@@ -2504,7 +2504,8 @@ between former neighbours (`lpShape_Contact` in `lpTryBond`), which C8d measures
 ### C8d: the face test between former neighbours, measured; nothing built (2026-11-28; no hash changes)
 
 The question left from C7 and put by the plan's item (5): `lpTryBond` asks `lpShape_Contact` first, a float test (a
-face of each with normals opposite within 2.6 degrees, offsets within 2 mm, a patch of 1 cm^2 or more), and 804 of
+face of each with normals opposite within 2.6 degrees, offsets within 2 mm, a patch of 1 cm^2 or more; the 2 mm has
+been the gap where the faces overlap since the review's B1, below, which also recounts this census), and 804 of
 the 9,046 shared faces the ten scenes are made with are not on exactly opposite planes. Two rules on authored input
 were to be measured, and built only if they left `lpTryBond` asking two exact pieces the exact contact alone.
 
@@ -2576,10 +2577,11 @@ in these numbers says it matters to the stress solver, and no change is proposed
 the exact contact alone: dropping the float test would turn the step's tilted face bonds into welds on walls and
 tower too (a change of hashes beyond keep, town, barrage and siege, which was the other limit), and keeping it
 leaves the tolerance in place with nothing reading the 804's new exactness. `lpShape_Contact` in `lpTryBond`
-(normals within 2.6 degrees, offsets within 2 mm; the 1 cm^2 is `LP_BOND_MIN_AREA`, a rule on a measured patch) is
-the one tolerance left in 11a, in bonding and not in fracture, and its numbers are as they were. The two creation
-rules stay measured here for whoever answers the merge's question: with a merge that bridges nothing over a
-neighbour, they are what completes bonding by exact plane.
+(normals within 2.6 degrees, the planes within 2 mm, measured at the origin then and where the faces overlap since
+the review's B1; the 1 cm^2 is `LP_BOND_MIN_AREA`, a rule on a measured patch) is the one tolerance left in 11a, in
+bonding and not in fracture, and its numbers are as they were (B1 changed where the 2 mm is measured, not the
+numbers). The two creation rules stay measured here for whoever answers the merge's question: with a merge that
+bridges nothing over a neighbour, they are what completes bonding by exact plane.
 
 ### C8e: the exit check, and 11a closed (2026-11-28; no hash changes)
 
@@ -2642,7 +2644,7 @@ floats, the same on every machine. Lines as of this commit.
 | the bounds filter of a job's exact face test | 1 grid unit | `LP_BOND_BOUNDS`, `src/poly.h:147` | filter, never decides |
 | the weld margin; the validator's | 1,967 and 2,294 grid units (3 and 3.5 cm) | `src/world.h:379`, `380` | rule, exact |
 | the bounds filter in front of the weld test | the margin and 2 grid units (since the review's R4; 3 cm before, which decided at the margin) | `LP_WELD_FILTER`, `src/world.h` | filter |
-| **the face test between former neighbours** | **2.6 degrees, 2 mm** | **`src/poly.c:616`, `src/world.c:775`** | **the one tolerance left, in bonding ("C8d")** |
+| **the face test between former neighbours** | **2.6 degrees; 2 mm where the faces overlap (at the origin before the review's B1)** | **`lpShapeContact`, `src/poly.c`; `lpTryBond`, `src/world.c`** | **the one tolerance left, in bonding ("C8d")** |
 | the physics hull's welds | 0.1 mm, 3 widths, 10 um, 1e-3 and 1e-2 of the volume, 40 points | `src/whull.h:70` to `76`, `src/whull.c:278`, `475` | the hull need not be exact; counted and measured (check h) |
 | the render mesh's weld | 0.1 mm | `LP_FACET_WELD`, `src/facet.h:20` | rendering |
 
@@ -2923,6 +2925,96 @@ fourth generation and holds them there; a plain cut can then put a cell a few ed
 the run B1 makes), and the next merge of such a cell is refused. Only stone and plaster come near: the other
 materials' cells stay under 76 edges. The hulls, welded, stay under 115 of 128.
 
+### B1: the face test measured where the faces meet (a reviewer's bug 2; seven hashes change)
+
+**The fault.** `lpTryBond` asks first whether two former neighbours share a face (`lpShape_Contact`, in floats: two
+faces with normals within 2.6 degrees of opposite, their planes within 2 mm, a patch of 1 cm^2 or more where one
+lies on the other). "Within 2 mm" compared the two planes' offsets, which is the gap between them at the frame's
+origin; for normals an angle apart the gap at a point differs from that by the angle times the point's distance from
+the origin, up to 4.5 cm for every metre at 2.6 degrees. So the test's 2 mm bounded no gap between the faces, and
+what it took depended on where an object's origin was: near the origin it could take two faces with air between
+them, and far from it it refused faces that touch.
+
+The reviewer's case: a wood block of 2.7 by 2 by 0.8 m with its centre 3.5 m from its object's origin, not turned,
+broken fourteen times. Two pieces got three bonds through faces 2.20 degrees from opposite whose offsets differ by
+1.8 mm, while every point of the one face is 6.05 to 8.14 cm beyond the other's plane; the exact weld test joins the
+two only at a margin of 4,647 grid units (7.1 cm). The engine's own validator (`lpWorld_ValidateBondGeometry`: the
+pieces of every bond within 3.5 cm by the exact test) failed on that world, 1 of 1,440 in the reviewer's probe with
+the block 2 m out, none at 100 m.
+
+**The fix.** The gap is measured where the faces overlap: B's plane at the centroid of the patch, a point of A's
+face inside both faces (`src/poly.c`, in `lpShapeContact`, after the patch is clipped). The tolerance, 2 mm, and the
+angle are as they were; the exact contact (`lpShape_ContactExact`, a job's own bonds) is untouched. A bond by a
+shared face now joins pieces that come within 2 mm of each other at a point of both faces, wherever the object's
+origin is, so the validator's 3.5 cm holds for face bonds by construction (its comment said it did, `src/world.c`;
+it says why now). The other way to mend it, a face bond only on exact plane identity with the weld test taking the
+tilted pairs, is the owner's open question on the keeper merge and stays unbuilt.
+
+**What it changes, counted in the run as it was** (the old measure deciding, both measures counted for every pair of
+faces with a patch of 1 cm^2, twelve rungs, creation and step). The old measure erred both ways, and mostly by
+refusing faces that touch:
+
+| | pairs of faces | by rung | the worst |
+|---|---|---|---|
+| taken by the old measure, refused now | 14 | walls 1, tower 4, barrage 1, siege 8 | 1.46 cm apart at the patch |
+| refused by the old measure, taken now | 250 | walls 16, town 2, tower 93, yard 1, keep 2, barrage 56, siege 80 | offsets 52 cm apart at the origin, the faces within 2 mm where they meet |
+
+The 250 were not left unbonded before: they went on to the weld test, which took them as welds at a nominal area in
+place of the measured patch. None of either kind on pile, lumber, ruins, track or the mech.
+
+**The hashes.** Seven rungs change, the five without such a pair keep theirs (state and solver hashes, every count):
+
+| rung | state hash before | after | solver hash | fractures | cells | most pieces |
+|---|---|---|---|---|---|---|
+| walls | ed9c0974868b2acb | c6b1a0e92135da2e | changes | 171 to 159 | 1,578 to 1,581 | 1,449 to 1,464 |
+| town | 049404e8d6af3767 | 50587ccfe684fb30 | the same | 580 | 6,608 | 7,178 |
+| tower | 8e1c51e7c2e690ac | 5ac80bcc114cdea6 | changes | 375 to 372 | 2,681 to 2,670 | 2,408 to 2,400 |
+| yard | 5f6dcfef08194281 | 80f5c3f35193739a | the same | 69 | 349 | 310 |
+| keep | d611949685c24e39 | ccd08f737e0d7a7b | changes | 268 to 253 | 2,229 to 2,195 | 3,934 to 3,915 |
+| barrage | 57c54f58792d0d17 | 157f44c77a426507 | changes | 2,039 | 18,180 | 16,615 |
+| siege | 9d0d4ada5f2d1dff | 637db8d2200c8675 | changes | 685 to 680 | 5,271 to 5,249 | 6,559 to 6,542 |
+
+Town, yard and barrage count the same fractures, cells and pieces as before: on them a few bonds changed their kind
+and area and the run did not part from the old one in anything counted (on town and yard no stress solve read the
+difference either). Walls, tower, keep and siege are other runs of the same rungs, as after any change of a bond.
+Pile, lumber, ruins, track and mech: unchanged.
+
+**The census again** (`--check-welds`, twelve rungs, 600 ticks, in the step; before is the tree at R4, where C8d's
+numbers still held):
+
+| in the step | before | after |
+|---|---|---|
+| pairs tried | 41,817 | 41,609 |
+| bonded by a shared face | 25,114 | 25,048 |
+| of those, on exactly opposite planes | 24,103 | 23,917 |
+| a grid unit apart; turned by 2^-23 | 192; 778 | 192; 778 |
+| tilted | 41 (walls 4, tower 11, barrage 11, siege 15) | 161 (walls 7, town 2, tower 62, yard 1, keep 4, barrage 32, siege 53) |
+| examined by the weld test | 16,703 | 16,561 |
+| welded | 9,405 | 9,275 |
+| within the margin and refused | 0 | 0 |
+| welds across more than 0.1 mm, the parent holding by a face / a touching weld / a weld across a gap | 1,380 / 188 / 627 | 1,390 / 187 / 617 |
+
+At creation nothing changes (the same 17,617 shared faces of the twelve rungs' scenes, none tilted). The tilted face
+bonds are four times as many because the pairs the old measure refused are counted where they belong: faces that
+meet within 2 mm at an angle, which were welds before. What C8d found of the 41 (each a face the keeper merge
+bridged, against a neighbour's own) was not measured again for the 161; that each would be welded if the face test
+refused it holds for all of them now, since they are within 2 mm of each other at a point.
+
+**The tests.** `TestContactAtOverlap` (two boxes, one tilted 2 degrees, its face 0, 1, 5 and 68 mm from the other's
+where they overlap, at the origin, at (2, 2, 2) and 100 m out: a shared face at 0 and 1 mm and nowhere else; the old
+measure refused the touching pair at (2, 2, 2)). `TestFaceBondIsNear`: the reviewer's world, validated after each of
+its fourteen shots; without the fix it fails where the reviewer's did. The reviewer's probe: 0 invalid worlds in
+1,440 at 2 m and in 1,440 at 100 m (1 and 0 before).
+
+**S5** (the tower's hash changes, so the 108 perturbed runs were made again, the seventh set): down in 108 of 108.
+Seed 99 leaves its stump of 7.98 m as in the sixth set (flagged then, the limit not raised); the fastest body 33.1
+m/s, the largest gain in a step 16.0 m/s. The contract holds as it is (119 tests), the four oracle tests of the
+stress solver pass, the exit check passes (`check-fractures.py --all --strict`: no job changes, the fix is in
+bonding; in the runs B1 makes one cell of the twelve `--growth` cases passes the merge's bound in its exact form,
+the 132 edges of the section above, the largest hull 114 edges), and step times do not move (medians of seven
+fragment scales at one worker, before / after, ms: walls 0.52 / 0.55, keep 3.27 / 3.30, barrage 6.65 / 6.64, siege
+8.63 / 8.90 inside one range of 7.7 to 9.1, town 1.95 / 1.95, tower 1.66 / 1.64).
+
 ## What is left, and the owner's decisions for it (2026-10-07; written down 2026-11-27)
 
 These decisions lived only in a session's private notes until the move to the Spark. Steps C5 to C8 are as planned
@@ -3058,7 +3150,8 @@ hashes, and the lead's answers at its end). The commits:
   rules at creation fix all 804, but in the step 41 of 25,114 shared-face bonds join faces that are not parallel (a
   face the keeper merge bridged against a neighbour's own), which no rule at creation reaches. The float face test
   in `lpTryBond` (`lpShape_Contact`: 2.6 degrees, 2 mm) is the one tolerance left, in bonding; `--check-welds`
-  counts what it takes.
+  counts what it takes. (The review's B1 measures the 2 mm where the faces overlap and no longer at the origin: 161
+  of 25,048 are tilted since.)
 - C8e, done 2026-11-28, no hash changes ("C8e" above): the exit check as one command (`check-fractures.py --all
   --strict`: twelve rungs, S5's script and `--growth` at 1 and 8 workers, no violation, every hull from its faces),
   the recorded jobs replayed with gcc, clang, the portable integers and on potato-pc, the long fuzzes, a step in the

@@ -165,6 +165,8 @@ static inline void lpContactBasis( lpVec3 n, lpVec3* t1, lpVec3* t2 )
 
 // Where a face of `a` lies on a face of `b` with opposite normals (the faces two pieces share): total area,
 // area-weighted centroid, the normal of the largest patch and the extents of all patches. False if they share none.
+// Two faces count when their normals are within 2.6 degrees of opposite and, at the centroid of the patch where they
+// overlap (A's face and B's projected on it), B's plane is within `tolerance` of A's: the gap there, whatever the frame.
 bool lpShape_Contact( const lpShape* a, const lpShape* b, float tolerance, lpContact* contact );
 
 // The same for two shapes with their exact forms, with no tolerance: the faces two pieces share are those on exactly

@@ -393,8 +393,8 @@ typedef struct lpWeldPair
 } lpWeldPair;
 
 // How the two faces of a shared-face bond lie by their exact planes. lpTryBond's face test is in floats
-// (lpShape_Contact: normals opposite within 2.6 degrees, offsets within 2 mm), so it also takes faces that are not on
-// one plane: the census counts which.
+// (lpShape_Contact: normals opposite within 2.6 degrees, the planes within 2 mm where the faces overlap), so it also
+// takes faces that are not on one plane: the census counts which.
 typedef enum lpFaceKind
 {
 	lp_faceExact,	 // on exactly opposite planes: what lpShape_ContactExact takes

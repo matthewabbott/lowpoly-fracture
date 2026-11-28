@@ -9,7 +9,8 @@
 #include <stdlib.h>
 
 // The kind of a shared-face bond by the exact planes of its two faces: the face of a that the contact's normal is
-// (the one with the largest patch), and of b's faces that the float test pairs with it the most opposite one.
+// (the one with the largest patch), and of b's faces that the float test pairs with it (opposite within its angle, and
+// within its tolerance at the patch: measured here at the contact's centroid) the most opposite one.
 static int FaceKind( const lpShape* a, const lpShape* b, float tolerance, const lpContact* contact )
 {
 	lpContact exact;
@@ -31,7 +32,8 @@ static int FaceKind( const lpShape* a, const lpShape* b, float tolerance, const 
 	{
 		lpPlane planeB = b->faces[f].plane;
 		float dot = lpDot( planeA.normal, planeB.normal );
-		if ( dot <= -0.999f && lpAbsFloat( planeA.offset + planeB.offset ) <= tolerance && ( fb < 0 || dot < most ) )
+		float gap = lpAbsFloat( lpDot( planeB.normal, contact->centroid ) - planeB.offset );
+		if ( dot <= -0.999f && gap <= tolerance && ( fb < 0 || dot < most ) )
 		{
 			fb = f;
 			most = dot;

@@ -52,6 +52,43 @@ static int TestContactArea( void )
 	return 0;
 }
 
+// The face test's tolerance is the gap between two faces where they overlap, wherever the pair lies. The review of
+// 11a: it was the gap at the frame's origin (the planes' offsets compared), which for faces 2 degrees from parallel
+// is off by 3.5 cm for every metre to the origin: a pair 6.8 cm apart passed at (2, 2, 2), and one that touched was
+// refused 100 m out.
+static int TestContactAtOverlap( void )
+{
+	const lpVec3 at[3] = { { 0.0f, 0.0f, 0.0f }, { 2.0f, 2.0f, 2.0f }, { 100.0f, 50.0f, -100.0f } };
+	const float gaps[4] = { 0.0f, 1e-3f, 5e-3f, 0.068f };
+	const lpVec3 half = { 0.5f, 0.5f, 0.5f };
+	lpQuat tilt = lpMakeQuatFromAxisAngle( (lpVec3){ 0.0f, 0.0f, 1.0f }, 2.0f * LP_PI / 180.0f );
+	lpVec3 up = lpRotateVector( tilt, (lpVec3){ 0.0f, 1.0f, 0.0f } );
+	for ( int k = 0; k < 3; ++k )
+	{
+		for ( int g = 0; g < 4; ++g )
+		{
+			// B's lower face, tilted 2 degrees, with its middle `gap` above the middle of A's upper face
+			lpPoly a, b;
+			lpPoly_MakeBox( &a, half, (lpTransform){ at[k], lpQuat_identity }, 0 );
+			lpVec3 centre = lpAdd( lpAdd( at[k], (lpVec3){ 0.0f, 0.5f + gaps[g], 0.0f } ), lpMulSV( 0.5f, up ) );
+			lpPoly_MakeBox( &b, half, (lpTransform){ centre, tilt }, 0 );
+			lpShape* sa = lpShape_Create( &a );
+			lpShape* sb = lpShape_Create( &b );
+			lpContact contact;
+			bool shares = lpShape_Contact( sa, sb, 2e-3f, &contact );
+			lpShape_Destroy( sa );
+			lpShape_Destroy( sb );
+			if ( shares != ( gaps[g] <= 1e-3f ) )
+			{
+				printf( "  faces %.1f mm apart where they overlap, at (%g, %g, %g): shared face %d\n", 1000.0 * (double)gaps[g],
+						(double)at[k].x, (double)at[k].y, (double)at[k].z, (int)shares );
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
 // A shape's digest is its geometry's: two shapes of one polyhedron agree, the same polyhedron somewhere else does not,
 // and a different polyhedron does not
 static int TestShapeDigest( void )
@@ -1220,6 +1257,7 @@ int PolyTest( void )
 	RUN_TEST( TestBox, MECHANISM );
 	RUN_TEST( TestShapeDigest, MECHANISM );
 	RUN_TEST( TestContactArea, MECHANISM );
+	RUN_TEST( TestContactAtOverlap, MECHANISM );
 	RUN_TEST( TestHullFromFaces, MECHANISM );
 	RUN_TEST( TestQuickhullThin, MECHANISM );
 	RUN_TEST( TestWeldedHull, MECHANISM );

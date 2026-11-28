@@ -2054,6 +2054,76 @@ static int TestLongPieceSites( void )
 	return 0;
 }
 
+// A bond by a shared face joins pieces that touch (the review of 11a). The reviewer's world: a wood block 2 m from its
+// object's origin, broken fourteen times, each time its largest piece struck on a face. With the face test measuring
+// at the origin, two faces 2.2 degrees from opposite were bonded across 6 cm of air there and the engine's own
+// validator failed (lpWorld_ValidateBondGeometry: every bond's pieces within 3.5 cm by the exact test).
+static int TestFaceBondIsNear( void )
+{
+	lpRandom rng;
+	lpRandom_Seed( &rng, 0xED6Eull + 822u, 5 );
+	lpWorldDef wd = lpDefaultWorldDef();
+	wd.workerCount = 1;
+	wd.maxDepth = 64;
+	wd.fullFractureJobsPerStep = wd.maxFractureJobsPerStep;
+	lpWorld* w = lpCreateWorld( &wd );
+	lpPartDef part = lpDefaultPartDef();
+	part.material = lp_wood;
+	float hx = lpRandom_Range( &rng, 0.3f, 1.6f ); // one draw per statement
+	float hy = lpRandom_Range( &rng, 0.1f, 1.2f );
+	float hz = lpRandom_Range( &rng, 0.05f, 1.4f );
+	part.halfExtents = (lpVec3){ hx, hy, hz };
+	part.transform.p = (lpVec3){ -2.0f, 2.0f, 2.0f };
+	part.anchored = true;
+	lpObjectDef od = lpDefaultObjectDef();
+	od.isStatic = true;
+	od.parts = &part;
+	od.partCount = 1;
+	od.userId = 9u;
+	ENSURE( lpCreateObject( w, &od ) >= 0 );
+	int shots = 0;
+	for ( int shot = 0; shot < 14; ++shot )
+	{
+		int best = -1;
+		for ( int i = 0; i < w->pieces.count; ++i )
+		{
+			const lpPiece* p = w->pieces.data + i;
+			if ( p->shape == NULL || p->body < 0 || p->userId != 9u || w->bodies.data[p->body].kind != lp_kindStructure )
+			{
+				continue;
+			}
+			best = best < 0 || p->shape->volume > w->pieces.data[best].shape->volume ? i : best;
+		}
+		if ( best < 0 )
+		{
+			break;
+		}
+		const lpPiece* piece = w->pieces.data + best;
+		const lpShape* shape = piece->shape;
+		int face = (int)( lpRandom_Range( &rng, 0.0f, 0.999f ) * (float)shape->faceCount );
+		lpVec3 at = lpVec3_zero;
+		lpShape_FaceArea( shape, face, &at );
+		lpWorldTransform xf = lpPhys_GetTransform( w->phys, w->bodies.data[piece->body].id );
+		lpImpactDef impact = { 0 };
+		impact.point = lpTransformWorldPoint( xf, at );
+		impact.direction = lpRotateVector( xf.q, lpNeg( shape->faces[face].plane.normal ) );
+		impact.radius = ( shot & 1 ) != 0 ? 1.3f : 0.6f;
+		impact.energy = ( shot & 1 ) != 0 ? 70000.0f : 14000.0f;
+		impact.impulse = 6.0f;
+		lpWorld_AddImpact( w, &impact );
+		for ( int step = 0; step < 3; ++step )
+		{
+			lpWorld_Step( w, 1.0f / 60.0f, 4 );
+		}
+		shots += 1;
+		ENSURE( lpWorld_ValidateBondGeometry( w ) );
+	}
+	printf( "  %d shots, %d pieces, %d bonds: every bond's pieces touch\n", shots, lpWorld_GetStats( w ).pieceCount, w->bondCount );
+	ENSURE( shots >= 10 && w->bondCount > 20 && lpWorld_Validate( w ) );
+	lpDestroyWorld( w );
+	return 0;
+}
+
 // The plan counts courses and bricks in integers, so it checks its ranges first (the review of 11a): a grid, an impact
 // or a radius past them gets the impact pattern (-1), with no integer overflowing on the way (the sanitizer builds
 // fail on one). The first case is the reviewer's: a course height of 1e-8 m on a piece 100 m below its grid's origin.
@@ -2260,6 +2330,7 @@ int FractureTest( void )
 	RUN_TEST( TestFractureFuzz, MECHANISM );
 	RUN_TEST( TestChipCell, MECHANISM );
 	RUN_TEST( TestMasonryGrid, OUTCOME );
+	RUN_TEST( TestFaceBondIsNear, MECHANISM );
 	RUN_TEST( TestLongPieceSites, MECHANISM );
 	RUN_TEST( TestMasonryPlanBounds, MECHANISM );
 	RUN_TEST( TestMasonryFarJoint, MECHANISM );

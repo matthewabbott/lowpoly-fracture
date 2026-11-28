@@ -1845,7 +1845,9 @@ bool lpWorld_ValidateBondGeometry( const lpWorld* w )
 		}
 		const lpShape* a = w->pieces.data[bond->a].shape;
 		const lpShape* b = w->pieces.data[bond->b].shape;
-		// lpTryBond's question, with half a centimetre to spare
+		// lpTryBond's question for a weld, with half a centimetre to spare. A bond by a shared face passes it too: its
+		// faces are within 2 mm of each other where they overlap (lpShape_Contact measures there since the review of
+		// 11a; measured at the object's origin, as before, a tilted pair could be centimetres apart and fail here)
 		work = work == NULL ? lpAlloc( sizeof( lpWeldWork ) ) : work;
 		if ( lpShape_NearlyOverlapExact( a, b, LP_WELD_CHECK_GRID, work, NULL, NULL ) == false )
 		{

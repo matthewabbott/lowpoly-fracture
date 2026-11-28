@@ -613,9 +613,9 @@ static bool lpShapeContact( const lpShape* a, const lpShape* b, float tolerance,
 					continue;
 				}
 			}
-			else if ( lpDot( n, faceB->plane.normal ) > -0.999f || lpAbsFloat( faceA->plane.offset + faceB->plane.offset ) > tolerance )
+			else if ( lpDot( n, faceB->plane.normal ) > -0.999f )
 			{
-				continue;
+				continue; // (how near the two faces are is asked below, where they overlap)
 			}
 
 			// 2D basis in the plane of A
@@ -667,6 +667,14 @@ static bool lpShapeContact( const lpShape* a, const lpShape* b, float tolerance,
 			}
 
 			lpVec3 c3 = lpAdd( origin, lpAdd( lpMulSV( c2.x, u ), lpMulSV( c2.y, v ) ) );
+			// The tolerance is the gap between the two faces at the middle of where they overlap: B's plane measured at
+			// the patch's centroid, which lies on A's. (The two offsets compared would be the gap at the frame's origin,
+			// which for faces not quite parallel is off by their tilt times the distance to the origin: the review of
+			// 11a.) The same wherever the object's origin is.
+			if ( exact == false && lpAbsFloat( lpDot( faceB->plane.normal, c3 ) - faceB->plane.offset ) > tolerance )
+			{
+				continue;
+			}
 			total += area;
 			weighted = lpAdd( weighted, lpMulSV( area, c3 ) );
 			if ( area > largest )
