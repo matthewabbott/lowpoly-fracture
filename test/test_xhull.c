@@ -7,6 +7,7 @@
 #include "xhull.h"
 #include "xmerge.h"
 
+#include <float.h>
 #include <stdlib.h>
 
 // ---- brute force ----
@@ -1072,7 +1073,7 @@ static int TestAuthoredHulls( void )
 	// every point up to 0.87 u can do (thin boxes: a face snapped through a grid point moves up to 0.5 u); welds as GJK's
 	ENSURE( total.failed == total.box3dFailed && total.invalid == 0 );
 	ENSURE( total.faceDiffs == total.faceDiffsMerged && total.overFloor == 0 );
-	ENSURE( total.onlyGjk == 0 );
+	ENSURE( total.onlyGjk == 0 && total.onlyGrown == 0 ); // both ways since C7: at creation the two tests weld the same
 	return 0;
 }
 
@@ -1193,6 +1194,7 @@ static int TestGrownFuzz( void )
 	lpXWork* scratch = malloc( sizeof( lpXWork ) );
 	lpGeomHull* hull = malloc( sizeof( lpGeomHull ) );
 	lpPoly* poly = malloc( sizeof( lpPoly ) );
+	lpWeldWork* weld = malloc( sizeof( lpWeldWork ) );
 
 	// Boxes: grown planes take a pair exactly when it is within the margin on every axis (gaps are integers)
 	int boxes = 0, boxAccepted = 0;
@@ -1219,13 +1221,21 @@ static int TestGrownFuzz( void )
 		ENSURE( IntBox( lo[0], hi[0], x, scratch ) && IntBox( lo[1], hi[1], x + 1, scratch ) );
 		bool grown = lpXPoly_NearlyOverlap( x, x + 1, margin, work );
 		ENSURE( grown == ( gap <= margin ) );
+		lpShape* sa = lpShape_CreateExact( x );
+		lpShape* sb = lpShape_CreateExact( x + 1 );
+		ENSURE( sa != NULL && sb != NULL );
+		ENSURE( lpShape_NearlyOverlapExact( sa, sb, margin, weld, NULL, NULL ) == grown ); // the engine's form of it
+		ENSURE( lpShape_NearlyOverlapExact( sb, sa, margin, weld, NULL, NULL ) == grown );
+		lpShape_Destroy( sa );
+		lpShape_Destroy( sb );
 		boxes += 1;
 		boxAccepted += grown ? 1 : 0;
 	}
 
 	// Random shapes whose distance is known: A in u.x <= 0 holding the origin, B in u.x >= t u.u holding t u, so the
-	// slab between them is t |u| wide and the origin and t u are that far apart. Grown planes must take every pair
-	// within the margin, and every pair GJK or today's lpShape_NearlyOverlap takes.
+	// slab between them is t |u| wide and the origin and t u are that far apart. Grown planes (both ways) must take
+	// every pair within the margin, and so every pair GJK takes. The float test (lpShape_NearlyOverlap) also takes
+	// pairs beyond the margin by its vertex tests, which both ways need not: counted.
 	int pairs = 0, within = 0, beyondTaken = 0, beyond = 0, gjkTaken = 0, onlyGjk = 0, todayTaken = 0, onlyToday = 0;
 	int skipped = 0;
 	double worstRatio = 0.0;
@@ -1316,17 +1326,281 @@ static int TestGrownFuzz( void )
 		onlyToday += today && grown == false ? 1 : 0;
 		lpShape_Destroy( sa );
 		lpShape_Destroy( sb );
+		lpShape* ea = lpShape_CreateExact( x );
+		lpShape* eb = lpShape_CreateExact( x + 1 );
+		ENSURE( ea != NULL && eb != NULL );
+		ENSURE( lpShape_NearlyOverlapExact( ea, eb, margin, weld, NULL, NULL ) == grown );
+		lpShape_Destroy( ea );
+		lpShape_Destroy( eb );
 	}
 	printf( "  boxes: %d pairs, %d taken, each exactly when within the margin on every axis\n", boxes, boxAccepted );
 	printf( "  shapes of known distance: %d pairs (%d not solid), %d within the margin, all taken; %d beyond it, %d taken "
-			"(up to %.3f margins away); GJK takes %d, today's test %d; only GJK %d, only today's %d\n",
+			"(up to %.3f margins away); GJK takes %d, the float test %d; only GJK %d, only the float test %d (all beyond "
+			"the margin)\n",
 			pairs, skipped, within, beyond, beyondTaken, worstRatio, gjkTaken, todayTaken, onlyGjk, onlyToday );
-	ENSURE( onlyGjk == 0 && onlyToday == 0 );
+	ENSURE( onlyGjk == 0 );
+	free( weld );
 	free( poly );
 	free( hull );
 	free( scratch );
 	free( work );
 	free( x );
+	return 0;
+}
+
+// ---- the weld test's check on vertices against its clip (milestone 11a, C7) ----
+
+typedef struct WeldFuzz
+{
+	lpXWork* work;
+	lpWeldWork* weld;
+	lpWeldStats stats;
+	int64_t pairs, taken, directions, checked, disagree, withinRefused, gjkWrong;
+} WeldFuzz;
+
+// One pair, both ways round: the shapes' test (its check, then its clip) against the definition (the clips alone)
+static void WeldPair( WeldFuzz* z, const lpXPoly* xa, const lpXPoly* xb, const lpShape* sa, const lpShape* sb, int64_t margin )
+{
+	bool reaches[2] = { lpXPoly_GrownInside( xa, xb, margin, z->work ),
+						lpXPoly_GrownInside( xb, xa, margin, z->work ) };
+	bool both = reaches[0] && reaches[1];
+	for ( int turn = 0; turn < 2; ++turn )
+	{
+		lpWeldHow how[2];
+		bool taken = turn == 0 ? lpShape_NearlyOverlapExact( sa, sb, margin, z->weld, &z->stats, how )
+							   : lpShape_NearlyOverlapExact( sb, sa, margin, z->weld, &z->stats, how );
+		z->disagree += taken != both ? 1 : 0;
+		for ( int d = 0; d < 2; ++d )
+		{
+			if ( how[d] == lp_weldNotAsked )
+			{
+				continue;
+			}
+			bool said = how[d] == lp_weldCheckedYes || how[d] == lp_weldClippedYes;
+			z->directions += 1;
+			z->checked += how[d] == lp_weldCheckedYes || how[d] == lp_weldCheckedNo ? 1 : 0;
+			z->disagree += said != reaches[turn == 0 ? d : 1 - d] ? 1 : 0;
+		}
+	}
+	z->pairs += 1;
+	z->taken += both ? 1 : 0;
+	// Every pair within the margin is taken: by GJK's distance on the float vertices, with 20 um for the vertices'
+	// rounding and its own error. Box3D's GJK is not symmetric and can return 0 for two solids well apart (one pair
+	// in four million here: PATCHES.md), so the larger of the two orders is taken, and a face of either with the
+	// whole of the other beyond the margin from it settles it against GJK (counted).
+	if ( both == false && sa->vertexCount <= LP_PHYS_MAX_POINTS && sb->vertexCount <= LP_PHYS_MAX_POINTS )
+	{
+		float m = (float)margin / 65536.0f - 2e-5f;
+		float forth = lpPhys_HullDistance( sa->vertices, sa->vertexCount, sb->vertices, sb->vertexCount );
+		float back = lpPhys_HullDistance( sb->vertices, sb->vertexCount, sa->vertices, sa->vertexCount );
+		bool apart = false;
+		for ( int turn = 0; turn < 2 && apart == false; ++turn )
+		{
+			const lpShape* p = turn == 0 ? sa : sb;
+			const lpShape* q = turn == 0 ? sb : sa;
+			for ( int f = 0; f < q->faceCount && apart == false; ++f )
+			{
+				float least = FLT_MAX;
+				for ( int v = 0; v < p->vertexCount; ++v )
+				{
+					float d = lpDot( q->faces[f].plane.normal, p->vertices[v] ) - q->faces[f].plane.offset;
+					least = d < least ? d : least;
+				}
+				apart = least > m;
+			}
+		}
+		z->gjkWrong += ( forth < m || back < m ) && apart ? 1 : 0;
+		z->withinRefused += ( forth > back ? forth : back ) < m && apart == false ? 1 : 0;
+	}
+}
+
+// A convex hull of random grid points about a centre, or (one in four) a box; false when it is not a solid
+static bool RandomSolid( lpRandom* rng, const int32_t centre[3], int32_t reach, lpXPoly* out, lpXWork* scratch, lpGeomHull* hull )
+{
+	if ( lpRandom_Next( rng ) % 4u == 0 )
+	{
+		int64_t lo[3], hi[3];
+		for ( int i = 0; i < 3; ++i )
+		{
+			int32_t half = 1 + (int32_t)( lpRandom_Next( rng ) % (uint32_t)reach );
+			lo[i] = centre[i] - half;
+			hi[i] = centre[i] + half;
+		}
+		return IntBox( lo, hi, out, scratch );
+	}
+	int32_t pts[24][3];
+	int count = 6 + (int)( lpRandom_Next( rng ) % 18u );
+	for ( int n = 0; n < count; ++n )
+	{
+		for ( int i = 0; i < 3; ++i )
+		{
+			pts[n][i] = centre[i] + RandomIn( rng, reach );
+		}
+	}
+	return lpGeom_Hull( (const int32_t( * )[3])pts, count, hull ) == lp_hullSolid &&
+		   lpXPoly_FromHull( hull, out, scratch ) == lp_xBuilt;
+}
+
+// The check on a shape's exact vertices never disagrees with the clip it stands in for, direction by direction, over
+// solids scattered about the margin and over the cells of blocks cut by planes (as a fracture's cells meet: sharing
+// planes, touching, and apart by the width of a sliver between them). lpf_test --fuzz n runs n pairs or more.
+static int TestWeldCheck( void )
+{
+	enum
+	{
+		lp_maxCells = 48
+	};
+	lpRandom rng;
+	lpRandom_Seed( &rng, 0xC7A11ull, 5 );
+	int64_t wanted = lp_testFuzz > 0 ? lp_testFuzz : 250000;
+	lpXPoly* cells = malloc( ( lp_maxCells + 2 ) * sizeof( lpXPoly ) );
+	lpShape** shapes = malloc( lp_maxCells * sizeof( lpShape* ) );
+	lpXWork* scratch = malloc( sizeof( lpXWork ) );
+	lpGeomHull* hull = malloc( sizeof( lpGeomHull ) );
+	WeldFuzz z = { 0 };
+	z.work = malloc( sizeof( lpXWork ) );
+	z.weld = malloc( sizeof( lpWeldWork ) );
+	int64_t scattered = 0, tiled = 0;
+	int rounds = 0;
+	while ( z.pairs < wanted )
+	{
+		int64_t margin = rounds % 3 == 0 ? WELD_GRID : 50 + (int64_t)( lpRandom_Next( &rng ) % 2400u );
+		int count = 0;
+		bool tiling = rounds % 2 == 1;
+		int32_t origin[3];
+		for ( int i = 0; i < 3; ++i )
+		{
+			origin[i] = RandomIn( &rng, 1 << 22 );
+		}
+		if ( tiling == false )
+		{
+			// Solids scattered so that neighbours stand about a margin apart
+			int32_t reach = 64 + (int32_t)( lpRandom_Next( &rng ) % 2000u );
+			int32_t spread = 2 * reach + (int32_t)( 2 * margin );
+			int target = 8 + (int)( lpRandom_Next( &rng ) % 17u );
+			for ( int n = 0; n < target; ++n )
+			{
+				int32_t centre[3];
+				for ( int i = 0; i < 3; ++i )
+				{
+					centre[i] = origin[i] + RandomIn( &rng, spread );
+				}
+				count += RandomSolid( &rng, centre, reach, cells + count, scratch, hull ) ? 1 : 0;
+			}
+		}
+		else
+		{
+			// A block cut by planes, each cell in two: some planes in parallel pairs about a margin apart
+			int64_t lo[3], hi[3];
+			int32_t half = 2000 + (int32_t)( lpRandom_Next( &rng ) % 40000u );
+			for ( int i = 0; i < 3; ++i )
+			{
+				lo[i] = origin[i] - half;
+				hi[i] = origin[i] + half;
+			}
+			ENSURE( IntBox( lo, hi, cells, scratch ) );
+			count = 1;
+			int cuts = 3 + (int)( lpRandom_Next( &rng ) % 6u );
+			lpVec3 normal = { 1.0f, 0.0f, 0.0f };
+			int32_t through[3] = { origin[0], origin[1], origin[2] };
+			for ( int c = 0; c < cuts; ++c )
+			{
+				bool parallel = c > 0 && lpRandom_Next( &rng ) % 3u == 0;
+				if ( parallel )
+				{
+					float step = (float)margin * lpRandom_Range( &rng, 0.3f, 2.5f );
+					through[0] += (int32_t)( step * normal.x );
+					through[1] += (int32_t)( step * normal.y );
+					through[2] += (int32_t)( step * normal.z );
+				}
+				else
+				{
+					float nx = lpRandom_Range( &rng, -1.0f, 1.0f );
+					float ny = lpRandom_Range( &rng, -1.0f, 1.0f );
+					float nz = lpRandom_Range( &rng, -1.0f, 1.0f );
+					bool axis = lpRandom_Next( &rng ) % 4u == 0;
+					normal = axis ? (lpVec3){ 0.0f, 1.0f, 0.0f } : (lpVec3){ nx, ny, nz };
+					if ( lpLengthSquared( normal ) < 0.01f )
+					{
+						continue;
+					}
+					normal = lpNormalize( normal );
+					for ( int i = 0; i < 3; ++i )
+					{
+						through[i] = origin[i] + RandomIn( &rng, half );
+					}
+				}
+				lpIPlane plane;
+				int k = 2 + (int)( lpRandom_Next( &rng ) % 15u );
+				if ( lpIPlane_MakeSnapped( normal, k, through, &plane, NULL ) == false )
+				{
+					continue;
+				}
+				lpIPlane opposite = lpIPlane_Negate( plane );
+				int before = count;
+				for ( int n = 0; n < before && count < lp_maxCells; ++n )
+				{
+					lpXPoly* inner = cells + lp_maxCells;
+					lpXPoly* outer = cells + lp_maxCells + 1;
+					if ( lpXPoly_Clip( cells + n, &plane, 0, 0, inner ) == lp_clipCut &&
+						 lpXPoly_Clip( cells + n, &opposite, 0, 0, outer ) == lp_clipCut )
+					{
+						lpXPoly_Copy( cells + n, inner );
+						lpXPoly_Copy( cells + count, outer );
+						count += 1;
+					}
+				}
+			}
+		}
+		int made = 0;
+		for ( int n = 0; n < count; ++n )
+		{
+			lpShape* shape = lpShape_CreateExact( cells + n );
+			if ( shape != NULL )
+			{
+				if ( made != n )
+				{
+					lpXPoly_Copy( cells + made, cells + n );
+				}
+				shapes[made++] = shape;
+			}
+		}
+		int64_t before = z.pairs;
+		for ( int a = 0; a < made; ++a )
+		{
+			for ( int b = a + 1; b < made; ++b )
+			{
+				WeldPair( &z, cells + a, cells + b, shapes[a], shapes[b], margin );
+			}
+		}
+		scattered += tiling ? 0 : z.pairs - before;
+		tiled += tiling ? z.pairs - before : 0;
+		for ( int n = 0; n < made; ++n )
+		{
+			lpShape_Destroy( shapes[n] );
+		}
+		rounds += 1;
+	}
+	const lpWeldStats* s = &z.stats;
+	printf( "  %lld pairs (%lld of scattered solids, %lld of cells of cut blocks), %lld taken; each asked both ways "
+			"round: %lld directions, %lld decided by the check on vertices (%lld a vertex inside, %lld a plane with nothing "
+			"inside), %lld by a clip (%lld kept a volume, %lld planes, %lld out of room); disagreements with the clips alone "
+			"%lld; pairs within the margin refused %lld (and %lld where GJK said so of two solids a face holds apart)\n",
+			(long long)z.pairs, (long long)scattered, (long long)tiled, (long long)z.taken,
+			(long long)z.directions, (long long)z.checked, (long long)s->directions[lp_weldCheckedYes],
+			(long long)s->directions[lp_weldCheckedNo], (long long)( s->directions[lp_weldClippedYes] + s->directions[lp_weldClippedNo] ),
+			(long long)s->directions[lp_weldClippedYes], (long long)s->clips, (long long)s->overflows, (long long)z.disagree,
+			(long long)z.withinRefused, (long long)z.gjkWrong );
+	ENSURE( z.disagree == 0 && z.withinRefused == 0 && s->overflows == 0 );
+	ENSURE( scattered > wanted / 8 && tiled > wanted / 8 && z.taken > z.pairs / 20 && z.taken < z.pairs );
+	ENSURE( s->directions[lp_weldCheckedYes] > 0 && s->directions[lp_weldCheckedNo] > 0 && s->directions[lp_weldClippedYes] > 0 &&
+			s->directions[lp_weldClippedNo] > 0 );
+	free( z.weld );
+	free( z.work );
+	free( hull );
+	free( scratch );
+	free( shapes );
+	free( cells );
 	return 0;
 }
 
@@ -1604,6 +1878,7 @@ int XHullTest( void )
 	RUN_TEST( TestAuthoredHulls, MECHANISM );
 	RUN_TEST( TestExactShapes, MECHANISM );
 	RUN_TEST( TestGrownFuzz, MECHANISM );
+	RUN_TEST( TestWeldCheck, MECHANISM );
 	RUN_TEST( TestMergePieces, MECHANISM );
 	RUN_TEST( TestHullCost, TIMING );
 	return 0;

@@ -11,10 +11,12 @@
 //   lpf_bench --replay-fractures build/fractures/keep.lpfr --exact-merge --repeat 3   (the merge on exact cells: C3)
 //   lpf_bench --replay-fractures build/fractures/keep.lpfr --whole-jobs --repeat 3   (the jobs that split nothing: C2b)
 //   lpf_bench --growth stone:6,3,3 --lineages 200 --generations 10   (a block broken generation after generation: growth.c)
+//   lpf_bench --scene keep --period 4 --workers 1 --check-welds   (every weld by the float test and the exact one: welds.c)
 //
 // Also checks determinism: the final state hash must be the same for every worker count. Exit codes: 2 when worker
-// counts (or a replayed job) differ, 4 when --check-hash fails, 6 when the fracture checks differ between worker
-// counts, 5 when they find an exactness violation (floats have them until milestone 11a's C5), 1 on bad input.
+// counts (or a replayed job) differ, 4 when --check-hash fails, 6 when the fracture checks or the weld census differ
+// between worker counts, 5 when they find an exactness violation (a fracture's, or a pair within the weld margin that
+// the exact weld test refused), 1 on bad input.
 
 #include "dump.h"
 #include "fractures.h"
@@ -24,6 +26,7 @@
 #include "script.h"
 #include "twin.h"
 #include "unattended.h"
+#include "welds.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -78,6 +81,7 @@ typedef struct Result
 	double sumHash, maxHash; // the state hash each tick, kept incrementally (what a lockstep peer computes)
 	bool hashBroken;		  // --check-hash found the incremental hash off a full recompute
 	lpBenchFractures* bf; // --check-fractures, --record-fractures
+	lpWeldCensus* welds;  // --check-welds
 } Result;
 
 // Stress budgets from --stress-work (0: the world's defaults)
@@ -114,6 +118,9 @@ static bool s_dumped;
 static bool s_checkFractures;
 static const char* s_recordFractures;
 
+// --check-welds: the weld census of each run (welds.c)
+static bool s_checkWelds;
+
 static Result RunOnce( int scene, int workers, int ticks, int period, float fragmentScale, int maxDebris )
 {
 	lpWorldDef ld = lpDefaultWorldDef();
@@ -126,6 +133,10 @@ static Result RunOnce( int scene, int workers, int ticks, int period, float frag
 	lpWorld* world = lpCreateWorld( &ld );
 	Result r = { 0 };
 	r.workers = workers;
+	if ( s_checkWelds )
+	{
+		r.welds = lpBenchWelds_Begin( world ); // before the scene, for its own welds
+	}
 	uint64_t loadTicks = lpGetTicks();
 	lpBuildScene( world, scene );
 	r.loadMs = lpGetMilliseconds( loadTicks );
@@ -426,6 +437,11 @@ int main( int argc, char** argv )
 			s_checkFractures = true;
 			continue;
 		}
+		else if ( strcmp( a, "--check-welds" ) == 0 )
+		{
+			s_checkWelds = true;
+			continue;
+		}
 		else if ( strcmp( a, "--record-fractures" ) == 0 )
 		{
 			s_recordFractures = v;
@@ -594,7 +610,7 @@ int main( int argc, char** argv )
 					"                 [--session path] [--twin velocity|warm:tick[:ulps] [--repair motion,warm,sleep[@delay]] [--cone path]]\n"
 					"                 [--host [127.0.0.1:]port [--peers N] | --join host:port] [--input-delay N] [--inject-desync tick]\n"
 					"                 [--net-delay ms[,jitter]] [--net-stall tick,ms] [--leave-at tick]\n"
-					"                 [--check-fractures] [--record-fractures path.lpfr]\n"
+					"                 [--check-fractures] [--record-fractures path.lpfr] [--check-welds]\n"
 					"       lpf_bench --replay-fractures path.lpfr [--job k] [--repeat n] [--check-fractures | --exact-voronoi | --exact-merge | --whole-jobs]\n"
 					"       lpf_bench --growth material:x,y,z [--hit radius,energy] [--lineages n] [--generations n]\n" );
 			return 1;
@@ -685,6 +701,10 @@ int main( int argc, char** argv )
 		{
 			printf( "        recorded %d fracture jobs to %s\n", r.bf->jobs, s_recordFractures );
 		}
+		if ( r.welds != NULL )
+		{
+			lpBenchWelds_Print( r.welds );
+		}
 	}
 	printf( "impacts %d, fractures %d, cells %d\n", results[0].impacts, results[0].fractures, results[0].cells );
 	printf( "under load: %d of %d steps, %d pieces past the full jobs, %d left whole (%d of them out of reach, no job); "
@@ -708,6 +728,22 @@ int main( int argc, char** argv )
 		violations = lpFractureCheck_Violations( &results[0].bf->total );
 		printf( "fracture checks agree across worker counts: %s; exactness violations %d\n", fracturesAgree ? "yes" : "NO",
 				violations );
+	}
+	if ( s_checkWelds )
+	{
+		static char first[8192], other[8192];
+		lpBenchWelds_Counts( results[0].welds, first, (int)sizeof( first ) );
+		bool agree = true;
+		for ( int w = 1; w < workerCount; ++w )
+		{
+			lpBenchWelds_Counts( results[w].welds, other, (int)sizeof( other ) );
+			agree = agree && strcmp( first, other ) == 0;
+		}
+		int missed = lpBenchWelds_Violations( results[0].welds );
+		printf( "weld census agrees across worker counts: %s; pairs within the margin that the exact test refused %d\n",
+				agree ? "yes" : "NO", missed );
+		fracturesAgree = fracturesAgree && agree;
+		violations += missed;
 	}
 
 	if ( jsonPath != NULL )
@@ -755,6 +791,13 @@ int main( int argc, char** argv )
 							 counts, (double)st->voronoiMs, (double)st->mergeMs, (double)st->hullMs, (double)st->bondMs,
 							 (double)st->chipMs, r.bf->validateMs );
 				}
+				if ( r.welds != NULL )
+				{
+					static char counts[8192], times[1024];
+					lpBenchWelds_Counts( r.welds, counts, (int)sizeof( counts ) );
+					lpBenchWelds_Times( r.welds, times, (int)sizeof( times ) );
+					fprintf( f, ", \"welds\": {%s, %s}", counts, times );
+				}
 				fprintf( f, "}%s\n", w + 1 < workerCount ? "," : "" );
 			}
 			fprintf( f, "  ]\n}\n" );
@@ -767,6 +810,7 @@ int main( int argc, char** argv )
 	{
 		hashBroken = hashBroken || results[w].hashBroken;
 		lpBenchFractures_Free( results[w].bf );
+		free( results[w].welds );
 	}
 	if ( deterministic == false )
 	{

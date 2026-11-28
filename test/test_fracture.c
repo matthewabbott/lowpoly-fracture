@@ -1231,6 +1231,58 @@ static int TestCellHulls( void )
 	return 0;
 }
 
+// The weld census of milestone 11a's C7 (lpf_bench --check-welds): a world with one steps as a world without; on the
+// keep under bombardment the exact weld test takes every pair that is within the margin, and differs from the float
+// test only on pairs beyond it
+static int TestWeldCensus( void )
+{
+	uint64_t hashes[2];
+	static lpWeldCensus census;
+	memset( &census, 0, sizeof( census ) );
+	for ( int k = 0; k < 2; ++k )
+	{
+		lpWorldDef def = lpDefaultWorldDef();
+		def.workerCount = 4;
+		lpWorld* world = lpCreateWorld( &def );
+		if ( k == 1 )
+		{
+			lpWorld_SetWeldCensus( world, &census ); // before the scene, for its own welds
+		}
+		lpBuildScene( world, lp_sceneKeep );
+		for ( int tick = 0; tick < 240; ++tick )
+		{
+			lpSceneBombard( world, lp_sceneKeep, tick, 4 );
+			lpWorld_Step( world, 1.0f / 60.0f, 4 );
+		}
+		hashes[k] = lpWorld_Hash( world );
+		lpDestroyWorld( world );
+	}
+	lpWeldCensus_Finish( &census );
+	const lpWeldTally* made = census.at;
+	const lpWeldTally* step = census.at + 1;
+	printf( "  the keep's own welds: %lld pairs examined, the float test welds %lld, the exact test %lld (new %lld, lost %lld); "
+			"in 240 steps: %lld examined, float %lld, exact %lld, same %lld, new %lld, lost %lld; within the margin and "
+			"refused %lld\n",
+			(long long)made->examined, (long long)made->sets[lp_weldsFloat], (long long)made->sets[lp_weldsExact],
+			(long long)made->sets[lp_weldsOnlyExact], (long long)made->sets[lp_weldsOnlyFloat], (long long)step->examined,
+			(long long)step->sets[lp_weldsFloat], (long long)step->sets[lp_weldsExact], (long long)step->same,
+			(long long)step->sets[lp_weldsOnlyExact], (long long)step->sets[lp_weldsOnlyFloat],
+			(long long)( made->missed + step->missed ) );
+	ENSURE( hashes[0] == hashes[1] );
+	ENSURE( made->examined > 100 && made->floatPairs == 0 );
+	ENSURE( made->sets[lp_weldsOnlyExact] == 0 && made->sets[lp_weldsOnlyFloat] == 0 );
+	ENSURE( step->examined > 500 && step->floatPairs == 0 && step->same > 200 );
+	ENSURE( made->missed == 0 && step->missed == 0 );
+	// What the two tests do not share is beyond the margin (bins 0 to 3 are within 3 cm)
+	for ( int bin = 0; bin < 4; ++bin )
+	{
+		ENSURE( step->bins[lp_weldsOnlyExact][bin] == 0 && step->bins[lp_weldsOnlyFloat][bin] == 0 );
+	}
+	const lpWeldStats* did = &step->stats;
+	ENSURE( did->directions[lp_weldCheckedYes] > 0 && did->directions[lp_weldCheckedNo] > 0 && did->overflows == 0 );
+	return 0;
+}
+
 static int TestFractureStatsWorkers( void )
 {
 	enum
@@ -1526,6 +1578,7 @@ int FractureTest( void )
 	RUN_TEST( TestFullJobsShared, MECHANISM );
 	RUN_TEST( TestMergedPiecesBounded, OUTCOME );
 	RUN_TEST( TestCellHulls, MECHANISM );
+	RUN_TEST( TestWeldCensus, MECHANISM );
 	RUN_TEST( TestFractureStatsWorkers, MECHANISM );
 	return 0;
 }

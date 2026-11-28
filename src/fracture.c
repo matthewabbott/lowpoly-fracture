@@ -1344,8 +1344,12 @@ int lpFindCellBonds( lpShape* const* cells, const int* cellSites, int count, lpC
 				{
 					continue;
 				}
+				// Exact cells share a face where they hold one plane (C7: no tolerance); a float job's keep the float test
 				lpCellBond bond = { a, b };
-				if ( lpShape_Contact( cells[a], cells[b], 2e-3f, &bond.contact ) && bond.contact.area > 1e-4f )
+				bool exact = cells[a]->planes != NULL && cells[b]->planes != NULL;
+				bool shared = exact ? lpShape_ContactExact( cells[a], cells[b], &bond.contact )
+									: lpShape_Contact( cells[a], cells[b], 2e-3f, &bond.contact );
+				if ( shared && bond.contact.area > 1e-4f )
 				{
 					bonds[n++] = bond;
 					byContact += 1;

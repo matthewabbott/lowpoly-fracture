@@ -190,5 +190,12 @@ static inline void lpContactBasis( lpVec3 n, lpVec3* t1, lpVec3* t2 )
 // area-weighted centroid, the normal of the largest patch and the extents of all patches. False if they share none.
 bool lpShape_Contact( const lpShape* a, const lpShape* b, float tolerance, lpContact* contact );
 
+// The same for two shapes with their exact forms, with no tolerance: the faces two pieces share are those on exactly
+// opposite integer planes (a plane and its negation: one plane of the grid, seen from either side). The patch, its
+// area, centroid and extents are measured as lpShape_Contact measures them, on the float loops. What a fracture job's
+// cells are asked (milestone 11a, C7): siblings cut by one plane hold it exactly. Not what authored parts are asked:
+// each part is made exact on its own, and two faces authored at one float position can land a grid unit apart.
+bool lpShape_ContactExact( const lpShape* a, const lpShape* b, lpContact* contact );
+
 // The contact a face of `shape` makes with whatever lies on it (Voronoi siblings share whole faces)
 void lpShape_FaceContact( const lpShape* shape, int faceIndex, lpContact* contact );

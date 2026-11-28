@@ -492,6 +492,7 @@ void lpDestroyWorld( lpWorld* w )
 	{
 		lpFractureWork_Destroy( w->fractureWork[i] );
 	}
+	lpFree( w->weldWork );
 	lpTaskPool_Destroy( w->tasks );
 	lpArray_Free( w->pulls );
 	lpArray_Free( w->deferred );
@@ -660,6 +661,7 @@ int lpAddBond( lpWorld* w, int a, int b, const lpContact* contact, uint8_t joint
 	bond->health = strengthA < strengthB ? strengthA : strengthB;
 	bond->strength = bond->health;
 	bond->alive = true;
+	bond->weld = 0;
 	lpArray_Push( pa->bonds, index );
 	lpArray_Push( pb->bonds, index );
 	lpCarriersChanged( w, pa->carries & pb->carries, a, b );
@@ -670,6 +672,128 @@ int lpAddBond( lpWorld* w, int a, int b, const lpContact* contact, uint8_t joint
 }
 
 static const float lp_weldMargin = 0.03f; // parts this close are welded when they share no face
+
+// ---- the weld census ----
+
+void lpWorld_SetWeldCensus( lpWorld* world, lpWeldCensus* census )
+{
+	world->weldCensus = census;
+}
+
+static lpWeldWork* lpGetWeldWork( lpWorld* w )
+{
+	if ( w->weldWork == NULL )
+	{
+		w->weldWork = lpAlloc( sizeof( lpWeldWork ) );
+	}
+	return w->weldWork;
+}
+
+void lpWeldCensus_Finish( lpWeldCensus* census )
+{
+	lpWeldTally* t = census->at + 1;
+	t->worstFloatTicks = census->stepFloatTicks > t->worstFloatTicks ? census->stepFloatTicks : t->worstFloatTicks;
+	t->worstClipTicks = census->stepClipTicks > t->worstClipTicks ? census->stepClipTicks : t->worstClipTicks;
+	if ( census->stepExactTicks > t->worstExactTicks )
+	{
+		t->worstExactTicks = census->stepExactTicks;
+		t->worstTick = census->tick;
+	}
+	census->stepFloatTicks = 0;
+	census->stepExactTicks = 0;
+	census->stepClipTicks = 0;
+}
+
+// One pair that shares no face, by both tests
+static void lpCensusWeld( lpWorld* w, int a, int b )
+{
+	lpWeldCensus* census = w->weldCensus;
+	const lpShape* sa = w->pieces.data[a].shape;
+	const lpShape* sb = w->pieces.data[b].shape;
+	bool inStep = census->parent != 0;
+	lpWeldTally* t = census->at + ( inStep ? 1 : 0 );
+	if ( inStep && census->tick != w->tick )
+	{
+		lpWeldCensus_Finish( census );
+		census->tick = w->tick;
+	}
+	t->examined += 1;
+
+	uint64_t t0 = lpGetTicks();
+	bool byFloat = lpShape_NearlyOverlap( sa, sb, lp_weldMargin );
+	uint64_t t1 = lpGetTicks();
+	bool exactPair = sa->planes != NULL && sb->planes != NULL;
+	bool byExact = byFloat;
+	uint64_t clipTicks = t->stats.clipTicks;
+	if ( exactPair )
+	{
+		byExact = lpShape_NearlyOverlapExact( sa, sb, LP_WELD_MARGIN_GRID, lpGetWeldWork( w ), &t->stats, NULL );
+	}
+	uint64_t t2 = lpGetTicks();
+	t->floatPairs += exactPair ? 0 : 1;
+	t->floatTicks += t1 - t0;
+	t->exactTicks += exactPair ? t2 - t1 : 0;
+	if ( inStep )
+	{
+		census->stepFloatTicks += t1 - t0;
+		census->stepExactTicks += exactPair ? t2 - t1 : 0;
+		census->stepClipTicks += t->stats.clipTicks - clipTicks;
+	}
+
+	// The float test's vertex tests alone, to tell what only its GJK finds
+	bool byVertex = false;
+	for ( int i = 0; i < sa->vertexCount && byVertex == false; ++i )
+	{
+		byVertex = lpShape_SignedDistance( sb, sa->vertices[i] ) < lp_weldMargin;
+	}
+	for ( int i = 0; i < sb->vertexCount && byVertex == false; ++i )
+	{
+		byVertex = lpShape_SignedDistance( sa, sb->vertices[i] ) < lp_weldMargin;
+	}
+	t->byGjk += byFloat && byVertex == false ? 1 : 0;
+	t->same += byFloat && byExact ? 1 : 0;
+
+	bool fits = sa->vertexCount <= LP_PHYS_MAX_POINTS && sb->vertexCount <= LP_PHYS_MAX_POINTS;
+	float forth = fits ? lpPhys_HullDistance( sa->vertices, sa->vertexCount, sb->vertices, sb->vertexCount ) : 0.0f;
+	float back = fits ? lpPhys_HullDistance( sb->vertices, sb->vertexCount, sa->vertices, sa->vertexCount ) : 0.0f;
+	float distance = forth > back ? forth : back;
+	t->gjkTwoAnswers += lpAbsFloat( forth - back ) > 1e-4f ? 1 : 0;
+	static const float edges[LP_WELD_BINS - 1] = { 1e-4f, 1e-3f, 1e-2f, 0.03f, 0.035f, 0.0425f, 0.06f };
+	int bin = 0;
+	while ( bin < LP_WELD_BINS - 1 && distance >= edges[bin] )
+	{
+		bin += 1;
+	}
+	census->gap = bin > 0;
+	lpWeldPair pair = { w->tick, a, b, distance };
+	bool in[lp_weldSetCount] = { byFloat, byExact, byExact && byFloat == false, byFloat && byExact == false };
+	for ( int s = 0; s < lp_weldSetCount; ++s )
+	{
+		if ( in[s] )
+		{
+			t->sets[s] += 1;
+			t->bins[s][bin] += 1;
+			if ( t->sets[s] == 1 || distance > t->farthest[s].distance )
+			{
+				t->farthest[s] = pair;
+			}
+		}
+	}
+	if ( exactPair && byExact == false && fits && distance < lp_weldMargin - 1e-4f )
+	{
+		t->missed += 1;
+		if ( t->missed == 1 )
+		{
+			t->firstMissed = pair;
+		}
+	}
+	if ( inStep && bin > 0 )
+	{
+		int reach = bin - 1 < 3 ? bin - 1 : 3;
+		t->gaps[0][census->parent - 1][reach] += byFloat ? 1 : 0;
+		t->gaps[1][census->parent - 1][reach] += byExact ? 1 : 0;
+	}
+}
 
 // Bond two pieces of one body if they share a face. Parts that meet at an angle (a roof plank on a gable) share no
 // coplanar face; if they touch or interpenetrate they are welded with a nominal area instead.
@@ -684,12 +808,25 @@ void lpTryBond( lpWorld* w, int a, int b )
 		return;
 	}
 
+	lpWeldCensus* census = w->weldCensus;
+	if ( census != NULL )
+	{
+		census->at[census->parent != 0 ? 1 : 0].tried += 1;
+	}
 	uint8_t joint = lpWeakerJoint( w, pa->joint, pb->joint );
 	lpContact contact;
 	if ( lpShape_Contact( pa->shape, pb->shape, tolerance, &contact ) && contact.area >= 1e-4f )
 	{
 		lpAddBond( w, a, b, &contact, joint );
+		if ( census != NULL )
+		{
+			census->at[census->parent != 0 ? 1 : 0].byFace += 1;
+		}
 		return;
+	}
+	if ( census != NULL )
+	{
+		lpCensusWeld( w, a, b );
 	}
 
 	if ( lpShape_NearlyOverlap( pa->shape, pb->shape, weldMargin ) )
@@ -702,7 +839,8 @@ void lpTryBond( lpWorld* w, int a, int b )
 		contact.normal = lpLengthSquared( d ) > 1e-12f ? lpNormalize( d ) : (lpVec3){ 0.0f, 1.0f, 0.0f };
 		contact.h1 = 0.5f * sqrtf( contact.area );
 		contact.h2 = contact.h1;
-		lpAddBond( w, a, b, &contact, joint );
+		int bond = lpAddBond( w, a, b, &contact, joint );
+		w->bonds.data[bond].weld = census != NULL && census->gap ? 2 : 1;
 	}
 }
 

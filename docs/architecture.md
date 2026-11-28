@@ -93,7 +93,8 @@ differs.
 - Fracture of one impact runs in three phases: choose pieces and snapshot inputs (sequential), compute cells +
   hulls + sibling bonds (parallel, `tasks.c`), integrate in job order (sequential). Output never depends on the
   thread count.
-- Sibling bonds of Voronoi cells come from face tags (a lookup, no polygon clipping). Bonds to former neighbours
+- Sibling bonds of Voronoi cells come from face tags (a lookup, no polygon clipping); cells of the other patterns
+  share a face where they hold one exact plane (no tolerance; milestone 11a, C7). Bonds to former neighbours
   use 2D polygon overlap of coplanar opposing faces; parts that meet at an angle (roof on gable) are welded if they
   touch within 3 cm. A new object's parts are paired by a sweep along x and bonded in the order of a double loop over
   its parts, so bond indices do not depend on the sweep.

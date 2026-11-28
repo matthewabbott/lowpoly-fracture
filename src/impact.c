@@ -183,6 +183,7 @@ static void lpIntegrateFractureJob( lpWorld* w, lpFractureJob* job, uint32_t ser
 
 	// Former neighbors, then retire the parent
 	int neighbors[256];
+	uint8_t neighborWeld[256]; // for the weld census
 	int neighborCount = 0;
 	while ( piece->bonds.count > 0 )
 	{
@@ -191,6 +192,7 @@ static void lpIntegrateFractureJob( lpWorld* w, lpFractureJob* job, uint32_t ser
 		int other = bond->a == pieceIndex ? bond->b : bond->a;
 		if ( neighborCount < 256 )
 		{
+			neighborWeld[neighborCount] = bond->weld;
 			neighbors[neighborCount++] = other;
 		}
 		lpBreakBond( w, bondIndex );
@@ -399,8 +401,16 @@ static void lpIntegrateFractureJob( lpWorld* w, lpFractureJob* job, uint32_t ser
 	{
 		for ( int n = 0; n < neighborCount; ++n )
 		{
+			if ( w->weldCensus != NULL )
+			{
+				w->weldCensus->parent = 1 + neighborWeld[n];
+			}
 			lpTryBond( w, children[i], neighbors[n] );
 		}
+	}
+	if ( w->weldCensus != NULL )
+	{
+		w->weldCensus->parent = 0;
 	}
 	w->stats.bondMs += lpGetMilliseconds( bondTicks );
 

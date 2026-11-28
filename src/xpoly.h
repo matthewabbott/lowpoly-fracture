@@ -237,19 +237,75 @@ bool lpXPoly_SamePoint( const lpXPoly* a, int va, const lpXPoly* b, int vb );
 // tags (not the doubles, which only estimate)
 uint64_t lpXPoly_Digest( const lpXPoly* poly );
 
-// ---- welds: the grown-plane test (milestone 11a, C3; C7 replaces lpShape_NearlyOverlap's GJK with it) ----
+// ---- welds: the grown-plane test (milestone 11a, C3; both ways and on shapes since C7) ----
 //
-// a and b nearly overlap when a clipped by b's face planes, each pushed outward by more than margin |n| (its "growth":
-// the least integer t with t > margin |n|, exact), keeps a volume, or b clipped by a's grown planes does. Exact (clips
-// and integer square roots only), and a superset of distance <= margin: for a in A and b in B at most margin apart,
-// n.a - d <= n.b - d + |n| |a - b| <= margin |n| < t on every face of B, so a lies strictly inside B grown, and A, which
-// has a volume, keeps one there. Both directions are tried, so it also holds every pair today's test takes by its
-// vertex tests (a vertex of one within margin of every face plane of the other). It takes more than distance <= margin
-// near edges and corners, where the grown planes reach past the rounded Minkowski sum: up to margin / sin(theta / 2)
-// out from an edge of dihedral angle theta (sqrt(2) margin for a right angle), and further at corners. A grown plane
-// that would leave the grid's range holds all of it and is skipped; so is a clip out of room (both keep a superset).
-// margin in grid units, at most 2^20.
+// a reaches b when a, clipped by b's face planes each pushed outward by more than margin |n| (its "growth": the least
+// integer t with t > margin |n|, exact), keeps a volume (lpXPoly_GrownInside). a and b nearly overlap when each reaches
+// the other: no direction of either one's faces separates the two by more than the margin. Exact (clips and integer
+// square roots only), and a superset of distance <= margin: for p in a and q in b at most margin apart,
+// n.p - d <= n.q - d + |n| |p - q| <= margin |n| < t on every face of b, so p lies strictly inside b grown, and a,
+// which has a volume, keeps one there; the same with the two exchanged. It takes more than distance <= margin only
+// where an edge or corner of each faces the other, since grown planes meet margin / sin(theta / 2) out from an edge of
+// dihedral angle theta (sqrt(2) margin for a right angle) and further at corners.
+//
+// C3 built it one way or the other, which held every pair the float test (lpShape_NearlyOverlap, poly.h) takes by its
+// vertex tests: a vertex of one within the margin of every face plane of the other is a grown-plane test of its own,
+// and passes from far off where it faces a knife edge. Both ways gives that up on purpose. Over the ladder's twelve
+// runs (2026-11-28, 16,984 pairs tried in the step, 9,565 welded by the float test) both ways leaves out 73 the float
+// test took, every one by its vertex test and every one between 3.05 and 13.8 cm apart for a margin of 3 cm, and takes
+// 51 it refused, between 3.06 and 9.2 cm (47 under 4.25 cm, edge to edge). All 9,432 pairs truly within the margin are
+// taken by both; beyond it the float test took 133, both ways takes 111, one way or the other would take 640 (up to
+// 16.7 cm). The rule is "within the margin", so what is lost was never right.
+//
+// A grown plane that would leave the grid's range holds all of it and is skipped; so is a clip out of room (both keep
+// a superset). margin in grid units, at most 2^20.
+bool lpXPoly_GrownInside( const lpXPoly* a, const lpXPoly* b, int64_t margin, lpXWork* work );
 bool lpXPoly_NearlyOverlap( const lpXPoly* a, const lpXPoly* b, int64_t margin, lpXWork* work );
 
 // A plane's growth for a margin (grid units, at most 2^20): the least integer t > margin |n|
 int64_t lpXPoly_Growth( const lpIPlane* plane, int64_t margin );
+
+// The same answer for two shapes with their exact forms (lpTryBond's weld test, world.c), mostly without a clip. Each
+// direction is first decided on a's own exact vertices (its triples' meeting points) against b's grown planes, exactly:
+//   - a vertex of a strictly inside every grown plane of b: a point of a in b's open grown region, so a keeps a volume
+//     around it there. a reaches b;
+//   - a grown plane of b with every vertex of a on it or beyond: a, the hull of its vertices, has no point strictly
+//     inside that plane, so nothing of it is left there. a does not reach b, and the pair is refused;
+//   - neither: the clip decides, by the planes some vertex of a is on or beyond (the others cut nothing of a, nor of
+//     any part of it).
+// No tolerance and no slack: the check and the clip are the same exact classifications (lpIVertex_ClassifyFrom), and
+// builds with asserts run the clip behind every checked answer. The order the check asks in changes what it costs,
+// never what it says. `how` (or NULL) says what decided each direction.
+typedef enum lpWeldHow
+{
+	lp_weldNotAsked, // the other direction had refused the pair already
+	lp_weldCheckedYes,
+	lp_weldCheckedNo,
+	lp_weldClippedYes,
+	lp_weldClippedNo,
+} lpWeldHow;
+
+// What the test did (counted, never branched on)
+typedef struct lpWeldStats
+{
+	int64_t pairs;
+	int64_t taken;
+	int64_t directions[5]; // by lpWeldHow
+	int64_t clips;		   // planes the clipped directions clipped by
+	int64_t overflows;	   // of them, clips out of room (skipped: the direction may keep a volume it has not)
+	uint64_t clipTicks;	   // lpGetTicks spent in the clipped directions (loading the cell included)
+} lpWeldStats;
+
+// Room for it (about 115 KB): one per world or thread
+typedef struct lpWeldWork
+{
+	lpXWork x;
+	lpIVertex vertices[LP_XPOLY_MAX_VERTICES];
+	double approx[LP_XPOLY_MAX_VERTICES][3];
+	lpIPlane grown[LP_XPOLY_MAX_FACES];
+	lpDPlane doubles[LP_XPOLY_MAX_FACES];
+	lpIPlane cutting[LP_XPOLY_MAX_FACES];
+} lpWeldWork;
+
+bool lpShape_NearlyOverlapExact( const lpShape* a, const lpShape* b, int64_t margin, lpWeldWork* work, lpWeldStats* stats,
+								 lpWeldHow how[2] );

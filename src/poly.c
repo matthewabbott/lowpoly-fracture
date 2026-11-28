@@ -972,7 +972,8 @@ void lpShape_FaceContact( const lpShape* shape, int faceIndex, lpContact* contac
 	lpContactExtents( contact, points, count );
 }
 
-bool lpShape_Contact( const lpShape* a, const lpShape* b, float tolerance, lpContact* contact )
+// lpShape_Contact, or lpShape_ContactExact when `exact`: only which pairs of faces count differs
+static bool lpShapeContact( const lpShape* a, const lpShape* b, float tolerance, bool exact, lpContact* contact )
 {
 	enum
 	{
@@ -992,11 +993,15 @@ bool lpShape_Contact( const lpShape* a, const lpShape* b, float tolerance, lpCon
 		for ( int fb = 0; fb < b->faceCount; ++fb )
 		{
 			const lpFace* faceB = b->faces + fb;
-			if ( lpDot( n, faceB->plane.normal ) > -0.999f )
+			if ( exact )
 			{
-				continue;
+				lpIPlane opposite = lpIPlane_Negate( b->planes[fb] );
+				if ( lpIPlane_Equal( a->planes + fa, &opposite ) == false )
+				{
+					continue;
+				}
 			}
-			if ( lpAbsFloat( faceA->plane.offset + faceB->plane.offset ) > tolerance )
+			else if ( lpDot( n, faceB->plane.normal ) > -0.999f || lpAbsFloat( faceA->plane.offset + faceB->plane.offset ) > tolerance )
 			{
 				continue;
 			}
@@ -1073,4 +1078,15 @@ bool lpShape_Contact( const lpShape* a, const lpShape* b, float tolerance, lpCon
 	contact->normal = normal;
 	lpContactExtents( contact, points, pointCount );
 	return true;
+}
+
+bool lpShape_Contact( const lpShape* a, const lpShape* b, float tolerance, lpContact* contact )
+{
+	return lpShapeContact( a, b, tolerance, false, contact );
+}
+
+bool lpShape_ContactExact( const lpShape* a, const lpShape* b, lpContact* contact )
+{
+	LP_ASSERT( a->planes != NULL && b->planes != NULL );
+	return lpShapeContact( a, b, 0.0f, true, contact );
 }

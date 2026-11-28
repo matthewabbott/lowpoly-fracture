@@ -1317,3 +1317,21 @@ vertices of a cluster stand, and its planes.
   23.4), town 2.16 -> 2.06 (7.1 -> 6.4), pile 1.02 -> 1.07 (4.5 -> 4.9), lumber 0.18 -> 0.17 (2.3 -> 1.8). The tower
   rung is another run since the double sums (1180 -> 2358 pieces at its peak): 1.84 -> 3.67 (9.0 -> 14.1) at one
   worker, 1.03 -> 1.81 (5.3 -> 7.0) at four. `lpf_test` passes there at e146965 and at 98c20f4.
+
+## 2026-11-28 milestone 11a C7a: the exact weld test, built and counted (no hash changes)
+
+`lpShape_NearlyOverlapExact` (grown planes both ways on two shapes' exact forms, an exact check on vertices in front
+of the clip), the weld census (`lpf_bench --check-welds`) and a job's bonds by exact plane identity. Nothing in the
+step asks the exact weld test yet; all 24 hashes are the same and 14,356 recorded jobs replay to their digests.
+Details in `docs/research/m11a-exact-fracture.md` ("C7a").
+
+- What the switch (C7b) will cost, measured by the census in `lpTryBond`, one worker on the Spark, best of three,
+  ms over a rung's 600 ticks (worst step), float test / exact test: walls 0.31 / 0.49 (0.07 / 0.08), town 0.45 /
+  1.25 (0.06 / 0.13), lumber 0.17 / 0.60 (0.04 / 0.13), tower 1.70 / 2.53 (0.11 / 0.16), keep 2.47 / 3.09 (0.27 /
+  0.32), barrage 2.21 / 5.26 (0.13 / 0.39), siege 6.47 / 8.47 (0.31 / 0.37). The largest gain in a worst step is
+  0.26 ms (barrage). Of the exact test's time the check on vertices is 60% and the clips 40%; the check decides 80%
+  of the directions asked.
+- Against the design's estimates on barrage: exact clips both ways with nothing in front 14.6 ms (1.08 in the worst
+  step), with a float filter 7.7 (0.52); built, with the exact check, 5.26 (0.39).
+- When objects are made (ten scenes): 0.25 ms by the float test, 1.07 by the exact one, once.
+- The bonds stage of the recorded jobs with exact identity: barrage 3.0 ms before and after, town 1.0, walls 0.5.

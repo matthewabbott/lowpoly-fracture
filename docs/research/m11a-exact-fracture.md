@@ -1898,6 +1898,129 @@ record, the review, the exit check.
    it was written for at creation (a roof plank on a gable); whether a child should inherit its parent's weld
    across a gap is a behaviour question the exact test neither answers nor changes.
 
+**The lead's answers (2026-11-28), which C7a and C7b build.**
+1. Both ways. A weld means neither piece's faces separate the two by more than the margin, 1,967 grid units as in
+   C3. `lpXPoly_NearlyOverlap`'s header says what that gives up against the float test's vertex tests (73 welds, all
+   beyond 3 cm) and why that is right. Exact pairs only: a pair with a float piece keeps `lpShape_NearlyOverlap`,
+   GJK included. The validator asks an exact pair the same question at 3.5 cm.
+2. No float filter. An exact check in front of the clip, with no slack to derive: each shape's own exact vertices
+   against the other's grown integer planes. A vertex strictly inside every grown plane says the direction is yes, a
+   grown plane with every vertex on it or beyond says the pair is no, and only an undecided direction clips; the
+   shape is loaded and the other's planes read without an `lpXPoly` each time. The fuzz must show the check never
+   disagrees with the clip over a million pairs or more, with boxes exactly and every pair within the margin taken.
+   If a rung's worst step at one worker still gains more than 0.5 ms, stop before adding anything float.
+3. Yes: the job's bonds by exact plane identity in C7a for exact cells, float cells keeping the float test, proved
+   by the recorded jobs' digests at 1 and 8 workers and the 24 hashes.
+4. `lpTryBond` keeps `lpShape_Contact`'s float face test for C7. C8 measures snapping neighbouring parts' faces to
+   one integer plane when an object is made (how many of the 804 it fixes, and what causes the 2^-23 tilts) and
+   decides with those numbers; not taken if a tolerance stays anyway.
+5. The gap welds go to the owner, with numbers from C7a's census and no behaviour change: of the step's welds
+   across more than 0.1 mm, how many had the parent bonded to that neighbour by a face and how many by a weld.
+
+### C7a: the weld test both ways, built and counted (2026-11-28; no hash changes)
+
+What the design said, with the lead's answers: built, called by nothing that decides, and measured again by the
+engine's own census. All 24 hashes are the same (`tools/bench.py --strict-solver`).
+
+**The test** (`src/xpoly.h`). `lpXPoly_NearlyOverlap` is both ways now (`lpXPoly_GrownInside` is one direction: the
+clips, the definition). `lpShape_NearlyOverlapExact( a, b, margin, work, stats, how )` is the engine's form: two
+shapes with their exact forms, no `lpXPoly` made. Each direction is decided on a's own exact vertices (each the
+meeting point of its triple's planes, made when first asked) against b's grown planes:
+- a vertex of a strictly inside every grown plane of b: a reaches b (a point of a in b's open grown region, so a
+  keeps a volume around it);
+- a grown plane of b with every vertex of a on it or beyond: it does not (a is the hull of its vertices), and the
+  pair is refused without asking the other direction;
+- neither: the clip, by the planes that have a vertex of a on them or beyond (the others cut nothing of a).
+
+There is no tolerance and no slack in it: the check and the clip are the same exact classification
+(`lpIVertex_ClassifyFrom`, the speed pass's). What is tuned is only the order of asking, which changes the cost and
+never the answer: each vertex is asked first of the plane the vertex before it failed at, and a vertex is not made
+once one is found inside. Builds with asserts run the clip behind every checked answer.
+
+**The fuzz** (`TestWeldCheck`, suite `geom`; `lpf_test --fuzz n geom TestWeldCheck` for n pairs). Solids scattered
+about a margin apart (hulls of random grid points, and boxes), and the cells of blocks cut by snapped planes, some in
+parallel pairs 0.3 to 2.5 margins apart (as a fracture's cells meet: sharing planes, touching, apart by a sliver's
+width); margins of 50 to 2,450 units and the engine's 1,967; up to 64 m from the origin. Every pair is asked both
+ways round and each direction's answer held against `lpXPoly_GrownInside`:
+
+| run | pairs | directions | decided by a vertex inside | by a plane with nothing inside | by a clip | disagreements | within the margin, refused |
+|---|---|---|---|---|---|---|---|
+| release, `--fuzz 2000000` | 2,000,027 | 5,361,496 | 2,621,763 | 2,604,704 | 135,029 | 0 | 0 |
+| with asserts, `--fuzz 1500000` | 1,500,019 | 4,026,383 | 1,977,188 | 1,946,771 | 102,424 | 0 | 0 |
+
+The default slice is 250,000 pairs (0.7 s; ASan and UBSan run it). `TestGrownFuzz` keeps C3's two checks for both
+forms of the test: 4,000 pairs of boxes, each taken exactly when within the margin on every axis (2,022 are), and
+6,000 pairs of known distance, the 2,015 within the margin all taken, 19 of the 3,985 beyond it (up to 1.09 margins),
+none that GJK takes refused. The float test takes 100 of those pairs that both ways does not, all beyond the margin.
+The parts of the 13 scenes (C3's G5) still weld the same by both: 1,590 of 1,972.
+
+**Found by the fuzz: Box3D's GJK can say 0 for two solids well apart.** One pair in four million (two 8-vertex cells
+0.75 m apart, 48 m from the origin): `b3ShapeDistance` returns distance 0 with both closest points at
+(1024, -128, 128), and 0.748 m with the two shapes exchanged; the same at the origin. It is in `PATCHES.md`'s known
+issues, not patched. It is the float weld test's last word today (for a pair whose bounds are within 3 cm and whose
+vertex tests fail), so such a pair would be welded; none of the ladder's 18,877 examined pairs has two GJK answers
+(the census asks both orders and counts them). After C7b only a pair with a float piece asks GJK at all.
+
+**The census** (`lpWorld_SetWeldCensus`, `src/world.h`; `lpf_bench --check-welds`, `bench/welds.c`). Every pair
+`lpTryBond` tries, when an object is made and in the step: by a shared face or examined; the float test and the
+exact one, same, new and lost, each by the pair's true distance (GJK, the larger of the two orders) in eight bins
+with the farthest pair named; what decided each direction of the exact test; each test's time, summed and in its
+worst step, the clips' apart; and the step's welds across more than 0.1 mm by how the fractured parent held that
+neighbour (a bond now remembers whether it is a weld, and across a gap or not: `lpBond.weld`, read by the census
+alone, not hashed). The world decides as before; a run with the census has the run's hash (`TestWeldCensus`:
+the keep under bombardment with and without, and what the two tests do not share is beyond 3 cm). Exit 5 if a pair
+within the margin (less 0.1 mm) is refused by the exact test, 6 if worker counts disagree. On the twelve rungs it
+gives the design's numbers again: when objects are made 1,893 examined, 1,535 welded by both, none new or lost; in
+the step 16,984 examined, 9,565 by the float test, 9,543 by the exact one, 9,492 the same, 51 new and 73 lost, all
+124 beyond 3 cm, none within the margin refused.
+
+**Cost by layer**, one worker on the Spark, one rung at a time, best of three; ms over a rung's 600 ticks and (in
+its worst step). The times include the census's own clock reads (two around the float test, three for the exact
+one, about 25 ns each):
+
+| rung | pairs examined | float test | exact test | its check on vertices | its clips | worst step gains | directions checked / clipped |
+|---|---|---|---|---|---|---|---|
+| walls | 423 | 0.31 (0.065) | 0.49 (0.084) | 0.33 | 0.16 | +0.02 | 600 / 92 |
+| town | 1316 | 0.45 (0.057) | 1.25 (0.130) | 0.73 | 0.51 | +0.07 | 1940 / 464 |
+| pile | 70 | 0.02 (0.005) | 0.12 (0.054) | 0.07 | 0.05 | +0.05 | 123 / 15 |
+| lumber | 179 | 0.17 (0.037) | 0.60 (0.128) | 0.31 | 0.29 | +0.09 | 283 / 54 |
+| tower | 2065 | 1.70 (0.106) | 2.53 (0.157) | 1.81 | 0.72 | +0.05 | 2927 / 354 |
+| ruins | 37 | 0.03 (0.016) | 0.07 (0.048) | 0.04 | 0.03 | +0.03 | 51 / 10 |
+| keep | 2334 | 2.47 (0.272) | 3.09 (0.324) | 1.95 | 1.13 | +0.05 | 2311 / 926 |
+| barrage | 4317 | 2.21 (0.130) | 5.26 (0.389) | 3.18 | 2.08 | +0.26 | 6546 / 1166 |
+| siege | 6219 | 6.47 (0.306) | 8.47 (0.371) | 5.37 | 3.10 | +0.07 | 6549 / 2308 |
+
+(yard, track, mech: under 0.05 ms either way.) The check decides 80% of the directions asked (21,360 of 26,754: a
+vertex inside 16,182, a plane 5,178) and the clips, by 5.9 planes each, the rest. The switch will cost 3 ms over
+barrage's 600 ticks and 2 over siege's, and at most 0.26 ms in any rung's worst step (barrage, tick 368: 0.39
+against 0.13), under the 0.5 ms the lead set as the limit for going on without a float filter. The design's filtered
+estimate was 7.7 ms and 0.52 on barrage; exact and unfiltered clips were 14.6 and 1.08. When objects are made: 1.07
+ms against 0.25 over the ten scenes (town 0.67 against 0.20, keep 0.26 against 0.03), once.
+
+**The job's bonds by exact plane identity** (`lpShape_ContactExact`, `poly.h`; `lpFindCellBonds`): two exact cells
+without Voronoi tags share a face where they hold one plane, a plane and its negation, with no tolerance; the patch
+is measured as before. Cells of a float job keep the float test. Proof that nothing moves: the jobs of walls, keep,
+barrage, siege, town, yard and track recorded at C6b, at 1 and at 8 workers (14 recordings, 14,356 jobs), all replay
+to their recorded digests, which hash every bond's cells, area, centre, normal and extents; and the 24 hashes. The
+bonds stage costs what it did (barrage 3.0 ms of its jobs' 96, town 1.0, walls 0.5).
+
+**The welds across a gap, for the owner's question.** Of the step's 9,565 welds by the float test, 2,231 join two
+pieces more than 0.1 mm apart. By how the fractured parent was bonded to that neighbour:
+
+| the parent held the neighbour by | welds across a gap | to 1 mm | to 1 cm | to 3 cm | farther |
+|---|---|---|---|---|---|
+| a shared face | 1,404 (63%) | 44 | 371 | 907 | 82 |
+| a weld where they touch (within 0.1 mm) | 185 (8%) | 6 | 36 | 122 | 21 |
+| a weld across more than 0.1 mm | 642 (29%) | 19 | 167 | 426 | 30 |
+
+So "a child welds across a gap only where its parent was welded across one" would keep 642 of the 2,231 (29%), and
+827 (37%) if any weld of the parent counts. The 1,404 under a face are children that do not touch the neighbour
+their parent shared a face with: a sibling lies between, or the keeper merge took the face. By rung, face / touching
+weld / weld across a gap: walls 23 / 3 / 6, town 75 / 16 / 33, pile 5 / 0 / 0, lumber 0 / 1 / 31, tower 103 / 36 /
+40, ruins 3 / 1 / 1, keep 284 / 17 / 106, barrage 208 / 51 / 121, siege 700 / 60 / 304, yard 1 / 0 / 0, track 2 /
+0 / 0. Stone is mostly the first kind, logs wholly the last (their parts are authored apart). With the exact test
+the three are 1,398, 182 and 629 of 2,209. Nothing is changed by this count.
+
 ## What is left, and the owner's decisions for it (2026-10-07; written down 2026-11-27)
 
 These decisions lived only in a session's private notes until the move to the Spark. Steps C5 to C8 are as planned
@@ -1991,15 +2114,31 @@ fallback, quickhull out of the step for exact shapes.
 
 ### C7: welds by the grown-plane test (hashes change)
 
-The grown-plane test replaces the GJK distance test when welding pieces (C3's exact coincidence). The design is
-written and waits for review ("C7: the design" above, 2026-11-28): grown planes both ways for exact pairs, measured
-against today's test on the twelve rungs (51 new and 73 lost of 9,565 welds in the step, none at creation), the
-job's bonds by exact plane identity, C7a without a hash change and C7b with eight; five questions at its end.
+The grown-plane test replaces the GJK distance test when welding pieces (C3's exact coincidence). Designed and
+reviewed 2026-11-28 ("C7: the design" above, with the lead's five answers at its end).
+- **C7a, done 2026-11-28, no hash change** ("C7a" above): grown planes both ways on two shapes' exact forms, with an
+  exact check on vertices in front of the clip (0 disagreements in 2,000,027 fuzzed pairs, and in 1,500,019 with
+  the clip asserted behind every check); the weld census (`lpf_bench --check-welds`); a job's bonds by exact plane
+  identity (14,356 recorded jobs replay to their digests). Nothing in the step asks the exact weld test yet.
+- **C7b, the switch:** `lpTryBond` asks the exact test of two exact pieces, the validator with it at 3.5 cm; a pair
+  with a float piece keeps the float test. Eight hashes change (walls, town, lumber, tower, ruins, keep, barrage,
+  siege: 51 welds new and 73 lost of 9,565 on those runs); pile, yard, track and mech should keep theirs. Expected
+  cost at one worker: 3 ms over barrage's 600 ticks, at most 0.26 ms in a worst step.
+- **For the owner, counted in C7a and not changed:** 2,231 of the step's 9,565 welds join pieces more than 0.1 mm
+  apart; the fractured parent held that neighbour by a face for 1,404 of them, by a touching weld for 185, by a weld
+  across a gap for 642. A rule "a child welds across a gap only where its parent was welded across one" keeps 29%.
 
 ### C8: close-out
 
-- Every tolerance and the plane-shift workaround go from fracture.
-- Quickhull and GJK move from the physics backend into a geometry module of our own.
+- Every tolerance and the plane-shift workaround go from fracture. The contact tolerances of a job's bonds are gone
+  since C7a (exact cells share a face where they hold one plane); `lpShape_Contact`'s three stay in `lpTryBond`.
+- Authored parts' shared faces (C7's question 4): measure snapping neighbouring parts' faces to one integer plane
+  when an object is made: how many of the 804 face bonds that are not on exactly opposite planes it fixes (keep 672,
+  a grid unit apart; town 132, a turned part's normal off an axis by 2^-23), and whether a turned part's normal can
+  be made exact. Decide with those numbers; not taken if a tolerance stays in `lpTryBond` anyway.
+- Quickhull and GJK move from the physics backend into a geometry module of our own. Box3D's GJK can return 0 for
+  two solids well apart (found by C7a's fuzz; `extern/box3d/PATCHES.md`): after C7b only a pair with a float piece
+  asks it, and whether float pieces weld by the vertex tests alone is decided here.
 - C8 decides whether mass and inertia come from the exact form (`b3Body_SetMassData`), so the weld never touches
   mass. The refusal half of that question is answered: Box3D's sums are in double since 2026-11-28, so no hull is
   refused for its mass. What is left for C8 is whose solid is weighed: the welded hull's, as now (within 7.8e-5 of

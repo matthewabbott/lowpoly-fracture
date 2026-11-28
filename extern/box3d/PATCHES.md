@@ -154,6 +154,20 @@
   is `0 - a` on SSE but `-a` in the 3-lane scalar path that ARM64 uses (only the SAT's face separation calls it, and
   only compares the result), and NEON's `b3UnionAABBV` uses `vminq`/`vmaxq` (bounds are only compared).
 
+- `distance.c`, `b3ShapeDistance` (GJK): it can return distance 0 for two convex point sets well apart, and its
+  answer depends on which comes first. Found by the weld test's fuzz (milestone 11a, C7a; one pair in four million):
+  A = (48.1461945, -5.39223099, 5.56448364), (48.1461945, -5.48885012, 5.37347412), (48.2319832, -5.21495056,
+  5.56448364), (48.2972221, -5.21495056, 5.29795933), (48.1461945, -5.4249773, 5.56448364), (48.1461945,
+  -5.52048206, 5.37347412), (48.2479248, -5.21495056, 5.56448364), (48.3145752, -5.21495056, 5.28928328) and
+  B = (48.9903717, -5.92553711, 4.7203064), (48.9903717, -5.92553711, 4.9513855), (48.9903717, -5.83724976,
+  4.7203064), (48.9903717, -5.83724976, 4.9513855), (48.5924873, -5.92553711, 4.7203064), (48.7644958, -5.92553711,
+  5.06432343), (48.5842094, -5.83724976, 4.7203064), (48.7578735, -5.83724976, 5.06763411), no radii, an empty
+  cache: (A, B) gives distance 0 after 5 iterations with both closest points at (1024, -128, 128); (B, A) gives
+  0.748398 after 4. The same with both moved to the origin. We call it only through `lpPhys_HullDistance`, the last
+  word of the float weld test (`lpShape_NearlyOverlap`); the weld census asks both orders and counts pairs with two
+  answers (none on the ladder), and from C7b only a pair with a float piece asks it. Box3D's own collision calls it
+  in 17 places, which we have not looked into.
+
 - `solver.c:443`: CCD calls `world->preSolveFcn` without a NULL check. Never enable `enablePreSolveEvents` on a
   shape unless a presolve callback is registered.
 - `body.c:1571-1591`: `b3Body_SetType` sets `world->locked` and returns early without unlocking for bodies with

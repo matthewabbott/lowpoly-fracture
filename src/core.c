@@ -28,7 +28,7 @@ uint64_t lpGetTicks( void )
 #endif
 }
 
-static float lpTicksToMilliseconds( uint64_t ticks )
+float lpTicksToMilliseconds( uint64_t ticks )
 {
 #if defined( _WIN32 )
 	LARGE_INTEGER frequency;

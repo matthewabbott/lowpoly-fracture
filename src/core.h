@@ -30,6 +30,9 @@ float lpCbrt( float x );
 // (a patch), and at the API calls that compute in float between steps.
 bool lpFpGuard( void );
 
+// A span of lpGetTicks (lpf.h) in milliseconds, for sums of spans
+float lpTicksToMilliseconds( uint64_t ticks );
+
 // Test hook: turn flush-to-zero and denormals-are-zero on for the calling thread, as a misbehaving library would
 void lpFpBreakForTest( void );
 

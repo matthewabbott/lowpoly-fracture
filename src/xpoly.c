@@ -1013,6 +1013,10 @@ int64_t lpXPoly_Growth( const lpIPlane* plane, int64_t margin )
 	LP_ASSERT( margin >= 0 && margin <= ( 1 << 20 ) );
 	// t^2 > margin^2 n.n: n.n < 3 2^48, margin^2 <= 2^40, so the target is below 2^91.6 and t below 2^45.8
 	int64_t nn = (int64_t)plane->n[0] * plane->n[0] + (int64_t)plane->n[1] * plane->n[1] + (int64_t)plane->n[2] * plane->n[2];
+	if ( nn == 1 )
+	{
+		return margin + 1; // an axis plane, as most authored faces are
+	}
 	lpI128 target = lpI128_Mul64( margin * margin, nn );
 	int64_t t = (int64_t)( (double)margin * sqrt( (double)nn ) ); // within a few units; settled exactly below
 	while ( lpI128_Compare( lpI128_Mul64( t, t ), target ) <= 0 )
@@ -1026,26 +1030,27 @@ int64_t lpXPoly_Growth( const lpIPlane* plane, int64_t margin )
 	return t;
 }
 
-// a clipped by every face plane of b grown: true while a volume is left
-static bool lpXGrownInside( const lpXPoly* a, const lpXPoly* b, int64_t margin, lpXWork* work )
+// The plane pushed out by its growth; false when the whole grid's range is then inside it (and d stays in the
+// predicates' budget otherwise)
+static bool lpXGrow( lpIPlane* plane, int64_t margin )
+{
+	int64_t reach = ( (int64_t)( plane->n[0] < 0 ? -plane->n[0] : plane->n[0] ) + ( plane->n[1] < 0 ? -plane->n[1] : plane->n[1] ) +
+					  ( plane->n[2] < 0 ? -plane->n[2] : plane->n[2] ) ) *
+					LP_GRID_RANGE;
+	plane->d += lpXPoly_Growth( plane, margin );
+	return plane->d <= reach;
+}
+
+// The cell clipped by each plane in turn: true while a volume is left. A clip out of room is skipped (and counted)
+static bool lpXClipByAll( lpXWork* work, const lpIPlane* planes, int count, int* overflows )
 {
 	lpXPool* pool = &work->pool;
 	lpXCell* current = work->cells;
 	lpXCell* next = work->cells + 1;
-	lpXPool_Load( pool, a, current );
-	for ( int f = 0; f < b->faceCount; ++f )
+	for ( int f = 0; f < count; ++f )
 	{
-		lpIPlane grown = b->faces[f].plane;
-		int64_t reach = ( (int64_t)( grown.n[0] < 0 ? -grown.n[0] : grown.n[0] ) + ( grown.n[1] < 0 ? -grown.n[1] : grown.n[1] ) +
-						  ( grown.n[2] < 0 ? -grown.n[2] : grown.n[2] ) ) *
-						LP_GRID_RANGE;
-		grown.d += lpXPoly_Growth( &grown, margin );
-		if ( grown.d > reach )
-		{
-			continue; // the whole grid's range is inside it (and d stays in the predicates' budget otherwise)
-		}
 		lpXPool_Reserve( pool, current );
-		lpClipResult result = lpXCell_Clip( current, pool, &grown, 0, 0, next, NULL );
+		lpClipResult result = lpXCell_Clip( current, pool, planes + f, 0, 0, next, NULL );
 		if ( result == lp_clipEmpty )
 		{
 			return false;
@@ -1056,13 +1061,213 @@ static bool lpXGrownInside( const lpXPoly* a, const lpXPoly* b, int64_t margin, 
 			current = next;
 			next = t;
 		}
+		*overflows += result == lp_clipOverflow ? 1 : 0;
 	}
 	return true;
 }
 
+bool lpXPoly_GrownInside( const lpXPoly* a, const lpXPoly* b, int64_t margin, lpXWork* work )
+{
+	lpIPlane grown[LP_XPOLY_MAX_FACES];
+	int count = 0, overflows = 0;
+	for ( int f = 0; f < b->faceCount; ++f )
+	{
+		grown[count] = b->faces[f].plane;
+		count += lpXGrow( grown + count, margin ) ? 1 : 0;
+	}
+	lpXPool_Load( &work->pool, a, work->cells );
+	return lpXClipByAll( work, grown, count, &overflows );
+}
+
 bool lpXPoly_NearlyOverlap( const lpXPoly* a, const lpXPoly* b, int64_t margin, lpXWork* work )
 {
-	return lpXGrownInside( a, b, margin, work ) || lpXGrownInside( b, a, margin, work );
+	return lpXPoly_GrownInside( a, b, margin, work ) && lpXPoly_GrownInside( b, a, margin, work );
+}
+
+// lpXPool_Load for a shape whose exact vertices the caller has
+static void lpXPool_LoadShape( lpXPool* pool, const lpShape* shape, const lpIVertex* vertices, const double ( *approx )[3],
+							   lpXCell* cell )
+{
+	size_t vertexCount = (size_t)shape->vertexCount;
+	memcpy( pool->vertices, vertices, sizeof( lpIVertex ) * vertexCount );
+	memcpy( pool->approx, approx, sizeof( approx[0] ) * vertexCount );
+	pool->count = shape->vertexCount;
+	pool->base = shape->vertexCount;
+	pool->compactions = 0;
+	cell->vertexCount = shape->vertexCount;
+	cell->faceCount = shape->faceCount;
+	cell->indexCount = shape->indexCount;
+	for ( int i = 0; i < shape->vertexCount; ++i )
+	{
+		cell->refs[i] = (uint16_t)i;
+	}
+	memcpy( cell->triples, shape->triples, sizeof( cell->triples[0] ) * vertexCount );
+	for ( int f = 0; f < shape->faceCount; ++f )
+	{
+		const lpFace* face = shape->faces + f;
+		lpXFace* x = cell->faces + f;
+		x->plane = shape->planes[f];
+		x->first = face->first;
+		x->count = face->count;
+		x->material = face->material;
+		x->tag = face->tag;
+	}
+	memcpy( cell->indices, shape->indices, (size_t)shape->indexCount );
+}
+
+// Whether a reaches b: the check on a's exact vertices (each made when first needed: its triple's meeting point, as
+// lpXPoly_FromForm makes it), then the clip if it must
+static lpWeldHow lpShapeReaches( const lpShape* a, const lpShape* b, int64_t margin, lpWeldWork* work, lpWeldStats* stats )
+{
+	typedef char lpMaskHoldsFaces[LP_XPOLY_MAX_FACES <= 64 ? 1 : -1]; // a vertex's passed planes are a 64-bit mask
+	(void)sizeof( lpMaskHoldsFaces );
+	lpIVertex* vertices = work->vertices;
+	double( *approx )[3] = work->approx;
+	lpIPlane* grown = work->grown;
+	lpDPlane* doubles = work->doubles;
+	int vertexCount = a->vertexCount;
+	int count = 0;
+	for ( int f = 0; f < b->faceCount; ++f )
+	{
+		grown[count] = b->planes[f];
+		if ( lpXGrow( grown + count, margin ) )
+		{
+			doubles[count] = lpIPlane_ToDouble( grown + count );
+			count += 1;
+		}
+	}
+
+	// A vertex strictly inside every grown plane? Each vertex is asked first of the plane the one before it failed at:
+	// when the two are apart, most of a is beyond one plane of b
+	uint64_t passed[LP_XPOLY_MAX_VERTICES]; // the planes each vertex is known strictly inside
+	int8_t failed[LP_XPOLY_MAX_VERTICES];	// the plane it was found on or beyond
+	int failCount[LP_XPOLY_MAX_FACES] = { 0 };
+	int hint = 0;
+	lpWeldHow how = count == 0 ? lp_weldCheckedYes : lp_weldClippedNo;
+	for ( int v = 0; v < vertexCount && how == lp_weldClippedNo; ++v )
+	{
+		const uint8_t* t = a->triples[v];
+		bool met = lpIVertex_FromPlanes( a->planes + t[0], a->planes + t[1], a->planes + t[2], vertices + v );
+		LP_ASSERT( met );
+		(void)met;
+		lpXApprox( vertices + v, approx[v] );
+		uint64_t mask = 0;
+		int fail = -1;
+		for ( int k = 0; k < count; ++k )
+		{
+			int f = k == 0 ? hint : ( k <= hint ? k - 1 : k );
+			if ( lpIVertex_ClassifyFrom( vertices + v, approx[v], grown + f, doubles + f ) >= 0 )
+			{
+				fail = f;
+				break;
+			}
+			mask |= 1ull << f;
+		}
+		if ( fail < 0 )
+		{
+			how = lp_weldCheckedYes;
+			break;
+		}
+		passed[v] = mask;
+		failed[v] = (int8_t)fail;
+		failCount[fail] += 1;
+		hint = fail;
+	}
+
+	// None: a grown plane with every vertex on it or beyond? And the planes that cut a, for the clip
+	lpIPlane* cutting = work->cutting;
+	int cuttingCount = 0;
+	for ( int f = 0; f < count && how == lp_weldClippedNo; ++f )
+	{
+		bool within = false;
+		bool beyond = failCount[f] > 0;
+		for ( int v = 0; v < vertexCount && ( within && beyond ) == false; ++v )
+		{
+			if ( ( passed[v] >> f & 1 ) != 0 )
+			{
+				within = true;
+			}
+			else if ( failed[v] != f )
+			{
+				bool inside = lpIVertex_ClassifyFrom( vertices + v, approx[v], grown + f, doubles + f ) < 0;
+				within = within || inside;
+				beyond = beyond || inside == false;
+				passed[v] |= inside ? 1ull << f : 0;
+			}
+		}
+		if ( within == false )
+		{
+			how = lp_weldCheckedNo;
+		}
+		else if ( beyond )
+		{
+			cutting[cuttingCount++] = grown[f];
+		}
+	}
+
+	bool clip = how == lp_weldClippedNo;
+#if !defined( NDEBUG ) || defined( LP_FORCE_ASSERT )
+	// The clip behind every checked answer, by all the planes and from all the vertices
+	if ( clip == false )
+	{
+		clip = true;
+		cutting = grown;
+		cuttingCount = count;
+		for ( int v = 0; v < vertexCount; ++v )
+		{
+			const uint8_t* t = a->triples[v];
+			lpIVertex_FromPlanes( a->planes + t[0], a->planes + t[1], a->planes + t[2], vertices + v );
+			lpXApprox( vertices + v, approx[v] );
+		}
+	}
+#endif
+	if ( clip )
+	{
+		uint64_t ticks = stats != NULL && how == lp_weldClippedNo ? lpGetTicks() : 0;
+		int overflows = 0;
+		lpXPool_LoadShape( &work->x.pool, a, vertices, (const double( * )[3])approx, work->x.cells );
+		bool left = lpXClipByAll( &work->x, cutting, cuttingCount, &overflows );
+		if ( how == lp_weldClippedNo )
+		{
+			how = left ? lp_weldClippedYes : lp_weldClippedNo;
+			if ( stats != NULL )
+			{
+				stats->clips += cuttingCount;
+				stats->overflows += overflows;
+				stats->clipTicks += lpGetTicks() - ticks;
+			}
+		}
+		// A clip out of room keeps more than is there, so only a clip that had room is held to the check
+		LP_ASSERT( overflows > 0 || left == ( how == lp_weldCheckedYes || how == lp_weldClippedYes ) );
+	}
+	return how;
+}
+
+bool lpShape_NearlyOverlapExact( const lpShape* a, const lpShape* b, int64_t margin, lpWeldWork* work, lpWeldStats* stats,
+								 lpWeldHow how[2] )
+{
+	LP_ASSERT( a->planes != NULL && b->planes != NULL );
+	lpWeldHow did[2] = { lp_weldNotAsked, lp_weldNotAsked };
+	did[0] = lpShapeReaches( a, b, margin, work, stats );
+	bool taken = did[0] == lp_weldCheckedYes || did[0] == lp_weldClippedYes;
+	if ( taken )
+	{
+		did[1] = lpShapeReaches( b, a, margin, work, stats );
+		taken = did[1] == lp_weldCheckedYes || did[1] == lp_weldClippedYes;
+	}
+	if ( stats != NULL )
+	{
+		stats->pairs += 1;
+		stats->taken += taken ? 1 : 0;
+		stats->directions[did[0]] += 1;
+		stats->directions[did[1]] += 1;
+	}
+	if ( how != NULL )
+	{
+		how[0] = did[0];
+		how[1] = did[1];
+	}
+	return taken;
 }
 
 bool lpXPoly_SamePoint( const lpXPoly* a, int va, const lpXPoly* b, int vb )
