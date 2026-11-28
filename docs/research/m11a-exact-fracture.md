@@ -2425,6 +2425,35 @@ Gates: the full suite on gcc, clang, the portable int128 build, ASan and with as
 identical; `check-fractures.py --strict` exit 0 at 1 and 8 workers with C7b's counts; the catalogue at 208 tests,
 118 in the contract, 0 problems; potato-pc's `lpf_test`.
 
+### C8b, after the commit: what slides across a seam (2026-11-28; tests and docs, no hash changes)
+
+The lead's question on S15: the test had a body at rest across the seam of two ground objects and a car whose wheels
+are shape casts, and claimed that nothing marks the seam; a hull sliding across two static boxes is what a seam
+risks. Measured (`TestSeamLikeParts`: a wooden crate of 0.8 by 0.6 by 1.2 m and a stone chunk of seven points pushed
+along the ground at 3 and 8 m/s, flat, pitched 3 degrees, yawed 20 and 35, from 24 starts each so that the leading
+edge reaches the seam at every stage of the slide, 264 slides, each on three grounds: two objects, two parts of one
+object, one slab):
+
+- *The ghost edge is real.* Against the same slide on one slab 115 of the 264 catch on the seam (they end more than
+  5 cm from where the slab's ends, or go up 0.1 m/s faster): the crate at 3 m/s in 15 of 24 starts flat, 12 pitched,
+  13 yawed, stopping up to 0.55 m short of a 0.65 m slide and hopping at up to 0.73 m/s; at 8 m/s in 6 flat, 7 and 6
+  pitched either way, 8 yawed, 2 pitched and yawed, up to 4.45 m short of 4.6 m, up at 2.2 m/s, spinning at 4.3
+  rad/s; the chunk in 10 at 3 m/s and 18 of 24 at 8 m/s, up to 3.97 m short of 4.3 m, up at 1.9 m/s, 5.4 rad/s, 0.78
+  m aside. On one slab nothing goes up faster than 0.02 m/s. Box3D collides a hull with each static hull apart and
+  has no ghost-edge handling for hulls, so the leading edge meets the next hull's side face.
+- *It is not the range's seam.* Over the seam of two parts of one object the same slides catch in the same numbers,
+  kind by kind (15, 12, 13, 6, 7, 6, 8, 2, 10, 18, 18), and 261 of the 264 end within a centimetre and 1 cm/s of the
+  two-object slide (the three others within 1.4 cm and 0.03 m/s; four more sets of 1,067 slides from other starts:
+  10 to 17 differ, by 6.2 cm and 0.10 m/s at worst). Every piece is its own hull on its static body, so every seam
+  between static pieces has it and always had: a floor of parts, a wall's top, ground of several objects.
+
+So S15 says what holds: a body rests across the seam and a car drives over it as on one slab, and the seam between
+two objects is the seam between two parts of one object, no more (asserted: at most one slide in 20 differs by more
+than a centimetre, none by 25 cm). The ghost edge is in its row as a known defect with these numbers, measured by a
+test that does not fail on it, and is not fixed in 11a: it is a contact problem, and the roadmap's milestone 12 (the
+core, which owns contacts) has it with two candidates: one collision hull for a static body's hulls on one plane, or
+ghost-edge handling between static hulls, which the exact planes can decide without a tolerance.
+
 ## What is left, and the owner's decisions for it (2026-10-07; written down 2026-11-27)
 
 These decisions lived only in a session's private notes until the move to the Spark. Steps C5 to C8 are as planned
@@ -2495,6 +2524,9 @@ fallback, quickhull out of the step for exact shapes.
 - **C6b, done 2026-11-28 (every hash changed):** `lpShape_CreateHull` takes that path for exact shapes, cells and
   authored parts alike; no hull reduced, none refused, the hull stage at 40% of its cost. "C6b" above, with the
   evidence the review asked for.
+- **Left by C8b, for milestone 12:** what slides on its hull across a seam between static pieces can catch on it
+  (the ghost edge; "C8b, after the commit" above, catalogue S15, the roadmap's milestone 12). Not an 11a item: the
+  seam between two ground objects is no worse than the seam between two parts of one.
 - **Left by C6b, for the owner or a later commit:**
   - The keeper merge makes pieces that overlap their neighbours (a merged keeper is the hull of its cells and may
     cover any part of an ejected cell but its centre): 6% of the contact points between one job's cells at birth

@@ -797,6 +797,15 @@ design:
 - A body's mass, centre and inertia come from its pieces' exact cells from the first day, not from the collision
   hulls (milestone 11a's C8 measured Box3D's hull masses within 2.2e-5 of the cells' and left them: a hull's weld
   should never touch mass, and the new core has no reason to start that way).
+- Contacts know the seams between static pieces. What slides on its hull across the seam of two static hulls that
+  share a face (two parts of a floor, two ground objects end to end: an object spans +-128 m) catches on it in a
+  large share of slides, the ghost edge: Box3D collides a hull with each static hull apart, so a leading edge meets
+  the next hull's side face, and the body stops short, hops and spins (catalogue S15: 115 of 264 slides of a crate
+  and a stone chunk at 3 and 8 m/s, up to 4.4 m short of a 4.6 m slide, up at 2.2 m/s). The core owns contacts, so
+  the fix is its own. Two candidates: one collision hull for a static body's hulls that share a plane (pieces bonded
+  face to face on one exact plane are known since 11a), or ghost-edge handling between static hulls (a contact
+  normal against a face that a neighbour's face covers is refused, which the exact planes decide without a
+  tolerance). `TestSeamLikeParts` measures it.
 - Global keys for runtime objects (deferred from milestone 10): an index with its generation names an object only while
   every machine steps every unit; stepping units in isolation needs keys that do not depend on allocation order.
 - The world-wide budgets that couple units unseen today (milestone 10's E3): fracture jobs per step, the stress share,

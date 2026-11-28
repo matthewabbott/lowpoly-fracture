@@ -1454,7 +1454,8 @@ static int TestFractureAtRange( void )
 // Ground wider than an object may be (+-128 m in its own frame) is several objects: two static slabs of 60 m by
 // 200 m, each its own object with its own transform, end to end along z, 400 m of ground in all. A crate dropped
 // across their seam comes to rest on both as its twin does on one slab, and a car driven over the seam at full
-// throttle goes as its twin does over plain ground: nothing marks the seam.
+// throttle goes as its twin does over plain ground (its wheels are shape casts). What slides over the seam on its
+// hull is TestSeamLikeParts's.
 static int TestGroundOfTwoObjects( void )
 {
 	lpWorldDef ld = lpDefaultWorldDef();
@@ -1544,6 +1545,167 @@ static int TestGroundOfTwoObjects( void )
 	ENSURE( fabs( rest[0].p.z ) < 0.02 && fabs( rest[0].p.x + 8.0 ) < 0.02 );
 	ENSURE( lpWorld_Validate( s.world ) );
 	DestroySim( &s );
+	return 0;
+}
+
+// ---- what slides across a seam ----
+
+// The ground under a slide: 120 m along z with a seam at z = 0, as two objects (layout 0) or as two parts of one object
+// (1), or one slab without a seam (2)
+static void SeamGround( lpWorld* world, int layout )
+{
+	lpPartDef parts[2];
+	for ( int k = 0; k < 2; ++k )
+	{
+		parts[k] = lpDefaultPartDef();
+		parts[k].halfExtents = (lpVec3){ 30.0f, 0.5f, layout == 2 ? 60.0f : 30.0f };
+		parts[k].transform.p = (lpVec3){ 0.0f, -0.5f, layout == 1 ? ( k == 0 ? -30.0f : 30.0f ) : 0.0f };
+		parts[k].material = lp_ground;
+		parts[k].anchored = true;
+	}
+	int objects = layout == 0 ? 2 : 1;
+	for ( int k = 0; k < objects; ++k )
+	{
+		lpObjectDef def = lpDefaultObjectDef();
+		def.isStatic = true;
+		def.parts = parts + k;
+		def.partCount = layout == 1 ? 2 : 1;
+		def.transform.p = (lpPos){ 0.0, 0.0, layout == 0 ? ( k == 0 ? -30.0 : 30.0 ) : 0.0 };
+		int body = lpCreateObject( world, &def );
+		LP_ASSERT( body >= 0 );
+		(void)body;
+	}
+}
+
+typedef struct SeamSlide
+{
+	double slid; // along z, from where it started to where it lay when last seen as a body of its own
+	float side;	 // and across
+	float hop;	 // its largest upward speed on the way
+	float spin;	 // and its largest spin, rad/s
+	float endY;
+} SeamSlide;
+
+// One body pushed along +z from `lead` metres short of the seam, for five seconds. kind 0: a wooden crate of
+// 0.8 x 0.6 x 1.2 m; 1: a stone chunk of seven points with a flat base. pitch and yaw in degrees.
+static SeamSlide SlideOverSeam( int layout, int kind, float speed, float pitch, float yaw, float lead )
+{
+	lpWorldDef ld = lpDefaultWorldDef();
+	ld.workerCount = 1;
+	lpWorld* world = lpCreateWorld( &ld );
+	SeamGround( world, layout );
+	const lpVec3 chunk[7] = { { -0.35f, -0.2f, -0.5f }, { 0.4f, -0.2f, -0.45f }, { 0.3f, -0.2f, 0.5f }, { -0.4f, -0.2f, 0.4f },
+							  { -0.2f, 0.25f, -0.3f }, { 0.25f, 0.2f, 0.1f },	 { 0.0f, 0.15f, 0.45f } };
+	lpPartDef part = lpDefaultPartDef();
+	if ( kind == 0 )
+	{
+		part.halfExtents = (lpVec3){ 0.4f, 0.3f, 0.6f };
+		part.material = lp_wood;
+	}
+	else
+	{
+		part.points = chunk;
+		part.pointCount = 7;
+		part.material = lp_stone;
+	}
+	lpObjectDef def = lpDefaultObjectDef();
+	def.isStatic = false;
+	def.parts = &part;
+	def.partCount = 1;
+	float height = ( kind == 0 ? 0.3f : 0.2f ) + ( pitch != 0.0f ? 0.018f : 0.002f ); // a pitched one's low edge clears
+	def.transform.p = (lpPos){ -6.0, (double)height, -(double)lead };
+	const float rad = 3.14159265f / 180.0f;
+	def.transform.q = lpMulQuat( lpMakeQuatFromAxisAngle( (lpVec3){ 0.0f, 1.0f, 0.0f }, yaw * rad ),
+								 lpMakeQuatFromAxisAngle( (lpVec3){ 1.0f, 0.0f, 0.0f }, pitch * rad ) );
+	def.linearVelocity = (lpVec3){ 0.0f, 0.0f, speed };
+	int body = lpCreateObject( world, &def );
+	SeamSlide slide = { 0 };
+	lpWorldTransform last = def.transform;
+	for ( int tick = 0; tick < 300 && body >= 0; ++tick )
+	{
+		lpWorld_Step( world, 1.0f / 60.0f, 4 );
+		lpWorldTransform x;
+		if ( lpWorld_GetBodyTransform( world, body, &x ) )
+		{
+			lpBodyInfo info = lpWorld_GetBodyInfo( world, body );
+			last = x;
+			if ( tick > 3 ) // past the first touch of the ground
+			{
+				slide.hop = lpMaxFloat( slide.hop, info.linearVelocity.y );
+				slide.spin = lpMaxFloat( slide.spin, lpLength( info.angularVelocity ) );
+			}
+		}
+	}
+	slide.slid = last.p.z + (double)lead;
+	slide.side = (float)( last.p.x + 6.0 );
+	slide.endY = (float)last.p.y;
+	lpDestroyWorld( world );
+	return slide;
+}
+
+// A seam between two ground objects is a seam between two parts of one object, no more: a crate or a chunk of stone
+// pushed across it at 3 and at 8 m/s, flat, pitched and yawed, with its leading edge reaching the seam at every stage
+// of the slide (24 starts each), goes as the same body does across the seam of two parts of one object.
+// And it measures, without failing on it, what such a seam does to a slide: against the same body on one slab, a
+// share of the slides catch on the seam (the ghost edge: Box3D collides a hull with each static hull apart, so the
+// leading edge meets the next hull's side face), stop short, hop and spin. A known defect of every seam between
+// static pieces (the catalogue's S15), the physics core's to fix.
+static int TestSeamLikeParts( void )
+{
+	// kind, speed, pitch, yaw
+	const float kinds[11][4] = { { 0, 3, 0, 0 },  { 0, 3, 3, 0 },  { 0, 3, 0, 20 }, { 0, 8, 0, 0 }, { 0, 8, 3, 0 }, { 0, 8, -3, 0 },
+								 { 0, 8, 0, 20 }, { 0, 8, 3, 20 }, { 1, 3, 0, 0 },	{ 1, 8, 0, 0 }, { 1, 8, 0, 35 } };
+	const int starts = 24;
+	int slides = 0, apart = 0;
+	double worstApart = 0.0;
+	float worstHopApart = 0.0f, slabHop = 0.0f, lowest = 1.0f;
+	for ( int i = 0; i < 11; ++i )
+	{
+		int caught[2] = { 0, 0 };
+		double shortBy = 0.0, slabSlid = 0.0;
+		float hop = 0.0f, spin = 0.0f, side = 0.0f;
+		for ( int r = 0; r < starts; ++r )
+		{
+			// From 0.7 m short of the seam (the leading edge nearly on it) to most of the length of the slide
+			float span = kinds[i][1] < 5.0f ? 0.55f : 4.0f;
+			float lead = 0.7f + span * ( (float)r + 0.37f ) / (float)starts;
+			SeamSlide s[3];
+			for ( int layout = 0; layout < 3; ++layout )
+			{
+				s[layout] = SlideOverSeam( layout, (int)kinds[i][0], kinds[i][1], kinds[i][2], kinds[i][3], lead );
+			}
+			for ( int k = 0; k < 2; ++k )
+			{
+				caught[k] += fabs( s[2].slid - s[k].slid ) > 0.05 || s[k].hop > s[2].hop + 0.1f ? 1 : 0;
+			}
+			shortBy = fabs( s[2].slid - s[0].slid ) > fabs( shortBy ) ? s[2].slid - s[0].slid : shortBy;
+			hop = lpMaxFloat( hop, s[0].hop );
+			spin = lpMaxFloat( spin, s[0].spin );
+			side = lpMaxFloat( side, fabsf( s[0].side - s[2].side ) );
+			slabHop = lpMaxFloat( slabHop, s[2].hop );
+			slabSlid = s[2].slid;
+			lowest = lpMinFloat( lowest, lpMinFloat( s[0].endY, s[1].endY ) );
+			// Two objects against two parts
+			double d = fabs( s[0].slid - s[1].slid );
+			float dh = fabsf( s[0].hop - s[1].hop );
+			worstApart = d > worstApart ? d : worstApart;
+			worstHopApart = lpMaxFloat( worstHopApart, dh );
+			apart += d > 0.01 || dh > 0.01f || fabsf( s[0].side - s[1].side ) > 0.01f ? 1 : 0;
+			slides += 1;
+		}
+		printf( "  %s at %g m/s, pitch %+g, yaw %g: %d of %d catch on the seam of two objects (%d on two parts'): at worst %.2f m "
+				"short of the %.2f m it slides on one slab, up at %.2f m/s, %.1f rad/s, %.2f m aside\n",
+				kinds[i][0] == 0.0f ? "crate" : "chunk", (double)kinds[i][1], (double)kinds[i][2], (double)kinds[i][3], caught[0], starts,
+				caught[1], shortBy, slabSlid, (double)hop, (double)spin, (double)side );
+	}
+	printf( "  two objects against two parts of one: %d of %d slides differ by more than 1 cm or 1 cm/s, at worst by %.3f m and "
+			"%.3f m/s; on one slab nothing goes up faster than %.3f m/s\n",
+			apart, slides, worstApart, (double)worstHopApart, (double)slabHop );
+	// The outcome: the two seams are one kind. Set from perturbed runs (other starts, 1,067 slides a set, four sets):
+	// 10 to 17 slides of 1,067 differ by more than a centimetre, by 6.2 cm and 0.10 m/s at worst.
+	ENSURE( slides == 264 && 20 * apart <= slides && worstApart < 0.25 && worstHopApart < 0.5f );
+	// The hops are the seam's (nothing hops on one slab), and nothing ends in the ground
+	ENSURE( slabHop < 0.05f && lowest > 0.1f );
 	return 0;
 }
 
@@ -1712,6 +1874,7 @@ int FractureTest( void )
 	RUN_TEST( TestBlastStaysLocal, OUTCOME );
 	RUN_TEST( TestFractureAtRange, MECHANISM );
 	RUN_TEST( TestGroundOfTwoObjects, OUTCOME );
+	RUN_TEST( TestSeamLikeParts, OUTCOME );
 	RUN_TEST( TestCheckCatchesFaults, MECHANISM );
 	RUN_TEST( TestJobSnapshotRoundTrip, MECHANISM );
 	RUN_TEST( TestFractureHookChangesNothing, MECHANISM );
