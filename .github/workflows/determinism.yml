@@ -25,7 +25,7 @@ jobs:
           - { leg: windows-x64-clangcl, os: windows-latest, vsarch: x64, toolset: ClangCL }
           - { leg: windows-arm64-msvc, os: windows-11-arm, vsarch: ARM64 }
           - { leg: linux-x64-gcc, os: ubuntu-latest, cc: gcc, cxx: g++, keepbin: true, pair: true }
-          - { leg: linux-x64-clang, os: ubuntu-latest, cc: clang, cxx: clang++, sandbox: true }
+          - { leg: linux-x64-clang, os: ubuntu-latest, cc: clang, cxx: clang++, sandbox: true, fractures: true }
           # control: contraction stays off, but gcc may use every instruction of the runner's CPU (FMA, AVX-512)
           - { leg: linux-x64-gcc-native, os: ubuntu-latest, cc: gcc, cxx: g++, cflags: -march=native }
           - { leg: linux-arm64-gcc, os: ubuntu-24.04-arm, cc: gcc, cxx: g++ }
@@ -139,6 +139,19 @@ jobs:
           [ "$codes" = " 0 0" ]
           pair leave 7781 "--peers 2" "" "--leave-at 150"
           [ "$codes" = " 6 6 0" ] && grep -q "peer [12] left" out/leave_host.txt && grep -q "peer [12] left" out/leave_peer.txt
+
+      # One leg runs milestone 11a's exit check on four rungs (keep, barrage, siege, town) at 1 and 8 workers: every
+      # fracture job of the runs validated (src/fcheck.h: the cells tile their piece, overlap nowhere, share exact
+      # planes with their siblings; every physics hull from its cell's own faces), and the same counts at both worker
+      # counts. About 40 s; the tables go into the leg's artifact.
+      - name: Fractures exactly
+        if: matrix.fractures
+        shell: bash
+        timeout-minutes: 10
+        run: |
+          python3 tools/check-fractures.py --preset default --workers 1,8 --strict | tee out/check_fractures.txt
+          mkdir -p out/fractures
+          cp build/fractures/*.txt build/fractures/*.json out/fractures/
 
       # One leg builds the sandbox (GL on X11) in a build of its own, so it cannot rot on Linux: the shader header is
       # what tools/shaders.py makes of scene.glsl, a scripted run under Xvfb (Mesa's llvmpipe) saves a screenshot, and

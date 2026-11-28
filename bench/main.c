@@ -597,7 +597,8 @@ int main( int argc, char** argv )
 					"                 [--net-delay ms[,jitter]] [--net-stall tick,ms] [--leave-at tick]\n"
 					"                 [--check-fractures] [--record-fractures path.lpfr] [--check-welds]\n"
 					"       lpf_bench --replay-fractures path.lpfr [--job k] [--repeat n] [--check-fractures | --whole-jobs]\n"
-					"       lpf_bench --growth material:x,y,z [--hit radius,energy] [--lineages n] [--generations n]\n" );
+					"       lpf_bench --growth material:x,y,z [--hit radius,energy] [--lineages n] [--generations n] [--workers 1,8] "
+					"[--check-fractures]\n" );
 			return 1;
 		}
 	}
@@ -609,7 +610,23 @@ int main( int argc, char** argv )
 
 	if ( growth != NULL )
 	{
-		return lpBenchGrowth( growth, growthRadius, growthEnergy, growthLineages, growthGenerations );
+		// At each worker count; the jobs must be the same ones (exit 6 if not)
+		int code = 0;
+		uint64_t first = 0;
+		for ( int k = 0; k < workerCount; ++k )
+		{
+			uint64_t digest = 0;
+			int one = lpBenchGrowth( growth, growthRadius, growthEnergy, growthLineages, growthGenerations, workers[k], s_checkFractures,
+									 &digest );
+			code = one != 0 && code == 0 ? one : code;
+			first = k == 0 ? digest : first;
+			if ( one != 1 && digest != first )
+			{
+				printf( "NONDETERMINISTIC: the jobs differ between %d and %d workers\n", workers[0], workers[k] );
+				code = 6;
+			}
+		}
+		return code;
 	}
 	if ( replayPath != NULL && wholeJobs )
 	{

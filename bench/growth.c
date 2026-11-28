@@ -2,6 +2,7 @@
 
 #include "growth.h"
 
+#include "fcheck.h"
 #include "fracture.h"
 #include "phys.h"
 #include "world.h"
@@ -37,6 +38,9 @@ typedef struct lpGrowth
 	int mergeRefusals, hullFails;
 	int hullsReduced; // hulls made of fewer of their cell's vertices (whull.h's second step): expected none
 	double hullFailVolume, reducedVolume;
+	uint64_t digest;	   // the sum of the jobs' digests: the same whatever the worker count
+	bool check;			   // --check-fractures: every job validated
+	lpFractureCheck total; // what the validators found
 } lpGrowth;
 
 static void lpGrowthHook( void* context, const lpFractureJob* job )
@@ -48,6 +52,14 @@ static void lpGrowthHook( void* context, const lpFractureJob* job )
 	g->hullFailVolume += (double)job->stats.hullFailVolume;
 	g->hullsReduced += job->stats.hullsReduced;
 	g->reducedVolume += (double)job->stats.reducedVolume;
+	g->digest += lpFractureJob_Digest( job );
+	if ( g->check )
+	{
+		lpFractureCheck one;
+		lpFractureCheck_Init( &one );
+		lpFractureJob_Validate( job, &one );
+		lpFractureCheck_Add( &g->total, &one );
+	}
 	bool ours = job->piece == g->target && job->cellCount >= 2;
 	lpGrowthRow* row = g->rows + g->generation;
 	for ( int i = 0; i < job->cellCount && job->cellCount >= 2; ++i )
@@ -97,7 +109,8 @@ static int lpGrowthLargest( const lpWorld* w, int depth )
 	return best;
 }
 
-int lpBenchGrowth( const char* spec, float radius, float energy, int lineages, int generations )
+int lpBenchGrowth( const char* spec, float radius, float energy, int lineages, int generations, int workers, bool check,
+				   uint64_t* digest )
 {
 	const lpMaterialDef* materials = lpDefaultMaterials();
 	const char* colon = strchr( spec, ':' );
@@ -122,11 +135,13 @@ int lpBenchGrowth( const char* spec, float radius, float energy, int lineages, i
 	generations = generations < 1 ? 1 : generations > LP_GROWTH_GENERATIONS ? LP_GROWTH_GENERATIONS : generations;
 
 	lpGrowth* g = calloc( 1, sizeof( lpGrowth ) );
+	g->check = check;
+	lpFractureCheck_Init( &g->total );
 	int stopped[LP_GROWTH_GENERATIONS + 1] = { 0 };
 	for ( int lineage = 0; lineage < lineages; ++lineage )
 	{
 		lpWorldDef wd = lpDefaultWorldDef();
-		wd.workerCount = 1;
+		wd.workerCount = workers;
 		wd.maxDepth = 64;
 		wd.fullFractureJobsPerStep = wd.maxFractureJobsPerStep; // every job in full
 		lpWorld* w = lpCreateWorld( &wd );
@@ -219,9 +234,9 @@ int lpBenchGrowth( const char* spec, float radius, float energy, int lineages, i
 	}
 
 	printf( "growth: %s %g x %g x %g m, hits of %g m and %g J on the largest piece left, %d lineages, a merged piece of at "
-			"most %d edges\n",
+			"most %d edges, %d worker%s\n",
 			materials[material].name, (double)size[0], (double)size[1], (double)size[2], (double)radius, (double)energy, lineages,
-			LP_MERGE_MAX_EDGES );
+			LP_MERGE_MAX_EDGES, workers, workers == 1 ? "" : "s" );
 	printf( "  gen  jobs | piece hit V   F  | cells | cell V mean  max, F mean  max, E max, over | kept V mean  max, E max | job ms "
 			"mean    max\n" );
 	for ( int generation = 1; generation <= generations; ++generation )
@@ -248,6 +263,21 @@ int lpBenchGrowth( const char* spec, float radius, float energy, int lineages, i
 			g->jobs, g->cells, g->over, LP_MERGE_MAX_EDGES, g->mergeRefusals, g->hullFails, g->hullFailVolume, g->hullsReduced,
 			g->reducedVolume );
 	int code = g->over > 0 || g->hullFails > 0 || g->hullsReduced > 0 ? 5 : 0;
+	if ( check )
+	{
+		const lpFractureCheck* c = &g->total;
+		int violations = lpFractureCheck_Violations( c );
+		printf( "  checked: %d jobs of two cells or more, %d cells, all %d exact: %d violations (tiling within %.2g); %d cells need "
+				"a hull: %d from their faces (%d welded), %d reduced, %d none, %d invalid\n",
+				c->jobs, c->outputCells, c->exactCells, violations, c->tilingMaxError, c->hullCells, c->hullsFaces, c->hullsWelded,
+				c->hullsReduced, c->hullsNone, c->hullsInvalid );
+		code = violations > 0 || c->exactCells != c->outputCells || c->hullsFaces != c->hullCells ? 5 : code;
+	}
+	printf( "  digest of every job: %016llx\n", (unsigned long long)g->digest );
+	if ( digest != NULL )
+	{
+		*digest = g->digest;
+	}
 	free( g );
 	return code;
 }

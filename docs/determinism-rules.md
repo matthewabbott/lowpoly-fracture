@@ -107,10 +107,11 @@ multiplayer and golden-hash tests possible. Box3D guarantees it for the physics;
 - The `determinism` CI workflow (`.github/workflows/determinism.yml`), on every push to `sandbox` and `master`:
   every bench rung at 1 and 8 workers on Windows (MSVC, clang-cl, ARM64), Linux (gcc, clang, x64 and ARM64) and
   macOS (arm64, and x86_64 under Rosetta 2), plus the x64 binaries under box64 and Prism, diffed per tick against
-  Windows MSVC; `lpf_test` on every native leg; a gcc ARM64 leg with contraction on as the positive control. The
-  summary fails the run when a leg differs from the reference on any row (all but the control, which must differ on
-  every row, and box64 with its default flags), or a leg's worker counts disagree: milestone 10's ARM64 split went
-  unnoticed for a day under a summary that only reported.
+  Windows MSVC; `lpf_test` on every native leg; a gcc ARM64 leg with contraction on as the positive control; on one
+  leg (Linux x64, clang) `tools/check-fractures.py --strict`, milestone 11a's check that the fracture jobs of four
+  rungs are exact and the same at 1 and 8 workers. The summary fails the run when a leg differs from the reference
+  on any row (all but the control, which must differ on every row, and box64 with its default flags), or a leg's
+  worker counts disagree: milestone 10's ARM64 split went unnoticed for a day under a summary that only reported.
 - Compilers miscompile too, and a leg that differs from the others is how the cross-compiler CI catches it: gcc 13's
   backprop pass folds a live comparison to false on x64 and ARM64 (`lab/gpu/repro/gcc13-backprop.c`), so gcc builds
   take `-fno-ssa-backprop` (top-level `CMakeLists.txt`), and every Linux and macOS leg runs that reproducer built with

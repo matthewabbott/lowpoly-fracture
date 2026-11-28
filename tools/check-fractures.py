@@ -4,11 +4,16 @@
   python3 tools/check-fractures.py               # keep, barrage, siege, town: two tables; JSON in build/fractures/
   python3 tools/check-fractures.py --record      # also each rung's recording, build/fractures/<rung>.lpfr
   python3 tools/check-fractures.py --strict      # fail on any exactness violation (from C5)
+  python3 tools/check-fractures.py --all --strict   # milestone 11a's exit check: the twelve rungs of the ladder, S5's
+                                                 # script, and blocks broken generation after generation (--growth)
 
 Rungs as in tools/bench.py: keep (the keep, a blast every 12 ticks), barrage (town every 3), siege (keep every 4), town
 (every 12). Fails on a crash, on worker counts whose hashes differ (exit 2) or whose fracture counts differ (exit 6),
 on a cell that needs a physics hull and gets none or an invalid one from its own faces (C6, src/whull.h), and, with
 --strict, on an exactness violation (exit 5) or a hull that had to be reduced.
+--all adds the other rungs of the ladder, the tower felled by its script (s5: scripts/tower_topple.txt, nothing else
+fired) and lpf_bench --growth --check-fractures on stone, plaster, brick, wood and concrete at both hits (200 lineages
+of 10 generations each: every job validated, every hull from its cell's faces, the same jobs at each worker count).
 Every failure is reported and the tool exits 1. A recording replays alone:
 lpf_bench --replay-fractures build/fractures/barrage.lpfr [--job k] --repeat 3
 """
@@ -21,7 +26,16 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lpftools  # noqa: E402
 
-RUNGS = {'keep': ('keep', 12), 'barrage': ('town', 3), 'siege': ('keep', 4), 'town': ('town', 12)}
+# rung: (scene, a blast every so many ticks, a script or None)
+RUNGS = {'keep': ('keep', 12, None), 'barrage': ('town', 3, None), 'siege': ('keep', 4, None),
+         'town': ('town', 12, None), 'track': ('track', 30, None), 'mech': ('mech', 30, None),
+         's5': ('tower', 0, 'scripts/tower_topple.txt')}
+ALL = 'walls,town,pile,lumber,tower,ruins,yard,keep,barrage,siege,track,mech,s5'
+# --growth: material:x,y,z, hit radius,energy (bench/growth.h)
+GROWTH = [('stone:6,3,3', '0.6,14000'), ('stone:6,3,3', '1.3,70000'), ('plaster:3,2.8,0.3', '0.6,14000'),
+          ('plaster:3,2.8,0.3', '1.3,70000'), ('brick:3,2.8,0.3', '0.6,14000'), ('brick:3,2.8,0.3', '1.3,70000'),
+          ('wood:7,0.2,0.8', '0.6,14000'), ('wood:7,0.2,0.8', '1.3,70000'), ('concrete:7,0.2,6', '0.6,14000'),
+          ('concrete:7,0.2,6', '1.3,70000')]
 TIMES = ('jobCpuMs', 'validateMs')  # differ between worker counts; everything else in 'fractures' must not
 
 
@@ -32,10 +46,12 @@ def g(x, digits):
 
 def run_rung(exe, rung, workers, ticks, record, strict, out):
     """The rung's runs, or None after reporting a failure."""
-    scene, period = RUNGS.get(rung, (rung, 12))
+    scene, period, script = RUNGS.get(rung, (rung, 12, None))
     path = os.path.join(out, f'{rung}.json')
     args = [exe, '--scene', scene, '--period', str(period), '--ticks', str(ticks), '--workers', workers,
             '--check-fractures', '--json', path]
+    if script:
+        args += ['--script', os.path.join(lpftools.ROOT, script)]
     if record:
         args += ['--record-fractures', os.path.join(out, f'{rung}.lpfr')]
     try:
@@ -83,9 +99,38 @@ def run_rung(exe, rung, workers, ticks, record, strict, out):
     return runs, failed
 
 
+def run_growth(exe, workers, out):
+    """lpf_bench --growth --check-fractures on each case; True if one failed. A line a case."""
+    failed = False
+    print()
+    print('blocks broken generation after generation (lpf_bench --growth --check-fractures; 200 lineages, 10 '
+          'generations)')
+    for k, (spec, hit) in enumerate(GROWTH):
+        path = os.path.join(out, f'growth{k}.txt')
+        args = [exe, '--growth', spec, '--hit', hit, '--workers', workers, '--check-fractures']
+        try:
+            with open(path, 'w') as log:
+                code = subprocess.run(args, stdout=log).returncode
+            with open(path) as f:
+                lines = f.read().splitlines()
+        except OSError as e:
+            print(f'cannot write to {out}: {e}')
+            return True
+        checked = [line.strip() for line in lines if line.strip().startswith('checked:')]
+        digests = {line.split()[-1] for line in lines if 'digest of every job' in line}
+        verdict = {0: 'ok', 5: 'VIOLATIONS', 6: 'NONDETERMINISTIC'}.get(code, f'FAILED (exit {code})')
+        if code == 0 and (len(digests) != 1 or len(set(checked)) != 1):
+            verdict = 'NONDETERMINISTIC'
+        failed = failed or verdict != 'ok'
+        print(f"  {spec} hit {hit}: {verdict}; {checked[0] if checked else 'nothing checked'}; "
+              f"digest {' '.join(sorted(digests))}")
+    return failed
+
+
 def main():
     p = argparse.ArgumentParser(description='lpf_bench --check-fractures on four rungs at 1 and 8 workers.')
     p.add_argument('--rungs', default='keep,barrage,siege,town')
+    p.add_argument('--all', action='store_true', help="every rung of the ladder, S5's script and --growth")
     p.add_argument('--workers', default='1,8')
     p.add_argument('--ticks', type=int, default=600)
     p.add_argument('--preset', default=lpftools.default_preset())
@@ -101,7 +146,7 @@ def main():
         sys.exit(f'cannot make {out}: {e}')
     failed = False
     results = {}
-    for rung in [r for r in a.rungs.split(',') if r]:
+    for rung in [r for r in (ALL if a.all else a.rungs).split(',') if r]:
         got = run_rung(exe, rung, a.workers, a.ticks, a.record, a.strict, out)
         if got is None:
             failed = True
@@ -162,6 +207,8 @@ def main():
                              g(h.get('reducedLoss', 0.0), 3), h['maxEdges'],
                              f"{1000.0 * h['maxOffPlane']:.4f}", f"{1000.0 * h['maxOutside']:.4f}",
                              f"{1000.0 * h['maxCut']:.4f}", g(h['maxVolumeOff'], 2)))
+    if a.all:
+        failed = run_growth(exe, a.workers, out) or failed
     print()
     rel = os.path.relpath(out, lpftools.ROOT)
     print(f"JSON and the bench's own summaries: {rel}/<rung>.json, {rel}/<rung>.txt"
