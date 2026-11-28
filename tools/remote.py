@@ -27,6 +27,9 @@ startup or by --undo (class B). bench and shot say when it is off; bench records
 A host is a name from HOSTS or any ssh destination (user@host). The remote shell is Windows PowerShell 5.1: `run`
 takes a PowerShell command, run in the commit's directory. REV defaults to HEAD; every result names its commit.
 
+On one host, a ladder (bench) waits for the test, run and shot started from here and they for it (a lock per host,
+build/locks/host-<name>.lock).
+
 Exit codes: 0 ok; the remote program's own code for run/test (lpf_test: 1 on a failure); bench: 2 when worker counts
 disagree, 3 when a hash differs from bench/hashes.json (tools/bench.py, which compares here); 10 build failed;
 11 ssh, copy or remote setup failed; 12 the toolchain is missing (run setup).
@@ -46,6 +49,9 @@ import sys
 import tarfile
 import threading
 from typing import Any, NoReturn
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lpftools  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOLCHAIN = os.path.join(ROOT, 'cmake', 'windows-clangcl-xwin.cmake')
@@ -776,8 +782,15 @@ def main():
     args.command = args.args = rest
     if args.cmd == 'run' and not rest:
         die(2, 'run wants a command after --')
+    # A host's runs from here wait for each other by kind (lpftools.timing_lock, per host): its ladder holds the lock
+    # exclusive, a test, run or screenshot shared, so a potato test never lands inside a potato ladder
+    kind = {'bench': True, 'test': False, 'run': False, 'shot': False}.get(args.cmd)
     try:
-        args.fn(args)
+        if kind is None:
+            args.fn(args)
+        else:
+            with lpftools.timing_lock(kind, 'host-' + host_of(args.host)[0]):
+                args.fn(args)
     except (OSError, subprocess.SubprocessError, json.JSONDecodeError, tarfile.TarError) as e:
         die(11, f'{type(e).__name__}: {e}')
 

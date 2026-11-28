@@ -9,6 +9,10 @@
   python3 tools/bench.py --results DIR --machine potato-pc --commit REV   # lpf_bench --json files run elsewhere
   python3 tools/bench.py --print-commands   # the lpf_bench command line of each rung (to run them elsewhere)
 
+Running the ladder is a timing run: it holds the machine's timing lock exclusive (lpftools.timing_lock: tools/check.py
+and other timing runs wait for it, and it for them) and is pinned to the big cores (lpftools.big_cores; on the Spark the
+ten Cortex-X925), recorded with the timings as their 'host' setup. --results runs nothing and takes no lock.
+
 The baseline is two things. Hashes are the same on every machine (determinism), so bench/hashes.json holds one set: a
 scene's state and stress solver hashes and its other counts (pieces, contacts, impacts, ...). Timings belong to a
 machine: bench/timings/<machine>.json, the machine named by --machine (default: this host's name). Exit codes: 1 a run
@@ -167,9 +171,10 @@ def compare(current, machine, ticks, period, strict_solver=False, accept_hashes=
     timings = read_json(timings_path(machine))
     if host and timings:
         for k, v in host.items():
-            if k in timings.get('host', {}) and timings['host'][k] != v:
-                print(f"note: {machine}'s timings were taken with {k} = {timings['host'][k]}, this run has {v}: "
-                      'the times are not comparable')
+            was = timings.get('host', {}).get(k, 'not recorded')
+            if was != v:
+                print(f"note: {machine}'s timings were taken with {k} = {was}, this run has {v}: the times are not "
+                      'comparable')
     same_setup = hashes.get('ticks', ticks) == ticks and hashes.get('period', period) == period
     if not same_setup:
         print(f"baseline hashes are for {hashes['ticks']} ticks, period {hashes['period']}: not compared")
@@ -298,18 +303,23 @@ def main():
         for rung, args in commands(scenes, a.workers, a.ticks, a.period):
             print(' '.join(['lpf_bench', *args, '--json', f'{rung}.json']))
         return 0
+    host = None
     if a.results:
         current = load_results(a.results, scenes)
     else:
         exe = lpftools.need_binary(a.preset, 'lpf_bench')
-        current = run_ladder(exe, scenes, a.workers, a.ticks, a.period, a.repeat,
-                             os.path.join(lpftools.ROOT, 'build', 'bench'))
-    code = compare(current, a.machine, a.ticks, a.period, a.strict_solver, a.accept_hashes)
+        # A timing run: the machine's timing lock exclusive (a check waits, and this waits for one), the ladder pinned
+        # to the big cores; recorded with the timings, so a pinned run is never compared with an unpinned one unsaid
+        with lpftools.timed() as cores:
+            current = run_ladder(exe, scenes, a.workers, a.ticks, a.period, a.repeat,
+                                 os.path.join(lpftools.ROOT, 'build', 'bench'))
+        host = {'pinned': lpftools.cores_text(cores)}
+    code = compare(current, a.machine, a.ticks, a.period, a.strict_solver, a.accept_hashes, host=host)
     if a.update:
         if code:
             print('nothing written')
             return code
-        update(current, a.machine, a.ticks, a.period, a.repeat, a.cpu, a.commit)
+        update(current, a.machine, a.ticks, a.period, a.repeat, a.cpu, a.commit, host=host)
     return code
 
 

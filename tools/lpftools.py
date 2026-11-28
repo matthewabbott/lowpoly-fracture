@@ -1,9 +1,13 @@
 """Shared helpers for the tools in tools/ (stdlib only; Linux, macOS and Windows).
 
-The repo root, the default preset (gcc-release on Linux, msvc-release on Windows), a preset's binaries (.exe on Windows)
-and, on Windows, the MSVC developer environment (vswhere + vcvars64.bat) for the presets that need cl or clang-cl.
+The repo root, the default preset (gcc-release on Linux, msvc-release on Windows), a preset's binaries (.exe on
+Windows), on Windows the MSVC developer environment (vswhere + vcvars64.bat) for the presets that need cl or clang-cl,
+and the timing lock: engine timings never come from a loaded machine (timing_lock, timed).
 """
+import contextlib
+import glob
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -77,3 +81,107 @@ def msvc_env():
 
 def git(*args):
     return subprocess.run(['git', *args], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+
+
+# --- the timing lock -------------------------------------------------------------------------------------------------
+# Timing runs (the bench ladder, --replay-fractures --repeat, perf A/Bs, a remote host's ladder) hold a lock exclusive;
+# correctness runs (tools/check.py's pool, a remote host's tests) hold it shared. So a timing never shares the machine
+# with a check, and a check waits for a timing to end. The lock is the machine's, not the work tree's: worktrees of the
+# repository (tools/check.py --commit) use the main tree's build/locks/ ($LPF_LOCK_DIR overrides it).
+
+def main_root():
+    """The main work tree of the repository this file is in (ROOT itself unless ROOT is a linked worktree)."""
+    dot_git = os.path.join(ROOT, '.git')
+    if os.path.isfile(dot_git):  # a linked worktree: 'gitdir: <main>/.git/worktrees/<name>'
+        try:
+            with open(dot_git) as f:
+                line = f.read().strip()
+        except OSError:
+            return ROOT
+        if line.startswith('gitdir:'):
+            gitdir = os.path.normpath(os.path.join(ROOT, line[len('gitdir:'):].strip()))
+            if os.path.basename(os.path.dirname(gitdir)) == 'worktrees':
+                return os.path.dirname(os.path.dirname(os.path.dirname(gitdir)))
+    return ROOT
+
+
+def lock_dir():
+    return os.environ.get('LPF_LOCK_DIR') or os.path.join(main_root(), 'build', 'locks')
+
+
+@contextlib.contextmanager
+def timing_lock(exclusive=True, name='timing', quiet=False):
+    """Holds build/locks/<name>.lock (flock): exclusive for a timing run, shared for a correctness run. Waits, saying so
+    on stderr, while the other kind holds it. name: 'timing' for this machine, 'host-<name>' for a remote host's runs
+    (tools/remote.py). On Windows there is no lock (it is a test target; its runs come from the Spark's remote.py)."""
+    if WINDOWS:
+        yield
+        return
+    import fcntl
+    directory = lock_dir()
+    path = os.path.join(directory, f'{name}.lock')
+    mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+    try:
+        os.makedirs(directory, exist_ok=True)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    except OSError as e:
+        sys.exit(f'cannot open the lock {path}: {e}')
+    with os.fdopen(fd, 'r+') as f:
+        try:
+            fcntl.flock(f, mode | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if not quiet:
+                kind = 'a check' if exclusive else 'a timing run'
+                print(f'waiting for {os.path.relpath(path, main_root())}: {kind} holds it', file=sys.stderr,
+                      flush=True)
+            fcntl.flock(f, mode)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def big_cores():
+    """This machine's fastest cores by cpuinfo_max_freq (within 10% of the fastest), or None when the machine's cores
+    are all alike or it cannot tell (not Linux). On the Spark: the ten Cortex-X925, not the ten A725."""
+    freq = {}
+    for path in glob.glob('/sys/devices/system/cpu/cpu[0-9]*/cpufreq/cpuinfo_max_freq'):
+        m = re.search(r'/cpu(\d+)/', path)
+        try:
+            with open(path) as f:
+                if m:
+                    freq[int(m.group(1))] = int(f.read())
+        except (OSError, ValueError):
+            continue
+    if not freq or len(set(freq.values())) == 1:
+        return None
+    top = max(freq.values())
+    return sorted(c for c, v in freq.items() if v >= 0.9 * top)
+
+
+@contextlib.contextmanager
+def timed(name='timing'):
+    """A timing run: the lock exclusive, and this process (with the children it starts) pinned to the big cores."""
+    with timing_lock(True, name):
+        cores = big_cores()
+        before = None
+        if cores is not None and hasattr(os, 'sched_setaffinity'):
+            before = os.sched_getaffinity(0)
+            os.sched_setaffinity(0, cores)
+        try:
+            yield cores
+        finally:
+            if before is not None:
+                os.sched_setaffinity(0, before)
+
+
+def cores_text(cores):
+    """'5-9,15-19' for a sorted list of cores."""
+    if not cores:
+        return 'unpinned'
+    runs, start = [], cores[0]
+    for a, b in zip(cores, cores[1:] + [None], strict=True):
+        if b != a + 1:
+            runs.append(f'{start}-{a}' if a != start else f'{a}')
+            start = b
+    return ','.join(runs)

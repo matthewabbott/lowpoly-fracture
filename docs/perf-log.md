@@ -1442,3 +1442,23 @@ checks, the weld census and dead code out of the core: 31,908 lines to 29,315 by
   pieces at most) and town and walls into more (580 -> 607 and 159 -> 178 fractures), and the Spark's own run at
   that scale goes the same way (tower 1.92 -> 1.89 ms, town 1.73 -> 1.90, walls 0.53 -> 0.55). Barrage's 5% is in
   its physics (6.90 -> 7.23 ms; 5,347 -> 6,059 contacts in that run).
+
+## 2026-11-28 tools: timing runs hold a lock and are pinned to the big cores (no hash changes)
+
+Engine timings never come from a loaded machine. `lpftools.timing_lock` (flock on `build/locks/timing.lock`, the main
+tree's even from a worktree) is held exclusive by every timing run and shared by the checks, so the two wait for each
+other: `tools/bench.py` when it runs the ladder, `tools/timed.py -- <command>` for anything else timed
+(`--replay-fractures --repeat`, a perf A/B), and per host in `tools/remote.py` (a host's ladder exclusive; its test,
+run and screenshot shared). A timing run is pinned (`sched_setaffinity`, inherited by `lpf_bench`) to the cores whose
+`cpuinfo_max_freq` is within 10% of the fastest: on the Spark the ten Cortex-X925, cpus 5-9 at 3.900 GHz, 15-18 at
+3.978 and 19 at 4.004 (2.7% apart, under the 5% that would matter); the ten A725 (2.808 and 2.860 GHz) are left out.
+`bench.py` records the setting with the timings (`host.pinned`) and says when a run's differs from the recorded one.
+
+What pinning did, the Spark quiet, 89b6d78 gcc-release, `bench.py --repeat 1 --strict-solver` five times pinned and
+five unpinned, interleaved (every run 24 same): over the 24 rung and worker cells, stepAvgMs's coefficient of variation
+has a median of 2.0% pinned against 4.7% unpinned, its spread (max - min over median) 4.5% against 12.3%, the worst
+15.8% (siege, one worker) against 60% (mech, one worker; the small rungs are the noisiest unpinned: track 40%, yard
+27%, lumber 24% at one worker). At eight workers the pinned runs are also faster, pinned over unpinned 0.78 (track) to
+0.93 (siege, keep); at one worker the same within the noise (0.79 to 1.10). One worker stays noisy pinned on the two
+heaviest rungs, barrage 11% and siege 16%; the cores' 2.7% does not explain that much. A ladder took 25.3-26.8 s pinned,
+27.0-28.3 unpinned.
