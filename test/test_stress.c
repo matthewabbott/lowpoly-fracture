@@ -1335,9 +1335,9 @@ static float FastestAboveGround( const lpWorld* world, float* lastSpeed, uint32_
 // one column. Which way it goes is measured and not promised: ten dry-laid blocks to a ring do not hinge the same way
 // twice.
 // The limits are set from runs with each shot moved up to 4 cm (the catalogue's rule for an outcome a centimetre can
-// flip; tools/perturb-script.py makes them, seeds 0 to 107). Every commit that changes the tower's hash deals these
-// runs anew, so they are run again when one does; the numbers here are from three sets of 108: at the commit that took
-// lpShove's spin term away, at 11a's C5c and at C5d:
+// flip; seeds 0 to 107 of tools/perturb-script.py, run by tools/s5-neighbours.py). Every commit that changes the
+// tower's hash deals these runs anew, so they are run again when one does; the numbers here are from three sets of
+// 108: at the commit that took lpShove's spin term away, at 11a's C5c and at C5d:
 // - the highest stone at 15 s: 5.6, 7.0 and 6.1 m (over 5 m in 4, 7 and 6 runs). The limit is 8 m. In one run of the
 //   second set (seed 43) the tower stood on its cut, as it did in a quarter of the runs with six shots, and in one of
 //   the third (seed 56) a stump of 8.8 m was left: the outcome holds in 322 runs of 324, not in all.
@@ -1353,11 +1353,21 @@ static float FastestAboveGround( const lpWorld* world, float* lastSpeed, uint32_
 //   limit is 25.
 // - bodies that left the ground slab and fell: 12 at most a run (a third of the runs had any), at up to 43 m/s before
 //   the kill depth took them, which is why the speed is taken above the ground.
+// LPF_TOWER_SCRIPT=path runs it on another script: a neighbour from tools/s5-neighbours.py (the perturbation rule)
 static int TestTowerFelled( void )
 {
 	Sim s = CreateSimWorkers( lp_sceneTower, 1 );
 	lpScript script = { 0 };
-	ENSURE( LoadRepoScript( &script, "tower_topple.txt" ) );
+	const char* other = getenv( "LPF_TOWER_SCRIPT" );
+	if ( other != NULL && other[0] != 0 )
+	{
+		printf( "  the script: %s (LPF_TOWER_SCRIPT)\n", other );
+		ENSURE( lpScriptLoad( &script, other ) );
+	}
+	else
+	{
+		ENSURE( LoadRepoScript( &script, "tower_topple.txt" ) );
+	}
 	int next = 0;
 	lpVec3 start = MaterialCentroid( s.world, lp_stone );
 	float* lastSpeed = calloc( TOWER_BODIES, sizeof( float ) );
