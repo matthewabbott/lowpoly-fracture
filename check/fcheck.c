@@ -526,34 +526,6 @@ static double lpDLength( lpD3 a )
 	return sqrt( lpDDot( a, a ) );
 }
 
-// Six times the signed volume of a polyhedron given by its loops, against the reference point r
-static double lpVolume6( const lpVec3* vertices, const lpFace* faces, int faceCount, const uint8_t* indices, lpD3 r )
-{
-	double v6 = 0.0;
-	for ( int f = 0; f < faceCount; ++f )
-	{
-		const lpFace* face = faces + f;
-		lpD3 a = lpDSub( lpD( vertices[indices[face->first]] ), r );
-		for ( int k = 1; k + 1 < face->count; ++k )
-		{
-			lpD3 b = lpDSub( lpD( vertices[indices[face->first + k]] ), r );
-			lpD3 c = lpDSub( lpD( vertices[indices[face->first + k + 1]] ), r );
-			v6 += lpDDot( a, lpDCross( b, c ) );
-		}
-	}
-	return v6;
-}
-
-static double lpShapeVolume( const lpShape* s, lpD3 r )
-{
-	return lpVolume6( s->vertices, s->faces, s->faceCount, s->indices, r ) / 6.0;
-}
-
-static double lpPolyVolume( const lpPoly* p, lpD3 r )
-{
-	return lpVolume6( p->vertices, p->faces, p->faceCount, p->indices, r ) / 6.0;
-}
-
 static lpD3 lpFaceNormal( const lpFace* face )
 {
 	return lpD( face->plane.normal );
@@ -571,309 +543,6 @@ static lpD3 lpFaceAreaVector( const lpVec3* vertices, const uint8_t* indices, co
 		n = lpDAdd( n, lpDCross( lpDSub( b, a ), lpDSub( c, a ) ) );
 	}
 	return lpDScale( 0.5, n );
-}
-
-// ---- a convex polyhedron in double, clipped without tolerance ----
-
-enum
-{
-	lp_dMaxVertices = 512,
-	lp_dMaxFaces = 192,
-	lp_dMaxIndices = 2048,
-	lp_dMaxCrossings = 256,
-};
-
-typedef struct lpDPoly
-{
-	int vertexCount;
-	int faceCount;
-	int indexCount;
-	lpD3 v[lp_dMaxVertices];
-	int first[lp_dMaxFaces];
-	int count[lp_dMaxFaces];
-	int indices[lp_dMaxIndices];
-} lpDPoly;
-
-static void lpDPoly_FromShape( lpDPoly* p, const lpShape* s )
-{
-	p->vertexCount = s->vertexCount;
-	for ( int i = 0; i < s->vertexCount; ++i )
-	{
-		p->v[i] = lpD( s->vertices[i] );
-	}
-	p->faceCount = s->faceCount;
-	p->indexCount = 0;
-	for ( int f = 0; f < s->faceCount; ++f )
-	{
-		p->first[f] = p->indexCount;
-		p->count[f] = s->faces[f].count;
-		for ( int k = 0; k < s->faces[f].count; ++k )
-		{
-			p->indices[p->indexCount++] = s->indices[s->faces[f].first + k];
-		}
-	}
-}
-
-// Monotone in the angle of (x, y) over [0, 4): no trigonometry
-static double lpPseudoAngle( double x, double y )
-{
-	if ( x == 0.0 && y == 0.0 )
-	{
-		return 0.0;
-	}
-	if ( y >= 0.0 )
-	{
-		return x >= 0.0 ? y / ( x + y ) : 1.0 - x / ( y - x );
-	}
-	return x < 0.0 ? 2.0 - y / ( -x - y ) : 3.0 + x / ( x - y );
-}
-
-typedef struct lpCapKey
-{
-	double angle;
-	double distance;
-	int vertex;
-} lpCapKey;
-
-static bool lpCapBefore( const lpCapKey* a, const lpCapKey* b )
-{
-	if ( a->angle != b->angle )
-	{
-		return a->angle < b->angle;
-	}
-	if ( a->distance != b->distance )
-	{
-		return a->distance < b->distance;
-	}
-	return a->vertex < b->vertex;
-}
-
-// Keeps n.x <= d. Returns 0 when nothing is cut away (out untouched), 1 when cut into out, 2 when nothing is left,
-// -1 when out ran out of room. A vertex exactly on the plane stays; only strict crossings make new vertices.
-static int lpDPoly_Clip( const lpDPoly* in, lpD3 n, double d, lpDPoly* out )
-{
-	double s[lp_dMaxVertices];
-	double lo = DBL_MAX, hi = -DBL_MAX;
-	for ( int i = 0; i < in->vertexCount; ++i )
-	{
-		s[i] = lpDDot( n, in->v[i] ) - d;
-		lo = s[i] < lo ? s[i] : lo;
-		hi = s[i] > hi ? s[i] : hi;
-	}
-	if ( hi <= 0.0 )
-	{
-		return 0;
-	}
-	if ( lo >= 0.0 )
-	{
-		return 2;
-	}
-
-	int map[lp_dMaxVertices];
-	out->vertexCount = 0;
-	for ( int i = 0; i < in->vertexCount; ++i )
-	{
-		map[i] = -1;
-		if ( s[i] <= 0.0 )
-		{
-			map[i] = out->vertexCount;
-			out->v[out->vertexCount++] = in->v[i];
-		}
-	}
-
-	int crossA[lp_dMaxCrossings], crossB[lp_dMaxCrossings], crossV[lp_dMaxCrossings];
-	int crossCount = 0;
-	out->faceCount = 0;
-	out->indexCount = 0;
-	for ( int f = 0; f < in->faceCount; ++f )
-	{
-		int start = out->indexCount;
-		int count = in->count[f];
-		for ( int k = 0; k < count; ++k )
-		{
-			int cur = in->indices[in->first[f] + k];
-			int next = in->indices[in->first[f] + ( k + 1 ) % count];
-			if ( s[cur] <= 0.0 )
-			{
-				if ( out->indexCount >= lp_dMaxIndices )
-				{
-					return -1;
-				}
-				out->indices[out->indexCount++] = map[cur];
-			}
-			if ( ( s[cur] < 0.0 && s[next] > 0.0 ) || ( s[cur] > 0.0 && s[next] < 0.0 ) )
-			{
-				int a = cur < next ? cur : next;
-				int b = cur < next ? next : cur;
-				int v = -1;
-				for ( int c = 0; c < crossCount && v < 0; ++c )
-				{
-					v = crossA[c] == a && crossB[c] == b ? crossV[c] : -1;
-				}
-				if ( v < 0 )
-				{
-					if ( crossCount >= lp_dMaxCrossings || out->vertexCount >= lp_dMaxVertices )
-					{
-						return -1;
-					}
-					double t = s[a] / ( s[a] - s[b] );
-					v = out->vertexCount++;
-					out->v[v] = lpDAdd( in->v[a], lpDScale( t, lpDSub( in->v[b], in->v[a] ) ) );
-					crossA[crossCount] = a;
-					crossB[crossCount] = b;
-					crossV[crossCount] = v;
-					crossCount += 1;
-				}
-				if ( out->indexCount >= lp_dMaxIndices )
-				{
-					return -1;
-				}
-				out->indices[out->indexCount++] = v;
-			}
-		}
-		if ( out->indexCount - start < 3 )
-		{
-			out->indexCount = start; // a face that only touches the plane from outside
-			continue;
-		}
-		if ( out->faceCount >= lp_dMaxFaces )
-		{
-			return -1;
-		}
-		out->first[out->faceCount] = start;
-		out->count[out->faceCount] = out->indexCount - start;
-		out->faceCount += 1;
-	}
-
-	// The cap: the crossings and the vertices on the plane, in order around their mean (counter-clockwise about n)
-	lpCapKey keys[lp_dMaxVertices];
-	int capCount = 0;
-	for ( int c = 0; c < crossCount; ++c )
-	{
-		keys[capCount++].vertex = crossV[c];
-	}
-	for ( int i = 0; i < in->vertexCount; ++i )
-	{
-		if ( s[i] == 0.0 )
-		{
-			keys[capCount++].vertex = map[i];
-		}
-	}
-	if ( capCount < 3 )
-	{
-		return 1;
-	}
-	lpD3 m = { 0.0, 0.0, 0.0 };
-	for ( int k = 0; k < capCount; ++k )
-	{
-		m = lpDAdd( m, out->v[keys[k].vertex] );
-	}
-	m = lpDScale( 1.0 / (double)capCount, m );
-	lpD3 t = fabs( n.x ) < 0.57 ? (lpD3){ 1.0, 0.0, 0.0 } : (lpD3){ 0.0, 1.0, 0.0 };
-	lpD3 u = lpDCross( t, n );
-	u = lpDScale( 1.0 / lpDLength( u ), u );
-	lpD3 w = lpDCross( n, u );
-	for ( int k = 0; k < capCount; ++k )
-	{
-		lpD3 p = lpDSub( out->v[keys[k].vertex], m );
-		keys[k].angle = lpPseudoAngle( lpDDot( p, u ), lpDDot( p, w ) );
-		keys[k].distance = lpDDot( p, p );
-	}
-	for ( int i = 1; i < capCount; ++i )
-	{
-		lpCapKey key = keys[i];
-		int j = i - 1;
-		while ( j >= 0 && lpCapBefore( &key, keys + j ) )
-		{
-			keys[j + 1] = keys[j];
-			j -= 1;
-		}
-		keys[j + 1] = key;
-	}
-	if ( out->faceCount >= lp_dMaxFaces || out->indexCount + capCount > lp_dMaxIndices )
-	{
-		return -1;
-	}
-	out->first[out->faceCount] = out->indexCount;
-	out->count[out->faceCount] = capCount;
-	out->faceCount += 1;
-	for ( int k = 0; k < capCount; ++k )
-	{
-		out->indices[out->indexCount++] = keys[k].vertex;
-	}
-	return 1;
-}
-
-static double lpDPoly_Volume( const lpDPoly* p )
-{
-	if ( p->vertexCount == 0 )
-	{
-		return 0.0;
-	}
-	lpD3 r = p->v[0];
-	double v6 = 0.0;
-	for ( int f = 0; f < p->faceCount; ++f )
-	{
-		lpD3 a = lpDSub( p->v[p->indices[p->first[f]]], r );
-		for ( int k = 1; k + 1 < p->count[f]; ++k )
-		{
-			lpD3 b = lpDSub( p->v[p->indices[p->first[f] + k]], r );
-			lpD3 c = lpDSub( p->v[p->indices[p->first[f] + k + 1]], r );
-			v6 += lpDDot( a, lpDCross( b, c ) );
-		}
-	}
-	return v6 / 6.0;
-}
-
-// True if one face plane of b has every vertex of a on it or outside: then they share no volume
-static bool lpSeparatedBy( const lpShape* a, const lpShape* b )
-{
-	for ( int f = 0; f < b->faceCount; ++f )
-	{
-		lpD3 n = lpFaceNormal( b->faces + f );
-		double d = b->faces[f].plane.offset;
-		bool outside = true;
-		for ( int i = 0; i < a->vertexCount && outside; ++i )
-		{
-			outside = lpDDot( n, lpD( a->vertices[i] ) ) - d >= 0.0;
-		}
-		if ( outside )
-		{
-			return true;
-		}
-	}
-	return false;
-}
-
-// Volume of a clipped by b's face planes (b as the intersection of its half-spaces); -1 when the clip ran out of room
-static double lpOverlapVolume( const lpShape* a, const lpShape* b, lpDPoly* scratch )
-{
-	if ( lpSeparatedBy( a, b ) || lpSeparatedBy( b, a ) )
-	{
-		return 0.0;
-	}
-	lpDPoly* cur = scratch;
-	lpDPoly* next = scratch + 1;
-	lpDPoly_FromShape( cur, a );
-	for ( int f = 0; f < b->faceCount; ++f )
-	{
-		int result = lpDPoly_Clip( cur, lpFaceNormal( b->faces + f ), b->faces[f].plane.offset, next );
-		if ( result == 2 )
-		{
-			return 0.0;
-		}
-		if ( result < 0 )
-		{
-			return -1.0;
-		}
-		if ( result == 1 )
-		{
-			lpDPoly* t = cur;
-			cur = next;
-			next = t;
-		}
-	}
-	return lpDPoly_Volume( cur );
 }
 
 // ---- 2D, in a face's plane ----
@@ -1101,8 +770,6 @@ void lpFractureCheck_Add( lpFractureCheck* t, const lpFractureCheck* o )
 	t->exactCells += o->exactCells;
 	t->floatDegenerateFaces += o->floatDegenerateFaces;
 	t->floatSameVertices += o->floatSameVertices;
-	t->degenerateFaces += o->degenerateFaces;
-	t->convexViolations += o->convexViolations;
 	t->maxConvexExcess = lpMaxD( t->maxConvexExcess, o->maxConvexExcess );
 	t->maxPlanarity = lpMaxD( t->maxPlanarity, o->maxPlanarity );
 	t->keepersChecked += o->keepersChecked;
@@ -1134,7 +801,7 @@ int lpFractureCheck_Violations( const lpFractureCheck* c )
 {
 	// A measurement that ran out of room is a check not made: it counts as a violation
 	return c->tilingViolations + c->overlapViolations + c->siblingNear + c->siblingUnmatched + c->invalidCells +
-		   c->convexViolations + c->containViolations + c->chipViolations + c->chipMismatches + c->hullsNone + c->hullsInvalid +
+		   c->containViolations + c->chipViolations + c->chipMismatches + c->hullsNone + c->hullsInvalid +
 		   c->validatorOverflows;
 }
 
@@ -1145,22 +812,18 @@ int lpFractureCheck_Violations( const lpFractureCheck* c )
 // nearest to an exact point, so they lie off their planes by rounding, and two points of a cluster may round to one
 // float: those are measured (the census, the largest excess) and are not violations.
 
-static bool lpAllExact( lpShape* const* cells, int count )
+// A cell's exact form. Every shape the engine makes has one (milestone 11a's C8), and the checks are made on it.
+static void lpXOf( const lpShape* shape, lpXPoly* out )
 {
-	for ( int i = 0; i < count; ++i )
-	{
-		if ( cells[i]->planes == NULL )
-		{
-			return false;
-		}
-	}
-	return count > 0;
+	bool exact = lpShape_ToXPoly( shape, out );
+	LP_ASSERT( exact );
+	(void)exact;
 }
 
 static double lpXVolume( const lpShape* shape, lpXPoly* room )
 {
 	double volume, centroid[3];
-	lpShape_ToXPoly( shape, room );
+	lpXOf( shape, room );
 	lpXPoly_ComputeMassPrecise( room, &volume, centroid );
 	return volume;
 }
@@ -1261,7 +924,7 @@ static double lpXClippedMeasure( const lpXPoly* a, const lpXPoly* b, int skip, c
 	return measure;
 }
 
-double lpFractureCheck_TilingExact( lpFractureCheck* check, const lpXPoly* parent, lpShape* const* cells, int count )
+double lpFractureCheck_Tiling( lpFractureCheck* check, const lpXPoly* parent, lpShape* const* cells, int count )
 {
 	lpXPoly* room = lpAlloc( sizeof( lpXPoly ) );
 	double whole, centroid[3];
@@ -1279,31 +942,13 @@ double lpFractureCheck_TilingExact( lpFractureCheck* check, const lpXPoly* paren
 	return error;
 }
 
-double lpFractureCheck_Tiling( lpFractureCheck* check, const lpPoly* parent, lpShape* const* cells, int count )
-{
-	lpD3 r = { 0.0, 0.0, 0.0 }; // one reference for all: the faces two cells share cancel
-	double whole = lpPolyVolume( parent, r );
-	double sum = 0.0;
-	for ( int i = 0; i < count; ++i )
-	{
-		sum += lpShapeVolume( cells[i], r );
-	}
-	double error = whole > 0.0 ? fabs( sum - whole ) / whole : ( sum != 0.0 ? 1.0 : 0.0 );
-	check->tilingViolations += error > LP_CHECK_TILING ? 1 : 0;
-	check->tilingGaps += error > 1e-3 ? 1 : 0;
-	check->tilingMaxError = lpMaxD( check->tilingMaxError, error );
-	return error;
-}
-
 void lpFractureCheck_Overlap( lpFractureCheck* check, lpShape* const* cells, int count )
 {
-	lpDPoly* scratch = lpAlloc( 2 * sizeof( lpDPoly ) );
-	// Exact cells are clipped exactly: each made a polyhedron once
-	bool exact = lpAllExact( cells, count );
-	lpXPoly* xcells = exact ? lpAlloc( sizeof( lpXPoly ) * (size_t)( count > 0 ? count : 1 ) ) : NULL;
-	for ( int i = 0; i < count && exact; ++i )
+	// The cells are clipped exactly: each made a polyhedron once
+	lpXPoly* xcells = lpAlloc( sizeof( lpXPoly ) * (size_t)( count > 0 ? count : 1 ) );
+	for ( int i = 0; i < count; ++i )
 	{
-		lpShape_ToXPoly( cells[i], xcells + i );
+		lpXOf( cells[i], xcells + i );
 	}
 	for ( int i = 0; i < count; ++i )
 	{
@@ -1314,8 +959,7 @@ void lpFractureCheck_Overlap( lpFractureCheck* check, lpShape* const* cells, int
 				continue;
 			}
 			check->overlapPairs += 1;
-			double v = exact ? lpXClippedMeasure( xcells + i, xcells + j, -1, NULL, 0, &check->measuresHalved )
-							 : lpOverlapVolume( cells[i], cells[j], scratch );
+			double v = lpXClippedMeasure( xcells + i, xcells + j, -1, NULL, 0, &check->measuresHalved );
 			if ( v < 0.0 )
 			{
 				check->validatorOverflows += 1;
@@ -1332,31 +976,6 @@ void lpFractureCheck_Overlap( lpFractureCheck* check, lpShape* const* cells, int
 		}
 	}
 	lpFree( xcells );
-	lpFree( scratch );
-}
-
-// A face that is not on the parent's surface: a cut through it (a tag naming a site or a plane, or else a centroid
-// inside the parent by more than 10 um: a grain cell's faces are re-planed, so a surface face only lies near its plane)
-static bool lpIsCutFace( const lpPoly* parent, const lpShape* s, int f )
-{
-	const lpFace* face = s->faces + f;
-	if ( face->tag >= 0 )
-	{
-		return true;
-	}
-	lpD3 c = { 0.0, 0.0, 0.0 };
-	for ( int k = 0; k < face->count; ++k )
-	{
-		c = lpDAdd( c, lpD( s->vertices[s->indices[face->first + k]] ) );
-	}
-	c = lpDScale( 1.0 / (double)face->count, c );
-	double inside = -DBL_MAX;
-	for ( int g = 0; g < parent->faceCount; ++g )
-	{
-		double d = lpDDot( lpFaceNormal( parent->faces + g ), c ) - parent->faces[g].plane.offset;
-		inside = d > inside ? d : inside;
-	}
-	return inside < -1e-5;
 }
 
 static bool lpSameLoop( const lpShape* a, const lpFace* fa, const lpShape* b, const lpFace* fb )
@@ -1438,22 +1057,21 @@ static int lpXSiblingFace( lpFractureCheck* check, lpShape* const* cells, const 
 	return fabs( area - covered ) <= 1e-12 * area ? 2 : 0;
 }
 
-// planes: the parent's exact planes when it has them (else NULL). A face of an exact cell is then a cut face when its
-// plane is none of them: the float test's 10 um is less than a float plane's rounding 120 m from the origin.
-static void lpCheckSiblings( lpFractureCheck* check, const lpPoly* parent, const lpIPlane* planes, int planeCount,
-							 lpShape* const* cells, int count )
+// planes: the parent's exact planes. A cell's face is a cut face when it is tagged with a site or a plane, or when its
+// plane is none of the parent's.
+void lpFractureCheck_Siblings( lpFractureCheck* check, const lpIPlane* planes, int planeCount, lpShape* const* cells,
+							   int count )
 {
 	lpLoop2* loops = lpAlloc( 4 * sizeof( lpLoop2 ) ); // the face, a neighbour's face, and scratch
 	lpLoop2* mine = loops;
 	lpLoop2* theirs = loops + 1;
 	double distance[256];
-	// Exact cells are matched exactly; a face that is neither twinned nor covered so is a violation, which the float
+	// The faces are matched exactly; one that is neither twinned nor covered so is a violation, which the float
 	// measure below then sizes (near, or unmatched)
-	bool allExact = lpAllExact( cells, count );
-	lpXPoly* xcells = allExact ? lpAlloc( sizeof( lpXPoly ) * (size_t)( count > 0 ? count : 1 ) ) : NULL;
-	for ( int i = 0; i < count && allExact; ++i )
+	lpXPoly* xcells = lpAlloc( sizeof( lpXPoly ) * (size_t)( count > 0 ? count : 1 ) );
+	for ( int i = 0; i < count; ++i )
 	{
-		lpShape_ToXPoly( cells[i], xcells + i );
+		lpXOf( cells[i], xcells + i );
 	}
 	for ( int a = 0; a < count; ++a )
 	{
@@ -1461,7 +1079,7 @@ static void lpCheckSiblings( lpFractureCheck* check, const lpPoly* parent, const
 		for ( int f = 0; f < sa->faceCount; ++f )
 		{
 			bool cut = sa->faces[f].tag >= 0;
-			if ( cut == false && allExact && planes != NULL )
+			if ( cut == false )
 			{
 				cut = true;
 				for ( int g = 0; g < planeCount && cut; ++g )
@@ -1469,25 +1087,18 @@ static void lpCheckSiblings( lpFractureCheck* check, const lpPoly* parent, const
 					cut = lpIPlane_Equal( sa->planes + f, planes + g ) == false;
 				}
 			}
-			else if ( cut == false )
-			{
-				cut = lpIsCutFace( parent, sa, f );
-			}
 			if ( cut == false )
 			{
 				continue;
 			}
 			const lpFace* face = sa->faces + f;
 			check->siblingFaces += 1;
-			if ( allExact )
+			int verdict = lpXSiblingFace( check, cells, xcells, count, a, f );
+			check->siblingExact += verdict == 1 ? 1 : 0;
+			check->siblingCovered += verdict == 2 ? 1 : 0;
+			if ( verdict != 0 )
 			{
-				int verdict = lpXSiblingFace( check, cells, xcells, count, a, f );
-				check->siblingExact += verdict == 1 ? 1 : 0;
-				check->siblingCovered += verdict == 2 ? 1 : 0;
-				if ( verdict != 0 )
-				{
-					continue;
-				}
+				continue;
 			}
 			lpD3 n = lpFaceNormal( face );
 			lpD3 u, w;
@@ -1502,11 +1113,9 @@ static void lpCheckSiblings( lpFractureCheck* check, const lpPoly* parent, const
 				distance[k] = DBL_MAX;
 			}
 
-			bool exact = false;
-			bool exactPlanes = true;
+			bool exact = false; // the same loop in floats (the exact points differ, or it would be a twin)
 			double covered = 0.0;
 			int covers = 0;
-			double coverSpill = 0.0; // how much of the one face covering it, when there is one, lies beyond it
 			for ( int b = 0; b < count && exact == false; ++b )
 			{
 				const lpShape* sb = cells[b];
@@ -1538,8 +1147,6 @@ static void lpCheckSiblings( lpFractureCheck* check, const lpPoly* parent, const
 					}
 					covered += shared;
 					covers += 1;
-					coverSpill = fabs( lpLoop2Area( theirs ) ) - shared;
-					exactPlanes = exactPlanes && negated;
 					for ( int k = 0; k < face->count && k < 256; ++k )
 					{
 						double d = lpFaceDistance( lpD( sa->vertices[sa->indices[face->first + k]] ), sb, g );
@@ -1547,22 +1154,9 @@ static void lpCheckSiblings( lpFractureCheck* check, const lpPoly* parent, const
 					}
 				}
 			}
-			if ( exact && allExact == false )
-			{
-				check->siblingExact += 1;
-				continue;
-			}
-			// One face that lies within this one (up to 0.1% of it) was meant to be its twin (Voronoi siblings, a head
-			// joint): anything but the same vertices is a miss. Faces that reach past it or several of them on the negated
-			// plane meet it at T-junctions (a masonry plate under its bricks, a radial wedge's rings): covering it is all
-			// they can do.
+			// Not matched exactly: near when the floats are the same loop or cover it within tolerance, else unmatched
 			double uncovered = area - covered > 0.0 ? area - covered : 0.0;
-			bool twin = covers == 1 && coverSpill <= 1e-3 * area;
-			if ( covers > 0 && exactPlanes && twin == false && uncovered <= 1e-6 * area && allExact == false )
-			{
-				check->siblingCovered += 1;
-			}
-			else if ( exact || ( covers > 0 && ( uncovered <= 1e-3 * area || uncovered <= 1e-8 ) ) )
+			if ( exact || ( covers > 0 && ( uncovered <= 1e-3 * area || uncovered <= 1e-8 ) ) )
 			{
 				check->siblingNear += 1;
 				for ( int k = 0; k < face->count && k < 256; ++k )
@@ -1582,30 +1176,13 @@ static void lpCheckSiblings( lpFractureCheck* check, const lpPoly* parent, const
 	lpFree( loops );
 }
 
-void lpFractureCheck_Siblings( lpFractureCheck* check, const lpPoly* parent, lpShape* const* cells, int count )
-{
-	lpCheckSiblings( check, parent, NULL, 0, cells, count );
-}
-
-void lpFractureCheck_SiblingsExact( lpFractureCheck* check, const lpIPlane* planes, int planeCount, lpShape* const* cells,
-									int count )
-{
-	lpCheckSiblings( check, NULL, planes, planeCount, cells, count );
-}
-
-static int lpCompareU32( const void* a, const void* b )
-{
-	uint32_t x = *(const uint32_t*)a, y = *(const uint32_t*)b;
-	return ( x > y ) - ( x < y );
-}
-
-// An exact cell: valid when the exact validator takes its form (a closed oriented 2-manifold with every vertex exactly
+// A cell is valid when the exact validator takes its form (a closed oriented 2-manifold with every vertex exactly
 // on its faces and strictly inside the others: convex and planar by that). How far its floats lie off their planes is
 // rounding: measured, not a violation.
-static void lpCheckExactCell( lpFractureCheck* check, const lpShape* s )
+static void lpCheckCell( lpFractureCheck* check, const lpShape* s )
 {
 	lpXPoly* x = lpAlloc( sizeof( lpXPoly ) );
-	lpShape_ToXPoly( s, x );
+	lpXOf( s, x );
 	check->invalidCells += lpXPoly_Validate( x ) != NULL ? 1 : 0;
 	lpFree( x );
 	double excess = 0.0, planarity = 0.0;
@@ -1633,96 +1210,6 @@ static void lpCheckExactCell( lpFractureCheck* check, const lpShape* s )
 		}
 	}
 	check->exactCells += 1;
-	check->maxConvexExcess = lpMaxD( check->maxConvexExcess, excess );
-	check->maxPlanarity = lpMaxD( check->maxPlanarity, planarity );
-}
-
-// Topology and convexity of one cell
-static void lpCheckCell( lpFractureCheck* check, const lpShape* s )
-{
-	if ( s->planes != NULL )
-	{
-		lpCheckExactCell( check, s );
-		return;
-	}
-	int vertexCount = s->vertexCount;
-	bool invalid = vertexCount < 4 || s->faceCount < 4 || vertexCount > 256;
-	uint32_t* edges = lpAlloc( sizeof( uint32_t ) * (size_t)( s->indexCount > 0 ? s->indexCount : 1 ) );
-	int edgeCount = 0;
-	bool used[256] = { false };
-	for ( int f = 0; f < s->faceCount && vertexCount <= 256; ++f )
-	{
-		const lpFace* face = s->faces + f;
-		if ( face->count < 3 || face->first + face->count > s->indexCount )
-		{
-			check->degenerateFaces += 1;
-			invalid = true;
-			continue;
-		}
-		bool degenerate = false;
-		for ( int k = 0; k < face->count; ++k )
-		{
-			int a = s->indices[face->first + k];
-			int b = s->indices[face->first + ( k + 1 ) % face->count];
-			if ( a >= vertexCount || b >= vertexCount )
-			{
-				invalid = true;
-				continue;
-			}
-			for ( int j = 0; j < k; ++j )
-			{
-				degenerate = degenerate || s->indices[face->first + j] == a;
-			}
-			used[a] = true;
-			edges[edgeCount++] = (uint32_t)a << 8 | (uint32_t)b;
-		}
-		degenerate = degenerate || lpDLength( lpFaceAreaVector( s->vertices, s->indices, face ) ) == 0.0;
-		check->degenerateFaces += degenerate ? 1 : 0;
-		invalid = invalid || degenerate;
-	}
-
-	// Closed and oriented: every directed edge once, and its reverse once
-	qsort( edges, (size_t)edgeCount, sizeof( uint32_t ), lpCompareU32 );
-	for ( int e = 0; e < edgeCount && invalid == false; ++e )
-	{
-		uint32_t reverse = ( edges[e] & 0xFFu ) << 8 | edges[e] >> 8;
-		invalid = ( e > 0 && edges[e] == edges[e - 1] ) ||
-				  bsearch( &reverse, edges, (size_t)edgeCount, sizeof( uint32_t ), lpCompareU32 ) == NULL;
-	}
-	for ( int i = 0; i < vertexCount && i < 256; ++i )
-	{
-		invalid = invalid || used[i] == false;
-		for ( int j = i + 1; j < vertexCount; ++j )
-		{
-			lpVec3 a = s->vertices[i], b = s->vertices[j];
-			invalid = invalid || ( a.x == b.x && a.y == b.y && a.z == b.z );
-		}
-	}
-	invalid = invalid || vertexCount - edgeCount / 2 + s->faceCount != 2;
-	lpFree( edges );
-
-	// Convex: no vertex outside a face plane; planar: a face's own vertices on its plane
-	double excess = 0.0, planarity = 0.0;
-	for ( int f = 0; f < s->faceCount; ++f )
-	{
-		const lpFace* face = s->faces + f;
-		lpD3 n = lpFaceNormal( face );
-		for ( int i = 0; i < vertexCount; ++i )
-		{
-			double d = lpDDot( n, lpD( s->vertices[i] ) ) - face->plane.offset;
-			excess = lpMaxD( excess, d );
-		}
-		for ( int k = 0; k < face->count && face->first + face->count <= s->indexCount; ++k )
-		{
-			int i = s->indices[face->first + k];
-			if ( i < vertexCount )
-			{
-				planarity = lpMaxD( planarity, fabs( lpDDot( n, lpD( s->vertices[i] ) ) - face->plane.offset ) );
-			}
-		}
-	}
-	check->invalidCells += invalid ? 1 : 0;
-	check->convexViolations += excess > 0.0 ? 1 : 0;
 	check->maxConvexExcess = lpMaxD( check->maxConvexExcess, excess );
 	check->maxPlanarity = lpMaxD( check->maxPlanarity, planarity );
 }
@@ -1791,20 +1278,19 @@ static bool lpBoundsInside( lpAABB inner, lpAABB outer, float margin )
 void lpFractureCheck_Containment( lpFractureCheck* check, lpShape* const* inner, int innerCount, lpShape* const* outer,
 								  int outerCount )
 {
-	bool exact = lpAllExact( inner, innerCount ) && lpAllExact( outer, outerCount );
-	lpXPoly* xouter = exact ? lpAlloc( sizeof( lpXPoly ) * (size_t)( outerCount + 1 ) ) : NULL;
-	for ( int o = 0; o < outerCount && exact; ++o )
+	lpXPoly* xouter = lpAlloc( sizeof( lpXPoly ) * (size_t)( outerCount + 1 ) );
+	for ( int o = 0; o < outerCount; ++o )
 	{
-		lpShape_ToXPoly( outer[o], xouter + o );
+		lpXOf( outer[o], xouter + o );
 	}
 	for ( int i = 0; i < innerCount; ++i )
 	{
 		double best = DBL_MAX;
-		// Exact cells: inside when one cell's planes hold every vertex, exactly (the floats' excess is then rounding)
+		// Inside when one cell's planes hold every vertex, exactly (the floats' excess is then rounding)
 		bool held = false;
-		for ( int o = 0; o < outerCount && exact && held == false; ++o )
+		lpXOf( inner[i], xouter + outerCount );
+		for ( int o = 0; o < outerCount && held == false; ++o )
 		{
-			lpShape_ToXPoly( inner[i], xouter + outerCount );
 			held = lpXPoly_Contains( xouter + o, xouter + outerCount );
 		}
 		if ( held )
@@ -1812,6 +1298,7 @@ void lpFractureCheck_Containment( lpFractureCheck* check, lpShape* const* inner,
 			check->keepersChecked += 1;
 			continue;
 		}
+		// In none: a violation, sized by how far its floats reach out of the cell that holds them best
 		for ( int pass = 0; pass < 2 && best == DBL_MAX; ++pass )
 		{
 			for ( int o = 0; o < outerCount; ++o )
@@ -1825,54 +1312,36 @@ void lpFractureCheck_Containment( lpFractureCheck* check, lpShape* const* inner,
 			}
 		}
 		check->keepersChecked += 1;
-		if ( best > 0.0 || exact )
-		{
-			check->containViolations += 1;
-			check->maxContainExcess = lpMaxD( check->maxContainExcess, best );
-		}
+		check->containViolations += 1;
+		check->maxContainExcess = lpMaxD( check->maxContainExcess, best );
 	}
 	lpFree( xouter );
 }
 
 void lpFractureCheck_Chips( lpFractureCheck* check, const lpShape* cell, lpShape* const* chips, int count )
 {
-	lpD3 r = lpD( cell->centroid );
-	double whole = lpShapeVolume( cell, r );
+	lpXPoly* xchips = lpAlloc( sizeof( lpXPoly ) * (size_t)( count > 0 ? count : 1 ) );
+	double whole = lpXVolume( cell, xchips );
 	double sum = 0.0;
 	for ( int i = 0; i < count; ++i )
 	{
-		sum += lpShapeVolume( chips[i], r );
+		lpXOf( chips[i], xchips + i );
+		double volume, centroid[3];
+		lpXPoly_ComputeMassPrecise( xchips + i, &volume, centroid );
+		sum += volume;
 	}
 	double error = whole > 0.0 ? fabs( sum - whole ) / whole : 1.0;
 	double overlap = 0.0;
-	lpDPoly* scratch = lpAlloc( 2 * sizeof( lpDPoly ) );
-	bool exact = cell->planes != NULL && lpAllExact( chips, count );
-	lpXPoly* xchips = exact ? lpAlloc( sizeof( lpXPoly ) * (size_t)( count > 0 ? count : 1 ) ) : NULL;
-	if ( exact )
-	{
-		whole = lpXVolume( cell, xchips );
-		sum = 0.0;
-		for ( int i = 0; i < count; ++i )
-		{
-			lpShape_ToXPoly( chips[i], xchips + i );
-			double volume, centroid[3];
-			lpXPoly_ComputeMassPrecise( xchips + i, &volume, centroid );
-			sum += volume;
-		}
-		error = whole > 0.0 ? fabs( sum - whole ) / whole : 1.0;
-	}
 	for ( int i = 0; i < count; ++i )
 	{
 		for ( int j = i + 1; j < count; ++j )
 		{
-			double v = exact ? lpXClippedMeasure( xchips + i, xchips + j, -1, NULL, 0, &check->measuresHalved )
-							 : lpOverlapVolume( chips[i], chips[j], scratch );
+			double v = lpXClippedMeasure( xchips + i, xchips + j, -1, NULL, 0, &check->measuresHalved );
 			check->validatorOverflows += v < 0.0 ? 1 : 0;
 			overlap = lpMaxD( overlap, v );
 		}
 	}
 	lpFree( xchips );
-	lpFree( scratch );
 	check->chipSets += 1;
 	check->chipViolations += error > LP_CHECK_TILING || overlap > 0.0 ? 1 : 0;
 	check->chipMaxTilingError = lpMaxD( check->chipMaxTilingError, error );
@@ -1896,19 +1365,13 @@ void lpFractureJob_Validate( const lpFractureJob* job, lpFractureCheck* check )
 	int count = lpFracture_RunPattern( job, work, pattern, sites, NULL, NULL );
 	lpFractureWork_Destroy( work );
 	check->patternCells += count;
-	lpPoly* parent = lpAlloc( sizeof( lpPoly ) );
-	*parent = job->poly;
-	lpPoly_Translate( parent, job->center );
 	lpXPoly* xparent = lpAlloc( sizeof( lpXPoly ) );
 	lpXPoly_FromForm( job->poly.faces, job->poly.faceCount, job->poly.indices, job->poly.indexCount, job->poly.vertexCount,
 					  job->planes, (const uint8_t( * )[3])job->triples, xparent );
-	lpFractureCheck_TilingExact( check, xparent, pattern, count );
-	lpXPoly_Round( xparent, parent->vertices );
-	lpXPoly_ToPoly( xparent, parent->vertices, parent ); // the piece's own floats, for the siblings' surface test
+	lpFractureCheck_Tiling( check, xparent, pattern, count );
 	lpFree( xparent );
 	lpFractureCheck_Overlap( check, pattern, count );
-	lpCheckSiblings( check, parent, job->planes, job->poly.faceCount, pattern, count );
-	lpFree( parent );
+	lpFractureCheck_Siblings( check, job->planes, job->poly.faceCount, pattern, count );
 
 	// The job again without its chips, from its own snapshot: the cells after the merge and before the chips
 	lpFractureJob* plain = NULL;

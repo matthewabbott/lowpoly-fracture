@@ -96,7 +96,8 @@ int lpXChipCell( const lpShape* cell, int splits, lpVec3 grainAxis, const int8_t
 		lp_maxChips = 4
 	};
 	splits = splits < lp_maxChips - 1 ? splits : lp_maxChips - 1;
-	if ( splits <= 0 || capacity < 2 || cell->volume < 2.0f * minVolume || cell->planes == NULL )
+	LP_ASSERT( cell->planes != NULL ); // every cell has its exact form
+	if ( splits <= 0 || capacity < 2 || cell->volume < 2.0f * minVolume )
 	{
 		return 0;
 	}

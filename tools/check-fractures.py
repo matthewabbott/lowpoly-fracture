@@ -182,7 +182,7 @@ def main():
     print()
     print('what the checks found (violations; siblings: exact/covered/near/unmatched; census of the cells out)')
     row = '{:<8} {:>2} | {:>6} | {:<16} {:<18} {:<23} {:<14} {:<14} {:<9} | {:<8} {:<9} {}'
-    print(row.format('rung', 'w', 'viol', 'tiling (n, max)', 'overlap (n, m^3)', 'siblings', 'not convex', 'contain',
+    print(row.format('rung', 'w', 'viol', 'tiling (n, max)', 'overlap (n, m^3)', 'siblings', 'invalid', 'contain',
                      'chips', 'max |x|', 'min edge', 'close'))
     for rung, runs in results.items():
         for run in runs:
@@ -192,7 +192,7 @@ def main():
                              f"{f['tilingViolations']} {g(f['tilingMaxError'], 2)}",
                              f"{f['overlapViolations']} {g(f['overlapMax'], 2)}",
                              f"{f['siblingExact']}/{f['siblingCovered']}/{f['siblingNear']}/{f['siblingUnmatched']}",
-                             f"{f['convexViolations']} {g(f['maxConvexExcess'], 2)}",
+                             f"{f['invalidCells']} {g(f['maxConvexExcess'], 2)}",
                              f"{f['containViolations']} {g(f['maxContainExcess'], 2)}",
                              f"{f['chipViolations']}/{f['chipSets']}", f"{c['maxCoordinate']:.2f}",
                              g(c['minEdge'], 3), c['closePairs']))

@@ -194,9 +194,9 @@ static int TestRadialOnEdge( void )
 		refused += stats.cutsRefused;
 		dropped += stats.cellsDropped;
 		cellsOut += count;
-		lpFractureCheck_TilingExact( &check, exact, cells, count );
+		lpFractureCheck_Tiling( &check, exact, cells, count );
 		lpFractureCheck_Overlap( &check, cells, count );
-		lpFractureCheck_SiblingsExact( &check, planes, made.faceCount, cells, count );
+		lpFractureCheck_Siblings( &check, planes, made.faceCount, cells, count );
 		lpFractureCheck_Cells( &check, cells, count );
 		FreeCells( cells, count );
 	}
@@ -417,13 +417,14 @@ static int TestChipCell( void )
 
 // ---- the fracture checks (fcheck.h): every validator catches the fault it is for ----
 
-// A box shape: dyadic halves and centres keep every coordinate, plane and volume exact in float
+// A box shape: dyadic halves and centres keep every coordinate, plane and volume exact, in its exact form and in float
 static lpShape* BoxShape( lpVec3 half, lpVec3 center )
 {
-	lpPoly poly;
+	lpXPoly* x = lpAlloc( sizeof( lpXPoly ) + sizeof( lpXWork ) );
 	lpTransform xf = { center, lpQuat_identity };
-	lpPoly_MakeBox( &poly, half, xf, 0 );
-	return lpShape_Create( &poly );
+	lpShape* shape = lpXPoly_MakeBox( half, xf, 0, x, (lpXWork*)( x + 1 ) ) == lp_xBuilt ? lpShape_CreateExact( x ) : NULL;
+	lpFree( x );
+	return shape;
 }
 
 // The cube [-1, 1]^3 cut into its eight octants: an exact tiling, every inner face with an exact twin
@@ -438,31 +439,37 @@ static void Octants( lpShape** cells )
 
 static int TestCheckCatchesFaults( void )
 {
-	lpPoly parent;
-	lpPoly_MakeBox( &parent, (lpVec3){ 1.0f, 1.0f, 1.0f }, lpTransform_identity, 0 );
+	lpXPoly* parent = lpAlloc( sizeof( lpXPoly ) + sizeof( lpXWork ) );
+	lpVec3 one = { 1.0f, 1.0f, 1.0f };
+	ENSURE( lpXPoly_MakeBox( one, lpTransform_identity, 0, parent, (lpXWork*)( parent + 1 ) ) == lp_xBuilt );
+	lpIPlane surface[6];
+	for ( int f = 0; f < 6; ++f )
+	{
+		surface[f] = parent->faces[f].plane;
+	}
 	lpShape* cells[8];
 	Octants( cells );
-	lpShape* whole = lpShape_Create( &parent );
+	lpShape* whole = lpShape_CreateExact( parent );
 
 	// Clean: nothing to report
 	lpFractureCheck c;
 	lpFractureCheck_Init( &c );
-	ENSURE( lpFractureCheck_Tiling( &c, &parent, cells, 8 ) == 0.0 );
+	ENSURE( lpFractureCheck_Tiling( &c, parent, cells, 8 ) == 0.0 );
 	lpFractureCheck_Overlap( &c, cells, 8 );
-	lpFractureCheck_Siblings( &c, &parent, cells, 8 );
+	lpFractureCheck_Siblings( &c, surface, 6, cells, 8 );
 	lpFractureCheck_Cells( &c, cells, 8 );
 	lpFractureCheck_Containment( &c, cells, 8, cells, 8 );
 	lpFractureCheck_Chips( &c, whole, cells, 8 );
 	printf( "  clean: %d violations, %d sibling faces (%d exact), %d overlap pairs\n", lpFractureCheck_Violations( &c ),
 			c.siblingFaces, c.siblingExact, c.overlapPairs );
 	ENSURE( lpFractureCheck_Violations( &c ) == 0 );
-	ENSURE( c.siblingFaces == 24 && c.siblingExact == 24 && c.overlapPairs == 28 );
+	ENSURE( c.siblingFaces == 24 && c.siblingExact == 24 && c.overlapPairs == 28 && c.exactCells == 8 );
 	ENSURE( c.census.closePairs == 0 && c.census.gridCollisions == 0 && c.census.maxCoordinate == 1.0 );
 
 	// A gap: an octant missing (tiling, and three faces of its neighbours unmatched)
 	lpFractureCheck_Init( &c );
-	lpFractureCheck_Tiling( &c, &parent, cells, 7 );
-	lpFractureCheck_Siblings( &c, &parent, cells, 7 );
+	lpFractureCheck_Tiling( &c, parent, cells, 7 );
+	lpFractureCheck_Siblings( &c, surface, 6, cells, 7 );
 	ENSURE( c.tilingViolations == 1 && c.tilingGaps == 1 && fabs( c.tilingMaxError - 0.125 ) < 1e-12 );
 	ENSURE( c.siblingUnmatched == 3 && fabs( c.siblingUnmatchedArea - 3.0 ) < 1e-12 );
 
@@ -479,29 +486,47 @@ static int TestCheckCatchesFaults( void )
 	ENSURE( c.chipViolations == 1 && c.chipMaxOverlap > 0.0 );
 	lpShape_Destroy( moved[0] );
 
-	// A mismatched sibling face: octant 0 pulled 1/1024 m away from octant 1 (a gap between faces on near planes)
-	moved[0] = BoxShape( (lpVec3){ 0.5f, 0.5f, 0.5f }, (lpVec3){ -0.5f - 1.0f / 1024.0f, -0.5f, -0.5f } );
+	// A mismatched sibling face: octant 0 ends 1/1024 m short of octant 1 (a gap between faces on near planes). Its
+	// face and octant 1's are on near planes, and the faces octants 2 and 4 turn to it are covered but for a strip:
+	// four near faces, none exact. Its own faces toward 2 and 4 lie within theirs, exactly: covered.
+	moved[0] = BoxShape( (lpVec3){ 0.5f - 1.0f / 2048.0f, 0.5f, 0.5f }, (lpVec3){ -0.5f - 1.0f / 2048.0f, -0.5f, -0.5f } );
 	lpFractureCheck_Init( &c );
-	lpFractureCheck_Siblings( &c, &parent, moved, 8 );
-	// Its faces against octants 1, 2 and 4 and theirs against it: on near planes, or offset along a shared plane
-	ENSURE( c.siblingNear == 6 && c.siblingUnmatched == 0 && fabs( c.siblingMaxDistance - 1.0 / 1024.0 ) < 1e-9 );
+	lpFractureCheck_Siblings( &c, surface, 6, moved, 8 );
+	printf( "  a face 1/1024 m short: %d near, %d covered, %d unmatched, %d exact of %d (max distance %.6g m)\n", c.siblingNear,
+			c.siblingCovered, c.siblingUnmatched, c.siblingExact, c.siblingFaces, c.siblingMaxDistance );
+	ENSURE( c.siblingNear == 4 && c.siblingCovered == 2 && c.siblingUnmatched == 0 && c.siblingExact == 18 );
+	ENSURE( fabs( c.siblingMaxDistance - 1.0 / 1024.0 ) < 1e-9 );
 	lpShape_Destroy( moved[0] );
 
-	// A moved vertex: a corner of octant 0 pushed out past its own face planes
-	lpPoly poly;
-	lpShape_ToPoly( cells[0], &poly );
-	for ( int i = 0; i < poly.vertexCount; ++i )
+	// A float vertex moved: a corner of octant 0 pushed out past its own face planes. The cell is judged on its exact
+	// form, which is whole: measured, and no violation.
+	moved[0] = BoxShape( (lpVec3){ 0.5f, 0.5f, 0.5f }, (lpVec3){ -0.5f, -0.5f, -0.5f } );
+	for ( int i = 0; i < moved[0]->vertexCount; ++i )
 	{
-		lpVec3 v = poly.vertices[i];
+		lpVec3 v = moved[0]->vertices[i];
 		if ( v.x == -1.0f && v.y == -1.0f && v.z == -1.0f )
 		{
-			poly.vertices[i].x = -1.0625f;
+			moved[0]->vertices[i].x = -1.0625f;
 		}
 	}
-	moved[0] = lpShape_Create( &poly );
 	lpFractureCheck_Init( &c );
 	lpFractureCheck_Cells( &c, moved, 1 );
-	ENSURE( c.convexViolations == 1 && fabs( c.maxConvexExcess - 0.0625 ) < 1e-12 && c.maxPlanarity > 0.0 );
+	ENSURE( c.invalidCells == 0 && fabs( c.maxConvexExcess - 0.0625 ) < 1e-12 && c.maxPlanarity > 0.0 );
+	ENSURE( lpFractureCheck_Violations( &c ) == 0 );
+	lpShape_Destroy( moved[0] );
+
+	// An exact form that is no polyhedron: two vertices' triples exchanged (each point then lies off its loops' planes)
+	moved[0] = BoxShape( (lpVec3){ 0.5f, 0.5f, 0.5f }, lpVec3_zero );
+	for ( int k = 0; k < 3; ++k )
+	{
+		uint8_t* triples = (uint8_t*)moved[0]->triples;
+		uint8_t t = triples[k];
+		triples[k] = triples[3 + k];
+		triples[3 + k] = t;
+	}
+	lpFractureCheck_Init( &c );
+	lpFractureCheck_Cells( &c, moved, 1 );
+	ENSURE( c.invalidCells == 1 && lpFractureCheck_Violations( &c ) == 1 );
 	lpShape_Destroy( moved[0] );
 
 	// An open cell: a face missing
@@ -510,6 +535,7 @@ static int TestCheckCatchesFaults( void )
 	lpFractureCheck_Init( &c );
 	lpFractureCheck_Cells( &c, &open, 1 );
 	ENSURE( c.invalidCells == 1 );
+	open->faceCount += 1;
 	lpShape_Destroy( open );
 
 	// A merged cell missing part of a source cell: octants 0 and 1 merged into a box that stops halfway across octant 1
@@ -578,6 +604,7 @@ static int TestCheckCatchesFaults( void )
 		lpShape_Destroy( cells[i] );
 	}
 	lpShape_Destroy( whole );
+	lpFree( parent );
 	return 0;
 }
 
@@ -1534,9 +1561,9 @@ static int TestFractureAtRange( void )
 			run.jobs, run.patterns[lp_breakImpact], run.patterns[lp_breakGrain], run.patterns[lp_breakRadial],
 			run.patterns[lp_breakMasonry], st->outputCells, st->exactClips, lpFractureCheck_Violations( c ), c->tilingMaxError,
 			c->census.maxCoordinate );
-	printf( "  violations: tiling %d, overlap %d, siblings near %d unmatched %d, invalid %d, convex %d, contain %d, chips %d %d\n", c->tilingViolations,
-			c->overlapViolations, c->siblingNear, c->siblingUnmatched, c->invalidCells, c->convexViolations, c->containViolations,
-			c->chipViolations, c->chipMismatches );
+	printf( "  violations: tiling %d, overlap %d, siblings near %d unmatched %d, invalid %d, contain %d, chips %d %d\n",
+			c->tilingViolations, c->overlapViolations, c->siblingNear, c->siblingUnmatched, c->invalidCells,
+			c->containViolations, c->chipViolations, c->chipMismatches );
 	ENSURE( run.patterns[lp_breakImpact] > 0 && run.patterns[lp_breakGrain] > 0 && run.patterns[lp_breakRadial] > 0 &&
 			run.patterns[lp_breakMasonry] > 0 );
 	ENSURE( st->clipOverflows == 0 && st->failureCount == 0 );
@@ -2036,7 +2063,7 @@ static int TestLongPieceSites( void )
 		whole += count < 2 ? 1 : 0;
 		if ( count >= 2 )
 		{
-			lpFractureCheck_TilingExact( &check, exact, cells, count );
+			lpFractureCheck_Tiling( &check, exact, cells, count );
 			lpFractureCheck_Overlap( &check, cells, count );
 		}
 		if ( seed == 3 )

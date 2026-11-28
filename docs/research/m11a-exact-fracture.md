@@ -3165,6 +3165,21 @@ recordings' digests are the same after each. The core's size is `tools/size.py`'
   `_InputDigest`) are beside the job in `src/fracture.c` (190 lines), and `xvoronoi.c`'s include of `fcheck.h`,
   which it needed for nothing, is gone. The core: 53 files and 31,908 lines before, 51 and 29,700 after.
 
+- **The float validators go.** The checks had a second form for cells without an exact form (a clipper in double,
+  volumes from float vertices, a float cell's topology and convexity, the cut-face test against a float parent),
+  kept alive by one test: no piece has such a shape since C8. They are deleted, and `check/fcheck.c/.h` is 1,672
+  lines for 2,213. Every check is made on the exact form (a shape without one is an assert), and what a violation's
+  floats show only sizes it (how far, how much). `lpFractureCheck_Tiling` and `_Siblings` are the exact ones (the
+  `Exact` suffix dropped); the counters `degenerateFaces` and `convexViolations`, which only the float form set,
+  leave the output (text, JSON, and the tool's column, now "invalid"). `TestCheckCatchesFaults` injects its faults
+  on exact shapes: the gap, the overlap, the face 1/1024 m short (4 near, 2 covered), a keeper outside its cell,
+  chips with a gap, and two that are new, an exact form that is no polyhedron (two vertices' triples exchanged:
+  invalid) and a float vertex moved while the exact form is whole (measured, no violation). The exit check's JSON is
+  the same but for the two keys. Of the branches for a shape without planes that the reviewer listed, the chips'
+  goes (an assert); the shape's digest, `lpShape_ToXPoly`'s answer and the hull's asserts stay, because the tests
+  still make float shapes (`lpShape_Create`, 16 places: hulls of quickhull's polyhedra against ours, and the float
+  face test).
+
 ## What is left, and the owner's decisions for it (2026-10-07; written down 2026-11-27)
 
 These decisions lived only in a session's private notes until the move to the Spark. Steps C5 to C8 are as planned

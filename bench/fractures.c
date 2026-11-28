@@ -251,11 +251,10 @@ void lpBenchFractures_Print( const lpBenchFractures* bf )
 			"(%.3g m^2, max %.3g m^2)\n",
 			c->siblingFaces, c->siblingExact, c->siblingCovered, c->siblingNear, c->siblingMaxDistance, c->siblingUnmatched,
 			c->siblingUnmatchedArea, c->siblingMaxUnmatchedArea );
-	printf( "          d cells: %d invalid (%d degenerate faces), %d not convex (max excess %.3g m, max planarity %.3g m)\n",
-			c->invalidCells, c->degenerateFaces, c->convexViolations, c->maxConvexExcess, c->maxPlanarity );
-	printf( "            %d exact cells, judged on their exact form; their floats (rounding, not violations): %d faces of no "
-			"area, %d vertex pairs on one float point\n",
-			c->exactCells, c->floatDegenerateFaces, c->floatSameVertices );
+	printf( "          d cells: %d invalid of %d, judged on their exact form\n", c->invalidCells, c->exactCells );
+	printf( "            their floats (rounding, not violations): a vertex %.3g m outside a plane of its cell and %.3g m off "
+			"its own face's at most, %d faces of no area, %d vertex pairs on one float point\n",
+			c->maxConvexExcess, c->maxPlanarity, c->floatDegenerateFaces, c->floatSameVertices );
 	printf( "          e merge: %d keepers, %d outside their cell (max excess %.3g m)\n", c->keepersChecked, c->containViolations,
 			c->maxContainExcess );
 	printf( "          f chips: %d sets, %d off (max tiling error %.3g, max overlap %.3g m^3), %d mismatches\n", c->chipSets,
@@ -383,9 +382,8 @@ int lpBenchFractures_Counts( const lpBenchFractures* bf, char* text, int size )
 				  c->siblingFaces, c->siblingExact, c->siblingCovered, c->siblingNear, c->siblingUnmatched, c->siblingMaxDistance,
 				  c->siblingUnmatchedArea, c->siblingMaxUnmatchedArea );
 		lpAppend( &t,
-				  "\"invalidCells\": %d, \"degenerateFaces\": %d, \"convexViolations\": %d, \"maxConvexExcess\": %.9g, "
-				  "\"maxPlanarity\": %.9g, ",
-				  c->invalidCells, c->degenerateFaces, c->convexViolations, c->maxConvexExcess, c->maxPlanarity );
+				  "\"invalidCells\": %d, \"maxConvexExcess\": %.9g, \"maxPlanarity\": %.9g, ", c->invalidCells,
+				  c->maxConvexExcess, c->maxPlanarity );
 		lpAppend( &t, "\"exactCells\": %d, \"floatDegenerateFaces\": %d, \"floatSameVertices\": %d, ", c->exactCells,
 				  c->floatDegenerateFaces, c->floatSameVertices );
 		lpAppend( &t, "\"keepersChecked\": %d, \"containViolations\": %d, \"maxContainExcess\": %.9g, ", c->keepersChecked,
