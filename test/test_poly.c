@@ -1236,6 +1236,36 @@ static int TestHullFromFacesCost( void )
 	return 0;
 }
 
+// Box3D's GJK on two solids 0.75 m apart whose Minkowski difference has a flat face (a parallelogram): it returned 0
+// in one order (a flat tetrahedron taken as holding the origin) and 0.748 in the other (extern/box3d/PATCHES.md).
+// Found by the weld test's fuzz, one pair in four million; both orders and both moved to the origin give the gap.
+static int TestGjkFlatTetrahedron( void )
+{
+	static const lpVec3 a[8] = {
+		{ 48.1461945f, -5.39223099f, 5.56448364f }, { 48.1461945f, -5.48885012f, 5.37347412f },
+		{ 48.2319832f, -5.21495056f, 5.56448364f }, { 48.2972221f, -5.21495056f, 5.29795933f },
+		{ 48.1461945f, -5.4249773f, 5.56448364f },	{ 48.1461945f, -5.52048206f, 5.37347412f },
+		{ 48.2479248f, -5.21495056f, 5.56448364f }, { 48.3145752f, -5.21495056f, 5.28928328f } };
+	static const lpVec3 b[8] = {
+		{ 48.9903717f, -5.92553711f, 4.7203064f }, { 48.9903717f, -5.92553711f, 4.9513855f },
+		{ 48.9903717f, -5.83724976f, 4.7203064f }, { 48.9903717f, -5.83724976f, 4.9513855f },
+		{ 48.5924873f, -5.92553711f, 4.7203064f }, { 48.7644958f, -5.92553711f, 5.06432343f },
+		{ 48.5842094f, -5.83724976f, 4.7203064f }, { 48.7578735f, -5.83724976f, 5.06763411f } };
+	lpVec3 a0[8], b0[8];
+	for ( int i = 0; i < 8; ++i )
+	{
+		a0[i] = lpSub( a[i], a[0] );
+		b0[i] = lpSub( b[i], a[0] );
+	}
+	float d[4] = { lpPhys_HullDistance( a, 8, b, 8 ), lpPhys_HullDistance( b, 8, a, 8 ), lpPhys_HullDistance( a0, 8, b0, 8 ),
+				   lpPhys_HullDistance( b0, 8, a0, 8 ) };
+	for ( int i = 0; i < 4; ++i )
+	{
+		ENSURE_NEAR( d[i], 0.7484, 1e-3 );
+	}
+	return 0;
+}
+
 int PolyTest( void )
 {
 	RUN_TEST( TestBox, MECHANISM );
@@ -1247,6 +1277,7 @@ int PolyTest( void )
 	RUN_TEST( TestQuickhullThin, MECHANISM );
 	RUN_TEST( TestWeldedHull, MECHANISM );
 	RUN_TEST( TestWeldedHullThin, MECHANISM );
+	RUN_TEST( TestGjkFlatTetrahedron, MECHANISM );
 	RUN_TEST( TestHullFromFacesCost, TIMING );
 	return 0;
 }

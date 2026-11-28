@@ -656,8 +656,12 @@ static bool b3SolveSimplex4( b3Simplex* simplex )
 	}
 
 	// *** Inside tetrahedron ***
+	// Patched (PATCHES.md): this region is reached by elimination. On a flat tetrahedron (four coplanar support
+	// points, such as a parallelogram of the Minkowski difference) rounding leaves a divisor of noise and barycentric
+	// coordinates of both signs, and the origin is not inside: report no progress, so the caller keeps the last simplex,
+	// as an exactly flat one (divisor 0) already does.
 	float divisor = wABCD[4];
-	if ( divisor <= 0.0f )
+	if ( divisor <= 0.0f || wABCD[0] < 0.0f || wABCD[1] < 0.0f || wABCD[2] < 0.0f || wABCD[3] < 0.0f )
 	{
 		return false;
 	}
