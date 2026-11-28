@@ -7,7 +7,8 @@
 
 Rungs as in tools/bench.py: keep (the keep, a blast every 12 ticks), barrage (town every 3), siege (keep every 4), town
 (every 12). Fails on a crash, on worker counts whose hashes differ (exit 2) or whose fracture counts differ (exit 6),
-and, with --strict, on an exactness violation (exit 5). Floats have violations until C5, so reporting is the default.
+on a cell that needs a physics hull and gets none or an invalid one from its own faces (C6, src/whull.h), and, with
+--strict, on an exactness violation (exit 5) or a hull that had to be reduced.
 Every failure is reported and the tool exits 1. A recording replays alone:
 lpf_bench --replay-fractures build/fractures/barrage.lpfr [--job k] --repeat 3
 """
@@ -69,6 +70,16 @@ def run_rung(exe, rung, workers, ticks, record, strict, out):
     if len(counts) != 1:
         print(f'COUNTS DIFFER between worker counts on {rung}')
         failed = True
+    for r in runs:
+        h = r['fractures'].get('hulls', {})
+        if h.get('none', 0) > 0 or h.get('invalid', 0) > 0:
+            print(f"HULLS: {rung} at {r['workers']} workers: {h.get('none', 0)} cells without a hull, "
+                  f"{h.get('invalid', 0)} invalid")
+            failed = True
+        if strict and h.get('reduced', 0) > 0:
+            print(f"REDUCED HULLS: {rung} at {r['workers']} workers: {h['reduced']} "
+                  f"({h.get('reducedLoss', 0.0):.3g} m^3 left out)")
+            failed = True
     return runs, failed
 
 
@@ -137,6 +148,23 @@ def main():
                              f"{f['containViolations']} {g(f['maxContainExcess'], 2)}",
                              f"{f['chipViolations']}/{f['chipSets']}", f"{c['maxCoordinate']:.2f}",
                              g(c['minEdge'], 3), c['closePairs']))
+    print()
+    print('the hulls without quickhull (C6; cells that need one: from their faces/of them welded/reduced/none/invalid; '
+          'mm: a face\'s vertex off its')
+    print(' plane, a hull vertex outside a plane, a cell vertex outside the hull; the hull\'s volume against the '
+          'cell\'s)')
+    row = '{:<8} {:>2} | {:>6} | {:<22} {:>9} | {:>9} {:>9} {:>9} | {}'
+    print(row.format('rung', 'w', 'cells', 'faces/weld/red/none/inv', 'max edges', 'off plane', 'outside', 'cut',
+                     'volume off'))
+    for rung, runs in results.items():
+        for run in runs:
+            h = run['fractures'].get('hulls')
+            if h is None:
+                continue
+            print(row.format(rung, run['workers'], h['cells'],
+                             f"{h['faces']}/{h['welded']}/{h['reduced']}/{h['none']}/{h['invalid']}", h['maxEdges'],
+                             f"{1000.0 * h['maxOffPlane']:.4f}", f"{1000.0 * h['maxOutside']:.4f}",
+                             f"{1000.0 * h['maxCut']:.4f}", g(h['maxVolumeOff'], 2)))
     print()
     rel = os.path.relpath(out, lpftools.ROOT)
     print(f"JSON and the bench's own summaries: {rel}/<rung>.json, {rel}/<rung>.txt"

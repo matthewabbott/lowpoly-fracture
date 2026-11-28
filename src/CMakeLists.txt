@@ -33,6 +33,8 @@ add_library(lpf_core OBJECT
 	tasks.h
 	units.c
 	wheel.c
+	whull.c
+	whull.h
 	world.c
 	world.h
 	xhull.c

@@ -1267,7 +1267,7 @@ Recorded jobs replayed alone, each build on its own recording (job CPU ms summed
 - The render mesh drops a face's vertices within 0.1 mm of the one before (`LP_FACET_WELD`): a log's end drew 76
   triangles for 40 vertices and draws 48 (40 in floats).
 
-### C6: the design (2026-11-28; for review, nothing built)
+### C6: the design (2026-11-28; reviewed the same day: the lead's answers are at its end, C6a below built it)
 
 **The exit.** `hullFailVolume` is 0 on every rung of the ladder, on S5's 108 perturbed tower runs and in
 `lpf_bench --growth` for stone and plaster at both hit sizes; no cell becomes dust except by the named rule (thinner
@@ -1313,7 +1313,8 @@ finding. A hull from the faces as they are, clusters and all, takes 0.45 to 1.9 
    hull's vertices are vertices of the cell and the hull lies inside the cell). A join that would leave a member
    farther than three weld widths from its class's vertex is not made, which bounds the move (0.3 mm; 0.26 seen).
    Loops drop repeated vertices; a face left with fewer than three goes; the faces keep their planes (the exact
-   form's, as floats).
+   form's, as floats). (As built, a join must also keep the class's vertex within 10 um of every plane its members
+   are on: the review's point (d), and "C6a" below.)
 2. *Faces.* `b3CreateHullFromFaces` on what is left (C4): vertex order, face order and each face's first edge are
    ours, so the hull is a function of the shape alone.
 
@@ -1326,29 +1327,15 @@ edges on stone, a third on logs, zero-length edges in the edge-pair tests, whose
 edges), and a cell's room under the 128-edge limit would be spent on them. Welded, the hulls are the size quickhull
 makes today, so contact cost should not move (the ladder will say).
 
-**The fallback, counted, never dust.** When the faces are refused (more than 128 edges, vertices or faces after the
-weld, or a surface that is not closed and manifold: none seen within the bound):
-
-1. *A wider weld*: 0.2, 0.4, ... 12.8 mm (seven doublings, each with its three-width reach), the first that gives a
-   hull. Counted (`hullsCoarse`, with the widest weld used and the volume it moved). Every cell past the bound that
-   the runs before the bound made is covered by 6.4 mm.
-2. *The shape's bounding box* in its own frame, as a hull of six faces, when no weld does it: it cannot be refused for
-   a shape that is not thin. Counted apart (`hullBoxes`, and the volume it adds), expected 0 everywhere and a failure
-   of `--check-fractures --strict` when it is not: a box where a cell was is a visible defect, but no stone vanishes.
-
-`hullFailsLarge` and `hullFailsOther` then have no source for exact shapes, and `hullFailVolume` is 0 by
-construction. The lead's first suggestion for this step, quickhull again on the points snapped to a 0.1 mm grid, is
-not taken: it keeps quickhull in the step, and the widened weld does the same job on our own topology.
-
-Test inputs, kept as tables of integer planes in the tests (dumped by the probe, `build/c5/c6/cells_*.dump`):
-
-| cell | vertices / faces / edges | volume m^3 | first weld that gives a hull | hull V / E | farthest move | volume off |
-|---|---|---|---|---|---|---|
-| tower, seed 49, tick 159 (Box3D: 258 half-edges) | 122 / 63 / 183 | 0.2296 | 0.8 mm | 68 / 126 | 1.0 mm | 3.0e-5 |
-| stone, 0.6 m hits | 118 / 61 / 177 | 0.0474 | 0.8 mm | 69 / 128 | 0.54 mm | 1.3e-4 |
-| stone, 0.6 m hits | 116 / 60 / 174 | 1.0164 | 6.4 mm | 73 / 128 | 9.2 mm | 8.9e-5 |
-| stone, 1.3 m hits | 120 / 62 / 180 | 0.1576 | 0.4 mm | 67 / 127 | 0.40 mm | 4.4e-5 |
-| stone, 1.3 m hits | 112 / 58 / 168 | 0.4248 | 1.6 mm | 72 / 128 | 1.4 mm | 6.2e-6 |
+**The fallback, counted, never dust** (as reviewed; the design first had wider welds and then the shape's bounding
+box here). When the faces are refused (more than 128 edges after the weld, or a surface that is not closed and
+manifold: none seen within the bound), the hull is made of fewer of the cell's own vertices, through our exact hull
+(`lpGeom_Hull`) and `b3CreateHullFromFaces`: "C6a" below has the step as built and what was measured for it. It is
+counted (`hullsReduced`, with the volume it leaves out), expected 0 everywhere, and a failure of
+`tools/check-fractures.py --strict` when it is not. `hullFailsLarge` and `hullFailsOther` then have no source for
+exact shapes, and `hullFailVolume` is 0 by construction (but for the needles Box3D's floats cannot weigh: "C6a"). The
+lead's first suggestion for this step, quickhull again on the points snapped to a 0.1 mm grid, is not taken: it keeps
+quickhull in the step.
 
 **Determinism.** The weld compares squared distances of canonical floats (the same bits on every machine, being
 derived from the exact form) in index order, with one constant and no tolerance of Box3D's; it is a pure function of
@@ -1373,21 +1360,218 @@ face order, its faces (C4: quickhull split a face a float's width off its plane 
 near-coplanar ones in 4 of 5,784 cells) and its mass to 5e-4 differ for every piece, authored boxes included.
 
 1. **C6a, no hash change:** the weld and the fallback behind `lpShape_CreateHullWelded`, called by nothing in the
-   engine. Tests: the five cells above; every cell of the ladder's rungs and of `--growth` gets a valid hull whose
-   volume is within 1e-3 of its shape's; a fuzz of thin and needle shapes down to the 0.1 mm rule (2ac8585's) with no
-   refusal that the box does not catch; `TestHullFromFaces` on welded input. `--check-fractures` prints the hulls'
-   census (welded, coarse with the widest weld, boxes).
+   engine. Tests: the five cells that had no hull; every cell of the ladder's rungs and of `--growth` gets a valid
+   hull whose volume is within 1e-3 of its shape's; a fuzz of thin and needle shapes down to the 0.1 mm rule
+   (2ac8585's); welded input through `b3CreateHullFromFaces`. `--check-fractures` prints the hulls' census. Built:
+   "C6a" below.
 2. **C6b, every hash changes:** `lpShape_CreateHull` takes that path for exact shapes (cells and authored parts in
    one commit, so the hashes move once); the stats; the exit check in `check-fractures.py`; the ladder A/B against
    this commit at 1, 2 and 8 workers with worst ticks, potato-pc's ladder, S5's 108 perturbed runs again, the contact
-   sheets. The catalogue's F22 gains "and no box".
+   sheets. The catalogue's F22 gains "and no reduced hull".
 3. **C6c, if wanted:** quickhull out of `lpMakePartShape` (extents from the exact polyhedron), or left for C8.
 
-**Open for the lead.** (a) The weld's width: 0.1 mm is the render weld and reproduces quickhull's hulls; half a
-millimetre (a tenth of the slop) would weld more and was not measured. (b) The last resort: the bounding box (ours,
-cannot fail, adds volume) against quickhull kept for that one case (may fail again, keeps Box3D's tolerances in the
-step). (c) Whether `LP_MERGE_MAX_EDGES` should stay once C6 lands: yes in this design, because it is what keeps the
-wider welds a fallback (289 cells past the bound before it, none after) and bounds the exact form itself.
+**The lead's review (2026-11-28).** The design was accepted with these answers, which C6a and C6b follow:
+
+- (a) *The weld's width* is 0.1 mm (`LP_HULL_WELD` = `LP_FACET_WELD`). Half a millimetre is not measured.
+- (b) *The last resort is neither the bounding box nor quickhull.* A box overlaps its siblings wherever the cell is
+  oblique, which brings back the separation kick that `lpShove`'s fix removed; quickhull keeps Box3D's tolerances in
+  the step. Instead: a hull of the cell's own vertices, fewer of them, through `lpGeom_Hull`. It stays inside the cell,
+  adds no volume and overlaps nothing; its point count caps its edges; it is ours. Counted (`hullsReduced`, with the
+  volume it loses), expected 0, a failure of `--check-fractures --strict`.
+- (c) `LP_MERGE_MAX_EDGES` stays after C6: it is what keeps the fallback a fallback (289 cells past the bound before
+  it, none after) and bounds the exact form itself.
+- (d) *Face consistency, a new requirement.* A weld that keeps each face's plane while moving its vertices puts the
+  move straight into penetration depth, because contact clipping takes the reference face's plane and its polygon
+  together (0.3 mm at the 0.1 mm weld; 9.2 mm on the stone cell that needed 6.4 mm, twice Box3D's slop). So: the
+  farthest a face's vertex lies from its plane and the farthest a hull's vertex lies outside any of its planes are
+  measured on every cell, kept in the hull census and asserted in debug builds; and past the first weld the faces are
+  not kept but rebuilt from the vertices that are left (`lpGeom_Hull`).
+- (e) *Mass* stays Box3D's by density for C6. C8 decides whether mass and inertia come from the exact form.
+- (f) *C6c is left for C8*: quickhull in `lpMakePartShape` runs at creation, is deterministic, and is not in the
+  exact-fracture path.
+- (g) *C6b's evidence*, on top of the list above: the fastest debris per rung and S5's kick numbers before and after
+  (the welded hulls lie inside their cells, so overlaps at birth should fall), and the settling of a freshly broken
+  stack in the contact sheets.
+
+### C6a: the hull from a piece's own faces, built (2026-11-28; no hash changes)
+
+`lpShape_CreateHullWelded` (`src/whull.h`): a physics hull without quickhull, in two steps, each ours and a function
+of the shape alone. Nothing in the engine calls it yet (C6b), so every hash is as it was. The same probe as the
+design's, on the new code (`build/c5/c6probe2.c`, results in `build/c5/c6b/`): the 256,120 cells that need a hull at
+this commit, and the 256,165 of a build without the merge's bound.
+
+**Step 1, the faces welded.** As designed, with one rule added for the review's (d): a join is made only when the
+vertex that would stand for the class is within `LP_HULL_WELD_PLANE` (10 um) of the plane of every face any member is
+on. Only the vertices of one corner are joined then, so a face keeps its plane *and* its vertices stay on it; an edge
+that is short because the shape is thin there is left alone. What the tolerance buys, on siege, barrage and lumber:
+
+| a join's vertex within | a face's vertex off its plane, mm | most edges of a hull | hull's volume off |
+|---|---|---|---|
+| (no rule: the design's weld) | 0.189 | 87 / 93 / 87 | 1.4e-4 / 2.1e-4 / 3.8e-5 |
+| 0.1 mm | 0.100 | 87 / 93 / 87 | 1.4e-4 / 2.1e-4 / 3.8e-5 |
+| 30 um | 0.030 | 88 / 94 / 87 | 5.6e-5 / 5.6e-5 / 3.3e-5 |
+| **10 um** | 0.010 | 89 / 95 / 87 | 1.9e-5 / 2.7e-5 / 3.9e-6 |
+| 1 um | 0.002 | 95 / 105 / 97 | 1.6e-6 / 1.8e-6 / 5.8e-7 |
+
+At 10 um the hulls are the size they were without the rule (a cell's mean on siege: 16.0 vertices against 15.9) and
+the plane error is a five-hundredth of Box3D's slop; at 1 um the clusters start to come back. Two guards: a welded
+hull whose volume is not its shape's to a thousandth (`LP_HULL_WELD_LOSS`) is not used, the faces as they are go
+instead; and a vertex left on two faces only is dropped from both loops (it is on their edge).
+
+**The planes and the convexity of every hull (the review's (d)), on the 256,120 cells:**
+
+- The farthest a face's vertex lies from that face's plane: **0.0101 mm** (the rule's 10 um and a float's rounding).
+- The farthest a hull's vertex lies outside any plane of its hull (convexity): **0.0013 mm**, which is the cells' own
+  (`--check-fractures`' "not convex" excess of the floats is the same 1.3 um: a float 14 m out steps by 1 um).
+- The farthest a vertex of the cell lies outside its hull: 0.0013 mm. The hull's volume against the cell's: within
+  7.8e-5 (4.6e-4 with the design's weld).
+- All 256,120 hulls come from their faces (56,959 with a weld), none reduced, none refused, none invalid; the largest
+  has 114 edges.
+
+Both are in the hull census (`lpf_bench --check-fractures`, check h; `tools/check-fractures.py`'s third table), and
+asserted on every hull of an exact shape in builds with asserts, with room for the floats' step that far from the
+origin (`lpShape_CreateHullWelded`).
+
+| rung | cells | cell V / E | quickhull's V / E | us | from faces: V / E | us | welded | most edges | off plane, mm | outside, mm | volume off |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| walls | 1366 | 12.7 / 19.1 | 11.5 / 17.9 | 1.85 | 11.7 / 18.1 | 0.69 | 159 | 99 | 0.0100 | 0.0005 | 1.0e-5 |
+| keep | 2205 | 16.8 / 25.2 | 15.4 / 23.8 | 2.73 | 15.6 / 24.0 | 0.90 | 323 | 96 | 0.0101 | 0.0013 | 1.1e-5 |
+| barrage | 12552 | 11.7 / 17.6 | 11.0 / 16.9 | 2.23 | 11.1 / 17.0 | 0.84 | 1230 | 95 | 0.0100 | 0.0011 | 2.7e-5 |
+| siege | 5169 | 17.3 / 26.0 | 15.8 / 24.4 | 2.85 | 16.0 / 24.7 | 0.93 | 942 | 89 | 0.0101 | 0.0013 | 1.9e-5 |
+| town | 3946 | 10.4 / 15.6 | 9.9 / 15.1 | 1.46 | 10.0 / 15.2 | 0.56 | 293 | 71 | 0.0098 | 0.0005 | 1.5e-5 |
+| lumber | 218 | 23.8 / 35.9 | 17.7 / 29.7 | 5.15 | 19.1 / 31.2 | 2.15 | 98 | 87 | 0.0100 | 0.0010 | 3.9e-6 |
+| tower | 1248 | 17.5 / 26.2 | 15.6 / 24.3 | 3.17 | 15.8 / 24.6 | 1.08 | 259 | 81 | 0.0100 | 0.0011 | 9.5e-6 |
+| pile | 1656 | 13.5 / 20.2 | 12.3 / 19.0 | 2.00 | 12.5 / 19.3 | 0.71 | 411 | 60 | 0.0100 | 0.0000 | 1.8e-5 |
+| stone, 0.6 m hits | 34287 | 20.7 / 31.1 | 17.8 / 28.1 | 3.47 | 18.4 / 28.7 | 1.19 | 10125 | 107 | 0.0100 | 0.0003 | 2.0e-5 |
+| stone, 1.3 m hits | 43454 | 20.8 / 31.2 | 17.9 / 28.3 | 3.55 | 18.5 / 28.9 | 1.21 | 13612 | 114 | 0.0100 | 0.0003 | 2.3e-5 |
+| plaster, 0.6 m hits | 34778 | 17.5 / 26.2 | 15.7 / 24.4 | 3.70 | 15.9 / 24.6 | 1.30 | 10009 | 100 | 0.0100 | 0.0002 | 3.0e-5 |
+| plaster, 1.3 m hits | 67336 | 14.5 / 21.7 | 13.8 / 21.0 | 2.44 | 13.7 / 21.0 | 0.81 | 11993 | 89 | 0.0100 | 0.0002 | 2.9e-5 |
+
+(Means per cell; a hull's build best of 3 with ten probes running at once, so read the ratios: the chain costs a
+third of quickhull, and its hulls are quickhull's size but for lumber's logs, 5% more edges.)
+
+**Step 2, fewer of the cell's vertices** (`lp_hullPathReduced`), when step 1 is refused. The review asked for the
+cell's support points along a fixed set of directions. That alone can be refused for a solid cell: a low pyramid
+(base 1 m, 1 cm high, its base tilted off the axes) has its apex as the extreme vertex only within 1.1 degrees of the
+base's normal, which is the slope of its side faces, and the 26 directions of a cube's faces, edges and corners leave
+gaps of 18.8 degrees; so every support point is on the base and their hull is flat. Any fixed set has that hole. So
+the step is (the lead agreed, 2026-11-28):
+
+1. a starting simplex (the lowest vertex, the one farthest from it, the one farthest from their line, the one
+   farthest from their plane), which is solid whenever the cell is;
+2. the 26 support points, which keep the cell's extents along those directions;
+3. one at a time, the vertex farthest outside the hull of those chosen so far, while one is more than 0.1 mm outside
+   (ties to the lowest index; the exact hull, `lpGeom_HullTriangulate`, at every step).
+
+The hull of the chosen points is our exact hull on a grid, its near-coplanar triangles joined into faces
+(`lpGeomHull_MergeFlat` in a slab `LP_HULL_WELD` thick, since grid points of one flat face are never exactly
+coplanar), given to `b3CreateHullFromFaces`. **The first 40 points always fit:** a triangulated hull of V points has
+3 V - 6 edges, 114 for 40, under Box3D's 128 whatever the points are (`LP_HULL_REDUCED_POINTS`). Stopping there was
+measured and is not enough (the cubic metre of stone below loses 6.1e-3 of itself and a corner 14.9 mm deep), so more
+points are taken in the same order while Box3D still takes the hull (8 at a time, the step halved on a refusal): the
+five cells below end with 50 to 68. The hull's vertices are grid points nearest vertices of the cell, so the hull is
+**inside the cell to within half a grid unit an axis (13 um)**, adds no volume and cannot reach into a sibling. The
+grid is the shape's own: the fracture grid's 15 um about the shape's lowest corner, made finer by a power of two
+while the shape spans under 2^20 units (down to 59 nm), because a shape near the 0.1 mm rule is six fracture units
+wide. Two guards for such shapes: joined faces whose hull has not the exact hull's volume are not used (the exact
+hull's triangles, then), and a hull that loses more than a hundredth of the shape is made again from every vertex
+that is outside at all. The step is slow, 0.3 to 2.1 ms for these cells, which matters only if it ever runs.
+
+**The middle step was measured and dropped.** The review's chain had doubling welds (0.2 mm, 0.4 mm, ...) with the
+faces rebuilt through `lpGeom_Hull` between the first weld and the reduced hull, to be kept only if it clearly did
+better on some cell. The cells step 1 refuses: 30 in the runs without the merge's bound (28 distinct; the stricter
+weld joins less, so they are more than the design's 21) and the perturbed tower's. Volume lost is of the cell's;
+"moved" is the farthest a vertex lies from the one that stands for it, "cut" the farthest a vertex of the cell lies
+outside the hull:
+
+| cell | V / F / E | m^3 | first weld that fits | hull V / E | lost | moved, mm | cut, mm | reduced: hull V / E | lost | cut, mm | a face's vertex off its plane, mm |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| plaster, 0.6 m hits | 124 / 64 / 186 | 0.1671 | 0.2 mm | 61 / 123 | 6.1e-06 | 0.28 | 0.03 | 53 / 110 | 3.7e-06 | 0.07 | 0.010 |
+| plaster, 0.6 m hits | 115 / 60 / 173 | 0.1524 | 0.2 mm | 57 / 119 | 5.2e-06 | 0.19 | 0.07 | 39 / 85 | 6.1e-06 | 0.07 | 0.015 |
+| plaster, 0.6 m hits | 104 / 54 / 156 | 0.0579 | 0.2 mm | 66 / 121 | 7.0e-06 | 0.17 | 0.08 | 53 / 101 | 8.5e-06 | 0.08 | 0.017 |
+| stone, 0.6 m hits | 114 / 59 / 171 | 0.2984 | 1.6 mm | 62 / 127 | 5.0e-05 | 1.44 | 0.62 | 60 / 118 | 4.9e-06 | 0.04 | 0.004 |
+| stone, 0.6 m hits | 122 / 63 / 183 | 0.2205 | 0.4 mm | 60 / 123 | 2.1e-05 | 0.43 | 0.30 | 54 / 115 | 3.6e-06 | 0.02 | 0.064 |
+| stone, 0.6 m hits | 118 / 61 / 177 | 0.0474 | 0.4 mm | 61 / 125 | 6.0e-05 | 0.46 | 0.30 | 50 / 112 | 3.1e-05 | 0.09 | 0.064 |
+| stone, 0.6 m hits | 116 / 60 / 174 | 1.0164 | 6.4 mm | 69 / 126 | 1.0e-04 | 9.22 | 2.85 | 68 / 128 | 3.4e-05 | 0.25 | 0.024 |
+| stone, 0.6 m hits | 120 / 62 / 180 | 0.1479 | 0.4 mm | 55 / 125 | 4.2e-05 | 0.38 | 0.14 | 41 / 99 | 8.6e-06 | 0.04 | 0.006 |
+| stone, 0.6 m hits | 118 / 61 / 177 | 0.1958 | 3.2 mm | 54 / 123 | 7.6e-05 | 2.84 | 0.82 | 45 / 102 | 3.3e-05 | 0.08 | 0.021 |
+| stone, 0.6 m hits | 120 / 62 / 180 | 0.4626 | 0.8 mm | 58 / 126 | 6.7e-06 | 0.60 | 0.24 | 51 / 110 | 4.4e-06 | 0.02 | 0.008 |
+| stone, 0.6 m hits | 112 / 58 / 168 | 0.1082 | 0.2 mm | 59 / 125 | 4.3e-06 | 0.14 | 0.08 | 41 / 91 | 1.9e-05 | 0.06 | 0.051 |
+| stone, 0.6 m hits | 120 / 62 / 180 | 1.1260 | 1.6 mm | 56 / 122 | 1.1e-05 | 2.36 | 0.09 | 51 / 117 | 1.4e-06 | 0.08 | 0.009 |
+| stone, 0.6 m hits | 114 / 59 / 171 | 0.1231 | 0.8 mm | 61 / 120 | 1.1e-05 | 0.57 | 0.02 | 57 / 116 | 5.7e-06 | 0.02 | 0.024 |
+| stone, 0.6 m hits | 122 / 63 / 183 | 0.3941 | 0.4 mm | 57 / 124 | 1.7e-05 | 0.31 | 0.07 | 39 / 88 | 1.2e-05 | 0.06 | 0.014 |
+| stone, 0.6 m hits | 110 / 57 / 165 | 0.5120 | 0.2 mm | 59 / 128 | 9.9e-06 | 0.17 | 0.10 | 46 / 101 | 1.2e-05 | 0.09 | 0.002 |
+| stone, 0.6 m hits | 110 / 57 / 165 | 0.2037 | 0.2 mm | 64 / 122 | 4.9e-06 | 0.19 | 0.02 | 56 / 109 | 9.7e-06 | 0.04 | 0.030 |
+| stone, 1.3 m hits | 118 / 61 / 177 | 1.4904 | 0.8 mm | 55 / 123 | 1.1e-05 | 0.76 | 0.27 | 50 / 110 | 3.2e-06 | 0.01 | 0.057 |
+| stone, 1.3 m hits | 112 / 58 / 168 | 1.2651 | 0.8 mm | 62 / 128 | 1.1e-05 | 0.76 | 0.27 | 56 / 113 | 2.5e-06 | 0.01 | 0.057 |
+| stone, 1.3 m hits | 104 / 54 / 156 | 0.3142 | 0.8 mm | 59 / 128 | 3.6e-05 | 0.78 | 0.23 | 48 / 103 | 5.8e-06 | 0.02 | 0.002 |
+| stone, 1.3 m hits | 114 / 59 / 171 | 0.2051 | 0.4 mm | 60 / 128 | 8.4e-06 | 0.67 | 0.12 | 53 / 113 | 5.6e-06 | 0.02 | 0.019 |
+| stone, 1.3 m hits | 120 / 62 / 180 | 0.1576 | 0.4 mm | 61 / 126 | 1.1e-05 | 0.40 | 0.12 | 50 / 107 | 1.5e-05 | 0.08 | 0.022 |
+| stone, 1.3 m hits | 108 / 56 / 162 | 0.0389 | 0.4 mm | 57 / 120 | 1.8e-04 | 0.57 | 0.48 | 43 / 92 | 1.0e-04 | 0.05 | 0.055 |
+| stone, 1.3 m hits | 120 / 62 / 180 | 0.3124 | 3.2 mm | 54 / 123 | 2.2e-04 | 4.62 | 2.26 | 45 / 103 | 9.7e-06 | 0.04 | 0.005 |
+| stone, 1.3 m hits | 110 / 57 / 165 | 0.1908 | 0.4 mm | 60 / 127 | 1.2e-05 | 0.73 | 0.14 | 45 / 103 | 3.0e-05 | 0.10 | 0.021 |
+| stone, 1.3 m hits | 118 / 61 / 177 | 0.1169 | 0.4 mm | 55 / 120 | 1.7e-05 | 0.60 | 0.03 | 46 / 101 | 1.3e-05 | 0.06 | 0.009 |
+| stone, 1.3 m hits | 122 / 63 / 183 | 0.4557 | 0.4 mm | 59 / 127 | 1.1e-05 | 0.45 | 0.04 | 53 / 118 | 4.7e-06 | 0.02 | 0.004 |
+| stone, 1.3 m hits | 112 / 58 / 168 | 0.4248 | 6.4 mm | 65 / 124 | 2.1e-05 | 9.51 | 1.37 | 65 / 125 | 5.6e-06 | 0.08 | 0.011 |
+| lumber (a log) | 118 / 61 / 177 | 5.0121 | 3.2 mm | 54 / 120 | 4.2e-05 | 3.75 | 2.05 | 51 / 116 | 2.8e-06 | 0.10 | 0.003 |
+| tower, seed 49, tick 159 | 122 / 63 / 183 | 0.2296 | 0.8 mm | 59 / 123 | 3.8e-05 | 0.99 | 0.20 | 54 / 115 | 1.7e-05 | 0.07 | 0.081 |
+
+The doubled weld loses less volume on 7 of the 29, by 1.8e-5 of the cell at most; the reduced hull loses less on 22,
+by up to 2.1e-4. The worst loss is 2.2e-4 for the weld and 1.0e-4 for the reduced hull, a hundredth of the 1% that
+would have counted, and the reduced hull leaves a vertex 0.25 mm outside at most where the weld leaves 2.8 mm (and
+moves vertices 9.5 mm). The weld does not clearly do better on any cell, so the chain is two steps. On the reduced
+hulls, whose faces are joined ones: a face's vertex at most 0.081 mm from its plane (the slab is 0.1 mm), a vertex
+at most 0.0005 mm outside a plane.
+
+**The limit that is left: what Box3D's floats cannot weigh.** `b3CreateHullFromFaces` (and quickhull's last stage)
+sums the hull's volume, centre and inner radius in floats and refuses a hull whose volume or radius comes out not
+positive. On a needle the error of that sum goes with the square of length over width, and past a few thousand it
+is the size of the volume, whoever built the faces. Prisms of 3 to 8 sides, half of them 100 m from the origin, 2000
+a row (`build/c5/needleprobe2.c`):
+
+| width | length / width | faces refused | quickhull refused | reduced refused | both steps refused | Box3D's volume off: median, worst |
+|---|---|---|---|---|---|---|
+| 0.15 mm | 4000 | 0 | 0 | 0 | 0 | 5.5%, 64% |
+| 0.15 mm | 8000 | 4 | 129 | 3 | 1 | 9.4%, 82% |
+| 0.15 mm | 16000 | 146 | 800 | 144 | 49 | 22%, 240% |
+| 0.5 mm | 4000 | 0 | 1 | 0 | 0 | 1.7%, 22% |
+| 0.5 mm | 8000 | 6 | 148 | 3 | 1 | 4.1%, 79% |
+| 0.5 mm | 16000 | 189 | 921 | 180 | 45 | 14%, 535% |
+| 2 mm | 4000 | 0 | 0 | 0 | 0 | 1.0%, 24% |
+
+(Nothing is refused at 2000 or under. A section 0.15 mm across, 100 m out, has 5% of its area in the floats' steps
+alone, which is the first row's median.) So "no solid cell without a hull" holds up to 4000 to 1 and not past it: of
+4.2 million fuzzed solids up to there none is refused, of 371,149 needles past it 580 are. Quickhull, which the
+engine uses today, refuses many times more of them (129 of 2000 against 1 at 8000 to 1). In the runs, ten cells are
+over 500 to 1, all slivers of the town's plaster (town and barrage), five of them over 2000 and the longest 2748 (a
+third of a metre by 0.12 mm, which gets its hull); no other run has a cell over 134. Plates do not have the problem
+(their error goes with the ratio, not its square; plates 10,000 times their thickness pass the fuzz).
+Three ways on, for the lead before C6b:
+
+- *Leave it.* A needle that both steps refuse is dust as today, counted in `hullFailVolume` (a 0.5 mm needle 4 m
+  long is 1 cm^3). C6's exit then holds on the runs, not by construction.
+- *Sum Box3D's bulk properties in double* (one function, `b3UpdateHullBulkProperties`; a patch for PATCHES.md).
+  Tried as a scratch patch (`build/c5/bulk_double.patch`, not applied): no hull from the faces or from the reduced
+  step is refused on any row of the table, up to 32,000 to 1, and Box3D's volume of a 0.5 mm needle stays within 6%
+  at any length. It changes every hull's mass in its last bits, so every hash: C6b is its moment, and it speaks to
+  the review's (e) (it is most of what exact mass would give).
+- *A rule*: a cell more than 4000 times as long as wide is thin, dust by name. It deletes volume the patch would keep.
+
+**Tests** (all mechanism; the contract is unchanged at 117):
+- `TestWeldedHull` (poly): a box as it is; a box with a corner cut 4 um deep, its three vertices welded to one; the
+  five cells that once had no hull, as tables of integer planes (`test/hull_cells.h`), each with a valid reduced hull
+  of at most 128 edges that keeps 0.9999 of the cell, and again from 40 points only (the floor); a prism of 43 sides;
+  the low pyramid and a shallow cap on a block, whose apex is no support point and is kept.
+- `TestWeldedHullThin` (poly): 1600 seeds of the thin-solid fuzz and needles, through the chain and through the
+  reduced step alone; `lpf_test --fuzz n poly TestWeldedHullThin` for more (12 million seeds: 4,217,977 solids, all
+  from their faces, 150,736 welded; 3 million seeds again with asserts on).
+- `TestCellHulls` (fracture): every cell that needs a hull on the keep, the town and lumber under bombardment and of
+  a stone block broken eight generations deep (11,630 cells): from its faces, valid, within a thousandth of the
+  cell's volume, its planes within 12 um of their vertices.
+- The hull census: `lpf_bench --check-fractures` builds each cell's hull by the chain beside the engine's own and
+  counts it (from faces, welded, reduced with the volume left out, none, invalid, the plane and convexity maxima); a
+  cell without a hull or with an invalid one is a violation, and `tools/check-fractures.py --strict` also fails on a
+  reduced hull. On the four rungs at 1 and 8 workers: 23,872 cells, all from their faces, none reduced.
 
 ## What is left, and the owner's decisions for it (2026-10-07; written down 2026-11-27)
 
@@ -1451,9 +1635,15 @@ C2b above.
 
 Box3D hulls are built straight from the exact cells' faces (C4's `b3CreateHullFromFaces`) instead of quickhull. The
 limit is V + F - 2 <= 128 edges. Hull order, contact features and mass properties change.
-The design, with its measurements, is under "C6: the design" above (2026-11-28): the faces with vertices welded along
-edges under 0.1 mm, a wider weld and then the bounding box as counted fallbacks, quickhull out of the step for exact
-shapes.
+The design, with its measurements and the lead's review, is under "C6: the design" above (2026-11-28): the faces with
+the vertices of one corner welded along edges under 0.1 mm, a hull of fewer of the cell's vertices as the counted
+fallback, quickhull out of the step for exact shapes.
+- **C6a, done 2026-11-28 (no hash change):** `lpShape_CreateHullWelded` (`src/whull.h`), its tests and the hull
+  census in `--check-fractures`; called by nothing in the engine yet. "C6a" above.
+- **C6b (every hash changes):** `lpShape_CreateHull` takes that path for exact shapes, with the evidence listed in
+  the design and the review.
+- **Open after C6a, the lead's to decide before C6b:** needles more than 4000 times as long as wide can be refused
+  by Box3D's float mass sums, whoever built their faces ("C6a", "The limit that is left").
 
 ### C7: welds by the grown-plane test (hashes change)
 
@@ -1463,6 +1653,8 @@ The grown-plane test replaces the GJK distance test when welding pieces (C3's ex
 
 - Every tolerance and the plane-shift workaround go from fracture.
 - Quickhull and GJK move from the physics backend into a geometry module of our own.
+- C8 decides whether mass and inertia come from the exact form (`b3Body_SetMassData`), so the weld never touches
+  mass.
 - The record, the perf log, and the review: Fable plus a second reviewer.
 - The exit check: recorded blasts fracture exactly (`--check-fractures` with exactness violations failing).
 

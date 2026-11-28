@@ -3,6 +3,7 @@
 #include "fcheck.h"
 
 #include "world.h"
+#include "whull.h"
 #include "xmerge.h"
 #include "xpoly.h"
 
@@ -1226,13 +1227,25 @@ void lpFractureCheck_Add( lpFractureCheck* t, const lpFractureCheck* o )
 	t->chipMaxOverlap = lpMaxD( t->chipMaxOverlap, o->chipMaxOverlap );
 	t->chipMismatches += o->chipMismatches;
 	lpAddCensus( &t->census, &o->census );
+	t->hullCells += o->hullCells;
+	t->hullsFaces += o->hullsFaces;
+	t->hullsWelded += o->hullsWelded;
+	t->hullsReduced += o->hullsReduced;
+	t->hullsNone += o->hullsNone;
+	t->hullsInvalid += o->hullsInvalid;
+	t->hullMaxEdges = o->hullMaxEdges > t->hullMaxEdges ? o->hullMaxEdges : t->hullMaxEdges;
+	t->hullReducedLoss += o->hullReducedLoss;
+	t->hullMaxOffPlane = lpMaxD( t->hullMaxOffPlane, o->hullMaxOffPlane );
+	t->hullMaxOutside = lpMaxD( t->hullMaxOutside, o->hullMaxOutside );
+	t->hullMaxCut = lpMaxD( t->hullMaxCut, o->hullMaxCut );
+	t->hullMaxVolumeOff = lpMaxD( t->hullMaxVolumeOff, o->hullMaxVolumeOff );
 	t->validatorOverflows += o->validatorOverflows;
 }
 
 int lpFractureCheck_Violations( const lpFractureCheck* c )
 {
 	return c->tilingViolations + c->overlapViolations + c->siblingNear + c->siblingUnmatched + c->invalidCells +
-		   c->convexViolations + c->containViolations + c->chipViolations + c->chipMismatches;
+		   c->convexViolations + c->containViolations + c->chipViolations + c->chipMismatches + c->hullsNone + c->hullsInvalid;
 }
 
 // ---- the checks on exact cells (milestone 11a, C5) ----
@@ -1804,6 +1817,37 @@ static void lpCheckCell( lpFractureCheck* check, const lpShape* s )
 	check->maxPlanarity = lpMaxD( check->maxPlanarity, planarity );
 }
 
+void lpFractureCheck_Hull( lpFractureCheck* check, const lpShape* cell )
+{
+	if ( lpShape_IsThin( cell ) )
+	{
+		return; // no hull, by rule
+	}
+	check->hullCells += 1;
+	lpHullReport r;
+	lpPhysHull* hull = lpShape_CreateHullWelded( cell, &r );
+	if ( hull == NULL )
+	{
+		check->hullsNone += 1;
+		return;
+	}
+	check->hullsInvalid += lpPhys_IsValidHull( hull ) ? 0 : 1;
+	check->hullsFaces += r.path == lp_hullPathFaces ? 1 : 0;
+	check->hullsWelded += r.path == lp_hullPathFaces && r.welded ? 1 : 0;
+	if ( r.path == lp_hullPathReduced )
+	{
+		check->hullsReduced += 1;
+		check->hullReducedLoss += r.volume < cell->volume ? (double)cell->volume - (double)r.volume : 0.0;
+	}
+	check->hullMaxEdges = r.edgeCount > check->hullMaxEdges ? r.edgeCount : check->hullMaxEdges;
+	check->hullMaxOffPlane = lpMaxD( check->hullMaxOffPlane, (double)r.offPlane );
+	check->hullMaxOutside = lpMaxD( check->hullMaxOutside, (double)r.outside );
+	check->hullMaxCut = lpMaxD( check->hullMaxCut, (double)r.cut );
+	double off = fabs( (double)r.volume - (double)cell->volume ) / (double)cell->volume;
+	check->hullMaxVolumeOff = lpMaxD( check->hullMaxVolumeOff, off );
+	lpPhys_DestroyHull( hull );
+}
+
 void lpFractureCheck_Cells( lpFractureCheck* check, lpShape* const* cells, int count )
 {
 	for ( int i = 0; i < count; ++i )
@@ -2037,6 +2081,16 @@ void lpFractureJob_Validate( const lpFractureJob* job, lpFractureCheck* check )
 
 	// d and g: the job's own cells
 	lpFractureCheck_Cells( check, job->cells, job->cellCount );
+
+	// h: the hulls of those that need one
+	for ( int i = 0; i < job->cellCount; ++i )
+	{
+		uint8_t cls = job->cellClass[i];
+		if ( cls == lp_cellKeep || cls == lp_cellLight || cls == lp_cellFull )
+		{
+			lpFractureCheck_Hull( check, job->cells[i] );
+		}
+	}
 
 	for ( int i = 0; i < count; ++i )
 	{

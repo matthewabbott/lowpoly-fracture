@@ -1243,3 +1243,20 @@ simulation, the masonry fix lies between). The tables, the replayed stages and t
   Spark's), step ms avg (worst tick) at 4 workers, base's tree / head: walls 0.58 / 0.75 (4.9 / 5.5), keep 4.77 / 4.67
   (16.9 / 14.7), barrage 6.67 / 6.16 (13.1 / 14.9), siege 11.67 / 9.47 (35.0 / 22.6), town 2.27 / 2.16 (8.2 / 7.1). At
   one worker the siege's worst tick is 36.9 ms against 58.2 and walls' 8.3 against 3.9.
+
+## 2026-11-28 milestone 11a C6a: a hull from the piece's own faces (no hash changes, not yet in the step)
+
+`lpShape_CreateHullWelded` (`src/whull.h`), measured beside the engine's quickhull on every cell that needs a hull
+(256,120 on the twelve rungs, the house, the scripted tower and seven `--growth` cases; a scratch probe on the
+fracture hook, ten at once, so the ratios are the finding). The whole is in `docs/research/m11a-exact-fracture.md`,
+"C6a".
+
+- A hull's build, us a cell, quickhull / from the faces: walls 1.85 / 0.69, keep 2.73 / 0.90, barrage 2.23 / 0.84,
+  siege 2.85 / 0.93, town 1.46 / 0.56, lumber 5.15 / 2.15, tower 3.17 / 1.08, pile 2.00 / 0.71; stone broken ten
+  generations deep 3.5 / 1.2. A third, as the design said, with the weld's plane rule in.
+- The hulls are quickhull's size: edges a cell on siege 24.7 against 24.4, barrage 17.0 against 16.9, lumber 31.2
+  against 29.7. So collision should cost what it does (C6b's ladder will say).
+- The reduced step (never taken on these runs): 0.3 to 2.1 ms for a cell of 104 to 124 vertices.
+- `--check-fractures` builds each cell's hull again for its census: siege's checks take 245 ms for 674 jobs against
+  229 (one worker, three runs each).
+- The step itself is untouched: all 24 hashes of `tools/bench.py --strict-solver` are the same.

@@ -289,7 +289,15 @@ void lpBenchFractures_Print( const lpBenchFractures* bf )
 			c->chipViolations, c->chipMaxTilingError, c->chipMaxOverlap, c->chipMismatches );
 	printf( "          g census of %d cells: ", c->census.shapes );
 	lpPrintCensus( &c->census );
-	printf( "\n          worst jobs (replay with --job k): tiling #%d, overlap #%d, siblings unmatched #%d, near #%d, containment "
+	printf( "\n" );
+	printf( "          h hulls without quickhull (C6), of %d cells that need one: %d from their faces (%d welded), %d reduced "
+			"(%.3g m^3 left out), %d none, %d invalid; most edges %d\n",
+			c->hullCells, c->hullsFaces, c->hullsWelded, c->hullsReduced, c->hullReducedLoss, c->hullsNone, c->hullsInvalid,
+			c->hullMaxEdges );
+	printf( "            a face's vertex off its plane %.3g m, a vertex outside a plane %.3g m, of the cell outside %.3g m, "
+			"volume off %.3g\n",
+			c->hullMaxOffPlane, c->hullMaxOutside, c->hullMaxCut, c->hullMaxVolumeOff );
+	printf( "          worst jobs (replay with --job k): tiling #%d, overlap #%d, siblings unmatched #%d, near #%d, containment "
 			"#%d, first invalid #%d\n",
 			bf->worstTiling, bf->worstOverlap, bf->worstSibling, bf->worstNear, bf->worstContain, bf->firstInvalid );
 	printf( "          by pattern (jobs: max tiling error, max overlap m^3, near sibling faces and their max distance m, max "
@@ -422,6 +430,12 @@ int lpBenchFractures_Counts( const lpBenchFractures* bf, char* text, int size )
 				  "\"chipMismatches\": %d, \"validatorOverflows\": %d, ",
 				  c->chipSets, c->chipViolations, c->chipMaxTilingError, c->chipMaxOverlap, c->chipMismatches,
 				  c->validatorOverflows );
+		lpAppend( &t,
+				  "\"hulls\": {\"cells\": %d, \"faces\": %d, \"welded\": %d, \"reduced\": %d, \"none\": %d, \"invalid\": %d, "
+				  "\"maxEdges\": %d, \"reducedLoss\": %.9g, \"maxOffPlane\": %.9g, \"maxOutside\": %.9g, \"maxCut\": %.9g, "
+				  "\"maxVolumeOff\": %.9g}, ",
+				  c->hullCells, c->hullsFaces, c->hullsWelded, c->hullsReduced, c->hullsNone, c->hullsInvalid, c->hullMaxEdges,
+				  c->hullReducedLoss, c->hullMaxOffPlane, c->hullMaxOutside, c->hullMaxCut, c->hullMaxVolumeOff );
 		lpAppendCensus( &t, "census", &c->census );
 		lpAppend( &t,
 				  ", \"worstJobs\": {\"tiling\": %d, \"overlap\": %d, \"siblings\": %d, \"near\": %d, \"containment\": %d, "

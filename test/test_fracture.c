@@ -4,6 +4,7 @@
 #include "fracture.h"
 #include "test_macros.h"
 #include "test_sim.h"
+#include "whull.h"
 #include "xmerge.h"
 
 #include <limits.h>
@@ -1008,21 +1009,14 @@ static int LargestPiece( const lpWorld* w, uint32_t userId, int depth )
 	return best;
 }
 
-// A stone block broken generation after generation: its largest piece is hit again, eight times over. The keeper merge
-// would let the pieces grow without end (a merged piece's vertex clusters go to its cells, whose merges add more: 122
-// vertices and 183 edges by the seventh generation), past what a physics hull holds, and such a piece turned to dust:
-// stone lost by no rule. The merge refuses a piece of more than LP_MERGE_MAX_EDGES edges, so none is made and none is
-// lost. (lpf_bench --growth measures the same on 200 lineages.)
-static int TestMergedPiecesBounded( void )
+// Stone blocks of 6 by 3 by 3 m, each broken generation after generation: its largest piece is hit again. The hook
+// sees every job with run as its context; reached[d] counts the lineages that ended at generation d.
+static int GrowStone( GrowthRun* run, lpFractureHook* hook, int lineages, int generations, int* reached )
 {
 	enum
 	{
-		lineages = 16,
-		generations = 8,
 		blockUser = 77
 	};
-	GrowthRun run = { 0 };
-	int reached[generations + 1] = { 0 };
 	for ( int lineage = 0; lineage < lineages; ++lineage )
 	{
 		lpWorldDef ld = lpDefaultWorldDef();
@@ -1030,7 +1024,7 @@ static int TestMergedPiecesBounded( void )
 		ld.fullFractureJobsPerStep = ld.maxFractureJobsPerStep; // every job in full
 		Sim s = CreateSimDef( ld, -1 );
 		lpWorld* w = s.world;
-		lpWorld_SetFractureHook( w, GrowthHook, &run );
+		lpWorld_SetFractureHook( w, hook, run );
 		lpPartDef part = lpDefaultPartDef();
 		part.halfExtents = (lpVec3){ 3.0f, 1.5f, 1.5f };
 		part.material = lp_stone;
@@ -1048,17 +1042,17 @@ static int TestMergedPiecesBounded( void )
 		int depth = 0;
 		for ( int generation = 1; generation <= generations; ++generation )
 		{
-			run.generation = generation;
-			run.split = false;
-			for ( int attempt = 0; attempt < 12 && run.split == false; ++attempt )
+			run->generation = generation;
+			run->split = false;
+			for ( int attempt = 0; attempt < 12 && run->split == false; ++attempt )
 			{
-				run.target = LargestPiece( w, blockUser, generation - 1 );
-				if ( run.target < 0 )
+				run->target = LargestPiece( w, blockUser, generation - 1 );
+				if ( run->target < 0 )
 				{
 					break;
 				}
 				// A face chosen by area, hit at its centroid from outside
-				const lpPiece* piece = w->pieces.data + run.target;
+				const lpPiece* piece = w->pieces.data + run->target;
 				const lpShape* shape = piece->shape;
 				float total = 0.0f;
 				for ( int f = 0; f < shape->faceCount; ++f )
@@ -1088,7 +1082,7 @@ static int TestMergedPiecesBounded( void )
 				lpWorld_AddImpact( w, &impact );
 				Run( &s, 3 );
 			}
-			if ( run.split == false )
+			if ( run->split == false )
 			{
 				break;
 			}
@@ -1098,6 +1092,24 @@ static int TestMergedPiecesBounded( void )
 		ENSURE( lpWorld_Validate( w ) );
 		DestroySim( &s );
 	}
+	return 0;
+}
+
+// A stone block broken generation after generation: its largest piece is hit again, eight times over. The keeper merge
+// would let the pieces grow without end (a merged piece's vertex clusters go to its cells, whose merges add more: 122
+// vertices and 183 edges by the seventh generation), past what a physics hull holds, and such a piece turned to dust:
+// stone lost by no rule. The merge refuses a piece of more than LP_MERGE_MAX_EDGES edges, so none is made and none is
+// lost. (lpf_bench --growth measures the same on 200 lineages.)
+static int TestMergedPiecesBounded( void )
+{
+	enum
+	{
+		lineages = 16,
+		generations = 8
+	};
+	GrowthRun run = { 0 };
+	int reached[generations + 1] = { 0 };
+	ENSURE( GrowStone( &run, GrowthHook, lineages, generations, reached ) == 0 );
 
 	int deep = 0;
 	for ( int generation = 6; generation <= generations; ++generation )
@@ -1121,6 +1133,97 @@ static int TestMergedPiecesBounded( void )
 	// No piece of more edges than a physics hull holds, and no stone lost for want of a hull
 	ENSURE( run.maxEdges <= LP_MERGE_MAX_EDGES );
 	ENSURE( run.hullFails == 0 && run.hullFailVolume == 0.0f );
+	return 0;
+}
+
+// What lpShape_CreateHullWelded made of the cells of a run that need a hull (whull.h)
+typedef struct CellHulls
+{
+	GrowthRun growth; // first: GrowStone's context is this
+	int cells;
+	int faces, welded, reduced, none, invalid;
+	int maxEdges;
+	float offPlane, outside, cut; // the largest of each, metres
+	float volumeOff;			  // the largest |hull - cell| / cell
+} CellHulls;
+
+static void CellHullsHook( void* context, const lpFractureJob* job )
+{
+	CellHulls* run = context;
+	GrowthHook( &run->growth, job );
+	for ( int i = 0; i < job->cellCount && job->cellCount >= 2; ++i )
+	{
+		const lpShape* cell = job->cells[i];
+		uint8_t kind = job->cellClass[i];
+		if ( ( kind != lp_cellKeep && kind != lp_cellLight && kind != lp_cellFull ) || lpShape_IsThin( cell ) )
+		{
+			continue;
+		}
+		lpHullReport report;
+		lpPhysHull* hull = lpShape_CreateHullWelded( cell, &report );
+		run->cells += 1;
+		if ( hull == NULL )
+		{
+			run->none += 1;
+			continue;
+		}
+		run->invalid += lpPhys_IsValidHull( hull ) ? 0 : 1;
+		run->faces += report.path == lp_hullPathFaces ? 1 : 0;
+		run->welded += report.welded ? 1 : 0;
+		run->reduced += report.path == lp_hullPathReduced ? 1 : 0;
+		run->maxEdges = report.edgeCount > run->maxEdges ? report.edgeCount : run->maxEdges;
+		run->offPlane = report.offPlane > run->offPlane ? report.offPlane : run->offPlane;
+		run->outside = report.outside > run->outside ? report.outside : run->outside;
+		run->cut = report.cut > run->cut ? report.cut : run->cut;
+		float off = fabsf( report.volume - cell->volume ) / cell->volume;
+		run->volumeOff = off > run->volumeOff ? off : run->volumeOff;
+		lpPhys_DestroyHull( hull );
+	}
+}
+
+static int CheckCellHulls( const char* what, const CellHulls* run )
+{
+	printf( "    %-22s %5d cells: %d from their faces (%d welded), %d reduced, %d none, %d invalid; most edges %d; a face's "
+			"vertex off its plane by %.3f mm, a vertex outside a plane by %.4f mm, of the cell outside by %.4f mm; volume off "
+			"%.1e\n",
+			what, run->cells, run->faces, run->welded, run->reduced, run->none, run->invalid, run->maxEdges,
+			1e3 * (double)run->offPlane, 1e3 * (double)run->outside, 1e3 * (double)run->cut, (double)run->volumeOff );
+	// Every cell has a hull, from its own faces; the hull is the cell to a thousandth of its volume; its planes are
+	// within 10 um of their own vertices (LP_HULL_WELD_PLANE) and the hull is convex to the floats' precision
+	ENSURE( run->cells > 100 && run->none == 0 && run->invalid == 0 );
+	ENSURE( run->faces == run->cells && run->reduced == 0 && run->welded > 0 );
+	ENSURE( run->maxEdges <= LP_PHYS_MAX_HULL_EDGES );
+	ENSURE( run->volumeOff < 1e-3f );
+	ENSURE( run->offPlane <= 1.2f * LP_HULL_WELD_PLANE && run->outside < 2e-5f && run->cut < 2e-5f );
+	return 0;
+}
+
+// The physics hull of milestone 11a's C6, on the cells the engine makes: every cell that needs a hull, of three
+// bombarded scenes and of a stone block broken through eight generations, gets one from its own faces welded
+// (lpShape_CreateHullWelded), none by the reduced step and none without
+static int TestCellHulls( void )
+{
+	const int scenes[3][2] = { { lp_sceneKeep, 4 }, { lp_sceneTown, 3 }, { lp_sceneLumber, 12 } };
+	for ( int k = 0; k < 3; ++k )
+	{
+		CellHulls run;
+		memset( &run, 0, sizeof( run ) );
+		run.growth.target = -1;
+		Sim s = CreateSimWorkers( scenes[k][0], 4 );
+		lpWorld_SetFractureHook( s.world, CellHullsHook, &run );
+		for ( int tick = 0; tick < 300; ++tick )
+		{
+			lpSceneBombard( s.world, scenes[k][0], tick, scenes[k][1] );
+			lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+		}
+		DestroySim( &s );
+		ENSURE( CheckCellHulls( lpSceneName( scenes[k][0] ), &run ) == 0 );
+	}
+	CellHulls run;
+	memset( &run, 0, sizeof( run ) );
+	int reached[9] = { 0 };
+	ENSURE( GrowStone( &run.growth, CellHullsHook, 8, 8, reached ) == 0 );
+	ENSURE( CheckCellHulls( "stone, 8 generations", &run ) == 0 );
 	return 0;
 }
 
@@ -1418,6 +1521,7 @@ int FractureTest( void )
 	RUN_TEST( TestBlastUnderLoad, OUTCOME );
 	RUN_TEST( TestFullJobsShared, MECHANISM );
 	RUN_TEST( TestMergedPiecesBounded, OUTCOME );
+	RUN_TEST( TestCellHulls, MECHANISM );
 	RUN_TEST( TestFractureStatsWorkers, MECHANISM );
 	return 0;
 }
