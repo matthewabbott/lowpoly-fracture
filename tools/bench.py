@@ -6,7 +6,7 @@
   python3 tools/bench.py --update           # record this machine's timings (and new or accepted hashes)
   python3 tools/bench.py --repeat 3         # best of 3 runs per scene (timings are noisy, about +-10% run to run)
   python3 tools/bench.py --strict-solver    # also exit 3 if a stress solver hash changed (for refactors of the solver)
-  python3 tools/bench.py --results DIR --machine potato-pc   # compare lpf_bench --json files run elsewhere
+  python3 tools/bench.py --results DIR --machine potato-pc --commit REV   # lpf_bench --json files run elsewhere
   python3 tools/bench.py --print-commands   # the lpf_bench command line of each rung (to run them elsewhere)
 
 The baseline is two things. Hashes are the same on every machine (determinism), so bench/hashes.json holds one set: a
@@ -217,10 +217,11 @@ def cpu_name():
     return platform.processor() or platform.machine()
 
 
-def update(current, machine, ticks, period, repeat, cpu=None):
+def update(current, machine, ticks, period, repeat, cpu=None, commit='HEAD'):
     """Records the runs' timings as <machine>'s (merged by rung and worker count) and their outcomes as the hashes of
-    their rungs."""
-    commit = lpftools.git('rev-parse', '--short', 'HEAD').strip()
+    their rungs, both stamped with commit (any revision; default HEAD): the commit the measured binaries were built
+    from, which for results from another machine need not be the local HEAD."""
+    commit = lpftools.git('rev-parse', '--short', commit).strip()
     today = datetime.date.today().isoformat()
     hashes = read_json(HASHES) or {'commit': commit, 'date': today, 'ticks': ticks, 'period': period, 'scenes': {}}
     if (hashes['ticks'], hashes['period']) != (ticks, period):
@@ -264,6 +265,7 @@ def main():
     p.add_argument('--machine', default=socket.gethostname(), help='whose timings (default: this host)')
     p.add_argument('--cpu', help="the machine's processor, recorded with --update (default: this host's)")
     p.add_argument('--results', metavar='DIR', help='compare lpf_bench --json files in DIR instead of running')
+    p.add_argument('--commit', default='HEAD', help='what the measured binaries were built from (for --update)')
     p.add_argument('--print-commands', action='store_true')
     p.add_argument('--update', action='store_true')
     p.add_argument('--accept-hashes', action='store_true')
@@ -285,7 +287,7 @@ def main():
         if code:
             print('nothing written')
             return code
-        update(current, a.machine, a.ticks, a.period, a.repeat, a.cpu)
+        update(current, a.machine, a.ticks, a.period, a.repeat, a.cpu, a.commit)
     return code
 
 

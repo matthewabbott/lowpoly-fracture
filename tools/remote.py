@@ -473,7 +473,7 @@ def cmd_bench(args):
     try:
         code = bench.compare(current, short, args.ticks, args.period, args.strict_solver, args.accept_hashes)
         if args.update and code == 0:
-            bench.update(current, short, args.ticks, args.period, args.repeat, cpu=state.get('cpu'))
+            bench.update(current, short, args.ticks, args.period, args.repeat, cpu=state.get('cpu'), commit=sha)
     finally:
         sys.stdout = stdout
     table = f'{short}, commit {tag(sha)} (cross clang-cl), best of {args.repeat}\n' + buf.getvalue()
