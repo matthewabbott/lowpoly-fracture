@@ -1088,3 +1088,16 @@ lumber, tower, ruins and mech are unchanged. Spark, gcc 13.3 `gcc-release`, befo
 - `bench/hashes.json` and `bench/timings/spark-d683.json`: `tools/bench.py --workers 1,2,8 --repeat 3 --accept-hashes
   --update`. 1/4/8 workers agree (`check-determinism.py --scene walls --script scripts/walls_demo.txt`), and
   `check-fractures.py` on walls, keep, town, barrage and siege matches at 1 and 8 workers.
+- The floor machine (potato-pc, i5-4670, cross clang-cl; `tools/remote.py bench potato-pc -c 56a4b01 --workers 1,2,4
+  --repeat 3 --update`, the machine idle), against its timings at 9886aa6 (before the fix). Step avg ms, before / after:
+
+  | rung | 1 worker | 2 workers | 4 workers | p95 at 4 |
+  |---|---|---|---|---|
+  | walls | 0.72 / 0.85 (+19%) | 0.55 / 0.65 (+17%) | 0.50 / 0.58 (+18%) | 1.13 / 1.19 |
+  | keep | 6.77 / 6.78 | 5.36 / 5.38 | 4.75 / 4.77 | 8.71 / 8.68 |
+  | barrage | 10.74 / 13.04 (+21%) | 7.34 / 8.70 (+19%) | 5.93 / 6.67 (+12%) | 9.87 / 10.47 |
+  | siege | 19.25 / 19.37 | 14.02 / 14.14 | 11.65 / 11.67 | 20.70 / 20.74 |
+  | town | 3.92 / 3.70 (-6%) | 2.78 / 2.62 (-6%) | 2.38 / 2.27 (-5%) | 5.24 / 5.16 |
+
+  Every hash equals `bench/hashes.json` (Windows x64 agrees with the Spark). Barrage at 4 workers still fits a 60 Hz
+  frame (p95 10.5 ms); siege remains the floor machine's limit, unchanged by this fix.
