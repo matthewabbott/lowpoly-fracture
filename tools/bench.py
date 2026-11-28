@@ -223,13 +223,21 @@ def cpu_name():
     return platform.processor() or platform.machine()
 
 
+# What a build is made from, for update's '+' (bench/'s JSON files are its output, docs/ and tools/ do not build).
+BUILD_INPUTS = ('src', 'include', 'extern', 'scenes', 'app', 'test', 'bench/*.c', 'bench/*.h', 'cmake',
+                'CMakeLists.txt', 'CMakePresets.json')
+
+
 def update(current, machine, ticks, period, repeat, cpu=None, commit='HEAD', host=None):
     """Records the runs' timings as <machine>'s (merged by rung and worker count) and their outcomes as the hashes of
     their rungs, both stamped with commit (any revision; default HEAD): the commit the measured binaries were built
     from, which for results from another machine need not be the local HEAD. host (a dict: the OS build, test-box
     mode on or off) is recorded beside them; when it differs from what is recorded, the old timings are dropped
-    rather than merged, as times taken under another setup are not comparable."""
-    commit = lpftools.git('rev-parse', '--short', commit).strip()
+    rather than merged, as times taken under another setup are not comparable. Binaries built here from a work tree
+    whose code differs from HEAD are stamped '<HEAD>+': the usual case is a commit that carries its own new hashes,
+    and the plain HEAD would name the commit before it."""
+    dirty = commit == 'HEAD' and lpftools.git('status', '--porcelain', '--', *BUILD_INPUTS).strip()
+    commit = lpftools.git('rev-parse', '--short', commit).strip() + ('+' if dirty else '')
     today = datetime.date.today().isoformat()
     hashes = read_json(HASHES) or {'commit': commit, 'date': today, 'ticks': ticks, 'period': period, 'scenes': {}}
     if (hashes['ticks'], hashes['period']) != (ticks, period):
