@@ -21,6 +21,7 @@ lpf_bench --replay-fractures build/fractures/barrage.lpfr [--job k] --repeat 3
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -123,7 +124,12 @@ def run_growth(exe, workers, out):
         if code == 0 and (len(digests) != 1 or len(set(checked)) != 1):
             verdict = 'NONDETERMINISTIC'
         failed = failed or verdict != 'ok'
-        print(f"  {spec} hit {hit}: {verdict}; {checked[0] if checked else 'nothing checked'}; "
+        # The exact forms past the merge's bound (counted, no fault) and the largest hull, which is what is bounded
+        forms = re.search(r'(\d+) of more than (\d+) edges in their exact form.*the largest physics hull (\d+) edges',
+                          '\n'.join(lines))
+        edges = (f'{forms.group(1)} exact forms of more than {forms.group(2)} edges, the largest hull '
+                 f'{forms.group(3)} edges') if forms else 'no edge counts'
+        print(f"  {spec} hit {hit}: {verdict}; {checked[0] if checked else 'nothing checked'}; {edges}; "
               f"digest {' '.join(sorted(digests))}")
     return failed
 

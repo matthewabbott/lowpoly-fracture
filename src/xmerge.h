@@ -39,6 +39,10 @@
 // in 90,867 jobs got no hull and turned to dust, 1.64 m^3 of stone lost by no rule. With it no cell passes 84 vertices
 // and 126 edges at any generation and nothing is lost; the mean cell and the job's time are what they were. A limit on
 // the two cells' vertices together does not do it (at 96, 64 or 48 clusters still carry cells past 100 vertices).
+// The bound is on the pieces the merge makes, not on every cell: a cell cut plainly from a piece at the bound has the
+// cut's faces more and can pass it (132 edges seen from a piece of 126, the review of 11a). Its hull is asked the hull's
+// own limit after its welds (whull.h), and lpf_bench --growth counts such cells by generation: the largest exact form
+// levels off at this bound from the third or fourth generation on, it does not climb.
 #define LP_MERGE_MAX_EDGES 128
 
 typedef struct lpXMergeStats

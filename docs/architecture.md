@@ -85,7 +85,9 @@ differs.
   lower bound on the hull volume (the solid spanned by the other cell's most distant vertex) rejects pairs that
   cannot fit.
   A merged piece of more than 128 edges is refused (`LP_MERGE_MAX_EDGES`): it is what a physics hull holds, and
-  without it a piece broken again and again grew past it and was lost.
+  without it a piece broken again and again grew past it and was lost. (The bound is on what the merge makes. A cell
+  cut plainly from a piece at the bound can pass it by the faces the cut adds; its hull is made of its faces with
+  their clusters welded and is asked the hull's own limit.)
 - Ejecta chipping (`lpXChipCell`): ghost-sized ejecta are split by the material's `chipSplits` random planes into
   real chips (along the grain for wood, across the pane for glass), so a blast leaves a dirty spray of real
   fragments that land as scrap. Only chips smaller than about 1.5 cm become particles; a sliver left on the piece

@@ -24,7 +24,10 @@ typedef struct lpGrowthRow
 	long keptV, keptF; // the largest piece left, which the next generation hits
 	int keptVMax, keptEMax;
 	double ms, msMax; // the job's CPU time
-	int over;		  // cells of more edges than a hull holds
+	int over;		  // cells of more edges than the merge's bound, in their exact form
+	// Every job made while this generation was (the neighbours' too): the most edges of a cell's exact form, and the
+	// cells past the merge's bound
+	int anyEMax, anyOver;
 } lpGrowthRow;
 
 typedef struct lpGrowth
@@ -33,8 +36,11 @@ typedef struct lpGrowth
 	int generation; // being made
 	int target;		// the piece being hit
 	bool split;
-	// Every job of the runs, the neighbours' too
+	// Every job of the runs, the neighbours' too. `over`: cells of more than LP_MERGE_MAX_EDGES edges in their exact
+	// form, counted and no fault (the bound is on what the merge makes: a plain cut of a piece at the bound adds the
+	// cut's faces to it). What a physics hull holds is asked of the hulls: their most edges, and those past the limit.
 	int jobs, cells, over;
+	int hullEdgesMax, hullsOver;
 	int mergeRefusals, hullFails;
 	int hullsReduced; // hulls made of fewer of their cell's vertices (whull.h's second step): expected none
 	double hullFailVolume, reducedVolume;
@@ -73,6 +79,14 @@ static void lpGrowthHook( void* context, const lpFractureJob* job )
 		int edges = cell->vertexCount + cell->faceCount - 2;
 		g->cells += 1;
 		g->over += edges > LP_MERGE_MAX_EDGES ? 1 : 0;
+		row->anyEMax = edges > row->anyEMax ? edges : row->anyEMax;
+		row->anyOver += edges > LP_MERGE_MAX_EDGES ? 1 : 0;
+		if ( job->hulls[i] != NULL )
+		{
+			int hullEdges = lpPhys_GetHullVertexCount( job->hulls[i] ) + lpPhys_GetHullFaceCount( job->hulls[i] ) - 2;
+			g->hullEdgesMax = hullEdges > g->hullEdgesMax ? hullEdges : g->hullEdgesMax;
+			g->hullsOver += hullEdges > LP_PHYS_MAX_HULL_EDGES ? 1 : 0;
+		}
 		if ( ours )
 		{
 			row->cells += 1;
@@ -263,13 +277,25 @@ int lpBenchGrowth( const char* spec, float radius, float energy, int lineages, i
 	{
 		printf( " %d", stopped[generation] );
 	}
-	printf( "\n  every job of the runs (the neighbours' too): %d jobs, %d cells, %d of more than %d edges; %d merges refused for "
-			"their edges; %d cells without a hull, %.4f m^3 lost by no rule; %d reduced hulls, leaving out %.3g m^3\n",
-			g->jobs, g->cells, g->over, LP_MERGE_MAX_EDGES, g->mergeRefusals, g->hullFails, g->hullFailVolume, g->hullsReduced,
-			g->reducedVolume );
+	printf( "\n  every job's cells by generation (the neighbours' too), the most edges of an exact form:" );
+	for ( int generation = 1; generation <= generations; ++generation )
+	{
+		printf( " %d", g->rows[generation].anyEMax );
+	}
+	printf( "; cells of more than %d:", LP_MERGE_MAX_EDGES );
+	for ( int generation = 1; generation <= generations; ++generation )
+	{
+		printf( " %d", g->rows[generation].anyOver );
+	}
+	printf( "\n  every job of the runs (the neighbours' too): %d jobs, %d cells, %d of more than %d edges in their exact form "
+			"(cut from a piece at the merge's bound); %d merges refused for their edges; the largest physics hull %d edges, %d "
+			"past the %d a hull holds; %d cells without a hull, %.4f m^3 lost by no rule; %d reduced hulls, leaving out %.3g "
+			"m^3\n",
+			g->jobs, g->cells, g->over, LP_MERGE_MAX_EDGES, g->mergeRefusals, g->hullEdgesMax, g->hullsOver, LP_PHYS_MAX_HULL_EDGES,
+			g->hullFails, g->hullFailVolume, g->hullsReduced, g->reducedVolume );
 	printf( "  %d radial jobs, %d cut as a tree of splits (%d cuts refused for a part that is no cell); %d pattern cells dropped\n",
 			g->radialJobs, g->radialTrees, g->cutsRefused, g->cellsDropped );
-	int code = g->over > 0 || g->hullFails > 0 || g->hullsReduced > 0 ? 5 : 0;
+	int code = g->hullsOver > 0 || g->hullFails > 0 || g->hullsReduced > 0 ? 5 : 0;
 	if ( check )
 	{
 		const lpFractureCheck* c = &g->total;

@@ -2875,6 +2875,54 @@ bound for "a pair this close that was refused". Gates as for R3 (the exit check'
 `--check-welds` on walls, keep, barrage and siege exits 0; the catalogue 216 tests, 119 in the contract, 0
 problems).
 
+### The growth check asks the hulls (found while building B1; no hash changes, no engine code)
+
+**What turned up.** With B1 built, the exit check failed on one of its twelve `--growth` cases (plaster, 0.6 m and
+14 kJ): "1 cell of more than 128 edges", with no violation, every hull from its cell's faces and none reduced. The
+cell: in a job of a neighbour of the piece being hit, tenth generation, no merge accepted in the job; its parent has
+84 vertices, 44 faces and 126 edges, inside the bound, and the cell is the parent less four small cells, with 88
+vertices, 46 faces and 132 edges. Its physics hull is its own faces, welded: 55 vertices, 45 faces, 98 edges, of the
+128 a hull holds. Nothing is wrong with the piece or its hull, and B1, which touches no job, only moved the run.
+
+**What was wrong is the check.** `lpf_bench --growth` exited 5 on "a cell of more than `LP_MERGE_MAX_EDGES` edges",
+and F22's test asserted the same of its run (where the largest cell had exactly 128: a knife edge). Both count the
+edges of the exact form and take the merge's bound for a bound on every cell. It never was one: the bound stops the
+merge from making such a piece (`src/xmerge.h`), and a cell cut plainly from a piece at the bound has the cut's
+faces more. The criterion dates from the bound's own commit (9e3f0b0), before C6, when a hull was a quickhull of the
+cell's vertices and the exact form's edges were the hull's. Since C6b a hull is the cell's faces with their clusters
+welded, and what a hull holds is a question about the hull.
+
+**What the check asks now.** `--growth` exits 5 on a physics hull of more edges than a hull holds
+(`LP_PHYS_MAX_HULL_EDGES`, counted on the hull: vertices and faces less two), on a cell without a hull, on a reduced
+hull, and with `--check-fractures` on a violation or a hull not from its cell's faces, as before. The cells past the
+merge's bound in their exact form are counted, and printed by generation beside the largest exact form of every
+job's cells; they are no fault. F22's test asserts the same of its hulls (the largest 105 edges on its run), and
+still that the merge refused at least once, that no cell is without a hull and that no hull is reduced. F22's row,
+`bench/growth.h`, `CLAUDE.md`, `docs/architecture.md` and the bound's comment say what is bounded: the pieces the
+merge makes, and every hull. A rule that refuses a cut whose cell passes the bound was not built (pieces that will
+not break, and hashes).
+
+**Does the exact form grow from generation to generation?** It levels off at the merge's bound and does not climb.
+The largest exact form of any job's cells by generation, in edges, on the twelve cases (200 lineages, the tree
+before B1; no cell past 128 on any):
+
+| case | generations 1 to 10 | the largest hull |
+|---|---|---|
+| stone 6 x 3 x 3 m, 0.6 m and 14 kJ | 78 123 120 128 126 126 126 126 126 126 | 107 |
+| stone, 1.3 m and 70 kJ | 93 123 126 126 126 126 126 126 123 126 | 114 |
+| plaster 3 x 2.8 x 0.3 m, 0.6 m and 14 kJ | 57 90 93 117 120 127 117 126 114 120 | 103 |
+| plaster, 1.3 m and 70 kJ | 42 69 102 96 117 102 87 84 42 45 | 91 |
+| brick 3 x 2.8 x 0.3 m (both hits) | 18 to 24 | 24 |
+| wood 7 x 0.2 x 0.8 m (both hits) | 30 to 66 | 57 |
+| concrete 7 x 0.2 x 6 m (both hits) | 30 to 75 | 58 |
+| glass 3 x 2.8 x 0.3 m (both hits) | 18 to 36 | 36 |
+
+Run to sixteen generations, stone stays at 126 through the tenth and then falls (117, 123, then under 70 as the last
+lineages run out of piece), plaster the same from 127. So the merge fills pieces up to its bound by the third or
+fourth generation and holds them there; a plain cut can then put a cell a few edges over (132 is the one seen, in
+the run B1 makes), and the next merge of such a cell is refused. Only stone and plaster come near: the other
+materials' cells stay under 76 edges. The hulls, welded, stay under 115 of 128.
+
 ## What is left, and the owner's decisions for it (2026-10-07; written down 2026-11-27)
 
 These decisions lived only in a session's private notes until the move to the Spark. Steps C5 to C8 are as planned

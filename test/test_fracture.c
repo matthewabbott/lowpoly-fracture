@@ -1112,7 +1112,8 @@ static int TestFullJobsShared( void )
 typedef struct GrowthRun
 {
 	int jobs, cells;
-	int maxEdges, maxVertices;
+	int maxEdges, maxVertices; // of a cell's exact form
+	int maxHullEdges;		   // of a cell's physics hull, after its welds
 	int mergeRefusals; // merges refused for their piece's edges (LP_MERGE_MAX_EDGES)
 	int hullFails;
 	float hullFailVolume;
@@ -1139,6 +1140,11 @@ static void GrowthHook( void* context, const lpFractureJob* job )
 		run->cells += 1;
 		run->maxEdges = edges > run->maxEdges ? edges : run->maxEdges;
 		run->maxVertices = cell->vertexCount > run->maxVertices ? cell->vertexCount : run->maxVertices;
+		if ( job->hulls[i] != NULL )
+		{
+			int hullEdges = lpPhys_GetHullVertexCount( job->hulls[i] ) + lpPhys_GetHullFaceCount( job->hulls[i] ) - 2;
+			run->maxHullEdges = hullEdges > run->maxHullEdges ? hullEdges : run->maxHullEdges;
+		}
 		if ( job->piece == run->target )
 		{
 			run->cellsAt[run->generation] += 1;
@@ -1257,7 +1263,9 @@ static int GrowStone( GrowthRun* run, lpFractureHook* hook, int lineages, int ge
 // would let the pieces grow without end (a merged piece's vertex clusters go to its cells, whose merges add more: 122
 // vertices and 183 edges by the seventh generation), past what a physics hull holds, and such a piece turned to dust:
 // stone lost by no rule. The merge refuses a piece of more than LP_MERGE_MAX_EDGES edges, so none is made and none is
-// lost. (lpf_bench --growth measures the same on 200 lineages.)
+// lost. (lpf_bench --growth measures the same on 200 lineages.) The bound is on what the merge makes: a cell cut plainly
+// from a piece at the bound can pass it by the faces the cut adds (132 edges seen from a piece of 126, the review of
+// 11a), and its hull, welded, still has room. So what is asked of every cell is asked of its hull.
 static int TestMergedPiecesBounded( void )
 {
 	enum
@@ -1275,10 +1283,11 @@ static int TestMergedPiecesBounded( void )
 		deep += reached[generation];
 	}
 	printf( "    %d lineages of %d generations (%d reached the sixth, %d the eighth): %d jobs, %d cells; the largest %d vertices "
-			"and %d edges (the bound %d); %d merges refused for their edges; %d cells without a hull, %.4f m^3; %d reduced "
-			"hulls; mean cell vertices by generation",
+			"and %d edges (the merge's bound %d), the largest hull %d edges (a hull holds %d); %d merges refused for their "
+			"edges; %d cells without a hull, %.4f m^3; %d reduced hulls; mean cell vertices by generation",
 			lineages, generations, deep, reached[generations], run.jobs, run.cells, run.maxVertices, run.maxEdges,
-			LP_MERGE_MAX_EDGES, run.mergeRefusals, run.hullFails, (double)run.hullFailVolume, run.hullsReduced );
+			LP_MERGE_MAX_EDGES, run.maxHullEdges, LP_PHYS_MAX_HULL_EDGES, run.mergeRefusals, run.hullFails,
+			(double)run.hullFailVolume, run.hullsReduced );
 	for ( int generation = 1; generation <= generations; ++generation )
 	{
 		printf( " %.1f", run.cellsAt[generation] > 0 ? (double)run.verticesAt[generation] / run.cellsAt[generation] : 0.0 );
@@ -1287,9 +1296,9 @@ static int TestMergedPiecesBounded( void )
 	// The lineages go deep, and the rule had work to do
 	ENSURE( deep >= lineages * 3 / 4 );
 	ENSURE( run.mergeRefusals >= 1 );
-	// No piece of more edges than a physics hull holds, no stone lost for want of a hull, and every hull from its
+	// No hull of more edges than a physics hull holds, no stone lost for want of a hull, and every hull from its
 	// cell's own faces (none of fewer of its vertices)
-	ENSURE( run.maxEdges <= LP_MERGE_MAX_EDGES );
+	ENSURE( run.maxHullEdges > 0 && run.maxHullEdges <= LP_PHYS_MAX_HULL_EDGES );
 	ENSURE( run.hullFails == 0 && run.hullFailVolume == 0.0f );
 	ENSURE( run.hullsReduced == 0 );
 	return 0;
