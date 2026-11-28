@@ -8,10 +8,63 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+// The kind of a shared-face bond by the exact planes of its two faces: the face of a that the contact's normal is
+// (the one with the largest patch), and of b's faces that the float test pairs with it the most opposite one.
+static int FaceKind( const lpShape* a, const lpShape* b, float tolerance, const lpContact* contact )
+{
+	lpContact exact;
+	if ( lpShape_ContactExact( a, b, &exact ) && exact.area >= LP_BOND_MIN_AREA )
+	{
+		return lp_faceExact;
+	}
+	int fa = 0;
+	lpVec3 n = contact->normal;
+	while ( fa < a->faceCount - 1 && ( a->faces[fa].plane.normal.x != n.x || a->faces[fa].plane.normal.y != n.y ||
+									   a->faces[fa].plane.normal.z != n.z ) )
+	{
+		fa += 1;
+	}
+	lpPlane planeA = a->faces[fa].plane;
+	int fb = -1;
+	float most = 0.0f;
+	for ( int f = 0; f < b->faceCount; ++f )
+	{
+		lpPlane planeB = b->faces[f].plane;
+		float dot = lpDot( planeA.normal, planeB.normal );
+		if ( dot <= -0.999f && lpAbsFloat( planeA.offset + planeB.offset ) <= tolerance && ( fb < 0 || dot < most ) )
+		{
+			fb = f;
+			most = dot;
+		}
+	}
+	if ( fb < 0 )
+	{
+		return lp_faceTilted;
+	}
+	const lpIPlane* p = a->planes + fa;
+	const lpIPlane* q = b->planes + fb;
+	if ( p->n[0] == -q->n[0] && p->n[1] == -q->n[1] && p->n[2] == -q->n[2] )
+	{
+		// A grid unit along the normal's largest component is that component in d
+		int64_t gap = llabs( (long long)( p->d + q->d ) );
+		int64_t unit = llabs( (long long)p->n[0] );
+		unit = llabs( (long long)p->n[1] ) > unit ? llabs( (long long)p->n[1] ) : unit;
+		unit = llabs( (long long)p->n[2] ) > unit ? llabs( (long long)p->n[2] ) : unit;
+		return gap <= unit ? lp_faceUnit : lp_faceApart;
+	}
+	double u[3] = { (double)p->n[0], (double)p->n[1], (double)p->n[2] };
+	double m[3] = { (double)q->n[0], (double)q->n[1], (double)q->n[2] };
+	double c[3] = { u[1] * m[2] - u[2] * m[1], u[2] * m[0] - u[0] * m[2], u[0] * m[1] - u[1] * m[0] };
+	double sin2 = ( c[0] * c[0] + c[1] * c[1] + c[2] * c[2] ) /
+				  ( ( u[0] * u[0] + u[1] * u[1] + u[2] * u[2] ) * ( m[0] * m[0] + m[1] * m[1] + m[2] * m[2] ) );
+	return sin2 < 1e-12 ? lp_faceTurned : lp_faceTilted;
+}
+
 lpWeldCensus* lpBenchWelds_Begin( lpWorld* world )
 {
 	lpWeldCensus* census = calloc( 1, sizeof( lpWeldCensus ) );
 	census->distance = lpPhys_HullDistance;
+	census->faceKind = FaceKind;
 	lpWorld_SetWeldCensus( world, census );
 	return census;
 }
@@ -26,6 +79,14 @@ static void PrintTally( const lpWeldTally* t, const char* when, bool inStep )
 	const lpWeldStats* s = &t->stats;
 	printf( "        welds %s: %lld pairs tried, %lld by a shared face, %lld examined: %lld welded\n", when, (long long)t->tried,
 			(long long)t->byFace, (long long)t->examined, (long long)t->welds );
+	if ( t->byFace > 0 )
+	{
+		const int64_t* k = t->faceKinds;
+		printf( "          the shared faces by their exact planes: %lld on exactly opposite planes; %lld not (antiparallel a grid "
+				"unit apart %lld, farther apart %lld; tilted by under 1e-6 rad %lld, by more %lld)\n",
+				(long long)k[lp_faceExact], (long long)( t->byFace - k[lp_faceExact] ), (long long)k[lp_faceUnit],
+				(long long)k[lp_faceApart], (long long)k[lp_faceTurned], (long long)k[lp_faceTilted] );
+	}
 	if ( t->examined == 0 )
 	{
 		return;
@@ -109,9 +170,11 @@ int lpBenchWelds_Counts( const lpWeldCensus* census, char* out, int capacity )
 		const lpWeldTally* t = census->at + c;
 		const lpWeldStats* s = &t->stats;
 		at = Put( out, capacity, at,
-				  "%s\"%s\": {\"tried\": %lld, \"byFace\": %lld, \"examined\": %lld, \"welds\": %lld, \"missed\": %lld, "
-				  "\"gjkTwoAnswers\": %lld, \"bins\": [",
-				  c == 0 ? "" : ", ", c == 0 ? "creation" : "step", (long long)t->tried, (long long)t->byFace, (long long)t->examined,
+				  "%s\"%s\": {\"tried\": %lld, \"byFace\": %lld, \"faceKinds\": [%lld, %lld, %lld, %lld, %lld], \"examined\": %lld, "
+				  "\"welds\": %lld, \"missed\": %lld, \"gjkTwoAnswers\": %lld, \"bins\": [",
+				  c == 0 ? "" : ", ", c == 0 ? "creation" : "step", (long long)t->tried, (long long)t->byFace,
+				  (long long)t->faceKinds[lp_faceExact], (long long)t->faceKinds[lp_faceUnit], (long long)t->faceKinds[lp_faceApart],
+				  (long long)t->faceKinds[lp_faceTurned], (long long)t->faceKinds[lp_faceTilted], (long long)t->examined,
 				  (long long)t->welds, (long long)t->missed, (long long)t->gjkTwoAnswers );
 		for ( int b = 0; b < LP_WELD_BINS; ++b )
 		{

@@ -2498,6 +2498,86 @@ stay anchored, which pieces weld are decided on integers. What is left in floats
 pieces is choice (the draws, the plan, the fates of cells on canonical floats) and, in bonding, the face test
 between former neighbours (`lpShape_Contact` in `lpTryBond`), which C8d measures.
 
+### C8d: the face test between former neighbours, measured; nothing built (2026-11-28; no hash changes)
+
+The question left from C7 and put by the plan's item (5): `lpTryBond` asks `lpShape_Contact` first, a float test (a
+face of each with normals opposite within 2.6 degrees, offsets within 2 mm, a patch of 1 cm^2 or more), and 804 of
+the 9,046 shared faces the ten scenes are made with are not on exactly opposite planes. Two rules on authored input
+were to be measured, and built only if they left `lpTryBond` asking two exact pieces the exact contact alone.
+
+**The census.** `lpf_bench --check-welds` now also sorts every shared-face bond by the exact planes of its two faces
+(`lpFaceKind`, `src/world.h`; the sorting is the bench's, handed to the census like the true distance: it counts and
+decides nothing, and the counts are the same at 1 and 8 workers). As the code is, 600 ticks:
+
+| rung | when made: shared faces | not on one plane (a unit apart, turned) | in the step: shared faces | not on one plane (a unit apart, turned, tilted) | in the step with both rules below: not on one plane |
+|---|---|---|---|---|---|
+| walls | 51 | 0 | 553 | 4 (0, 0, 4) | 4 |
+| town | 2,807 | 132 (20, 112) | 2,635 | 273 (58, 215, 0) | 3 |
+| lumber | 86 | 0 | 44 | 0 | 0 |
+| tower | 167 | 0 | 1,160 | 11 (0, 0, 11) | 0 |
+| ruins | 20 | 0 | 27 | 0 | 0 |
+| yard | 20 | 0 | 75 | 0 | 0 |
+| keep | 5,764 | 672 (672, 0) | 4,399 | 0 | 0 |
+| barrage | the town's | | 6,743 | 701 (127, 563, 11) | 3 |
+| siege | the keep's | | 9,413 | 22 (7, 0, 15) | 13 |
+| track | 92 | 0 | 65 | 0 | 0 |
+| pile, mech | 0, 39 | 0 | 0 | 0 | 0 |
+| all | 9,046 | 804 (692, 112) | 25,114 | 1,011 (192, 778, 41) | 23 of 24,836 |
+
+"A unit apart": exactly antiparallel planes one grid unit apart (two authored parts, each rounded to the grid on its
+own; and their cells later). "Turned": tilted by under 1e-6 rad, in fact by 2^-23 (a part turned a quarter turn,
+whose quaternion in floats gives an axis like (1, 0, -1.2e-7); the 23 bits of the snapped normal keep that last
+bit). "Tilted": by more, 0.010 to 2.5 degrees on these runs. So the step has what creation has not: 41 bonds between
+faces that are not parallel at all, on rungs with no fault in their authored parts (walls, tower).
+
+**The two rules, applied in a scratch build** (not in the tree):
+
+- *A turned box's normal near an axis snaps to it:* a component under 2^-20 of the largest is zero. 1,280 normals on
+  the town, 60 on the tower, 24 on the mech. It fixes all 112 turned pairs (the town's 132 become 20 a unit apart)
+  and changes the hashes of town, barrage and tower (the mech's are the same: its snapped components rounded to zero
+  already).
+- *Of two antiparallel planes a grid unit apart between parts of one object, the later part takes the earlier one's*
+  (integer compare, in part order; the part is rebuilt from its planes): 280 planes on the keep, all 672 fixed; with
+  the first rule 14 planes on the town. It changes keep, siege, town and barrage.
+- *Both:* none of the 9,046 shared faces at creation is off its plane, on all ten scenes. None of the 804 lies
+  between parts of different objects (`lpTryBond` pairs pieces of one body only), so rules at creation reach them
+  all. No kit needs to be put on the grid.
+- *In the step, with both:* 23 of 24,836 shared-face bonds are still not on one plane (other runs of the same rungs,
+  since the hashes move): walls 4, siege 13, barrage 3, town 3. 21 are tilted, by 0.010 to 2.5 degrees; 2 are
+  exactly antiparallel and 17 grid units (0.26 mm) apart, a cell's cut face that close inside its part's end,
+  against the neighbouring part.
+
+**What the tilted ones are.** Every one, with the rules and without (all 41), joins two cells of ONE authored part,
+of different generations, in stone or plaster, and one of the two faces has a normal whose largest component is a
+power of two: a plane made by snapping, where a Voronoi cell's own cut faces are bisectors of grid points with small
+normals. That is the keeper merge's bridge (`lpIPlane_MakeSupport` in `xmerge.c`): a merged keeper is the convex
+hull of its cells, the faces the cells do not supply are snapped support planes of that hull, and such a face leans
+over the neighbour it faces instead of lying on the bisector between them. When the keeper breaks later, its
+children carry that face and are tried against the keeper's former neighbours. Checked by switching the merge off in
+the scratch build: without it no tilted pair is left on any rung (walls 0 of 821, tower 0 of 2,621, siege 0 of
+13,828, barrage 0 of 9,379), and with both rules as well no shared face at all is off its plane on the twelve rungs
+(0 of about 38,000 in the step).
+
+No rule at creation can reach these: the two planes are made in the step, from different points, and are different
+planes by construction. An exact rule for them would be a rule of the merge (a keeper that does not reach into a
+cell it does not take: the owner's open question on the merge's overlap at birth, "What is left"), which 11a does
+not build.
+
+**What the float test does for them.** As the code is, the 41 bonds (walls 4, tower 11, barrage 11, siege 15, of
+25,114 in the step) have patches of 0.04 to 0.11 m^2 on average by rung, 3.3 m^2 in all. Every one of the 41 pairs
+would be welded by the exact weld test if the face test refused it, at the weld's nominal area (4.1 m^2 in all). So
+the tolerance decides the kind and the area of 41 bonds in 25,114, never whether two pieces hold together; nothing
+in these numbers says it matters to the stress solver, and no change is proposed for it.
+
+**So nothing is built, by the rule set for it.** The two rules fix all 804, but they do not leave `lpTryBond` with
+the exact contact alone: dropping the float test would turn the step's tilted face bonds into welds on walls and
+tower too (a change of hashes beyond keep, town, barrage and siege, which was the other limit), and keeping it
+leaves the tolerance in place with nothing reading the 804's new exactness. `lpShape_Contact` in `lpTryBond`
+(normals within 2.6 degrees, offsets within 2 mm; the 1 cm^2 is `LP_BOND_MIN_AREA`, a rule on a measured patch) is
+the one tolerance left in 11a, in bonding and not in fracture, and its numbers are as they were. The two creation
+rules stay measured here for whoever answers the merge's question: with a merge that bridges nothing over a
+neighbour, they are what completes bonding by exact plane.
+
 ## What is left, and the owner's decisions for it (2026-10-07; written down 2026-11-27)
 
 These decisions lived only in a session's private notes until the move to the Spark. Steps C5 to C8 are as planned
@@ -2568,6 +2648,11 @@ fallback, quickhull out of the step for exact shapes.
 - **C6b, done 2026-11-28 (every hash changed):** `lpShape_CreateHull` takes that path for exact shapes, cells and
   authored parts alike; no hull reduced, none refused, the hull stage at 40% of its cost. "C6b" above, with the
   evidence the review asked for.
+- **Left by C8d, with the merge's question:** the float face test between former neighbours stays in `lpTryBond`.
+  What keeps it is the keeper merge's bridged faces (41 tilted bonds of 25,114 in the step on the ladder, "C8d"
+  above); with a merge that bridges nothing over a neighbour, two measured rules on authored input (a turned normal
+  near an axis snapped to it; of two antiparallel planes a unit apart in one object, the later part takes the
+  earlier one's) would leave every shared face on one exact plane.
 - **Left by C8b, for milestone 12:** what slides on its hull across a seam between static pieces can catch on it
   (the ghost edge; "C8b, after the commit" above, catalogue S15, the roadmap's milestone 12). Not an 11a item: the
   seam between two ground objects is no worse than the seam between two parts of one.
@@ -2624,8 +2709,11 @@ hashes, and the lead's answers at its end). The commits:
 - C8c, done 2026-11-28 ("C8c" above): which kept cells stay anchored, by the exact plane (the piece carries its
   anchor as an `lpIPlane`). All 24 hashes change in state, for the field's form; no decision, solver hash or count
   changes.
-- C8d: authored parts' shared faces, measured; built only if two rules at creation fix all 804, else the float
-  face test in `lpTryBond` is recorded as the one tolerance left, in bonding.
+- C8d, done 2026-11-28, no hash changes ("C8d" above): authored parts' shared faces measured, and nothing built. Two
+  rules at creation fix all 804, but in the step 41 of 25,114 shared-face bonds join faces that are not parallel (a
+  face the keeper merge bridged against a neighbour's own), which no rule at creation reaches. The float face test
+  in `lpTryBond` (`lpShape_Contact`: 2.6 degrees, 2 mm) is the one tolerance left, in bonding; `--check-welds`
+  counts what it takes.
 - C8e: the exit check (twelve rungs, S5's script and `--growth` at 1 and 8 workers, the recorded jobs replayed on
   the other machines, the long fuzzes, a CI leg), the record, the perf log; then the review: Fable plus a second
   reviewer.

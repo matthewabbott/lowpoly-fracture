@@ -388,10 +388,26 @@ typedef struct lpWeldPair
 	float distance; // metres
 } lpWeldPair;
 
+// How the two faces of a shared-face bond lie by their exact planes. lpTryBond's face test is in floats
+// (lpShape_Contact: normals opposite within 2.6 degrees, offsets within 2 mm), so it also takes faces that are not on
+// one plane: the census counts which.
+typedef enum lpFaceKind
+{
+	lp_faceExact,	 // on exactly opposite planes: what lpShape_ContactExact takes
+	lp_faceUnit,	 // exactly antiparallel, a grid unit apart: two authored parts, each rounded to the grid on its own
+	lp_faceApart,	 // exactly antiparallel, farther apart: across a sliver that became dust
+	lp_faceTurned,	 // tilted by under 1e-6 rad: an authored quarter turn whose quaternion is rounded in floats
+	lp_faceTilted,	 // tilted by more: a face a keeper merge bridged, against a neighbour's own
+	LP_FACE_KINDS
+} lpFaceKind;
+
 typedef struct lpWeldTally
 {
 	int64_t tried;	  // pairs whose bounds come within the margin
 	int64_t byFace;	  // bonded by a shared face
+	// The shared faces by the exact planes of the two faces with the largest patch (lpWeldCensus.faceKind; all zero
+	// without it): on exactly opposite planes, or how they miss that (lpFaceKind)
+	int64_t faceKinds[LP_FACE_KINDS];
 	int64_t examined; // the rest, asked the weld test
 	int64_t welds;	  // of them, welded
 	int64_t bins[LP_WELD_BINS]; // the welds by true distance
@@ -415,6 +431,9 @@ typedef struct lpWeldCensus
 	// The distance between the hulls of two point sets, for the bins of true distance: the tool's (Box3D's GJK, from
 	// the backend's extras). NULL: every pair counts as touching.
 	float ( *distance )( const lpVec3* a, int countA, const lpVec3* b, int countB );
+	// The kind (lpFaceKind) of a bond the float face test just made between two shapes, by their exact planes: the
+	// tool's. NULL: not counted.
+	int ( *faceKind )( const lpShape* a, const lpShape* b, float tolerance, const lpContact* contact );
 	lpWeldTally at[2]; // when an object is made, and in the step (a fractured piece's children against its neighbours)
 	// Set by the step around its calls: 0 outside it, else 1 + how the parent was bonded to the neighbour (lpBond.weld)
 	int parent;

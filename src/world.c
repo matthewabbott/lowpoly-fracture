@@ -791,7 +791,12 @@ void lpTryBond( lpWorld* w, int a, int b )
 		lpAddBond( w, a, b, &contact, joint );
 		if ( census != NULL )
 		{
-			census->at[census->parent != 0 ? 1 : 0].byFace += 1;
+			lpWeldTally* tally = census->at + ( census->parent != 0 ? 1 : 0 );
+			tally->byFace += 1;
+			if ( census->faceKind != NULL )
+			{
+				tally->faceKinds[census->faceKind( pa->shape, pb->shape, tolerance, &contact )] += 1;
+			}
 		}
 		return;
 	}
