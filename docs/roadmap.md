@@ -1025,6 +1025,32 @@ A scripted, seeded headless run, so the score is repeatable.
 **Output:** a report in the style of milestone 7's (`docs/research/`), with a recommendation and a prototype plan for
 the creatures milestone.
 
+### The crawl with one leg left on a side
+
+A mech that has lost two legs on one side (catalogue R9: the right front and rear of the hexapod) cannot walk: no
+foot lifts without tipping it over. What it does then is not reliable. The gait calls it stuck when it is told to
+move and makes under a tenth of the speed asked for 90 steps on end (`lpGaitDef.stallPace`, `stallTicks`), and a
+stuck mech crawls on its belly. Until milestone 11a's C6b it stalled, crawled and made 0.09 to 0.20 m/s; since
+then (a box's physics hull has its points and planes in another order) one lurch every second or so starts the count
+again, it never gets stuck, and it goes crabwise on its feet: 2.0 to 2.6 m sideways in 10 s and no headway, from 16
+starting places of 16.
+
+Tried at C6b and not taken, a stall judged over a window: while told to move, the torso's speed along the velocity
+asked and the speed asked are each summed over `stallTicks` steps, and at the end of each such window the mech is
+stuck if the first sum is no more than `stallPace` of the second (the sums start again with each window, and when
+it stands still or its able legs change). That sets the mech on its belly at step 179 in every run, with either
+kind of hull. But the crawl is the weak part, not the stall: with one leg on a side it lurches, single seconds from
++0.4 to -0.75 m, and over 10 s it makes over 0.02 m/s in 57 of 64 starting places and goes backward in the rest
+(medians 0.07 and 0.11 m/s); over 30 s it gains ground in 63 and 62 of 64 (median 0.20 m/s). And a window is more
+eager than a count: a five-legged mech, which stalls for a second or two now and then, was called stuck in 7 of 64
+places with quickhull's boxes and crawled at 0.17 to 0.32 m/s where it had walked at 0.5 to 0.96, and the mech on
+four legs with two opposite ones off crawled in every run (0.01 to 0.21 m/s) where it had walked in some.
+
+So the work is a crawl that holds its ground between pulls with one leg on a side (which feet pull, what the belly
+does while they reach), and only then a stall rule that sends the mech to it; a stall rule alone does not give
+headway. For the creatures milestones (6's follow-ups, 19) or whenever the walker is next worked on. Probes that
+measured this are not in the repository; the numbers are from 64 starting places within a metre, 10 and 30 s each.
+
 ### A tower that falls toward its cut
 
 A dry-laid tower struck with a felling cut comes down, but not reliably toward the cut (catalogue S5; ten blocks to a

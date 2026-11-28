@@ -864,9 +864,10 @@ static void PrintHobble( const char* what, Hobble h, float intact )
 			100.0f * h.speed / intact, h.drift, 57.29578f * h.tiltRms, 57.29578f * h.worstTilt, h.height, h.able, h.crawling ? ", crawling" : "" );
 }
 
-// It keeps walking on five legs and on four with two opposite legs off, and drags itself on three. With two off one
-// side one leg is left there and no foot lifts without tipping it over: it stays up and keeps moving, forward on its
-// belly or crabwise on its feet, and which of the two is not promised (below)
+// It keeps walking on five legs, keeps going on four with two opposite legs off (walking, or on its belly when it
+// stalls), and drags itself on three. With two off one side one leg is left there and no foot lifts without tipping
+// it over: it stays up and keeps moving, forward on its belly or crabwise on its feet, and which of the two is not
+// promised (below; docs/catalogue.md, R9, has what was tried)
 static int TestRigLosesLegs( void )
 {
 	Hobble intact = WalkDamaged( HarmNone, 600 );

@@ -1732,9 +1732,8 @@ stands where the cells do.
   feet and goes crabwise, 2.0 to 2.6 m across in 10 s and 0.03 m/s backward, in all 16. Quickhull for the authored
   parts alone puts the old behaviour back, and the parts are boxes whose hulls differ only in the order of their
   vertices. So which regime the four-leg gait falls into hangs on contact detail: `gait.c` counts a stall in
-  consecutive ticks, and one lurch while stepping starts the count again. The clause is reworded for now (it stays
-  up and moves, forward or crabwise); the lead's ruling is that crabwise is not walking, and the stall is to be
-  judged over a window in the next commit, with the clause put back.
+  consecutive ticks, and one lurch while stepping starts the count again. The clause is reworded (it stays up and
+  moves, forward or crabwise). A stall judged over a window was tried next and not taken ("What is left").
 - `TestLockstepPair` and `lpf_bench --inject-desync` nudged the first moving piece of debris by one ulp; that is now
   a piece sliding to rest, whose ulp rounds away in the next step, leaving no desync to find. They nudge the
   fastest piece instead, and the test says so when the two worlds are the same again a step after the nudge.
@@ -1814,8 +1813,14 @@ fallback, quickhull out of the step for exact shapes.
     cover any part of an ejected cell but its centre): 6% of the contact points between one job's cells at birth
     are deeper than 5 mm, up to a metre. It is the overlap at birth that is left, the hulls have none. A merge that
     refuses a piece reaching into a cell it does not take would end it, at the price of the look and every hash.
-  - R9: a mech with two legs off one side makes headway only when it stalls long enough to crawl; the stall is to
-    be judged over a window of ticks (the commit after C6b).
+  - R9: a mech with two legs off one side makes headway only when it stalls long enough to crawl, and since C6b it
+    does not stall. A stall judged over a window (the headway of 90 steps summed, in place of 90 stalled steps on
+    end) was tried the same night and refused by the lead: it sets the mech on its belly at step 179 every time,
+    with the face hulls and with quickhull for the authored parts alike, but the crawl itself nets about nothing
+    in 10 s (over 0.02 m/s in 57 of 64 starting places in each; over 30 s in 63 and 62), and it made a five-legged
+    mech crawl in 7 of 64 places with quickhull's boxes (0.17 to 0.32 m/s, under the quarter of its pace R9
+    asks). So R9 keeps its wording of C6b, its row carries the numbers, and the crawl is a roadmap item ("The
+    crawl with one leg left on a side"), outside 11a.
   - V10: a pass over the crates' wreckage at 14 m/s tears a wheel or two off a car (14 cars of 150 perturbed
     passes, before C6b and after alike); the outcome asks for two cars of three until that is looked at.
   - The squeezed block again (S5's seed 83 of the fifth set; a wheel under its own car on the track): roadmap,
