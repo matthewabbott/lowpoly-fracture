@@ -6,7 +6,7 @@
 
 --period N also bombards the scene every N ticks (lpSceneBombard). The bench replays a script exactly as the sandbox
 does (same world settings, same order of events), so its hashes match the sandbox's --hash-log. Exit 1 when lpf_bench
-fails, 2 when the worker counts diverge. Logs in build/determinism/.
+fails, 2 when the worker counts diverge. Logs in build/determinism/ (--out DIR elsewhere).
 """
 import argparse
 import os
@@ -33,11 +33,13 @@ def main():
     p.add_argument('--ticks', type=int, default=240)
     p.add_argument('--period', type=int, default=0)
     p.add_argument('--preset', default=lpftools.default_preset())
+    p.add_argument('--out', metavar='DIR', default=os.path.join(lpftools.ROOT, 'build', 'determinism'),
+                   help='where the hash logs go (default build/determinism; two runs at once need two)')
     a = p.parse_args()
 
     exe = lpftools.need_binary(a.preset, 'lpf_bench')
+    out = os.path.abspath(a.out)
     os.chdir(lpftools.ROOT)
-    out = os.path.join('build', 'determinism')
     prefix = f'{out}/hash_{a.scene}'
     args = [exe, '--scene', a.scene, '--ticks', str(a.ticks), '--period', str(a.period), '--workers', '1,4,8',
             '--hash-log', prefix]

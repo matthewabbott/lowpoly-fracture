@@ -79,6 +79,19 @@ def msvc_env():
     _prepend_path(extra)  # vcvars rewrites PATH: our tools go back in front
 
 
+def tool(name):
+    """tools/<name>.py as a module (by path: the repository's bench/ directory would otherwise shadow bench.py as a
+    namespace package, and some tools' names have hyphens)."""
+    import importlib.util
+    path = os.path.join(ROOT, 'tools', name + '.py')
+    spec = importlib.util.spec_from_file_location('lpf_tool_' + name.replace('-', '_'), path)
+    if spec is None or spec.loader is None:
+        sys.exit(f'{path} not found')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def git(*args):
     return subprocess.run(['git', *args], cwd=ROOT, capture_output=True, text=True, check=True).stdout
 

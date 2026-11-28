@@ -56,11 +56,15 @@ def is_timing(key):
     return 'Ms' in key or key.startswith('over')
 
 
+def rungs(scenes=SCENES, period=12):
+    """[(rung, scene, period)]: the ladder (tools/check-fractures.py and tools/check.py read it from here)."""
+    return [(rung, *RUNGS.get(rung, (rung, period))) for rung in scenes]
+
+
 def commands(scenes=SCENES, workers='1,8', ticks=600, period=12):
     """[(rung, [lpf_bench arguments])], without --json: the caller adds --json <dir>/<rung>.json."""
     out = []
-    for rung in scenes:
-        scene, every = RUNGS.get(rung, (rung, period))
+    for rung, scene, every in rungs(scenes, period):
         out.append((rung, ['--scene', scene, '--workers', workers, '--ticks', str(ticks), '--period', str(every)]))
     return out
 

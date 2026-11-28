@@ -3,14 +3,15 @@
 
   python3 tools/check-fractures.py               # keep, barrage, siege, town: two tables; JSON in build/fractures/
   python3 tools/check-fractures.py --record      # also each rung's recording, build/fractures/<rung>.lpfr
+  python3 tools/check-fractures.py --rungs siege --growth 3 --out DIR   # some rungs and growth cases, output in DIR
   python3 tools/check-fractures.py --strict      # fail on any exactness violation (from C5)
   python3 tools/check-fractures.py --all --strict   # milestone 11a's exit check: the twelve rungs of the ladder, S5's
                                                  # script, and blocks broken generation after generation (--growth)
 
-Rungs as in tools/bench.py: keep (the keep, a blast every 12 ticks), barrage (town every 3), siege (keep every 4), town
-(every 12). Fails on a crash, on worker counts whose hashes differ (exit 2) or whose fracture counts differ (exit 6),
-on a cell that needs a physics hull and gets none or an invalid one from its own faces (C6, src/whull.h), and, with
---strict, on an exactness violation (exit 5) or a hull that had to be reduced.
+Rungs from tools/bench.py (the one list): keep (the keep, a blast every 12 ticks), barrage (town every 3), siege (keep
+every 4), town (every 12). Fails on a crash, on worker counts whose hashes differ (exit 2) or whose fracture counts
+differ (exit 6), on a cell that needs a physics hull and gets none or an invalid one from its own faces (C6,
+src/whull.h), and, with --strict, on an exactness violation (exit 5) or a hull that had to be reduced.
 --all adds the other rungs of the ladder, the tower felled by its script (s5: scripts/tower_topple.txt, nothing else
 fired) and lpf_bench --growth --check-fractures on stone, plaster, brick, wood, concrete and glass at both hits (200
 lineages of 10 generations each: every job validated, every hull from its cell's faces, the same jobs at each worker
@@ -28,11 +29,12 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lpftools  # noqa: E402
 
-# rung: (scene, a blast every so many ticks, a script or None)
-RUNGS = {'keep': ('keep', 12, None), 'barrage': ('town', 3, None), 'siege': ('keep', 4, None),
-         'town': ('town', 12, None), 'track': ('track', 30, None), 'mech': ('mech', 30, None),
-         's5': ('tower', 0, 'scripts/tower_topple.txt')}
-ALL = 'walls,town,pile,lumber,tower,ruins,yard,keep,barrage,siege,track,mech,s5'
+bench = lpftools.tool('bench')  # the ladder's rungs have one source: tools/bench.py
+
+# rung: (scene, a blast every so many ticks, a script or None): the ladder's, and S5's script
+RUNGS: dict[str, tuple[str, int, str | None]] = {rung: (scene, period, None) for rung, scene, period in bench.rungs()}
+RUNGS['s5'] = ('tower', 0, 'scripts/tower_topple.txt')
+ALL = ','.join(RUNGS)
 # --growth: material:x,y,z, hit radius,energy (bench/growth.h)
 GROWTH = [('stone:6,3,3', '0.6,14000'), ('stone:6,3,3', '1.3,70000'), ('plaster:3,2.8,0.3', '0.6,14000'),
           ('plaster:3,2.8,0.3', '1.3,70000'), ('brick:3,2.8,0.3', '0.6,14000'), ('brick:3,2.8,0.3', '1.3,70000'),
@@ -101,13 +103,14 @@ def run_rung(exe, rung, workers, ticks, record, strict, out):
     return runs, failed
 
 
-def run_growth(exe, workers, out):
-    """lpf_bench --growth --check-fractures on each case; True if one failed. A line a case."""
+def run_growth(exe, workers, out, cases):
+    """lpf_bench --growth --check-fractures on each case (indices into GROWTH); True if one failed. A line a case."""
     failed = False
     print()
     print('blocks broken generation after generation (lpf_bench --growth --check-fractures; 200 lineages, 10 '
           'generations)')
-    for k, (spec, hit) in enumerate(GROWTH):
+    for k in cases:
+        spec, hit = GROWTH[k]
         path = os.path.join(out, f'growth{k}.txt')
         args = [exe, '--growth', spec, '--hit', hit, '--workers', workers, '--check-fractures']
         try:
@@ -141,12 +144,23 @@ def main():
     p.add_argument('--workers', default='1,8')
     p.add_argument('--ticks', type=int, default=600)
     p.add_argument('--preset', default=lpftools.default_preset())
-    p.add_argument('--record', action='store_true', help='also write build/fractures/<rung>.lpfr')
+    p.add_argument('--record', action='store_true', help='also write <out>/<rung>.lpfr')
+    p.add_argument('--growth', metavar='CASES', default='',
+                   help="the --growth cases to run: 'all' or indices into GROWTH (0-11; --all runs all)")
+    p.add_argument('--out', metavar='DIR', default=os.path.join(lpftools.ROOT, 'build', 'fractures'),
+                   help="where the JSON, the bench's summaries and the recordings go (default build/fractures; "
+                        'two runs at once need two)')
     p.add_argument('--strict', action='store_true', help='fail on exactness violations (report only by default)')
     a = p.parse_args()
 
     exe = lpftools.need_binary(a.preset, 'lpf_bench')
-    out = os.path.join(lpftools.ROOT, 'build', 'fractures')
+    out = os.path.abspath(a.out)
+    try:
+        growth = list(range(len(GROWTH))) if a.all or a.growth == 'all' else [int(k) for k in a.growth.split(',') if k]
+    except ValueError:
+        growth = [-1]
+    if any(not 0 <= k < len(GROWTH) for k in growth):
+        sys.exit(f"--growth: 'all' or cases 0 to {len(GROWTH) - 1}")
     try:
         os.makedirs(out, exist_ok=True)
     except OSError as e:
@@ -214,10 +228,10 @@ def main():
                              g(h.get('reducedLoss', 0.0), 3), h['maxEdges'],
                              f"{1000.0 * h['maxOffPlane']:.4f}", f"{1000.0 * h['maxOutside']:.4f}",
                              f"{1000.0 * h['maxCut']:.4f}", g(h['maxVolumeOff'], 2)))
-    if a.all:
-        failed = run_growth(exe, a.workers, out) or failed
+    if growth:
+        failed = run_growth(exe, a.workers, out, growth) or failed
     print()
-    rel = os.path.relpath(out, lpftools.ROOT)
+    rel = os.path.relpath(out, lpftools.ROOT) if out.startswith(lpftools.ROOT + os.sep) else out
     print(f"JSON and the bench's own summaries: {rel}/<rung>.json, {rel}/<rung>.txt"
           + (f'; recordings: {rel}/<rung>.lpfr' if a.record else ''))
     return 1 if failed else 0

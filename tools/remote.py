@@ -38,7 +38,6 @@ import argparse
 import base64
 import datetime
 import glob
-import importlib.util
 import io
 import json
 import os
@@ -527,17 +526,9 @@ def quiet_check(host, limit):
     return state
 
 
-def bench_module():
+def bench_module() -> Any:
     """tools/bench.py (the ladder, bench/hashes.json, bench/timings/<machine>.json) as a module."""
-    # By path: the repository's bench/ directory would otherwise shadow it as a namespace package
-    path = os.path.join(ROOT, 'tools', 'bench.py')
-    sys.path.insert(0, os.path.dirname(path))  # for its own import of lpftools
-    spec = importlib.util.spec_from_file_location('lpf_bench_tool', path)
-    if spec is None or spec.loader is None or not os.path.exists(path):
-        die(12, 'tools/bench.py is needed for the ladder')
-    module: Any = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return lpftools.tool('bench')
 
 
 def cmd_bench(args):
