@@ -1056,3 +1056,35 @@ Step avg ms, 600 ticks, best of 3:
 - Sanitizers now run here: `gcc-asan` and `clang-asan` (ASan + UBSan, undefined behaviour fatal) pass every test
   after three guards against NULL into `memmove`/`memcpy`/`memset` for empty arrays (hashes unchanged). gcc's
   use-after-return fake stacks are off: they spin forever on ARM64 in the hash's parallel rehash.
+
+## 2026-11-27 milestone 11a: the masonry fix (band zones)
+
+The masonry pattern now breaks a brick wall in two noisy ovals on its course grid (loose bricks inside, bonded bands
+of three to six bricks cracked around them, nothing cut beyond), and a plan over the 128-cell limit leaves whole
+courses to be refractured at once instead of losing cells (docs/research/m11a-exact-fracture.md, "The masonry fix").
+Hashes change on purpose: walls, town, barrage, yard and track (every rung with brick walls); keep, siege, pile,
+lumber, tower, ruins and mech are unchanged. Spark, gcc 13.3 `gcc-release`, before 3f0a1ee and after interleaved
+(`build/masonry/ab.py`: each rung before then after, best of 3), 600 ticks. Step avg ms, before / after:
+
+| rung | 1 worker | 2 workers | 8 workers | max pieces | p95 at 8 |
+|---|---|---|---|---|---|
+| walls | 0.39 / 0.47 (+20%) | 0.41 / 0.43 (+6%) | 0.36 / 0.39 (+8%) | 1229 / 1492 | 0.77 / 0.83 |
+| keep | 3.57 / 3.54 | 2.81 / 3.22 (noise: same hash) | 2.89 / 2.98 | 4188 / 4188 | 4.86 / 4.99 |
+| barrage | 5.62 / 7.02 (+25%) | 3.97 / 5.26 (+32%) | 3.79 / 4.35 (+15%) | 15912 / 16569 | 6.26 / 6.79 |
+| siege | 9.49 / 9.43 | 7.70 / 7.70 | 6.22 / 6.09 | 8177 / 8177 | 10.99 / 10.95 |
+| town | 1.99 / 1.96 | 1.95 / 1.55 | 1.67 / 1.63 | 8054 / 8453 | 3.81 / 3.75 |
+
+- Walls: the walls really break now. Before, the over-limit job lost 23% of the wall's volume and left long course
+  slabs that slid out (by tick 139 of walls_demo the wall's structure was one piece of 2.52 of 7.68 m^3); after, 237
+  jobs (127 masonry, 16 cells left for refracturing), masonry's worst tiling error 7.3e-09 (was 0.229), no volume to
+  any rule but ejecta and slivers.
+- Barrage: the cost is the stress check. Its town's brick walls now stand as bonded bands instead of a few plates, so
+  more structures re-solve (stress avg 1.08 to 1.65 ms at 1 worker, solves 1640 to 3369, 3.7 steps each instead of
+  1.8). Fracture itself costs about what it did (cells 169 to 177 ms over the run).
+- The first cut had bands of two to four bricks: walls +34% / +68% / +31% and barrage +27% / +22% / +17% at 1 / 2 / 8
+  workers (max pieces 1547 and 17202). Three to six bricks halved walls' extra cost; barrage's is the stress check's
+  either way. With no band cracks at all, barrage's town was slower still (7.02 ms, 17298 pieces: the zones' rows came
+  loose as long pieces instead), so the cracks stay.
+- `bench/hashes.json` and `bench/timings/spark-d683.json`: `tools/bench.py --workers 1,2,8 --repeat 3 --accept-hashes
+  --update`. 1/4/8 workers agree (`check-determinism.py --scene walls --script scripts/walls_demo.txt`), and
+  `check-fractures.py` on walls, keep, town, barrage and siege matches at 1 and 8 workers.
