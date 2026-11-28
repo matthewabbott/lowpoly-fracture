@@ -10,7 +10,7 @@ option(LPF_SANDBOX "Build the sokol sandbox app" ON)
 option(LPF_TESTS "Build the unit and determinism tests" ON)
 option(LPF_BENCH "Build the headless benchmark" ON)
 option(LPF_WARNINGS_AS_ERRORS "Treat warnings in our own code as errors" ON)
-option(LPF_SANITIZE "Build with AddressSanitizer" OFF)
+option(LPF_SANITIZE "Build with AddressSanitizer (and UndefinedBehaviorSanitizer on gcc and clang)" OFF)
 option(LPF_ASSERTS "Keep lpf asserts in optimized builds (asserts never change state, so hashes are unaffected)" OFF)
 option(LPF_INT128_PORTABLE "128-bit integers on the portable 32-bit-limb reference instead of the native path (src/int128.h)" OFF)
 
@@ -54,6 +54,16 @@ if(LPF_SANITIZE)
 	if(MSVC)
 		add_compile_options(/fsanitize=address /Zi)
 		add_link_options(/INCREMENTAL:NO /DEBUG)
+	elseif(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+		# Undefined behaviour fails the test that hits it instead of printing and carrying on
+		set(LPF_SANITIZE_FLAGS -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+		add_compile_options(${LPF_SANITIZE_FLAGS})
+		add_link_options(${LPF_SANITIZE_FLAGS})
+		if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+			# gcc 13's fake stacks (use after return) spin forever in FakeStack::Allocate on the Spark (ARM64), in the
+			# hash's parallel rehash; clang leaves them off by default too
+			add_compile_options(--param=asan-use-after-return=0)
+		endif()
 	endif()
 endif()
 
