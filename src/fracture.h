@@ -35,6 +35,11 @@ typedef struct lpFractureInput
 	float courseHeight;
 	float brickLength;
 	lpVec3 gridOrigin;
+	// and the plan of its band zone, the same for every piece one impact refractures (impact.c): the impact in the grid's
+	// frame (the body frame), the radius it damages bonds out to, and a seed drawn from the impact alone
+	lpVec3 gridImpact;
+	float outerRadius;
+	uint64_t planSeed;
 } lpFractureInput;
 
 // Who called the float clip, for its stats
@@ -83,6 +88,14 @@ typedef struct lpFractureStats
 	int sliversAbsorbed;  // sites dropped because their cell was a sliver outside the damage radius
 	int cellsDropped;	  // cells of the last pass that came out empty or degenerate
 	int patternCells;	  // what the pattern returned
+	int cellsRefractured; // cells left whole for the same impact to refracture at once (masonry over the cell limit)
+
+	// Volume that leaves the simulation, by the rule that took it (m^3): only these rules delete volume, and a cell a
+	// pattern has no room for is never dropped (milestone 11a's masonry fix: walls job 7 once lost 23% of its wall)
+	float dustVolume;	 // ejecta below the particle volume: a puff of particles
+	float sliverVolume;	 // cells left on the piece below the absorb volume: dust
+	float noHullVolume;	 // cells that needed a physics hull and got none: dust (impact.c)
+	float droppedVolume; // pattern cells that came out degenerate (cellsDropped of the masonry pattern)
 
 	// The keeper merge (lpMergeCells)
 	int mergeTried;		  // pairs tried
@@ -121,6 +134,12 @@ typedef struct lpFractureStats
 } lpFractureStats;
 
 #define LP_MAX_SITES 128
+
+// A cell's site (lpFracture's cellSites) is its Voronoi site, or one of these for patterns without sites
+#define LP_SITE_NONE ( -1 )		  // classified by its distance from the impact (lpFracture_ClassifyCell)
+#define LP_SITE_LOOSE ( -2 )	  // masonry: a loose brick or a chip of one, which flies (by its volume)
+#define LP_SITE_KEEP ( -3 )		  // masonry: a band, a filler, a block or a plate, which stays on the piece
+#define LP_SITE_REFRACTURE ( -4 ) // masonry over the cell limit: stays, and the same impact refractures it at once
 
 // Split the parent. Writes up to `capacity` heap-allocated cell shapes (caller owns them) and returns the
 // count. Returns 0 when the parent should not split (too few sites). Cells tile the parent exactly.
@@ -225,7 +244,7 @@ typedef void lpFractureHook( void* context, const lpFractureJob* job );
 
 // The stages of lpFracture_RunJob that the validators (fcheck.h) run again on their own copies:
 // a pattern cell's fate before the merge, once it is in the body frame (ejecta inside the break radius go by volume,
-// slivers outside it turn to dust, the rest stay);
-uint8_t lpFracture_ClassifyCell( const lpFractureJob* job, const lpShape* cell );
+// slivers outside it turn to dust, the rest stay; a masonry cell's site says which it is);
+uint8_t lpFracture_ClassifyCell( const lpFractureJob* job, const lpShape* cell, int site );
 // and the chips of ghost cell `cell` while the job has `cellCount` cells (0: left whole; chips holds at most 4).
 int lpFracture_ChipGhost( const lpFractureJob* job, int cell, int cellCount, lpShape** chips, lpFractureStats* stats );

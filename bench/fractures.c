@@ -219,8 +219,11 @@ void lpBenchFractures_Print( const lpBenchFractures* bf )
 	{
 		printf( "%s%s %d", k > 0 ? ", " : "", lp_patternNames[k], bf->patterns[k] );
 	}
-	printf( "); pattern cells %d (sites %d, slivers absorbed %d, dropped %d), cells out %d\n", s->patternCells, s->sitesDrawn,
-			s->sliversAbsorbed, s->cellsDropped, s->outputCells );
+	printf( "); pattern cells %d (sites %d, slivers absorbed %d, dropped %d, left for refracturing %d), cells out %d\n",
+			s->patternCells, s->sitesDrawn, s->sliversAbsorbed, s->cellsDropped, s->cellsRefractured, s->outputCells );
+	printf( "        volume to dust by rule (m^3): ejecta under the particle volume %.4g, slivers %.4g, no physics hull %.4g, "
+			"degenerate cells %.4g\n",
+			(double)s->dustVolume, (double)s->sliverVolume, (double)s->noHullVolume, (double)s->droppedVolume );
 	int clips = lpClipTotal( s, 0 );
 	int shifts = lpClipTotal( s, 1 );
 	printf( "        float clips %d (", clips );
@@ -333,6 +336,9 @@ int lpBenchFractures_Counts( const lpBenchFractures* bf, char* text, int size )
 	lpAppendInts( &t, "patterns", bf->patterns, 5, 1 );
 	lpAppend( &t, "\"sitesDrawn\": %d, \"sliversAbsorbed\": %d, \"cellsDropped\": %d, \"patternCells\": %d, \"outputCells\": %d, ",
 			  s->sitesDrawn, s->sliversAbsorbed, s->cellsDropped, s->patternCells, s->outputCells );
+	lpAppend( &t, "\"cellsRefractured\": %d, \"dustVolume\": %.9g, \"sliverVolume\": %.9g, \"noHullVolume\": %.9g, \"droppedVolume\": %.9g, ",
+			  s->cellsRefractured, (double)s->dustVolume, (double)s->sliverVolume, (double)s->noHullVolume,
+			  (double)s->droppedVolume );
 	int clips[lp_clipCallerCount], shifts[lp_clipCallerCount], outs[lp_clipCallerCount], failures[lp_clipCallerCount];
 	for ( int k = 0; k < lp_clipCallerCount; ++k )
 	{
@@ -1378,7 +1384,7 @@ int lpBenchWholeJobs( const char* path, int onlyJob, int repeat )
 		for ( int c = 0; c < made; ++c )
 		{
 			lpShape_Translate( cells[c], job->center );
-			ejecta += made >= 2 && lpFracture_ClassifyCell( job, cells[c] ) != lp_cellKeep ? 1 : 0;
+			ejecta += made >= 2 && lpFracture_ClassifyCell( job, cells[c], cellSites[c] ) != lp_cellKeep ? 1 : 0;
 			lpShape_Destroy( cells[c] );
 		}
 
@@ -1609,7 +1615,7 @@ int lpBenchExactMerge( const char* path, int onlyJob, int repeat )
 		cellsIn += made;
 		for ( int c = 0; c < made; ++c )
 		{
-			classes[c] = lpFracture_ClassifyCell( job, shapes[c] );
+			classes[c] = lpFracture_ClassifyCell( job, shapes[c], sites[c] );
 			keepers += classes[c] == lp_cellKeep ? 1 : 0;
 		}
 

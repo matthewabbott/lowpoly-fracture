@@ -671,12 +671,82 @@ merged-whole jobs before their hulls.
   the stage); the hull's point sort is about 9% of a hull.
 - Stats: `hullsBuilt` no longer counts the merged-whole jobs' hulls; `lpXVoronoiStats.poolMoves` counts the pool's.
 
+## The masonry fix: band zones (2026-11-27)
+
+The fix the owner asked for before C5 (below, "The masonry fix"), in `lpFractureMasonry` (src/fracture.c).
+
+### What was built
+
+- **The plan.** It comes from the impact alone, never from the piece: its point on the wall's course grid
+  (`lpFractureInput.gridImpact`, body frame), its radius (`outerRadius`) and a seed from its fields (`planSeed`:
+  point, radius, energy and the world's seed). So every piece one impact refractures follows the same plan, and two
+  pieces of one wall agree at their shared faces.
+  - The inner oval is about the break radius, its half-width along each course drawn with ±0.35 of a brick of noise.
+    Bricks whose centres lie inside it come loose; those within half the radius shatter into chips.
+  - The outer oval reaches the impact's radius, clamped to 1.5 to 2.5 break radii along the wall and at least 0.75 of
+    that up. Each course's band zone ends at its own head joint, 0 to 1.5 bricks past the oval on each side, so the
+    zone's edge is ragged. The bands crack at head joints into bonded pieces of three to six bricks.
+  - Beyond the zone nothing is cut but what convex pieces need. The column the zone stands in is cut from the blocks
+    either side of it (when more than a brick of the piece is left there), on a head joint of the even courses. The
+    plates above and below the zone are cut from the column. No seam runs from the zone along the wall.
+  - Every cut is on the grid: bed joints, head joints, and the column's sides. So C5 can move them to exact planes
+    (geom.h, constructor c) unchanged.
+- **Over the cell limit**, nothing is lost. The plan counts its cells first. If they are over 128, each course with
+  loose bricks becomes one cell (`LP_SITE_REFRACTURE`); if the rows are still too long, every course of the zone does.
+  These cells keep the parent's depth. Their bonds take no damage and are marked with the impact. The same impact
+  refractures them at once, as its next wave through `lpFractureCandidates`; past the step's job budget, the rest waits
+  in the deferred queue. A single course fits: no chips, then loose bricks in groups of up to 8.
+  - A zone taller than 96 courses falls back to the impact pattern, which no blast on the scenes' walls reaches.
+  - Cells of the plan are never crumbs.
+- **Volume by rule** (`lpFractureStats`): `dustVolume` (ejecta under the particle volume), `sliverVolume`,
+  `noHullVolume`, `droppedVolume` (with `cellsDropped`; an assert in masonry, which counts its cells) and
+  `cellsRefractured`. `lpf_bench --check-fractures` prints them as "volume to dust by rule". The job snapshot is
+  version 2 (the three plan fields).
+- **Seam damage** was already taken at the seam's centroid (`lpImpactDensity` at `cb.contact.centroid`). With the plan
+  local, a masonry seam never runs far from its zone.
+- **The contract**: catalogue F19, "a blast's effects stay local" (`TestBlastStaysLocal`, sheet
+  `docs/catalogue/F19.png`, script `scripts/masonry_local.txt`). It uses a 40 m brick wall in a calm world, with a
+  grenade 12 m from each end.
+  - Half a second after the second grenade, the first's pieces and the bonds between them (contact, joint, health)
+    are bit-identical to a control run without it: 71 of 71 pieces and 164 of 164 bonds.
+  - Two seconds on, after the stress checks have judged both blasts, every cut face lies within 4 m of a blast along
+    the wall (528 cut faces, 0 far). The wall sampled every 0.5 m beyond that is still held by standing pieces.
+  - The old pattern fails it: 135 of its 173 cut faces are far from both blasts.
+
+### Numbers
+
+- walls (`check-fractures.py`):
+  - Masonry's worst tiling error is 7.3e-09 (was 0.229, job 7), with 4 sibling faces unmatched (was 77). No job is off
+    by more than 1e-3.
+  - 237 jobs (127 masonry; was 148 and 34), and 16 cells left for refracturing.
+  - Volume to dust: ejecta 8e-06 m³ and slivers 3.8e-04 m³; no hull failures, degenerate cells or drops.
+- barrage: 688 masonry jobs (was 400) and 320 cells refractured. Masonry's worst tiling error is 5.8e-05 (was 6.1e-07):
+  float clips of the bands' long cuts, still under 1e-3, and gone with C5's exact planes.
+- Hashes change on walls, town, barrage, yard and track, which are the rungs with brick walls. 1/4/8 workers agree.
+  Speed: walls +6 to +20%, barrage +15 to +32% (its stress check: more bonded bands to solve), and the rest unchanged
+  (docs/perf-log.md, 2026-11-27).
+- What a player sees (walls_demo, the sandbox):
+  - A grenade leaves a round, stair-stepped hole with loose bricks falling out of it, and the rest of the wall stands
+    whole.
+  - The tick-140 cannon strikes the wall's top edge. Its oval, cut by the edge, takes a V of bricks down to the first
+    hole: 6 bonds broken by the blast and 29 by stress over the next 7 ticks, all within 2.33 m of the impact (its
+    radius is 2.3 m).
+  - Before the fix, that wall had already lost its upper courses as sliding slabs, and the cannon's shot went into
+    the stone wall behind.
+
+### For C5
+
+- The plan's planes are bed joints, head joints and the column's sides, all with snapped normals. C5 swaps
+  `lpKeepBehind` for the exact clip without touching the plan.
+- The plan's noise is drawn per course from `planSeed` and the course index (PCG32, one draw per statement), so it
+  carries over.
+
 ## What is left, and the owner's decisions for it (2026-10-07; written down 2026-11-27)
 
 These decisions lived only in a session's private notes until the move to the Spark. Steps C5 to C8 are as planned
 before C0; the plan file itself was lost with the laptop's scratch, so this list is the plan now.
 
-### The masonry fix (its own commit, before C5)
+### The masonry fix (its own commit, before C5): done 2026-11-27 (above, "The masonry fix: band zones")
 
 The bug (C0, walls job 7): a masonry job over the 128-cell limit silently dropped 23% of the wall's volume. The owner's
 fix is the band approach:

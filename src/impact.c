@@ -79,6 +79,17 @@ static void lpPrepareFractureJob( lpWorld* w, lpFractureJob* job, int pieceIndex
 	input->courseHeight = m->courseHeight * w->def.fragmentScale;
 	input->brickLength = m->brickLength * w->def.fragmentScale;
 	input->gridOrigin = lpNeg( job->center ); // the object frame's origin, in the job frame
+	// The masonry plan comes from the impact alone, so every piece it refractures follows it: its point in the grid's
+	// frame (the body frame), the radius it damages bonds out to, and a seed from its own fields
+	input->gridImpact = localImpact;
+	input->outerRadius = impact->radius;
+	uint32_t bits[5];
+	memcpy( bits + 0, &impact->point.x, sizeof( float ) );
+	memcpy( bits + 1, &impact->point.y, sizeof( float ) );
+	memcpy( bits + 2, &impact->point.z, sizeof( float ) );
+	memcpy( bits + 3, &impact->radius, sizeof( float ) );
+	memcpy( bits + 4, &impact->energy, sizeof( float ) );
+	input->planSeed = lpHashWords( lpMix64( w->def.seed ^ 0x4D41534F4E525955ull ), bits, sizeof( bits ) );
 	input->absorbVolume = lpMaxFloat( job->particleVolume, 0.1f * job->ghostVolume ); // slivers merge into neighbours
 	input->pattern = (lpPatternId)m->pattern;
 	input->axis = piece->axis;
@@ -95,8 +106,12 @@ static void lpRunFractureJob( int index, void* context )
 	lpFracture_RunJob( (lpFractureJob*)context + index );
 }
 
-// Phase 3: replace the parent piece by its cells. Ownership of cells and hulls moves to the new pieces.
-static void lpIntegrateFractureJob( lpWorld* w, lpFractureJob* job )
+// Phase 3: replace the parent piece by its cells. Ownership of cells and hulls moves to the new pieces. Cells the
+// pattern left whole for refracturing (masonry over the cell limit) are pushed onto `refracture`: they keep the parent's
+// depth, and their bonds take no damage (the cells the impact refractures them into do), marked as damaged by it.
+typedef LP_ARRAY( int ) lpIntArray;
+
+static void lpIntegrateFractureJob( lpWorld* w, lpFractureJob* job, uint32_t serial, lpIntArray* refracture )
 {
 	w->stats.clipFailures += job->stats.failureCount;
 	for ( int k = 0; k < lp_clipCallerCount; ++k )
@@ -221,7 +236,8 @@ static void lpIntegrateFractureJob( lpWorld* w, lpFractureJob* job )
 		child->color = color;
 		child->axis = axis;
 		child->joint = joint;
-		child->depth = (uint8_t)( depth > 255 ? 255 : depth );
+		bool again = cls == lp_cellKeep && job->cellSites[i] == LP_SITE_REFRACTURE;
+		child->depth = (uint8_t)( again ? depth - 1 : ( depth > 255 ? 255 : depth ) );
 		child->seed = (uint32_t)lpMix64( w->def.seed ^ w->pieceSerial++ );
 		child->anchorPlane = anchorPlane;
 		child->userId = identity.userId;
@@ -246,6 +262,10 @@ static void lpIntegrateFractureJob( lpWorld* w, lpFractureJob* job )
 			}
 			cellToPiece[i] = childIndex;
 			children[childCount++] = childIndex;
+			if ( again )
+			{
+				lpArray_Push( *refracture, childIndex );
+			}
 			continue;
 		}
 
@@ -313,11 +333,17 @@ static void lpIntegrateFractureJob( lpWorld* w, lpFractureJob* job )
 		{
 			// Cells of one piece: its own material holds them, cracked by the blow that broke it. Far from the
 			// impact the stone is whole; near it the cracks barely hold, and past the break radius not at all.
+			// The damage at the seam's centroid: a masonry seam never runs far from its zone (fracture.c)
 			float damage = lpImpactDensity( &job->impact, lpDistance( cb.contact.centroid, job->localImpact ) );
 			uint8_t cellJoint = job->input.pattern == lp_breakMasonry ? lpMaterial( w, job->input.interiorMaterial )->cellJoint
 																	  : lp_jointSolid;
 			int bi = lpAddBond( w, a, b, &cb.contact, cellJoint );
 			lpBond* bond = w->bonds.data + bi;
+			if ( job->cellSites[cb.a] == LP_SITE_REFRACTURE || job->cellSites[cb.b] == LP_SITE_REFRACTURE )
+			{
+				bond->lastImpact = serial; // provisional: what the cell is refractured into takes the damage
+				damage = 0.0f;
+			}
 			bond->health -= damage;
 			if ( bond->health <= 0.0f )
 			{
@@ -530,6 +556,7 @@ static void lpFractureCandidates( lpWorld* w, const lpImpactDef* impact, uint32_
 	lpFree( list );
 	w->jobsThisStep += w->jobCount;
 
+	lpIntArray refracture = { 0 };
 	uint64_t cellTicks = lpGetTicks();
 	lpTaskPool_ParallelFor( w->tasks, w->jobCount, lpRunFractureJob, w->jobs );
 	w->stats.cellMs += lpGetMilliseconds( cellTicks );
@@ -545,9 +572,17 @@ static void lpFractureCandidates( lpWorld* w, const lpImpactDef* impact, uint32_
 				lpAssertFailed( "a fracture hook changed its job", __FILE__, __LINE__ ); // in every build
 			}
 		}
-		lpIntegrateFractureJob( w, w->jobs + i );
+		lpIntegrateFractureJob( w, w->jobs + i, serial, &refracture );
 	}
 	w->jobCount = 0;
+
+	// What the jobs left whole for refracturing goes at once, as this impact's next wave (within the step's job
+	// budget: the rest waits in the deferred queue). A masonry plan only leaves single courses, which always fit.
+	if ( refracture.count > 0 )
+	{
+		lpFractureCandidates( w, impact, serial, refracture.data, refracture.count, snap );
+	}
+	lpArray_Free( refracture );
 }
 
 void lpWorld_SetFractureHook( lpWorld* world, lpFractureHook* fn, void* context )

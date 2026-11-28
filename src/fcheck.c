@@ -111,6 +111,9 @@ int lpFractureJob_Write( const lpFractureJob* job, uint8_t* bytes, int capacity 
 	lpPutF32( w, in->courseHeight );
 	lpPutF32( w, in->brickLength );
 	lpPutVec3( w, in->gridOrigin );
+	lpPutVec3( w, in->gridImpact );
+	lpPutF32( w, in->outerRadius );
+	lpPutU64( w, in->planSeed );
 
 	const lpPoly* poly = &job->poly;
 	lpPutU32( w, (uint32_t)poly->vertexCount );
@@ -293,10 +296,14 @@ bool lpFractureJob_Read( lpFractureJob* job, const uint8_t* bytes, int size )
 	in->courseHeight = lpGetF32( r, far );
 	in->brickLength = lpGetF32( r, far );
 	in->gridOrigin = lpGetVec3( r, far );
+	in->gridImpact = lpGetVec3( r, far );
+	in->outerRadius = lpGetF32( r, far );
+	in->planSeed = lpGetU64( r );
 	// What the patterns divide by or count with must be sane: a masonry grid finer than a millimetre would overflow the
 	// course arithmetic, a fragment size of zero would ask for unbounded sites
 	lpCheckRange( r, in->fragmentSize, 1e-4f, far );
 	lpCheckRange( r, in->radius, 0.0f, far );
+	lpCheckRange( r, in->outerRadius, 0.0f, far );
 	lpCheckRange( r, in->tolerance, 1e-9f, 1.0f );
 	r->bad = r->bad || ( in->courseHeight != 0.0f && ( in->courseHeight >= 1e-3f ) == false );
 	r->bad = r->bad || ( in->brickLength != 0.0f && ( in->brickLength >= 1e-3f ) == false );
@@ -477,6 +484,11 @@ void lpFractureStats_Add( lpFractureStats* total, const lpFractureStats* one )
 	total->sliversAbsorbed += one->sliversAbsorbed;
 	total->cellsDropped += one->cellsDropped;
 	total->patternCells += one->patternCells;
+	total->cellsRefractured += one->cellsRefractured;
+	total->dustVolume += one->dustVolume;
+	total->sliverVolume += one->sliverVolume;
+	total->noHullVolume += one->noHullVolume;
+	total->droppedVolume += one->droppedVolume;
 	total->mergeTried += one->mergeTried;
 	total->mergeTooBig += one->mergeTooBig;
 	total->mergePrerejected += one->mergePrerejected;
@@ -1573,7 +1585,7 @@ void lpFractureJob_Validate( const lpFractureJob* job, lpFractureCheck* check )
 	for ( int i = 0; i < count; ++i )
 	{
 		lpShape_Translate( pattern[i], job->center );
-		if ( lpFracture_ClassifyCell( job, pattern[i] ) == lp_cellKeep )
+		if ( lpFracture_ClassifyCell( job, pattern[i], sites[i] ) == lp_cellKeep )
 		{
 			keepers[keeperCount++] = pattern[i];
 		}

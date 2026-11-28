@@ -1,0 +1,5 @@
+# The "walls" scene: a grenade into the left half of the brick wall, then a second one at the top of its hole. The
+# catalogue's F19 sheet: loose bricks inside, cracked bands with ragged ends round the hole, the rest of the wall whole.
+# tick tool origin(xyz) direction(xyz, normalized on load)
+10 grenade 0 1.6 3   -1.6 -0.3 -7
+120 grenade 0 1.6 3  -1.2 0.35 -7

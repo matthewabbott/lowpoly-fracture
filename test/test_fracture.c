@@ -465,12 +465,13 @@ typedef struct RoundTrip
 static void RoundTripHook( void* context, const lpFractureJob* job )
 {
 	RoundTrip* rt = context;
-	if ( rt->jobs >= 60 )
+	int pattern = job->input.snap ? 4 : (int)job->input.pattern;
+	if ( rt->jobs >= 60 && rt->patterns[pattern] > 0 )
 	{
-		return;
+		return; // enough of this pattern: wait for the others
 	}
 	rt->jobs += 1;
-	rt->patterns[job->input.snap ? 4 : (int)job->input.pattern] += 1;
+	rt->patterns[pattern] += 1;
 	uint8_t bytes[LP_JOB_SNAPSHOT_MAX], again[LP_JOB_SNAPSHOT_MAX];
 	int size = lpFractureJob_Write( job, bytes, (int)sizeof( bytes ) );
 	bool ok = size > 0 && size <= LP_JOB_SNAPSHOT_MAX && lpFractureJob_Read( rt->copy, bytes, size );
@@ -502,7 +503,7 @@ static int TestJobSnapshotRoundTrip( void )
 	RoundTrip rt = { 0 };
 	rt.copy = lpFractureJob_Create();
 	lpWorld_SetFractureHook( s.world, RoundTripHook, &rt );
-	for ( int tick = 0; tick < 200 && rt.jobs < 60; ++tick )
+	for ( int tick = 0; tick < 400 && ( rt.jobs < 60 || rt.patterns[0] == 0 || rt.patterns[2] == 0 ); ++tick )
 	{
 		lpSceneBombard( s.world, lp_sceneWall, tick, 12 );
 		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
@@ -609,6 +610,159 @@ static int TestFractureStatsWorkers( void )
 	return 0;
 }
 
+// A 40 m brick wall, one piece standing on the ground in a calm world (its course grid starts at the ground)
+static Sim LongWall( void )
+{
+	Sim s = CreateSim( -1 );
+	lpPartDef part = lpDefaultPartDef();
+	part.halfExtents = (lpVec3){ 20.0f, 1.5f, 0.15f };
+	part.transform.p = (lpVec3){ 0.0f, 1.5f, 0.0f };
+	part.material = lp_brick;
+	part.color = 0xB5553Au;
+	part.anchored = true;
+	lpObjectDef def = lpDefaultObjectDef();
+	def.isStatic = true;
+	def.parts = &part;
+	def.partCount = 1;
+	lpCreateObject( s.world, &def );
+	lpWorld_SettleStructures( s.world );
+	return s;
+}
+
+static void BlastWall( Sim* s, float x )
+{
+	lpImpactDef im = { 0 };
+	im.point = (lpPos){ x, 1.4f, 0.15f };
+	im.direction = (lpVec3){ 0.0f, 0.0f, -1.0f };
+	im.radius = 1.4f;
+	im.energy = 80000.0f;
+	im.impulse = 12.0f;
+	im.explosion = true;
+	lpWorld_AddImpact( s->world, &im );
+}
+
+// A brick piece still standing in the wall (in a structure body)
+static bool InWall( const lpWorld* w, int piece )
+{
+	const lpPiece* p = w->pieces.data + piece;
+	return p->body >= 0 && p->shape != NULL && p->material == lp_brick && w->bodies.data[p->body].kind == lp_kindStructure;
+}
+
+// Points of the wall far from both blasts (more than 4 m along it) that no standing piece of it holds
+static int MissingFarWall( const lpWorld* w )
+{
+	int missing = 0;
+	for ( float x = -19.75f; x < 20.0f; x += 0.5f )
+	{
+		if ( fabsf( x + 12.0f ) <= 4.0f || fabsf( x - 12.0f ) <= 4.0f )
+		{
+			continue;
+		}
+		for ( float y = 0.2f; y < 3.0f; y += 0.4f )
+		{
+			bool held = false;
+			for ( int i = 0; i < w->pieces.count && held == false; ++i )
+			{
+				held = InWall( w, i ) &&
+					   lpShape_SignedDistance( w->pieces.data[i].shape, lpWorld_ToBodyFrame( w, i, (lpPos){ x, y, 0.0f } ) ) < 0.0f;
+			}
+			missing += held ? 0 : 1;
+		}
+	}
+	return missing;
+}
+
+// A blast's effects stay local. A grenade at one end of a long brick wall breaks it in its zone (loose bricks, cracked
+// bands) and cuts nothing far from it. A second grenade at the other end leaves everything near the first exactly as
+// it was without it: the pieces bit for bit and the bonds between them (their contact, joint and health), half a
+// second on. Two seconds on, when the stress checks have judged what the blasts left, every cut face of the wall still
+// lies within 4 m of a blast along it, and the wall beyond stands whole. It promises nothing about the load the wall
+// carries.
+static int TestBlastStaysLocal( void )
+{
+	Sim control = LongWall();
+	Sim hit = LongWall();
+	BlastWall( &control, -12.0f );
+	BlastWall( &hit, -12.0f );
+	Run( &control, 60 );
+	Run( &hit, 60 );
+	BlastWall( &hit, 12.0f );
+	Run( &control, 30 );
+	Run( &hit, 30 );
+	const lpWorld* w = hit.world;
+
+	// Near the first blast, the same pieces and bonds with or without the second
+	int nearPieces = 0, samePieces = 0, nearBonds = 0, sameBonds = 0;
+	const lpWorld* c = control.world;
+	for ( int i = 0; i < c->pieces.count; ++i )
+	{
+		if ( InWall( c, i ) == false || lpWorld_ToWorldFrame( c, i, c->pieces.data[i].shape->bounds.upperBound ).x >= 0.0f )
+		{
+			continue;
+		}
+		nearPieces += 1;
+		samePieces += i < w->pieces.count && InWall( w, i ) && w->pieces.data[i].shape->digest == c->pieces.data[i].shape->digest
+						  ? 1
+						  : 0;
+	}
+	for ( int i = 0; i < c->bonds.count; ++i )
+	{
+		const lpBond* a = c->bonds.data + i;
+		if ( a->alive == false || InWall( c, a->a ) == false || InWall( c, a->b ) == false ||
+			 lpWorld_ToWorldFrame( c, a->a, c->pieces.data[a->a].shape->bounds.upperBound ).x >= 0.0f ||
+			 lpWorld_ToWorldFrame( c, a->b, c->pieces.data[a->b].shape->bounds.upperBound ).x >= 0.0f )
+		{
+			continue;
+		}
+		nearBonds += 1;
+		const lpBond* b = i < w->bonds.count ? w->bonds.data + i : NULL;
+		sameBonds += b != NULL && b->alive && b->a == a->a && b->b == a->b && b->joint == a->joint && b->area == a->area &&
+							 b->health == a->health && b->centroid.x == a->centroid.x && b->centroid.y == a->centroid.y &&
+							 b->centroid.z == a->centroid.z
+						 ? 1
+						 : 0;
+	}
+	// Later: no seam runs far from its blast, and the wall far from both stands
+	Run( &control, 90 );
+	Run( &hit, 90 );
+	int cutFaces = 0, farFaces = 0, wallPieces = 0;
+	for ( int i = 0; i < w->pieces.count; ++i )
+	{
+		if ( InWall( w, i ) == false )
+		{
+			continue;
+		}
+		wallPieces += 1;
+		const lpShape* shape = w->pieces.data[i].shape;
+		for ( int f = 0; f < shape->faceCount; ++f )
+		{
+			const lpFace* face = shape->faces + f;
+			if ( face->tag == LP_TAG_EXTERIOR )
+			{
+				continue;
+			}
+			cutFaces += 1;
+			bool far = false;
+			for ( int k = 0; k < face->count; ++k )
+			{
+				lpPos x = lpWorld_ToWorldFrame( w, i, shape->vertices[shape->indices[face->first + k]] );
+				far = far || ( fabsf( x.x + 12.0f ) > 4.0f && fabsf( x.x - 12.0f ) > 4.0f );
+			}
+			farFaces += far ? 1 : 0;
+		}
+	}
+	int missing = MissingFarWall( w ) + MissingFarWall( c );
+	printf( "  near the first blast: %d of %d pieces and %d of %d bonds the same; 2 s on, %d wall pieces with %d cut faces, %d "
+			"far from both blasts, %d points of the far wall missing\n",
+			samePieces, nearPieces, sameBonds, nearBonds, wallPieces, cutFaces, farFaces, missing );
+	ENSURE( nearPieces > 10 && samePieces == nearPieces );
+	ENSURE( nearBonds > 10 && sameBonds == nearBonds );
+	ENSURE( cutFaces > 50 && farFaces == 0 && missing == 0 );
+	DestroySim( &control );
+	DestroySim( &hit );
+	return 0;
+}
+
 int FractureTest( void )
 {
 	RUN_TEST( TestImpactPattern, OUTCOME );
@@ -618,6 +772,7 @@ int FractureTest( void )
 	RUN_TEST( TestFractureFuzz, MECHANISM );
 	RUN_TEST( TestChipCell, MECHANISM );
 	RUN_TEST( TestMasonryGrid, OUTCOME );
+	RUN_TEST( TestBlastStaysLocal, OUTCOME );
 	RUN_TEST( TestCheckCatchesFaults, MECHANISM );
 	RUN_TEST( TestJobSnapshotRoundTrip, MECHANISM );
 	RUN_TEST( TestFractureHookChangesNothing, MECHANISM );

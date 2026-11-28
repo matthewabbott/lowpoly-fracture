@@ -37,7 +37,7 @@ Serves: "The fracture look", "Mess", "Everything is physical and breaks where it
 | F1 | An impact breaks an object locally: the cells tile it, smaller near the impact | `TestImpactPattern` | at least 8 cells tile the slab to 1e-3 of its volume; the cells nearest the impact smaller than the rest |
 | F2 | Wood splinters along its grain | `TestGrainPattern` | splinters at least 1.5 times longer along the grain than across |
 | F3 | Glass shatters radially | `TestRadialPattern` | at least 12 cells tile the pane |
-| F4 | Brick breaks along its mortar | `TestMasonryGrid`, `TestMasonryWallHole` | every cut on a bed or head joint, 10 to 80 cells, volume conserved; after a grenade every bond left between bricks is mortar |
+| F4 | Brick breaks along its mortar | `TestMasonryGrid`, `TestMasonryWallHole` | every cut on a bed or head joint (the band zone's column sides on an even course's head joint), 10 to 80 cells, volume conserved; after a grenade every bond left between bricks is mortar |
 | F5 | No slivers: the small cells of an impact merge into their neighbours | `TestSliverAbsorption` | no small cell outside the impact's radius; volume conserved |
 | F6 | A log shot through leaves two rough ends | `TestLogEnds` | exactly 2 ends of 1 piece each (the count is the outcome), under 60 triangles each |
 | F7 | A wall under fire breaks up into pieces and debris | `TestWallDamage` | pieces more than double, over 10 fractures, over 20 debris bodies, no clip failures |
@@ -52,6 +52,7 @@ Serves: "The fracture look", "Mess", "Everything is physical and breaks where it
 | F16 | A volatile flask goes off on impact and blows a hole | `TestDetonator` | disarmed, over 20 cells made |
 | F17 | The pull tool lifts a loose piece to its target | `TestPull` | within 0.3 m of the target after 2 s |
 | F18 | Pieces broken or split off a moving, spinning body leave with the motion it had at their centres | `TestBrokenPiecesKeepMotion` | within 0.5 m/s of the rigid motion, a step on (the fix of 2026-10-02: they once got the spin's velocity about the parent's frame origin again, and chips flew at hundreds of m/s) |
+| F19 | A blast's effects stay local: inside an inner ring the bricks come loose, round it the courses crack into bands whose cracks end raggedly, and beyond it nothing is cut | `TestBlastStaysLocal`; sheet [F19](catalogue/F19.png) | on a 40 m brick wall in a calm world: a second grenade 24 m from the first leaves the first's pieces and the bonds between them bit-identical (geometry, cuts, contact, joint, health; not the load they carry); 2 s on, every cut face lies within 4 m of a blast along the wall and the wall beyond stands whole |
 
 ## Structures
 
