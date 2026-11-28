@@ -1,5 +1,5 @@
 {
-  "commit": "307fa24+",
+  "commit": "0001e1f+",
   "date": "2026-11-28",
   "ticks": 600,
   "period": 12,
@@ -24,7 +24,6 @@
       ],
       "awakeContactsAvg": 802,
       "maxContacts": 1455,
-      "planeShifts": 0,
       "clipFailures": 0,
       "stressSolves": 140,
       "stressJudged": 125,
@@ -34,7 +33,7 @@
       "settleIterations": 43,
       "pieces": 42,
       "bonds": 75,
-      "hash": "33210a9a1169ea0d",
+      "hash": "ed9c0974868b2acb",
       "solverHash": "fc854590c7a128a8"
     },
     "town": {
@@ -57,7 +56,6 @@
       ],
       "awakeContactsAvg": 1793,
       "maxContacts": 3393,
-      "planeShifts": 0,
       "clipFailures": 0,
       "stressSolves": 635,
       "stressJudged": 473,
@@ -67,7 +65,7 @@
       "settleIterations": 705,
       "pieces": 1150,
       "bonds": 3612,
-      "hash": "b4579ca8dffb9bb6",
+      "hash": "049404e8d6af3767",
       "solverHash": "4e450847ea63f17f"
     },
     "pile": {
@@ -90,7 +88,6 @@
       ],
       "awakeContactsAvg": 2843,
       "maxContacts": 3247,
-      "planeShifts": 0,
       "clipFailures": 0,
       "stressSolves": 0,
       "stressJudged": 0,
@@ -100,7 +97,7 @@
       "settleIterations": 0,
       "pieces": 513,
       "bonds": 0,
-      "hash": "499cc168e2054938",
+      "hash": "8aa121a58991f0a5",
       "solverHash": "8e4edfa845ef36e7"
     },
     "lumber": {
@@ -123,7 +120,6 @@
       ],
       "awakeContactsAvg": 82,
       "maxContacts": 190,
-      "planeShifts": 0,
       "clipFailures": 0,
       "stressSolves": 9,
       "stressJudged": 9,
@@ -133,7 +129,7 @@
       "settleIterations": 167,
       "pieces": 81,
       "bonds": 120,
-      "hash": "cfc16a6b0d65c3f2",
+      "hash": "87873e4f8d219acf",
       "solverHash": "6c4add77985d89c6"
     },
     "tower": {
@@ -156,7 +152,6 @@
       ],
       "awakeContactsAvg": 5235,
       "maxContacts": 11497,
-      "planeShifts": 0,
       "clipFailures": 0,
       "stressSolves": 128,
       "stressJudged": 128,
@@ -166,7 +161,7 @@
       "settleIterations": 64,
       "pieces": 102,
       "bonds": 250,
-      "hash": "a42ace408b2b57f2",
+      "hash": "8e1c51e7c2e690ac",
       "solverHash": "8aeb668683865fb6"
     },
     "ruins": {
@@ -189,7 +184,6 @@
       ],
       "awakeContactsAvg": 58,
       "maxContacts": 154,
-      "planeShifts": 0,
       "clipFailures": 0,
       "stressSolves": 28,
       "stressJudged": 28,
@@ -199,7 +193,7 @@
       "settleIterations": 17,
       "pieces": 22,
       "bonds": 20,
-      "hash": "a6e3aab5772e2196",
+      "hash": "fe458fc0706c4acb",
       "solverHash": "26da958d6ab88726"
     },
     "yard": {
@@ -222,7 +216,6 @@
       ],
       "awakeContactsAvg": 77,
       "maxContacts": 208,
-      "planeShifts": 0,
       "clipFailures": 0,
       "stressSolves": 33,
       "stressJudged": 33,
@@ -232,7 +225,7 @@
       "settleIterations": 3,
       "pieces": 34,
       "bonds": 20,
-      "hash": "0ecf01bc5b1f516d",
+      "hash": "5f6dcfef08194281",
       "solverHash": "288d5387b0effc31"
     },
     "keep": {
@@ -255,7 +248,6 @@
       ],
       "awakeContactsAvg": 4012,
       "maxContacts": 6526,
-      "planeShifts": 0,
       "clipFailures": 0,
       "stressSolves": 580,
       "stressJudged": 11,
@@ -265,7 +257,7 @@
       "settleIterations": 189,
       "pieces": 1973,
       "bonds": 6296,
-      "hash": "3c54f1b063cc31d1",
+      "hash": "d611949685c24e39",
       "solverHash": "777cecbd886a9d79"
     },
     "barrage": {
@@ -288,7 +280,6 @@
       ],
       "awakeContactsAvg": 5347,
       "maxContacts": 7839,
-      "planeShifts": 0,
       "clipFailures": 1,
       "stressSolves": 3125,
       "stressJudged": 863,
@@ -298,7 +289,7 @@
       "settleIterations": 705,
       "pieces": 1150,
       "bonds": 3612,
-      "hash": "6952fa510948e607",
+      "hash": "57c54f58792d0d17",
       "solverHash": "abbbfa2a4386472b"
     },
     "siege": {
@@ -321,7 +312,6 @@
       ],
       "awakeContactsAvg": 8340,
       "maxContacts": 11617,
-      "planeShifts": 0,
       "clipFailures": 0,
       "stressSolves": 597,
       "stressJudged": 3,
@@ -331,7 +321,7 @@
       "settleIterations": 189,
       "pieces": 1973,
       "bonds": 6296,
-      "hash": "70ef4243f34b8d00",
+      "hash": "9d0d4ada5f2d1dff",
       "solverHash": "a9d6615b0e9de299"
     },
     "track": {
@@ -354,7 +344,6 @@
       ],
       "awakeContactsAvg": 32,
       "maxContacts": 68,
-      "planeShifts": 0,
       "clipFailures": 0,
       "stressSolves": 36,
       "stressJudged": 36,
@@ -364,7 +353,7 @@
       "settleIterations": 6,
       "pieces": 82,
       "bonds": 116,
-      "hash": "855339204ebffc96",
+      "hash": "cf5638bddd0cd5eb",
       "solverHash": "2e43da4ae8867557"
     },
     "mech": {
@@ -387,7 +376,6 @@
       ],
       "awakeContactsAvg": 19,
       "maxContacts": 42,
-      "planeShifts": 0,
       "clipFailures": 0,
       "stressSolves": 274,
       "stressJudged": 274,
@@ -397,7 +385,7 @@
       "settleIterations": 0,
       "pieces": 81,
       "bonds": 52,
-      "hash": "27b308e7c20934c4",
+      "hash": "af45c2f87ab66272",
       "solverHash": "fb8be6e5bdfbab66"
     }
   }

@@ -113,8 +113,8 @@ lpShape* lpShape_Clone( const lpShape* shape );
 void lpShape_Destroy( lpShape* shape );
 void lpShape_ToPoly( const lpShape* shape, lpPoly* poly );
 
-// True if the shape has a face lying on the plane (same normal and offset within tolerance).
-bool lpShape_HasFaceOnPlane( const lpShape* shape, lpPlane plane, float tolerance );
+// True if the shape has a face on exactly this plane (the same integer plane, facing the same way)
+bool lpShape_HasFaceOn( const lpShape* shape, const lpIPlane* plane );
 float lpShape_SignedDistance( const lpShape* shape, lpVec3 point );
 float lpShape_FaceArea( const lpShape* shape, int faceIndex, lpVec3* centroid );
 

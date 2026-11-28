@@ -1362,3 +1362,12 @@ of 9,405 on the runs as they are now, all beyond 3 cm); pile, yard, track and me
   workers: walls 0.63 -> 0.64, keep 4.46 -> 4.44 (14.4 -> 15.0), barrage 6.26 -> 6.30 (14.3 -> 12.3), siege 9.85 ->
   9.63 (23.4 -> 23.1), town 2.06 -> 2.06 (6.4 -> 6.6), tower 1.81 -> 1.82 (7.0 -> 7.8), pile 1.07 -> 1.09. Nothing
   moves on the floor machine either.
+
+## 2026-11-28 milestone 11a C8c: the anchor by its exact plane (all 24 hashes change, in state only)
+
+A kept cell stays anchored when it has a face on its piece's anchor plane, by integer plane identity; the piece
+carries the plane as an `lpIPlane`, hashed in place of the float plane. Every state hash changes for the field's
+form; every solver hash and every count in `bench/hashes.json` is the same, and with the exact test deciding while
+the float plane was still hashed all 24 hashes were the same (m11a, "C8c"). No cost: the test is an integer compare
+per face of a kept cell of an anchored parent (322 parents on the twelve rungs). C8a and C8b before it changed no
+hash and no timing (C8b deletes the float fracture path, which nothing ran).

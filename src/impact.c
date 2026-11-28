@@ -198,7 +198,7 @@ static void lpIntegrateFractureJob( lpWorld* w, lpFractureJob* job, uint32_t ser
 	uint8_t weakened = piece->weakened;
 	int depth = piece->depth + 1;
 	bool anchored = piece->anchored;
-	lpPlane anchorPlane = piece->anchorPlane;
+	lpIPlane anchorPlane = piece->anchorPlane;
 	lpVec6 parentX = piece->stressX; // kept cells start their stress solve where the parent was, moved rigidly
 	lpVec3 parentCenter = piece->shape->centroid;
 	lpPiece identity = *piece; // who it was: its object, part and channels go to its cells
@@ -290,7 +290,7 @@ static void lpIntegrateFractureJob( lpWorld* w, lpFractureJob* job, uint32_t ser
 
 		if ( cls == lp_cellKeep )
 		{
-			child->anchored = anchored && lpShape_HasFaceOnPlane( cell, anchorPlane, 1e-3f );
+			child->anchored = anchored && lpShape_HasFaceOn( cell, &anchorPlane ); // exactly: no tolerance
 			child->stressX.f = lpAdd( parentX.f, lpCross( parentX.t, lpSub( cell->centroid, parentCenter ) ) );
 			child->stressX.t = parentX.t;
 			if ( lpAttachPiece( w, childIndex, bodyIndex ) == false )

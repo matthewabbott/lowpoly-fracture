@@ -299,7 +299,10 @@ typedef struct lpPiece
 	lpPhysShape shapeId; // null while the piece is on a ghost or scrap body
 	LP_ARRAY( int ) bonds;
 	LP_ARRAY( int ) links; // links with an end on this piece
-	lpPlane anchorPlane;
+	// The plane an anchored piece is held to the world through: the exact plane of the part's face that points most
+	// downward when its object is made. A cell kept on the piece stays anchored exactly when it has a face on this
+	// plane (plane identity: milestone 11a's C8c); cells inherit it either way. Hashed.
+	lpIPlane anchorPlane;
 	lpVec3 axis; // grain axis (wood) or pane normal (glass), body frame
 	// The axis as exact fracture takes it (milestone 11a, C5): the primitive integer direction nearest it with
 	// |g_i| <= LP_GRAIN_AXIS_MAX (geom.h), snapped once when the piece's object is made, inherited by its fragments

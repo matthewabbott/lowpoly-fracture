@@ -1548,6 +1548,77 @@ static int TestGroundOfTwoObjects( void )
 	return 0;
 }
 
+// A kept cell stays anchored exactly when it keeps a face on the plane its piece was anchored through (milestone 11a's
+// C8c: the piece carries that plane as an integer plane, and the cell has it or has it not, with no tolerance). Three
+// anchored stone blocks of 1.6 x 2 x 1 m side by side, blasted five times at mid height: on the structure, after every
+// step, a piece of stone is anchored exactly when it has a face on y = 0 facing down.
+static int TestAnchorFollowsFace( void )
+{
+	lpWorldDef ld = lpDefaultWorldDef();
+	ld.workerCount = 1;
+	Sim s = CreateSimDef( ld, -1 );
+	lpWorld* w = s.world;
+	lpPartDef parts[3];
+	for ( int k = 0; k < 3; ++k )
+	{
+		parts[k] = lpDefaultPartDef();
+		parts[k].halfExtents = (lpVec3){ 0.8f, 1.0f, 0.5f };
+		parts[k].transform.p = (lpVec3){ 1.6f * (float)( k - 1 ), 1.0f, 0.0f };
+		parts[k].material = lp_stone;
+		parts[k].anchored = true;
+	}
+	lpObjectDef def = lpDefaultObjectDef();
+	def.isStatic = true;
+	def.parts = parts;
+	def.partCount = 3;
+	ENSURE( lpCreateObject( w, &def ) >= 0 );
+	lpWorld_SettleStructures( w );
+	int anchoredCells = 0, freedCells = 0, wrong = 0, checked = 0, mostFreed = 0;
+	for ( int tick = 0; tick < 150; ++tick )
+	{
+		if ( tick % 30 == 0 )
+		{
+			lpImpactDef im = { 0 };
+			im.point = (lpPos){ -1.6 + 0.8 * (double)( tick / 30 ), 1.1, 0.5 };
+			im.direction = (lpVec3){ 0.0f, 0.0f, -1.0f };
+			im.radius = 1.2f;
+			im.energy = 120000.0f;
+			im.impulse = 4.0f;
+			im.explosion = true;
+			lpWorld_AddImpact( w, &im );
+		}
+		Run( &s, 1 );
+		anchoredCells = 0;
+		freedCells = 0;
+		for ( int i = 0; i < w->pieces.count; ++i )
+		{
+			const lpPiece* p = w->pieces.data + i;
+			if ( p->shape == NULL || p->body < 0 || p->material != lp_stone || w->bodies.data[p->body].kind != lp_kindStructure )
+			{
+				continue;
+			}
+			bool onGround = false;
+			for ( int f = 0; f < p->shape->faceCount; ++f )
+			{
+				lpPlane plane = p->shape->faces[f].plane;
+				onGround = onGround || ( plane.normal.y < -0.999999f && fabsf( plane.offset ) < 1e-6f );
+			}
+			wrong += p->anchored != onGround ? 1 : 0;
+			checked += 1;
+			anchoredCells += p->depth > 0 && p->anchored ? 1 : 0;
+			freedCells += p->depth > 0 && p->anchored == false ? 1 : 0;
+		}
+		mostFreed = freedCells > mostFreed ? freedCells : mostFreed;
+	}
+	printf( "  after five blasts: %d cells still anchored, %d on the structure and not (%d at most on the way); %d pieces "
+			"checked over 150 steps, %d wrong\n",
+			anchoredCells, freedCells, mostFreed, checked, wrong );
+	ENSURE( wrong == 0 && anchoredCells > 5 && mostFreed > 5 );
+	ENSURE( lpWorld_Validate( w ) );
+	DestroySim( &s );
+	return 0;
+}
+
 // ---- what slides across a seam ----
 
 // The ground under a slide: 120 m along z with a seam at z = 0, as two objects (layout 0) or as two parts of one object
@@ -1875,6 +1946,7 @@ int FractureTest( void )
 	RUN_TEST( TestFractureAtRange, MECHANISM );
 	RUN_TEST( TestGroundOfTwoObjects, OUTCOME );
 	RUN_TEST( TestSeamLikeParts, OUTCOME );
+	RUN_TEST( TestAnchorFollowsFace, MECHANISM );
 	RUN_TEST( TestCheckCatchesFaults, MECHANISM );
 	RUN_TEST( TestJobSnapshotRoundTrip, MECHANISM );
 	RUN_TEST( TestFractureHookChangesNothing, MECHANISM );

@@ -101,6 +101,8 @@ differs.
 - Fracture of one impact runs in three phases: choose pieces and snapshot inputs (sequential), compute cells +
   hulls + sibling bonds (parallel, `tasks.c`), integrate in job order (sequential). Output never depends on the
   thread count.
+- An anchored piece is held to the world through the downward face of its part; a cell kept on it stays anchored
+  exactly when it has a face on that plane (integer plane identity, `lpPiece.anchorPlane`; milestone 11a, C8c).
 - Sibling bonds of Voronoi cells come from face tags (a lookup, no polygon clipping); cells of the other patterns
   share a face where they hold one exact plane (no tolerance; milestone 11a, C7). Bonds to former neighbours
   use 2D polygon overlap of coplanar opposing faces; parts that meet at an angle (roof on gable) are welded if they

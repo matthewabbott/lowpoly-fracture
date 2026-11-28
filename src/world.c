@@ -1293,7 +1293,7 @@ int lpCreateObjectFrom( lpWorld* w, const lpObjectDef* def, const lpTemplate* fr
 				}
 			}
 			p->anchored = true;
-			p->anchorPlane = shape->faces[best].plane;
+			p->anchorPlane = shape->planes[best];
 		}
 
 		bool attached = lpAttachPiece( w, pieceIndex, bodyIndex ); // its hull is made: nothing to fail

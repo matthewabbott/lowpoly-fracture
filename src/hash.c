@@ -169,7 +169,7 @@ static uint64_t lpHashPieceElement( const lpWorld* w, int pi )
 	const lpPiece* p = w->pieces.data + pi;
 	uint64_t h = lpElementSeed( lp_hashPieces, pi, p->generation );
 	// One call for the fixed fields: the body, the shape's digest, ids, channels, axis, anchor plane and snapped axis
-	uint32_t fixed[26];
+	uint32_t fixed[27];
 	memcpy( fixed, &p->shape->digest, 8 );
 	uint32_t ids[12] = { (uint32_t)p->body, (uint32_t)p->userId, p->part,	 p->tag,	 (uint32_t)p->detonator, (uint32_t)p->pool,
 						 p->material,		 p->joint,			 p->depth, p->anchored, (uint32_t)p->bonds.count, (uint32_t)p->links.count };
@@ -177,11 +177,12 @@ static uint64_t lpHashPieceElement( const lpWorld* w, int pi )
 	uint8_t channels[12] = { p->carries, p->sources, p->needs, p->weakened };
 	memcpy( channels + 4, p->supply, LP_CHANNELS );
 	memcpy( fixed + 14, channels, sizeof( channels ) );
-	float geometry[8] = { p->axis.x,			   p->axis.y,				p->axis.z,				 p->anchorPlane.normal.x,
-						  p->anchorPlane.normal.y, p->anchorPlane.normal.z, p->anchorPlane.offset, p->sourceShare };
+	float geometry[4] = { p->axis.x, p->axis.y, p->axis.z, p->sourceShare };
 	memcpy( fixed + 17, geometry, sizeof( geometry ) );
-	fixed[25] = 0;
-	memcpy( fixed + 25, p->grain, 3 ); // the snapped axis (the word's last byte stays zero)
+	memcpy( fixed + 21, p->anchorPlane.n, 12 ); // the anchor plane, field by field: the struct has padding
+	memcpy( fixed + 24, &p->anchorPlane.d, 8 );
+	fixed[26] = 0;
+	memcpy( fixed + 26, p->grain, 3 ); // the snapped axis (the word's last byte stays zero)
 	h = lpHashWords( h, fixed, sizeof( fixed ) );
 	h = lpHashWords( h, p->links.data, sizeof( int ) * (size_t)p->links.count );
 	h = lpHashWords( h, p->bonds.data, sizeof( int ) * (size_t)p->bonds.count );

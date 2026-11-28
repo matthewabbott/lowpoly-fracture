@@ -410,12 +410,11 @@ void lpShape_ToPoly( const lpShape* shape, lpPoly* poly )
 	memcpy( poly->indices, shape->indices, (size_t)shape->indexCount );
 }
 
-bool lpShape_HasFaceOnPlane( const lpShape* shape, lpPlane plane, float tolerance )
+bool lpShape_HasFaceOn( const lpShape* shape, const lpIPlane* plane )
 {
 	for ( int i = 0; i < shape->faceCount; ++i )
 	{
-		lpPlane p = shape->faces[i].plane;
-		if ( lpDot( p.normal, plane.normal ) > 0.999f && lpAbsFloat( p.offset - plane.offset ) < tolerance )
+		if ( lpIPlane_Equal( shape->planes + i, plane ) )
 		{
 			return true;
 		}

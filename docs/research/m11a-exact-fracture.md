@@ -2454,6 +2454,50 @@ test that does not fail on it, and is not fixed in 11a: it is a contact problem,
 core, which owns contacts) has it with two candidates: one collision hull for a static body's hulls on one plane, or
 ghost-edge handling between static hulls, which the exact planes can decide without a tolerance.
 
+### C8c: the anchor by its exact plane (2026-11-28; all 24 hashes change, in state only)
+
+The plan's (3), the last tolerance flip on the fracture path. A piece anchored to the world is held through the face
+of its part that points most downward; when the piece breaks, a kept cell stays anchored if it still has a face
+there. That was a float test (`lpShape_HasFaceOnPlane( cell, anchorPlane, 1e-3f )`: a face within 2.6 degrees and 1
+mm of the plane). Now the piece carries the plane as the face's own integer plane (`lpPiece.anchorPlane`, an
+`lpIPlane`, set from `shape->planes` when the object is made and inherited by every cell), and a kept cell stays
+anchored exactly when one of its faces is on that plane (`lpShape_HasFaceOn`: plane identity, no tolerance).
+`lpShape_HasFaceOnPlane` is gone.
+
+*No decision changes.* Proved in two steps. First the exact test decided while the float plane was still carried and
+hashed: all 24 hashes the same (strict-solver), and on every rung at 1 and 8 workers the float test, asked beside
+it, differs on none of the kept cells of anchored parents:
+
+| rung | anchored parents fractured | their kept cells | anchored by both tests | differ |
+|---|---|---|---|---|
+| walls | 20 | 170 | 39 | 0 |
+| town | 53 | 347 | 75 | 0 |
+| lumber | 6 | 5 | 5 | 0 |
+| tower | 23 | 135 | 51 | 0 |
+| ruins | 7 | 35 | 14 | 0 |
+| yard | 10 | 59 | 16 | 0 |
+| keep | 4 | 11 | 9 | 0 |
+| barrage | 179 | 997 | 263 | 0 |
+| siege | 19 | 96 | 63 | 0 |
+| track | 1 | 29 | 5 | 0 |
+| pile, mech | 0 | 0 | 0 | 0 |
+
+(322 parents, 1,884 kept cells, 540 anchored on the twelve rungs.) Then the float plane went and the integer plane
+is hashed in its place (three words of normal and two of offset where there were four floats): every rung's state
+hash changes, at 1 and 8 workers alike, and nothing else in `bench/hashes.json` does: every solver hash and every
+count is the one it was (pieces, bodies, fractures, cells, contacts, stress solves). The runs are the same
+simulation, so S5's 108 perturbed runs were not run again.
+
+`TestAnchorFollowsFace` (mechanism): three anchored stone blocks of 1.6 by 2 by 1 m blasted five times at mid
+height; after every step each piece of stone on the structure is anchored exactly when it has a face on y = 0 facing
+down (3,933 checks over 150 steps, none wrong; 20 cells still anchored at the end and 25 on the structure that are
+not). With the rule broken on purpose (every kept cell of an anchored piece anchored) it fails on 6,030.
+
+With this, fracture has no tolerance flip left: every cut, every classification, which cells are siblings, which
+stay anchored, which pieces weld are decided on integers. What is left in floats on the way from a blast to its
+pieces is choice (the draws, the plan, the fates of cells on canonical floats) and, in bonding, the face test
+between former neighbours (`lpShape_Contact` in `lpTryBond`), which C8d measures.
+
 ## What is left, and the owner's decisions for it (2026-10-07; written down 2026-11-27)
 
 These decisions lived only in a session's private notes until the move to the Spark. Steps C5 to C8 are as planned
@@ -2577,8 +2621,9 @@ hashes, and the lead's answers at its end). The commits:
   exact is refused when it is made); the float fracture path, the float clip with its plane shift, the float weld
   test and their tests and bench modes are gone; quickhull and GJK left `phys.h` for a header of backend extras
   that only tests and the bench include.
-- C8c: which kept cells stay anchored, by the exact plane (the piece carries its anchor as an `lpIPlane`). All 24
-  hashes change in state, for the field's form; no decision changes.
+- C8c, done 2026-11-28 ("C8c" above): which kept cells stay anchored, by the exact plane (the piece carries its
+  anchor as an `lpIPlane`). All 24 hashes change in state, for the field's form; no decision, solver hash or count
+  changes.
 - C8d: authored parts' shared faces, measured; built only if two rules at creation fix all 804, else the float
   face test in `lpTryBond` is recorded as the one tolerance left, in bonding.
 - C8e: the exit check (twelve rungs, S5's script and `--growth` at 1 and 8 workers, the recorded jobs replayed on
