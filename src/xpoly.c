@@ -122,10 +122,6 @@ static lpClipResult lpXClipTopology( const lpXClipIn* in, const int8_t* side, co
 	// strictly inside: what is left is a face, an edge or a vertex at most, no volume.
 	if ( outsideCount == 0 )
 	{
-		if ( stats != NULL )
-		{
-			stats->unchanged += 1;
-		}
 		return lp_clipUnchanged;
 	}
 	if ( insideCount == 0 )
@@ -628,19 +624,6 @@ lpClipResult lpXCell_Clip( const lpXCell* in, lpXPool* pool, const lpIPlane* pla
 	out->faceCount = cut.faceCount;
 	out->indexCount = cut.indexCount;
 	return lp_clipCut;
-}
-
-void lpXCell_Copy( lpXCell* out, const lpXCell* in )
-{
-	LP_ASSERT( out != in );
-	size_t vertexCount = (size_t)in->vertexCount;
-	out->vertexCount = in->vertexCount;
-	out->faceCount = in->faceCount;
-	out->indexCount = in->indexCount;
-	memcpy( out->refs, in->refs, sizeof( in->refs[0] ) * vertexCount );
-	memcpy( out->triples, in->triples, sizeof( in->triples[0] ) * vertexCount );
-	memcpy( out->faces, in->faces, sizeof( lpXFace ) * (size_t)in->faceCount );
-	memcpy( out->indices, in->indices, (size_t)in->indexCount );
 }
 
 void lpXCell_ToPoly( const lpXCell* cell, const lpXPool* pool, lpXPoly* out )

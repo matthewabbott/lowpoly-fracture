@@ -58,7 +58,6 @@ typedef struct lpXPoly
 typedef struct lpXClipStats
 {
 	int64_t clips;
-	int64_t unchanged;
 	int64_t cut;
 	int64_t empty;
 	int64_t overflows; // out of vertices, faces or indices: the clip did nothing
@@ -134,9 +133,6 @@ void lpXPool_Reserve( lpXPool* pool, lpXCell* cell );
 // (lpXPool_Reserve): without it the clip does nothing and returns lp_clipOverflow (counted). `out` must not alias `in`.
 lpClipResult lpXCell_Clip( const lpXCell* in, lpXPool* pool, const lpIPlane* plane, uint8_t material, int32_t tag, lpXCell* out,
 						   lpXClipStats* stats );
-
-// Copies the used part
-void lpXCell_Copy( lpXCell* out, const lpXCell* in );
 
 // The cell as a polyhedron: its vertices' points and doubles from the pool, in its order
 void lpXCell_ToPoly( const lpXCell* cell, const lpXPool* pool, lpXPoly* out );

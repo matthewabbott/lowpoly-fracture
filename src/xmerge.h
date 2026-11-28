@@ -50,7 +50,6 @@ typedef struct lpXMergeStats
 	int jobs;
 	int tried;
 	int tooBig;		 // more than LP_HULL_MAX_POINTS vertices between the two (a hull's limit)
-	int repeated;	 // refused before with both cells as they are now: not asked again
 	int prerejected; // a float lower bound on the hull's volume shows it too big (a filter)
 	int hulls;		 // exact hulls taken
 	int flat;		 // the grid points of both lie on one plane (never for cells with volume; counted)
@@ -62,12 +61,9 @@ typedef struct lpXMergeStats
 	int accepted;
 	int planesKept;	 // the cells' faces whose planes hold both, over the accepted merges
 	int bridges;	 // bridge faces of the accepted pieces
-	int bridgesMade; // bridges made for them (some cut nothing)
 	int64_t faces, vertices; // of the accepted pieces
 	int maxFaces, maxVertices;
 	double maxExcess; // the largest of an accepted piece's volume over its hull's, less one (the bridges' slack)
-	double hullMs, buildMs; // the exact hulls and decisions, and building the accepted pieces (when profile is set)
-	bool profile;
 	bool measure; // maxExcess too (a precise volume per accepted piece)
 } lpXMergeStats;
 
@@ -80,7 +76,6 @@ typedef struct lpXMergeWork
 	lpXWork clip; // lpXPoly_FromPlanes's pool and cells
 	lpXPoly piece;
 	int32_t points[LP_HULL_MAX_POINTS][3];
-	const lpIVertex* exact[LP_HULL_MAX_POINTS];
 	lpIVertex vertices[LP_HULL_MAX_POINTS];
 	int32_t grid[LP_MAX_SITES][LP_XPOLY_MAX_VERTICES][3]; // each cell's vertices to the grid, made when it changes
 	uint8_t order[LP_MAX_SITES][LP_XPOLY_MAX_VERTICES]; // and their order for the hull (lpGeom_SortPoints), with them

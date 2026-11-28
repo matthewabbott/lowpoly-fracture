@@ -376,7 +376,8 @@ typedef struct lpBond
 // adds in floats, each under a unit off within the grid's range
 #define LP_WELD_FILTER ( (float)( LP_WELD_MARGIN_GRID + 2 ) / 65536.0f )
 
-// What lpTryBond did with a pair whose bounds come within the filter, for a tool's hook (lpWorld_SetBondHook)
+// What lpTryBond did with a pair whose bounds come within the filter, for a tool's hook (lpWorld_SetBondHook). It is
+// lpTryBond's own, on its stack, the contact too: a hook reads it during the call and keeps no pointer to it.
 typedef struct lpBondTry
 {
 	int a, b;	// the pieces

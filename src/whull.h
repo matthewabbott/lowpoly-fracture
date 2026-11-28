@@ -112,10 +112,6 @@ lpPhysHull* lpShape_CreateHullWelded( const lpShape* shape, lpHullReport* report
 lpPhysHull* lpShape_CreateHullFaces( const lpShape* shape, float weld, bool* welded );
 // Step 2 with a limit of the caller's on the points (4 to LP_HULL_MAX_POINTS, which is no limit)
 lpPhysHull* lpShape_CreateHullReduced( const lpShape* shape, int maxPoints );
-// Step 2's last stage: the exact hull of some points (LP_HULL_MAX_POINTS at most) on their own grid, its flat faces
-// joined, as a physics hull. Every point is kept, so NULL when their hull has more edges than the physics engine
-// takes (or the points are on one plane).
-lpPhysHull* lpPhys_CreateHullOfPoints( const lpVec3* points, int count );
 
 // A hull measured against the shape it stands for (path and welded are left alone)
 void lpPhysHull_Measure( const lpPhysHull* hull, const lpShape* shape, lpHullReport* report );

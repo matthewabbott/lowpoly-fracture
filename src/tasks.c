@@ -212,11 +212,6 @@ void lpTaskPool_ParallelForWorkers( lpTaskPool* pool, int count, lpTaskWorkerFcn
 	lpRunBatch( pool, count, NULL, fcn, context );
 }
 
-int lpTaskPool_WorkerCount( const lpTaskPool* pool )
-{
-	return pool != NULL ? pool->workerCount : 1;
-}
-
 int lpTaskPool_FpRepairs( lpTaskPool* pool )
 {
 	if ( pool == NULL )

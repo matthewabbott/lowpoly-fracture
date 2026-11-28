@@ -686,19 +686,6 @@ lpPhysHull* lpShape_CreateHullReduced( const lpShape* shape, int maxPoints )
 	return hull;
 }
 
-lpPhysHull* lpPhys_CreateHullOfPoints( const lpVec3* points, int count )
-{
-	int32_t all[LP_HULL_MAX_POINTS][3];
-	lpHullScratch* scratch = lpAlloc( sizeof( lpHullScratch ) );
-	lpPhysHull* hull = NULL;
-	if ( lpGridPoints( points, count, scratch, all ) )
-	{
-		hull = lpGridHull( (const int32_t( * )[3])all, count, scratch );
-	}
-	lpFree( scratch );
-	return hull;
-}
-
 // ---- the hull, measured ----
 
 void lpPhysHull_Measure( const lpPhysHull* hull, const lpShape* shape, lpHullReport* report )

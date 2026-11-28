@@ -63,11 +63,6 @@ static int lpXHullVertexAt( const lpGeomHull* hull, const int32_t p[3] )
 	return -1;
 }
 
-static double lpXElapsed( const lpXMergeStats* stats, uint64_t* ticks )
-{
-	return stats->profile ? (double)lpGetMillisecondsAndReset( ticks ) : 0.0;
-}
-
 bool lpXMerge_Pair( const lpXPoly* a, const int32_t ( *gridA )[3], const lpXPoly* b, const int32_t ( *gridB )[3],
 					double allowedVolume, const int32_t ( *keepOut )[3], int keepOutCount, uint8_t interiorMaterial,
 					lpXMergeWork* work, lpXMergeStats* stats )
@@ -87,7 +82,6 @@ bool lpXMerge_PairSorted( const lpXPoly* a, const int32_t ( *gridA )[3], const u
 		stats->tooBig += 1;
 		return false;
 	}
-	uint64_t ticks = stats->profile ? lpGetTicks() : 0;
 
 	// The decision: the exact hull of the vertices' grid points, its volume and the keep-out points, on its triangulation
 	// (the same values as on its faces: C2b), whose faces are made only for a pair taken
@@ -129,7 +123,6 @@ bool lpXMerge_PairSorted( const lpXPoly* a, const int32_t ( *gridA )[3], const u
 	if ( lpGeom_HullTriangulateSorted( (const int32_t( * )[3])work->points, n, order, &work->triangulation ) != lp_hullSolid )
 	{
 		stats->flat += 1;
-		stats->hullMs += lpXElapsed( stats, &ticks );
 		return false;
 	}
 	double hullVolume = lpI128_ToDouble( lpHullTriangulation_Volume6( triangulation ) ) / 6.0 / 281474976710656.0; // u^3 = 2^-48 m^3
@@ -140,23 +133,19 @@ bool lpXMerge_PairSorted( const lpXPoly* a, const int32_t ( *gridA )[3], const u
 	}
 	if ( ( hullVolume <= allowedVolume ) == false )
 	{
-		stats->hullMs += lpXElapsed( stats, &ticks );
 		stats->tooFull += 1;
 		return false;
 	}
 	if ( keptOut )
 	{
-		stats->hullMs += lpXElapsed( stats, &ticks );
 		stats->keptOut += 1;
 		return false;
 	}
 	if ( lpGeom_HullFaces( triangulation, &work->hull ) != lp_hullSolid )
 	{
 		stats->flat += 1; // never: the triangulation was solid
-		stats->hullMs += lpXElapsed( stats, &ticks );
 		return false;
 	}
-	stats->hullMs += lpXElapsed( stats, &ticks );
 
 	// The cells' faces whose planes hold the other cell, each plane once (both cells keep the parent's faces); which of
 	// them hold each vertex, from the face loops
@@ -250,7 +239,6 @@ bool lpXMerge_PairSorted( const lpXPoly* a, const int32_t ( *gridA )[3], const u
 	// The facets left join where near-coplanar (as authored faces do): rounding splits a gap's face into slivers, and
 	// one bridge for them all makes fewer faces and fewer vertices where planes meet
 	lpGeomHull_MergeFlat( hull, LP_XPART_FLAT, open, &work->flat );
-	int made = 0;
 	for ( int f = 0; f < hull->faceCount; ++f )
 	{
 		if ( open[f] == false || work->flat.group[f] != f )
@@ -275,11 +263,9 @@ bool lpXMerge_PairSorted( const lpXPoly* a, const int32_t ( *gridA )[3], const u
 		materials[count] = interiorMaterial;
 		tags[count] = LP_TAG_CUT;
 		count += 1;
-		made += 1;
 	}
 
 	lpXBuild built = lpXPoly_FromPlanes( planes, materials, tags, count, &work->piece, &work->clip );
-	stats->buildMs += lpXElapsed( stats, &ticks );
 	if ( built != lp_xBuilt )
 	{
 		stats->overflows += built == lp_xOverflow ? 1 : 0;
@@ -293,7 +279,6 @@ bool lpXMerge_PairSorted( const lpXPoly* a, const int32_t ( *gridA )[3], const u
 	}
 	const lpXPoly* piece = &work->piece;
 	stats->accepted += 1;
-	stats->bridgesMade += made;
 	for ( int g = 0; g < piece->faceCount; ++g )
 	{
 		int k = 0;
@@ -450,7 +435,6 @@ int lpXMerge_Cells( lpXPoly* cells, lpShape** shapes, int* cellSites, uint8_t* c
 	{
 		tried[i] = -1;
 	}
-	int merged = 0;
 	for ( int a = 0; a < count; ++a )
 	{
 		if ( shapes[a] == NULL || classes[a] != mergeClass || cellSites[a] < 0 )
@@ -500,7 +484,6 @@ int lpXMerge_Cells( lpXPoly* cells, lpShape** shapes, int* cellSites, uint8_t* c
 													  (const int32_t( * )[3])keepOut, keepOutCount, interiorMaterial, work,
 													  &again ) == false ) );
 #endif
-					stats->repeated += 1;
 					continue;
 				}
 				// Today's cheap reject, on the float shapes (fracture.c)
@@ -564,7 +547,6 @@ int lpXMerge_Cells( lpXPoly* cells, lpShape** shapes, int* cellSites, uint8_t* c
 						}
 					}
 				}
-				merged += 1;
 				grew = true;
 			}
 		}
@@ -598,6 +580,5 @@ int lpXMerge_Cells( lpXPoly* cells, lpShape** shapes, int* cellSites, uint8_t* c
 		}
 		groupOf[i] = newIndex[r];
 	}
-	(void)merged;
 	return kept;
 }

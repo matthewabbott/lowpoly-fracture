@@ -775,15 +775,6 @@ int lpFindCellBonds( lpShape* const* cells, const int* cellSites, int count, lpC
 	return n;
 }
 
-// Hull of two cells into `poly`, retagged from their faces. False if it is too much bigger than the cells were, or
-// if it would fill in the space of a cell that leaves (a notch knocked out of a log must stay a notch).
-// The faces of an accepted hull that took a source face's tag, and those that found none (counted when it is accepted)
-typedef struct lpMergeTags
-{
-	int retagged;
-	int bridges;
-} lpMergeTags;
-
 // ---- the fracture job (impact.c prepares it and integrates its output) ----
 
 // Phase 2. Must not touch the world. Cells inside the break radius are ejecta: their bonds would break anyway, so

@@ -329,10 +329,6 @@ static lpClipResult ReferenceClip( const lpXPoly* in, const lpIPlane* plane, uin
 	// strictly inside: what is left is a face, an edge or a vertex at most, no volume.
 	if ( outsideCount == 0 )
 	{
-		if ( stats != NULL )
-		{
-			stats->unchanged += 1;
-		}
 		return lp_clipUnchanged;
 	}
 	if ( insideCount == 0 )

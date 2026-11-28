@@ -3193,6 +3193,13 @@ recordings' digests are the same after each. The core's size is `tools/size.py`'
   before the move, at creation and in the step, and the hashes are the runs' without it. The core: 29,700 lines to
   29,540.
 
+- **Dead code.** Deleted, each with no caller or no reader anywhere: `lpXCell_Copy`, `lpPhys_CreateHullOfPoints`,
+  `lpTaskPool_WorkerCount`, the `lpMergeTags` type with the deleted float merge's comment; the Voronoi stage's
+  instrumentation (the `profile` timers that nothing set, its count of jobs and cells, its own histograms and maxima
+  of faces and vertices, the pool's moves, `work->siteCount`: the job tallies its output itself, and the counters
+  that go into `lpFractureStats` stay) and the merge's (`profile` and its two timers, `repeated`, `bridgesMade`, the
+  `exact` scratch array, the `merged` tally); `lpXClipStats.unchanged`. The core: 29,540 lines to 29,416.
+
 ## What is left, and the owner's decisions for it (2026-10-07; written down 2026-11-27)
 
 These decisions lived only in a session's private notes until the move to the Spark. Steps C5 to C8 are as planned

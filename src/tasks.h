@@ -25,8 +25,5 @@ void lpTaskPool_ParallelFor( lpTaskPool* pool, int count, lpTaskFcn* fcn, void* 
 typedef void lpTaskWorkerFcn( int index, int worker, void* context );
 void lpTaskPool_ParallelForWorkers( lpTaskPool* pool, int count, lpTaskWorkerFcn* fcn, void* context );
 
-// Workers including the caller (1 for no pool)
-int lpTaskPool_WorkerCount( const lpTaskPool* pool );
-
 // Floating-point control words the pool's threads found changed and put back (lpFpGuard), since the pool was made
 int lpTaskPool_FpRepairs( lpTaskPool* pool );

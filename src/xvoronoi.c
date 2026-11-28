@@ -186,8 +186,6 @@ static int lpXDropUnbisected( int32_t ( *sites )[3], int siteCount, lpXVoronoiSt
 int lpXVoronoi_Run( const lpXPoly* parent, const lpFractureInput* input, lpVec3 origin, const int8_t* grain,
 					lpXVoronoiWork* work, lpShape** cells, int* cellSites, int capacity, lpXVoronoiStats* stats )
 {
-	uint64_t ticks = stats->profile ? lpGetTicks() : 0;
-	stats->jobs += 1;
 
 	// The grain's metric, its lattice sized for the parent: every two sites inside it get a bisector
 	lpIMetric metricRoom;
@@ -267,11 +265,6 @@ int lpXVoronoi_Run( const lpXPoly* parent, const lpFractureInput* input, lpVec3 
 	{
 		siteCount = lpXDropUnbisected( work->sites, siteCount, stats ); // (the metric's lattice was sized for this)
 	}
-	if ( stats->profile )
-	{
-		stats->sitesMs += lpGetMillisecondsAndReset( &ticks );
-	}
-
 	double impact[3] = { (double)input->impact.x + (double)origin.x, (double)input->impact.y + (double)origin.y,
 						 (double)input->impact.z + (double)origin.z };
 	double r2 = (double)input->radius * (double)input->radius;
@@ -295,27 +288,15 @@ int lpXVoronoi_Run( const lpXPoly* parent, const lpFractureInput* input, lpVec3 
 			lpXPoly* cell = work->cells + count;
 			bool made = lpXVoronoiCell( &work->parent, (const int32_t( * )[3])work->sites, siteCount, i, input->interiorMaterial,
 										metric, &work->clip, cell, stats );
-			if ( stats->profile )
-			{
-				stats->clipMs += lpGetMillisecondsAndReset( &ticks );
-			}
 			if ( made == false )
 			{
 				stats->cellsEmpty += 1;
 				continue;
 			}
 			lpXPoly_Round( cell, work->rounded );
-			if ( stats->profile )
-			{
-				stats->roundMs += lpGetMillisecondsAndReset( &ticks );
-			}
 			lpXPoly_ComputeMass( cell, work->rounded, volumes + count, centroids[count] );
 			lpXPoly_ToPoly( cell, work->rounded, &work->poly );
 			lpShape* shape = lpShape_CreateExactFrom( cell, &work->poly );
-			if ( stats->profile )
-			{
-				stats->shapeMs += lpGetMillisecondsAndReset( &ticks );
-			}
 			if ( shape == NULL )
 			{
 				stats->cellsDropped += 1;
@@ -364,8 +345,6 @@ int lpXVoronoi_Run( const lpXPoly* parent, const lpFractureInput* input, lpVec3 
 		siteCount = kept;
 		count = 0;
 	}
-	work->siteCount = siteCount;
-	stats->poolMoves += loaded ? work->clip.pool.compactions : 0;
 	// A cut that was not made on one side of it (a bisector refused, a clip out of room: both counted, neither seen)
 	// leaves cells that overlap, so the partition is not used: the piece stays whole
 	if ( stats->planeRejects != rejectsBefore || stats->clip.overflows != overflowsBefore )
@@ -378,14 +357,5 @@ int lpXVoronoi_Run( const lpXPoly* parent, const lpFractureInput* input, lpVec3 
 		return 0;
 	}
 
-	for ( int c = 0; c < count; ++c )
-	{
-		const lpXPoly* cell = work->cells + c;
-		stats->maxFaces = cell->faceCount > stats->maxFaces ? cell->faceCount : stats->maxFaces;
-		stats->maxVertices = cell->vertexCount > stats->maxVertices ? cell->vertexCount : stats->maxVertices;
-		stats->faceBins[lpCellBin( true, cell->faceCount )] += 1;
-		stats->vertexBins[lpCellBin( false, cell->vertexCount )] += 1;
-	}
-	stats->cells += count;
 	return count;
 }

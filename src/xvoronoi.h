@@ -23,7 +23,6 @@
 
 typedef struct lpXVoronoiStats
 {
-	int jobs;
 	int sitesDrawn;		// the float draws (the first pass)
 	int siteDraws;		// the draws they took, and the loops that gave up (lpFractureStats)
 	int siteGiveUps;
@@ -36,21 +35,7 @@ typedef struct lpXVoronoiStats
 	int sliversAbsorbed;
 	int cellsEmpty;	  // never, for a site strictly inside
 	int cellsDropped; // a shape refused (a float volume not positive)
-	int cells;		  // what the stage returned
-	int maxFaces;
-	int maxVertices;
-	int faceBins[LP_CELL_BINS];
-	int vertexBins[LP_CELL_BINS];
 	lpXClipStats clip;
-	int poolMoves; // lpXPool_Reserve's (C2b; never on the recorded jobs)
-
-	// The phases (when profile is set; timers per cell): sites (draw, rounding, sorts), clips, rounding to floats, mass
-	// and shape
-	bool profile;
-	double sitesMs;
-	double clipMs;
-	double roundMs;
-	double shapeMs;
 } lpXVoronoiStats;
 
 // The stage's room, about 1.9 MB: allocate it once per job (or thread). Each cell is clipped as an lpXCell in the pool,
@@ -61,7 +46,6 @@ typedef struct lpXVoronoiWork
 	lpXCell parent;				 // the parent as a cell, its vertices the pool's base
 	lpXPoly cells[LP_MAX_SITES]; // the exact cells the stage returned, in its order
 	int32_t sites[LP_MAX_SITES][3];
-	int siteCount;
 	lpVec3 rounded[LP_XPOLY_MAX_VERTICES];
 	lpPoly poly;
 } lpXVoronoiWork;
