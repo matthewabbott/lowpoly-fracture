@@ -760,6 +760,13 @@ script and blocks broken for ten generations in five materials, at 1 and 8 worke
 its cell's faces), recorded jobs replaying to their digests across compilers and machines, and the four-rung check
 in the CI.
 
+Reviewed 2026-11-28 by two independent reviewers (the record's "The review"): six faults fixed, each with its test
+(the radial pattern lost slivers, holes in the exactness check, four faults at the edges of the range, the weld's
+bounds filter, the face test measured at the frame's origin, and, older than 11a, a pair of pieces bonded once per
+copy), two of the fixes changing hashes; and the checks, the weld census and dead code taken out of the core (31,908
+lines to 29,315; the checks are `check/`, which the engine does not link). The exit check has glass in it since.
+Refused: retuning, a convergence test in Box3D's GJK, and anything on the owner's open questions.
+
 ## 11b. Cutting and chopping
 
 The owner's idea (2026-10-02): a third way to break things besides crushing and blasting. A blade slices an object

@@ -3216,6 +3216,79 @@ recordings' digests are the same after each. The core's size is `tools/size.py`'
   `whull.h` included `facet.h` for that alone. It is `1e-4f` in its own right now (the same 0.1 mm; the two need not
   agree), and the physics hull's header no longer includes the render mesh's.
 
+### The float shapes the tests still make (for a later pass)
+
+No piece of a world has a shape without its exact form, and three places in the core still answer for one, because
+tests make them with `lpShape_Create`: the shape digest's branch on `planes != NULL` (`src/poly.c`),
+`lpShape_ToXPoly`'s false answer (`src/xpoly.c`) and the two hull asserts that are skipped for a shape without planes
+(`src/whull.c`, in `lpShape_CreateHull`). The 16 places, by test:
+
+- `test/test_poly.c`, `TestContactArea`: three (two boxes that share a face, and the second made again apart). The
+  float face test, `lpShape_Contact`.
+- `test/test_poly.c`, `TestContactAtOverlap`: two (B1's pair of boxes, far from the frame's origin).
+- `test/test_poly.c`, `TestShapeDigest`: four (a box twice, a box of another size, a box in another place). This is
+  the test that runs the digest's float branch.
+- `test/test_poly.c`, `TestHullFromFaces`: three (boxes, prisms up to the edge limit and one over it, quickhull's
+  polyhedra of random points; each through `CheckHullFromFaces`, the hull from a shape's own faces).
+- `test/test_poly.c`, `TestWeldedHull`: two (a box, and the prism of 43 sides whose 129 edges no hull holds), and
+  `ShapeFromPoints`: one, the fallback to quickhull's polyhedron when a point set cannot be made exact (for
+  `TestWeldedHull` and `TestWeldedHullThin`).
+- `test/test_xhull.c`, `ShapeOf`: one, the float shape of an exact polyhedron, whose vertices `TestGrownFuzz` hands
+  to Box3D's GJK for the true distance.
+
+The boxes can be exact ones as they are (`lpXPoly_MakeBox`, as `TestCheckCatchesFaults` took them in this review),
+and `ShapeOf` needs only the rounded vertices, not a shape. The prisms and quickhull's polyhedra need an exact maker
+(`lpXPoly_FromPoints`) or go with the branches: not tried here. Then `lpShape_Create` and the three branches can
+leave the core.
+
+### What was refused
+
+- **Retuning.** No limit and no tolerance moved in the review: S5's limits (8 m, 40 m/s, 25 m/s, four bodies), the
+  face test's 2 mm and 2.6 degrees (B1 changed where it measures, not what it allows), the weld margin, the default
+  N of full jobs. The structures are weaker by B2's copies and the contract holds as it was written. Seed 6 of S5's
+  eighth set sits exactly at the four-body limit: flagged, not tuned.
+- **A convergence test in Box3D's GJK.** The stall against the 120 m slab stays a known issue in
+  `extern/box3d/PATCHES.md`; the engine has not called GJK since C8, and milestone 12 brings its own.
+- **Anything on the owner's open questions** beyond their numbers: gap welds (Q5: B2 recounted them with each pair
+  once, 2,088 of 7,586, the shares as before), the keeper merge's overlap at birth and with it the face test's
+  tolerance (so "a face bond only on exact plane identity", a reviewer's second proposal for B1, was not taken: B1
+  measures at the patch's centroid), the default N, the corner cuts.
+- **A rule that refuses a cut whose cell would pass 128 exact edges.** Found while building B1 (one plaster cell of
+  132 edges, its hull 98): the limit that matters is the hull's, so the growth check and F22 ask the hulls, and the
+  exact form is counted and left alone.
+- **A bond per normal, or a bond's area as a vector, for a bent patch.** B2 joins a pair's facets with their summed
+  area and the largest facet's normal; the vector area is 93% of the sum over all joined bonds and under 70% for 3%.
+  It is a question for milestone 12 (roadmap), not built.
+- **The ghost edge** at a seam between static pieces: milestone 12's contacts, as before the review.
+- **Of the simplifications:** the three float-shape branches above, while tests make float shapes, and
+  `lpWorld_SetObjectHook`, which a test cannot replace from outside `lpCreateObject`. Everything else on both lists
+  was done.
+
+### The review closed (2026-11-28)
+
+Fifteen commits on the closing record (0a5f782), in order: R1 `753eaa4`, R2 `7237188`, R3 `0f7a4c6`, R4 `765474b`,
+R3's test asking the guard itself `a5eeaa9`, the growth check `1103c75`, B1 `90d0080` (seven hashes), B2 `e79ea03`
+(ten hashes, state and solver), and the simplifications: the checks out of the engine `73c98cb`, the float
+validators `5101453`, the weld census `3c93882`, dead code `4352e07`, duplicates `802fc41`, test-only wrappers
+`5abc710`, the hull's weld constant `6058e3a`. Every reviewer's bug was fixed, each with a test that fails without
+its fix; what was refused is above. Every commit passed the same gate: the 24 hashes the same, or each change named
+(B1's and B2's sections); the exit check (`tools/check-fractures.py --all --strict`, glass in it since R1) with gcc
+and clang, the two outputs identical; the catalogue with 0 problems (219 tests, 119 in the contract); gcc, clang,
+the portable int128 and ASan with UBSan; the asserts build; 1, 4 and 8 workers identical; the 14 recordings
+replaying to their digests on three builds; and `lpf_test` on potato-pc.
+
+At the last of them (6058e3a):
+
+- The exit check: on the twelve rungs and S5's script 9,741 jobs and 43,955 cells, and under `--growth` (twelve
+  cases, glass among them) 118,033 jobs of two cells or more and 906,628 cells (tiling within 1.7e-15): 0
+  violations, every hull from its cell's faces, none reduced. The output is byte for byte B2's but for the column
+  the float validators' going renamed. - The hashes are B2's (`bench/hashes.json`). potato-pc (the i5-4670, Windows,
+  clang-cl): `lpf_test` passes, and its ladder at 1, 2 and 4 workers gives the Spark's 36 hashes; its timings are in
+  `bench/timings/potato-pc.json` and the perf log. - Step times: nothing moved but what B2 changed in the simulation
+  (the perf log's entry for the review: the tower rung, which breaks into more without its copied bonds, 1.60 ->
+  2.02 ms at one worker). - The core by `tools/size.py`: 31,908 lines in 53 files at B2, 29,315 in 51 now (31,356 in
+  53 at 11a's close, 28,898 in 48 at the start of C5). `check/`, which the engine does not link: 1,987 lines.
+
 ## What is left, and the owner's decisions for it (2026-10-07; written down 2026-11-27)
 
 These decisions lived only in a session's private notes until the move to the Spark. Steps C5 to C8 are as planned
@@ -3360,6 +3433,9 @@ hashes, and the lead's answers at its end). The commits:
   --strict`: twelve rungs, S5's script and `--growth` at 1 and 8 workers, no violation, every hull from its faces),
   the recorded jobs replayed with gcc, clang, the portable integers and on potato-pc, the long fuzzes, a step in the
   CI, the numbers that stay with file and line, the record. Then the review: Fable plus a second reviewer.
+- The review, done 2026-11-28 ("The review" above): eight commits of fixes, two of which change hashes (B1 seven,
+  B2 ten), and seven of simplifications that change none; what was refused, and the float shapes the tests still
+  make, are at its end.
 
 Decided and not built in 11a: mass and inertia from the exact form (Box3D's mass and the pieces' own agree to
 2.2e-5 at worst; milestone 12's core weighs the exact cell), and a patch to Box3D's GJK (the two candidates move

@@ -1399,3 +1399,46 @@ Details in `docs/research/m11a-exact-fracture.md` ("C8d", "C8e").
   keep 4.44 -> 4.47 (15.0 -> 15.3), barrage 6.30 -> 6.38 (12.3 -> 12.6), siege 9.63 -> 9.61 (23.1 -> 22.7), town
   2.06 -> 2.04 (6.6 -> 6.5), tower 1.82 -> 1.82 (7.8 -> 7.8), pile 1.09 -> 1.08. Nothing moves.
 - The core: 28,898 lines in 48 files at the start of C5, 31,356 in 53 at the close (`tools/size.py`).
+
+## 2026-11-28 milestone 11a, the review: one bond for a pair of pieces (ten hashes change), and the rest
+
+Two reviewers read 11a at its close; what they found and what was done is in `docs/research/m11a-exact-fracture.md`
+("The review"). Two of the fixes change hashes. B1 (the face test measures its 2 mm where the faces meet; seven
+hashes) moved no time: at one worker every rung's median over seven fragment scales is inside the seven runs' spread
+of the build before it (the largest difference siege's, 8.63 -> 8.90 ms in a spread of 7.7 to 9.1). B2 (a pair of
+pieces has one bond, where a pair broken out of a merged piece had up to five identical ones; ten hashes, state and
+solver) makes structures weaker by the copies, so some rungs break into more, and that is what its times show. R1 to
+R4, the growth check and the simplifications change no hash and nothing a step runs (the simplifications take the
+checks, the weld census and dead code out of the core: 31,908 lines to 29,315 by `tools/size.py`).
+
+- B2 on the Spark, the build before it (90d0080) / B2 (e79ea03), interleaved, medians of seven fragment scales, step
+  avg (worst tick) ms. One worker: walls 0.55 / 0.54 (5.1 / 5.0), keep 3.23 / 2.95 (13.8 / 13.7), barrage 6.13 /
+  6.24 (12.9 / 12.8), siege 7.74 / 7.97 (20.3 / 20.6), town 1.88 / 1.90 (6.5 / 6.5), tower 1.60 / 2.02 (7.5 / 9.2),
+  pile 1.24 / 1.32 (6.1 / 5.0), lumber 0.09 / 0.09 (1.5 / 1.4). Two workers: 0.60 / 0.56 (4.1 / 4.2), 3.33 / 3.06
+  (12.2 / 11.8), 5.63 / 5.47 (11.0 / 11.4), 6.84 / 7.36 (18.1 / 17.3), 2.04 / 1.98 (6.8 / 6.8), 1.56 / 1.92 (6.8 /
+  7.7), 1.41 / 1.42 (5.3 / 4.3), 0.12 / 0.12 (1.7 / 1.5). Eight: 0.51 / 0.45 (3.5 / 3.5), 2.85 / 2.67 (8.8 / 9.5),
+  4.01 / 4.30 (8.8 / 9.5), 5.33 / 5.33 (13.4 / 13.2), 1.60 / 1.57 (5.7 / 5.8), 1.12 / 1.25 (6.0 / 6.0), 0.82 / 0.92
+  (3.5 / 3.4), 0.15 / 0.14 (1.7 / 1.7). (The two-worker run's level is higher than the closing table's; each pair
+  is interleaved, so the differences stand.)
+- The tower rung is the one that moves: 1.60 -> 2.02 ms at one worker (+26%), 1.56 -> 1.92 at two, 1.12 -> 1.25 at
+  eight, and its worst tick 7.5 -> 9.2 ms at one worker (7.7 at two, 6.0 at eight: no change there). It is the price
+  of the fix and not a regression to chase: the tower was the rung with the most copied bonds (609 of its 1,983
+  live bonds at tick 600 were in pairs bonded more than once), and without them it is hollowed at its foot and comes
+  down in more pieces. Over the seven scales its fractures go from 292-375 to 342-425, its cells from a median 2,426
+  to 2,888, its most pieces from 2,170 to 2,587, its jobs past the full count in a step from 203 to 426; the time is
+  in the physics of those pieces (1.37 -> 1.68 ms of the step at one worker, the fracture jobs 0.18 -> 0.21). Pile
+  is the same in small (most pieces 1,899 -> 2,013, 1.24 -> 1.32 ms). Keep gets faster (3.23 -> 2.95 ms) with the
+  same counts: fewer bonds to carry (9,269 -> 9,082 live at tick 600) and fewer pairs for the weld test, the same
+  pair no longer tried once per copy (in `lpTryBond` on the twelve rungs, 41,609 pairs tried -> 39,618, 16,561 ->
+  14,529 examined by the weld test).
+- potato-pc at 6058e3a (workers 1, 2 and 4, best of 3; its 36 hashes equal the Spark's, `lpf_test` passes), against
+  its ladder at 11a's close (18acd6f), step avg ms (worst tick). One worker: walls 0.96 -> 1.03 (8.0 -> 8.0), keep
+  6.20 -> 5.90 (24.6 -> 23.9), barrage 12.58 -> 13.23 (21.5 -> 24.9), siege 15.86 -> 16.10 (37.0 -> 37.3), town 3.31
+  -> 3.69 (11.0 -> 11.6), tower 3.69 -> 3.50 (14.2 -> 15.3), pile 2.40 -> 2.45 (10.0 -> 9.0), lumber 0.18 -> 0.18.
+  Four workers: walls 0.63 -> 0.67, keep 4.47 -> 4.28 (15.3 -> 15.2), barrage 6.38 -> 6.80 (12.6 -> 13.7), siege
+  9.61 -> 9.85 (22.7 -> 23.5), town 2.04 -> 2.26 (6.5 -> 7.0), tower 1.82 -> 1.71 (7.8 -> 7.8), pile 1.08 -> 1.10
+  (4.9 -> 4.0). Its ladder is one run of each rung, the one at fragment scale 1, so it moves as that run's counts
+  did and not as the medians: there the tower happens to break into less (372 -> 342 fractures, 2,400 -> 2,312
+  pieces at most) and town and walls into more (580 -> 607 and 159 -> 178 fractures), and the Spark's own run at
+  that scale goes the same way (tower 1.92 -> 1.89 ms, town 1.73 -> 1.90, walls 0.53 -> 0.55). Barrage's 5% is in
+  its physics (6.90 -> 7.23 ms; 5,347 -> 6,059 contacts in that run).

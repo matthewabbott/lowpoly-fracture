@@ -6,8 +6,8 @@ then performance, then everything else. Determinism is mandatory (docs/determini
 
 ## Read this, skip that
 
-First-party code is about 240k tokens (the core, `src/` and `lpf.h`, about 130k; the tests 60k): read what a task
-needs. `extern/` (sokol, imgui, Box3D; about 1.9M tokens) and
+First-party code is about 600k tokens without the GPU lab (the core, `src/` and `include/lpf/`, about 262k by
+`tools/size.py`; the tests 170k): read what a task needs. `extern/` (sokol, imgui, Box3D; about 1.9M tokens) and
 `app/sandbox/shaders/generated/` and `lab/gpu/gen/` are vendored or generated: never read them whole. The Box3D API is in
 `extern/box3d/include/box3d/*.h`; our patches and known Box3D issues are in `extern/box3d/PATCHES.md` (sokol's few in
 `extern/sokol/PATCHES.md`).
