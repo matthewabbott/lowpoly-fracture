@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Vehicles: wheels that hold a chassis up, grip, stay stable at speed, and come off when they should.
 
+#include "test_machines.h"
 #include "test_macros.h"
-#include "test_sim.h"
 
 #include <math.h>
 
@@ -120,11 +120,6 @@ static void Drive( Sim* s, int vehicle, float throttle, float brake, float steer
 	lpWorld_SetVehicleControl( s->world, vehicle, &c );
 }
 
-static void Step( Sim* s )
-{
-	lpWorld_Step( s->world, 1.0f / 60.0f, 4 );
-}
-
 // At rest each spring carries a quarter of the car: it sags mg / 4k (g / omega^2 at the default stiffness), and the
 // parked car falls asleep
 static int TestWheelRestHeight( void )
@@ -135,7 +130,7 @@ static int TestWheelRestHeight( void )
 	int asleepAt = -1;
 	for ( int t = 0; t < 180; ++t )
 	{
-		Step( &s );
+		Run( &s, 1 );
 		if ( asleepAt < 0 && lpPhys_IsAwake( s.world->phys, s.world->bodies.data[car.body].id ) == false )
 		{
 			asleepAt = t;
@@ -169,7 +164,7 @@ static int TestWheelHighSpeedStable( void )
 	float worstUp = 1.0f, worstDrift = 0.0f, lowest = 1e9f, highest = -1e9f;
 	for ( int t = 0; t < 600; ++t )
 	{
-		Step( &s );
+		Run( &s, 1 );
 		lpWorldTransform xf = Pose( &s, car.body );
 		ENSURE( isfinite( (float)xf.p.x ) && isfinite( (float)xf.p.y ) && isfinite( (float)xf.p.z ) );
 		worstUp = fminf( worstUp, Upright( &s, car.body ) );
@@ -203,7 +198,7 @@ static int TestWheelSteerNoFlip( void )
 	float slip = 0.0f;
 	for ( int t = 0; t < 180; ++t )
 	{
-		Step( &s );
+		Run( &s, 1 );
 		worstUp = fminf( worstUp, Upright( &s, car.body ) );
 		for ( int i = 0; i < 4; ++i )
 		{
@@ -231,7 +226,7 @@ static int TestWheelKerb( void )
 	float worstUp = 1.0f;
 	for ( int t = 0; t < 120; ++t )
 	{
-		Step( &s );
+		Run( &s, 1 );
 		highest = fmaxf( highest, (float)Pose( &s, car.body ).p.y );
 		worstUp = fminf( worstUp, Upright( &s, car.body ) );
 	}
@@ -304,17 +299,11 @@ static int TestWheelFollowsFracture( void )
 	Car car = AddCar( &s, (lpVec3){ 0.0f, 0.0f, 0.0f }, lpQuat_identity, 0.75f, 0.4f, 2, lpVec3_zero );
 	Run( &s, 60 );
 	lpWheelState before = lpWorld_GetWheelState( s.world, lpWorld_GetVehicleWheel( s.world, car.vehicle, 3 ) );
-	lpImpactDef blast = { 0 };
-	blast.point = lpOffsetPos( before.hub.p, (lpVec3){ 0.0f, 0.4f, 0.0f } );
-	blast.radius = 1.4f;
-	blast.energy = 80000.0f;
-	blast.impulse = 6.0f;
-	blast.explosion = true;
-	lpWorld_AddImpact( s.world, &blast );
+	Grenade( &s, lpOffsetPos( before.hub.p, (lpVec3){ 0.0f, 0.4f, 0.0f } ), 6.0f );
 	bool valid = true;
 	for ( int t = 0; t < 120; ++t )
 	{
-		Step( &s );
+		Run( &s, 1 );
 		valid = valid && lpWorld_Validate( s.world );
 	}
 	lpVehicleState vs = lpWorld_GetVehicleState( s.world, car.vehicle );
@@ -335,18 +324,12 @@ static int TestWheelSplitHalfRolls( void )
 	int cut = 0;
 	for ( int k = 0; k < b->pieces.count; ++k )
 	{
-		lpPiece* p = s.world->pieces.data + b->pieces.data[k];
-		while ( p->bonds.count > 0 )
-		{
-			lpBreakBond( s.world, p->bonds.data[0] );
-			cut += 1;
-		}
+		cut += Unbolt( &s, b->pieces.data[k] );
 	}
-	lpMarkDirty( s.world, car.body );
 	bool valid = true;
 	for ( int t = 0; t < 90; ++t )
 	{
-		Step( &s );
+		Run( &s, 1 );
 		valid = valid && lpWorld_Validate( s.world );
 	}
 	int bodies[4];
@@ -405,7 +388,7 @@ static int TestWheelLoadsBridge( void )
 		Drive( &s, car.vehicle, 0.4f, 0.0f, 0.0f, false );
 		for ( int t = 0; t < 420; ++t )
 		{
-			Step( &s );
+			Run( &s, 1 );
 			breaks[pass] += lpWorld_GetStats( s.world ).stressBreaks;
 			judged[pass] += lpWorld_GetStats( s.world ).stressJudged;
 		}
@@ -442,15 +425,9 @@ static uint64_t DriveUnderFire( int workers, int ticks )
 		if ( t == 120 )
 		{
 			lpWheelState ws = lpWorld_GetWheelState( s.world, lpWorld_GetVehicleWheel( s.world, car.vehicle, 0 ) );
-			lpImpactDef blast = { 0 };
-			blast.point = lpOffsetPos( ws.hub.p, (lpVec3){ 0.5f, 0.0f, 0.0f } );
-			blast.radius = 1.4f;
-			blast.energy = 80000.0f;
-			blast.impulse = 6.0f;
-			blast.explosion = true;
-			lpWorld_AddImpact( s.world, &blast );
+			Grenade( &s, lpOffsetPos( ws.hub.p, (lpVec3){ 0.5f, 0.0f, 0.0f } ), 6.0f );
 		}
-		Step( &s );
+		Run( &s, 1 );
 	}
 	uint64_t h = lpWorld_Hash( s.world );
 	DestroySim( &s );
@@ -485,7 +462,7 @@ static int TestTrackLap( void )
 	for ( int t = 0; t < 1800; ++t )
 	{
 		lpSceneDrive( s.world, lp_sceneTrack, t );
-		Step( &s );
+		Run( &s, 1 );
 		for ( int v = 0; v < count; ++v )
 		{
 			lpVehicleState vs = lpWorld_GetVehicleState( s.world, v );
@@ -609,13 +586,7 @@ static int TestCarTankShot( void )
 	int vehicle = lpAddCar( s.world, (lpVec3){ 0.0f, 0.0f, 0.0f }, 0.0f, 1 );
 	Run( &s, 30 );
 	ENSURE( lpWorld_GetVehicleState( s.world, vehicle ).power == 1.0f );
-	lpImpactDef im = { 0 };
-	im.point = (lpPos){ 0.0f, 1.2f, -2.4f };
-	im.radius = 1.4f;
-	im.energy = 80000.0f;
-	im.impulse = 12.0f;
-	im.explosion = true;
-	lpWorld_AddImpact( s.world, &im );
+	Grenade( &s, (lpPos){ 0.0f, 1.2f, -2.4f }, 12.0f );
 	Run( &s, 1 );
 	ENSURE( s.world->pendingDestroy.count >= 1 ); // the tank went off
 	Run( &s, 60 );
@@ -671,7 +642,7 @@ static int TestWheelCost( void )
 		int casts = 0;
 		for ( int t = 0; t < 120; ++t )
 		{
-			Step( &s );
+			Run( &s, 1 );
 			ms += lpWorld_GetStats( s.world ).vehicleMs;
 			casts += lpWorld_GetStats( s.world ).wheelCasts;
 		}

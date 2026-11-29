@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Rigs: the hexapod kit standing on its servos, kinematics, IK and capability.
 
+#include "test_machines.h"
 #include "test_macros.h"
-#include "test_sim.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -51,7 +51,7 @@ static StandReport Stand( int subSteps, int ticks, float drop )
 		lpVec3 up = lpRotateVector( lpPhys_GetTransform( s.world->phys, id ).q, (lpVec3){ 0.0f, 1.0f, 0.0f } );
 		if ( t >= ticks / 2 )
 		{
-			r.tilt = fmaxf( r.tilt, lpAtan2( sqrtf( up.x * up.x + up.z * up.z ), up.y ) );
+			r.tilt = fmaxf( r.tilt, Tilt( up ) );
 		}
 		for ( int i = 0; i < lpWorld_GetLinkCapacity( s.world ); ++i )
 		{
@@ -147,27 +147,32 @@ static int TestRigIKRoundTrip( void )
 	return 0;
 }
 
-// The model (link frames and measured angles) puts each foot where its body actually has it
+// How far the model (link frames and measured angles) puts a limb's foot from where its body has it
+static float ModelFootError( const Sim* s, int rig, int i )
+{
+	const lpRig* r = s->world->rigs.data + rig;
+	const lpLimb* limb = r->limbs + i;
+	float q[3];
+	for ( int k = 0; k < 3; ++k )
+	{
+		q[k] = s->world->links.data[limb->def.links[k]].angle;
+	}
+	lpVec3 axes[3], origins[3];
+	lpWorldTransform xf = lpGetTransform( s->world, s->world->bodies.data + r->body );
+	lpPos model = lpTransformWorldPoint( xf, lpLimbForward( s->world, limb, 3, q, limb->foot, axes, origins ) );
+	return lpLength( lpSubPos( model, lpFootWorld( s->world, limb ) ) );
+}
+
+// The model puts each foot where its body actually has it
 static int TestRigModelMatchesBodies( void )
 {
 	Sim s = CreateSim( -1 );
 	int rig = lpAddHexapod( s.world, (lpVec3){ 0.0f, 0.05f, 0.0f }, 0.3f, 0 );
 	Run( &s, 120 );
-	const lpRig* r = s.world->rigs.data + rig;
-	lpWorldTransform xf = lpGetTransform( s.world, s.world->bodies.data + r->body );
 	float worst = 0.0f;
 	for ( int i = 0; i < 6; ++i )
 	{
-		const lpLimb* limb = r->limbs + i;
-		float q[3];
-		for ( int k = 0; k < 3; ++k )
-		{
-			q[k] = s.world->links.data[limb->def.links[k]].angle;
-		}
-		lpVec3 axes[3], origins[3];
-		lpPos model = lpTransformWorldPoint( xf, lpLimbForward( s.world, limb, 3, q, limb->foot, axes, origins ) );
-		lpLimbState st = lpWorld_GetLimbState( s.world, rig, i );
-		worst = fmaxf( worst, lpLength( lpSubPos( model, st.foot ) ) );
+		worst = fmaxf( worst, ModelFootError( &s, rig, i ) );
 	}
 	printf( "  worst model foot error standing %.4f m (the joints give under load)\n", worst );
 	ENSURE( worst < 0.03f );
@@ -382,7 +387,7 @@ static WalkReport Walk( Sim* s, int rig, lpRigControl control, int ticks )
 		d = d > 3.14159265f ? d - 6.2831853f : ( d < -3.14159265f ? d + 6.2831853f : d );
 		r.yaw += d;
 		heading = h;
-		float tilt = lpAtan2( sqrtf( st.up.x * st.up.x + st.up.z * st.up.z ), st.up.y );
+		float tilt = Tilt( st.up );
 		if ( t >= 60 )
 		{
 			tiltSum += (double)( tilt * tilt );
@@ -519,7 +524,7 @@ static int TestRigClimbsSlope( void )
 		{
 			slopeRun += dz;
 			slopeTicks += 1;
-			worstTilt = fmaxf( worstTilt, lpAtan2( sqrtf( st.up.x * st.up.x + st.up.z * st.up.z ), st.up.y ) );
+			worstTilt = fmaxf( worstTilt, Tilt( st.up ) );
 		}
 	}
 	float flat = flatTicks > 0 ? 60.0f * flatRun / (float)flatTicks : 0.0f;
@@ -559,7 +564,7 @@ static int TestRigStepsUpAndDown( void )
 		{
 			topHeight = fmaxf( topHeight, (float)st.position.y );
 		}
-		worstTilt = fmaxf( worstTilt, lpAtan2( sqrtf( st.up.x * st.up.x + st.up.z * st.up.z ), st.up.y ) );
+		worstTilt = fmaxf( worstTilt, Tilt( st.up ) );
 	}
 	lpRigState st = lpWorld_GetRigState( s.world, rig );
 	float stand = s.world->rigs.data[rig].def.standHeight;
@@ -676,22 +681,11 @@ static int TestRigModelBent( void )
 		}
 	}
 	Run( &s, 120 );
-	const lpRig* r = s.world->rigs.data + rig;
-	lpWorldTransform xf = lpGetTransform( s.world, s.world->bodies.data + r->body );
 	float worst = 0.0f;
 	for ( int i = 0; i < 6; ++i )
 	{
-		const lpLimb* limb = r->limbs + i;
-		float q[3];
-		for ( int k = 0; k < 3; ++k )
-		{
-			q[k] = s.world->links.data[limb->def.links[k]].angle;
-		}
-		lpVec3 axes[3], origins[3];
-		lpPos model = lpTransformWorldPoint( xf, lpLimbForward( s.world, limb, 3, q, limb->foot, axes, origins ) );
-		lpPos body = lpFootWorld( s.world, limb );
-		float off = lpLength( lpSubPos( model, body ) );
-		printf( "  leg %d angles %.2f %.2f %.2f: model foot %.3f m from the body's\n", i, q[0], q[1], q[2], off );
+		float off = ModelFootError( &s, rig, i );
+		printf( "  leg %d: model foot %.3f m from the body's\n", i, off );
 		worst = fmaxf( worst, off );
 	}
 	ENSURE( worst < 0.02f );
@@ -969,7 +963,7 @@ static int TestRigReaches( void )
 	}
 	float off = lpLength( lpSubPos( lpWorld_GetLimbState( s.world, rig, 0 ).foot, target ) );
 	lpRigState st = lpWorld_GetRigState( s.world, rig );
-	float tilt = lpAtan2( sqrtf( st.up.x * st.up.x + st.up.z * st.up.z ), st.up.y );
+	float tilt = Tilt( st.up );
 	lpWorld_SetLimbTarget( s.world, rig, 0, false, target );
 	Run( &s, 120 );
 	lpRigState after = lpWorld_GetRigState( s.world, rig );
@@ -998,7 +992,7 @@ static int TestRigStrikeWaitsForBalance( void )
 		reached = reached || lpWorld_GetLimbState( s.world, rig, 0 ).reaching;
 	}
 	lpRigState st = lpWorld_GetRigState( s.world, rig );
-	float tilt = lpAtan2( sqrtf( st.up.x * st.up.x + st.up.z * st.up.z ), st.up.y );
+	float tilt = Tilt( st.up );
 	printf( "  one right leg left: reaching %d, %d planted, tilt %.1f deg, height %.2f m\n", reached, st.planted, 57.29578f * tilt, st.height );
 	ENSURE( reached == false && st.planted >= 3 && tilt < 0.15f ); // a foot may be stepping as it leans
 	DestroySim( &s );
@@ -1014,15 +1008,7 @@ static int Stomp( float health )
 	Run( &s, 30 );
 	lpPos foot = lpWorld_GetLimbState( s.world, rig, 0 ).foot;
 	lpVec3 at = { (float)foot.x - 0.3f, 0.3f, (float)foot.z + 1.0f };
-	lpPartDef slab = lpDefaultPartDef();
-	slab.halfExtents = (lpVec3){ 0.6f, 0.03f, 0.6f };
-	slab.material = lp_glass;
-	slab.anchored = true;
-	lpObjectDef def = lpDefaultObjectDef();
-	def.transform.p = (lpPos){ at.x, at.y, at.z };
-	def.parts = &slab;
-	def.partCount = 1;
-	lpCreateObject( s.world, &def );
+	AddBox( &s, at, (lpVec3){ 0.6f, 0.03f, 0.6f }, lp_glass, true );
 	lpWorld_SettleStructures( s.world );
 	for ( int k = 0; k < 3; ++k )
 	{

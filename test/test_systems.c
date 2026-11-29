@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Systems: pieces remember the object and part they came from; a part can carry its own detonator.
 
+#include "test_machines.h"
 #include "test_macros.h"
-#include "test_sim.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -68,17 +68,6 @@ static int CountPieces( const Sim* s, uint32_t userId, int part, float* volume )
 	return count;
 }
 
-static lpImpactDef Blast( lpVec3 at, float radius, float energy )
-{
-	lpImpactDef im = { 0 };
-	im.point = (lpPos){ at.x, at.y, at.z };
-	im.radius = radius;
-	im.energy = energy;
-	im.impulse = 6.0f;
-	im.explosion = true;
-	return im;
-}
-
 // Every piece made from an object keeps its object's id, its part and tag, whatever breaks it; sources keep a share
 // of their object's sources by volume, which only shrinks
 static int TestPartIdentitySurvivesFracture( void )
@@ -96,7 +85,7 @@ static int TestPartIdentitySurvivesFracture( void )
 		ENSURE( p->carries == ( k < 2 ? 0x3 : 0x1 ) && p->needs == 0 ); // the tank carries what it feeds
 		ENSURE( k < 2 || p->sourceShare == 1.0f );
 	}
-	lpImpactDef im = Blast( (lpVec3){ 0.6f, 1.2f, -0.5f }, 1.2f, 90000.0f );
+	lpImpactDef im = Blast( (lpPos){ 0.6f, 1.2f, -0.5f }, 1.2f, 90000.0f, 6.0f );
 	lpWorld_AddImpact( s.world, &im );
 	Run( &s, 30 );
 	ENSURE( lpWorld_Validate( s.world ) );
@@ -165,7 +154,7 @@ static int TestObjectDetonatorUnchanged( void )
 	def.detonator = (lpDetonatorDef){ 4.5f, 1.8f, 120000.0f, 12.0f };
 	int body = lpCreateObject( s.world, &def );
 	lpPos center = lpPhys_GetWorldCenter( s.world->phys, s.world->bodies.data[body].id );
-	lpImpactDef im = Blast( (lpVec3){ 0.9f, 0.2f, 0.0f }, 1.4f, 80000.0f );
+	lpImpactDef im = Blast( (lpPos){ 0.9f, 0.2f, 0.0f }, 1.4f, 80000.0f, 6.0f );
 	lpWorld_AddImpact( s.world, &im );
 	Run( &s, 1 );
 	ENSURE( s.world->pendingDestroy.count == 1 && s.world->nextImpacts.count >= 1 );
@@ -192,12 +181,7 @@ static int TestTankTornOffStaysVolatile( void )
 		tankPiece = s.world->pieces.data[b->pieces.data[k]].part == 2 ? b->pieces.data[k] : tankPiece;
 	}
 	ENSURE( tankPiece >= 0 );
-	lpPiece* tp = s.world->pieces.data + tankPiece;
-	while ( tp->bonds.count > 0 )
-	{
-		lpBreakBond( s.world, tp->bonds.data[0] );
-	}
-	lpMarkDirty( s.world, body );
+	Unbolt( &s, tankPiece );
 	Run( &s, 30 );
 	int tankBody = s.world->pieces.data[tankPiece].body;
 	ENSURE( tankBody >= 0 && tankBody != s.world->pieces.data[s.world->bodies.data[body].pieces.data[0]].body );
@@ -206,7 +190,7 @@ static int TestTankTornOffStaysVolatile( void )
 
 	lpWorldTransform xf;
 	lpWorld_GetBodyTransform( s.world, tankBody, &xf );
-	lpImpactDef im = Blast( (lpVec3){ (float)xf.p.x + 0.8f, (float)xf.p.y, (float)xf.p.z }, 1.2f, 40000.0f );
+	lpImpactDef im = Blast( (lpPos){ (float)xf.p.x + 0.8f, (float)xf.p.y, (float)xf.p.z }, 1.2f, 40000.0f, 6.0f );
 	lpWorld_AddImpact( s.world, &im );
 	Run( &s, 1 );
 	ENSURE( s.world->pendingDestroy.count == 1 );
@@ -263,16 +247,9 @@ static float SupplyAt( const Sim* s, uint32_t userId, int part, int channel )
 	return lpWorld_GetPieceSupply( s->world, PieceOf( s, userId, part ), channel );
 }
 
-// Cut every bond of a piece (it falls off its body at the next step)
-static void Unbolt( Sim* s, int piece )
+static void CutBetween( Sim* s, uint32_t userId, int a, int b )
 {
-	lpPiece* p = s->world->pieces.data + piece;
-	int body = p->body;
-	while ( p->bonds.count > 0 )
-	{
-		lpBreakBond( s->world, p->bonds.data[0] );
-	}
-	lpMarkDirty( s->world, body );
+	CutBond( s, PieceOf( s, userId, a ), PieceOf( s, userId, b ) );
 }
 
 // A tank feeds fuel down a pipe to the end; cut the pipe and the far side goes dry in the same step
@@ -289,19 +266,7 @@ static int TestSupplyCut( void )
 	ENSURE( SupplyAt( &s, 1u, 6, 0 ) == 1.0f && SupplyAt( &s, 1u, 6, 1 ) == 0.0f );
 	ENSURE( lpWorld_GetPieceInfo( s.world, PieceOf( &s, 1u, 6 ) ).supplied == Fuel );
 
-	// Cut between parts 3 and 4
-	lpPiece* p3 = s.world->pieces.data + PieceOf( &s, 1u, 3 );
-	int p4 = PieceOf( &s, 1u, 4 );
-	for ( int k = 0; k < p3->bonds.count; ++k )
-	{
-		const lpBond* bond = s.world->bonds.data + p3->bonds.data[k];
-		if ( bond->a == p4 || bond->b == p4 )
-		{
-			lpBreakBond( s.world, p3->bonds.data[k] );
-			break;
-		}
-	}
-	lpMarkDirty( s.world, p3->body );
+	CutBetween( &s, 1u, 3, 4 );
 	Run( &s, 1 );
 	printf( "  after the cut: part 3 %.2f, part 4 %.2f, the end %.2f\n", SupplyAt( &s, 1u, 3, 0 ), SupplyAt( &s, 1u, 4, 0 ),
 			SupplyAt( &s, 1u, 6, 0 ) );
@@ -354,19 +319,7 @@ static int TestSupplyCone( void )
 	Run( &b, 2 );
 	ENSURE( SupplyAt( &b, 1u, count - 1, 0 ) == 1.0f && lpWorld_Hash( a.world ) == lpWorld_Hash( b.world ) );
 
-	// Cut between boxes 1 and 2
-	lpPiece* p1 = b.world->pieces.data + PieceOf( &b, 1u, 1 );
-	int p2 = PieceOf( &b, 1u, 2 );
-	for ( int k = 0; k < p1->bonds.count; ++k )
-	{
-		const lpBond* bond = b.world->bonds.data + p1->bonds.data[k];
-		if ( bond->a == p2 || bond->b == p2 )
-		{
-			lpBreakBond( b.world, p1->bonds.data[k] );
-			break;
-		}
-	}
-	lpMarkDirty( b.world, p1->body );
+	CutBetween( &b, 1u, 1, 2 ); // between boxes 1 and 2
 	for ( int d = 1; d <= 12; ++d )
 	{
 		Run( &a, 1 );
@@ -521,7 +474,7 @@ static uint64_t SupplyUnderFire( int workers )
 	{
 		if ( t == 40 || t == 100 )
 		{
-			lpImpactDef im = Blast( t == 40 ? (lpVec3){ 4.8f, 0.3f, 0.5f } : (lpVec3){ 0.5f, 1.2f, 3.0f }, 1.4f, 90000.0f );
+			lpImpactDef im = Blast( t == 40 ? (lpPos){ 4.8f, 0.3f, 0.5f } : (lpPos){ 0.5f, 1.2f, 3.0f }, 1.4f, 90000.0f, 6.0f );
 			lpWorld_AddImpact( s.world, &im );
 		}
 		Run( &s, 1 );
@@ -577,26 +530,10 @@ static int TestSupplyCost( void )
 
 // ---- pools ----
 
-// The piece of a row's part, and its pool's level (0 to 1)
+// The pool's level (0 to 1) at a row's part
 static float PoolAt( const Sim* s, uint32_t userId, int part )
 {
 	return lpWorld_GetPiecePool( s->world, PieceOf( s, userId, part ), NULL );
-}
-
-static void CutBetween( Sim* s, uint32_t userId, int a, int b )
-{
-	lpPiece* pa = s->world->pieces.data + PieceOf( s, userId, a );
-	int pb = PieceOf( s, userId, b );
-	for ( int k = 0; k < pa->bonds.count; ++k )
-	{
-		const lpBond* bond = s->world->bonds.data + pa->bonds.data[k];
-		if ( bond->a == pb || bond->b == pb )
-		{
-			lpBreakBond( s->world, pa->bonds.data[k] );
-			break;
-		}
-	}
-	lpMarkDirty( s->world, pa->body );
 }
 
 // A tank with a pool feeds fuel down a line of 7 parts; cut 3 of them off and a leak opens for 3/7 of the pool a second,
@@ -771,7 +708,7 @@ static FuseRun Fuse( int workers )
 	lpPos at = { 0 };
 	for ( int tick = 0; tick < 180 && r.boom < 0; ++tick )
 	{
-		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+		Run( &s, 1 );
 		const lpDetonator* d = s.world->detonators.data + detonator;
 		if ( r.lit < 0 && d->lit )
 		{

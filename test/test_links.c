@@ -1,25 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Links: joints between objects that hold what they should, give under too much load, and never outlive their ends.
 
+#include "test_machines.h"
 #include "test_macros.h"
-#include "test_sim.h"
 
 #include <math.h>
-
-// A one-part box object; returns its body index. An anchored static box is a fixed support.
-static int AddPart( Sim* s, lpVec3 position, lpVec3 half, int material, bool isStatic )
-{
-	lpPartDef part = lpDefaultPartDef();
-	part.halfExtents = half;
-	part.material = (uint8_t)material;
-	part.anchored = isStatic;
-	lpObjectDef def = lpDefaultObjectDef();
-	def.isStatic = isStatic;
-	def.transform.p = (lpPos){ position.x, position.y, position.z };
-	def.parts = &part;
-	def.partCount = 1;
-	return lpCreateObject( s->world, &def );
-}
 
 // World height of a piece's centroid (a body's origin need not be anywhere near its pieces)
 static float PieceY( const Sim* s, int piece )
@@ -45,19 +30,29 @@ static int StepValidated( Sim* s, int ticks, bool* valid )
 	*valid = true;
 	for ( int i = 0; i < ticks; ++i )
 	{
-		lpWorld_Step( s->world, 1.0f / 60.0f, 4 );
+		Run( s, 1 );
 		breaks += lpWorld_GetStats( s->world ).linkBreaks;
 		*valid = *valid && lpWorld_Validate( s->world );
 	}
 	return breaks;
 }
 
+// A sign on two ropes (1000 N each) from a fixed beam; returns its body
+static int HangSign( Sim* s, int* left, int* right )
+{
+	int beam = AddBox( s, (lpVec3){ 0.0f, 4.0f, 0.0f }, (lpVec3){ 1.0f, 0.1f, 0.1f }, lp_wood, true );
+	int sign = AddBox( s, (lpVec3){ 0.0f, 2.5f, 0.0f }, (lpVec3){ 0.6f, 0.3f, 0.025f }, lp_wood, false );
+	*left = Rope( s, beam, (lpVec3){ -0.5f, 3.9f, 0.0f }, sign, (lpVec3){ -0.5f, 2.8f, 0.0f }, 1000.0f );
+	*right = Rope( s, beam, (lpVec3){ 0.5f, 3.9f, 0.0f }, sign, (lpVec3){ 0.5f, 2.8f, 0.0f }, 1000.0f );
+	return sign;
+}
+
 // Every type links two blocks (but wheels, which only vehicles make); bad definitions are refused
 static int TestLinkCreate( void )
 {
 	Sim s = CreateSim( -1 );
-	int a = AddPart( &s, (lpVec3){ 3.0f, 1.0f, 0.0f }, (lpVec3){ 0.2f, 0.2f, 0.2f }, lp_stone, false );
-	int b = AddPart( &s, (lpVec3){ 3.45f, 1.0f, 0.0f }, (lpVec3){ 0.2f, 0.2f, 0.2f }, lp_stone, false );
+	int a = AddBox( &s, (lpVec3){ 3.0f, 1.0f, 0.0f }, (lpVec3){ 0.2f, 0.2f, 0.2f }, lp_stone, false );
+	int b = AddBox( &s, (lpVec3){ 3.45f, 1.0f, 0.0f }, (lpVec3){ 0.2f, 0.2f, 0.2f }, lp_stone, false );
 	for ( int type = 0; type < lp_linkTypeCount; ++type )
 	{
 		lpLinkDef def = lpDefaultLinkDef( type );
@@ -107,10 +102,8 @@ static int TestLinkCreate( void )
 static int TestSignHangs( void )
 {
 	Sim s = CreateSim( -1 );
-	int beam = AddPart( &s, (lpVec3){ 0.0f, 4.0f, 0.0f }, (lpVec3){ 1.0f, 0.1f, 0.1f }, lp_wood, true );
-	int sign = AddPart( &s, (lpVec3){ 0.0f, 2.5f, 0.0f }, (lpVec3){ 0.6f, 0.3f, 0.025f }, lp_wood, false );
-	int left = Rope( &s, beam, (lpVec3){ -0.5f, 3.9f, 0.0f }, sign, (lpVec3){ -0.5f, 2.8f, 0.0f }, 1000.0f );
-	int right = Rope( &s, beam, (lpVec3){ 0.5f, 3.9f, 0.0f }, sign, (lpVec3){ 0.5f, 2.8f, 0.0f }, 1000.0f );
+	int left, right;
+	int sign = HangSign( &s, &left, &right );
 	ENSURE( left >= 0 && right >= 0 );
 	float weight = 10.0f * lpPhys_GetMass( s.world->phys, s.world->bodies.data[sign].id );
 	bool valid;
@@ -132,7 +125,7 @@ static int TestSignHangs( void )
 static int WeldBreakStep( float overload, int ticks )
 {
 	Sim s = CreateSim( -1 );
-	int block = AddPart( &s, (lpVec3){ 0.0f, 3.0f, 0.0f }, (lpVec3){ 0.2f, 0.2f, 0.2f }, lp_stone, false );
+	int block = AddBox( &s, (lpVec3){ 0.0f, 3.0f, 0.0f }, (lpVec3){ 0.2f, 0.2f, 0.2f }, lp_stone, false );
 	float weight = 10.0f * lpPhys_GetMass( s.world->phys, s.world->bodies.data[block].id );
 	lpLinkDef def = lpDefaultLinkDef( lp_linkWeld );
 	def.bodyA = -1;
@@ -144,7 +137,7 @@ static int WeldBreakStep( float overload, int ticks )
 	int broke = -1;
 	for ( int tick = 0; tick < ticks && broke < 0; ++tick )
 	{
-		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+		Run( &s, 1 );
 		if ( lpWorld_Validate( s.world ) == false )
 		{
 			broke = -2;
@@ -176,8 +169,8 @@ static int TestWeldOverload( void )
 static int TestHingeDoorSwings( void )
 {
 	Sim s = CreateSim( -1 );
-	int post = AddPart( &s, (lpVec3){ 0.0f, 1.1f, 0.0f }, (lpVec3){ 0.1f, 1.1f, 0.1f }, lp_wood, true );
-	int door = AddPart( &s, (lpVec3){ 0.65f, 1.1f, 0.0f }, (lpVec3){ 0.5f, 1.0f, 0.025f }, lp_wood, false );
+	int post = AddBox( &s, (lpVec3){ 0.0f, 1.1f, 0.0f }, (lpVec3){ 0.1f, 1.1f, 0.1f }, lp_wood, true );
+	int door = AddBox( &s, (lpVec3){ 0.65f, 1.1f, 0.0f }, (lpVec3){ 0.5f, 1.0f, 0.025f }, lp_wood, false );
 	lpLinkDef def = lpDefaultLinkDef( lp_linkHinge );
 	def.bodyA = post;
 	def.bodyB = door;
@@ -195,7 +188,7 @@ static int TestHingeDoorSwings( void )
 	bool valid = true;
 	for ( int tick = 0; tick < 120; ++tick )
 	{
-		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+		Run( &s, 1 );
 		valid = valid && lpWorld_Validate( s.world );
 		lpWorldTransform xf = lpPhys_GetTransform( s.world->phys, id );
 		lpVec3 across = lpRotateVector( xf.q, (lpVec3){ 1.0f, 0.0f, 0.0f } );
@@ -219,9 +212,9 @@ static int TestLinkedNeverDemoted( void )
 	ld.maxFullDebris = 0;
 	ld.maxLightDebris = 0;
 	Sim s = CreateSimDef( ld, -1 );
-	int beam = AddPart( &s, (lpVec3){ 0.0f, 4.0f, 0.0f }, (lpVec3){ 0.5f, 0.1f, 0.1f }, lp_wood, true );
-	int hung = AddPart( &s, (lpVec3){ 0.0f, 2.5f, 0.0f }, (lpVec3){ 0.2f, 0.2f, 0.2f }, lp_stone, false );
-	int loose = AddPart( &s, (lpVec3){ 3.0f, 0.2f, 0.0f }, (lpVec3){ 0.2f, 0.2f, 0.2f }, lp_stone, false );
+	int beam = AddBox( &s, (lpVec3){ 0.0f, 4.0f, 0.0f }, (lpVec3){ 0.5f, 0.1f, 0.1f }, lp_wood, true );
+	int hung = AddBox( &s, (lpVec3){ 0.0f, 2.5f, 0.0f }, (lpVec3){ 0.2f, 0.2f, 0.2f }, lp_stone, false );
+	int loose = AddBox( &s, (lpVec3){ 3.0f, 0.2f, 0.0f }, (lpVec3){ 0.2f, 0.2f, 0.2f }, lp_stone, false );
 	ENSURE( Rope( &s, beam, (lpVec3){ 0.0f, 3.9f, 0.0f }, hung, (lpVec3){ 0.0f, 2.7f, 0.0f }, 0.0f ) >= 0 );
 	bool valid;
 	StepValidated( &s, 600, &valid );
@@ -240,8 +233,8 @@ static int TestKillBreaksLink( void )
 	lpWorldDef ld = lpDefaultWorldDef();
 	ld.killDepth = 1.0f;
 	Sim s = CreateSimDef( ld, -1 );
-	int beam = AddPart( &s, (lpVec3){ 0.0f, 6.0f, 0.0f }, (lpVec3){ 0.5f, 0.1f, 0.1f }, lp_wood, true );
-	int block = AddPart( &s, (lpVec3){ 0.0f, 5.0f, 0.0f }, (lpVec3){ 0.2f, 0.2f, 0.2f }, lp_stone, false );
+	int beam = AddBox( &s, (lpVec3){ 0.0f, 6.0f, 0.0f }, (lpVec3){ 0.5f, 0.1f, 0.1f }, lp_wood, true );
+	int block = AddBox( &s, (lpVec3){ 0.0f, 5.0f, 0.0f }, (lpVec3){ 0.2f, 0.2f, 0.2f }, lp_stone, false );
 	lpLinkDef def = lpDefaultLinkDef( lp_linkRope );
 	def.bodyA = beam;
 	def.bodyB = block;
@@ -287,12 +280,7 @@ static int SplitOffSmallest( Sim* s, int bodyIndex )
 		int pi = b->pieces.data[k];
 		smallest = s->world->pieces.data[pi].shape->volume < s->world->pieces.data[smallest].shape->volume ? pi : smallest;
 	}
-	lpPiece* p = s->world->pieces.data + smallest;
-	while ( p->bonds.count > 0 )
-	{
-		lpBreakBond( s->world, p->bonds.data[p->bonds.count - 1] );
-	}
-	lpMarkDirty( s->world, bodyIndex );
+	Unbolt( s, smallest );
 	return smallest;
 }
 
@@ -301,7 +289,7 @@ static int SplitOffSmallest( Sim* s, int bodyIndex )
 static int TestLinkSurvivesSplit( void )
 {
 	Sim s = CreateSim( -1 );
-	int beam = AddPart( &s, (lpVec3){ 0.0f, 5.0f, 0.0f }, (lpVec3){ 0.5f, 0.1f, 0.1f }, lp_wood, true );
+	int beam = AddBox( &s, (lpVec3){ 0.0f, 5.0f, 0.0f }, (lpVec3){ 0.5f, 0.1f, 0.1f }, lp_wood, true );
 	int pair = AddPair( &s, (lpVec3){ 0.0f, 3.0f, 0.0f }, 0.15f, (lpVec3){ 0.0f, 2.45f, 0.0f }, 0.4f );
 	int rope = Rope( &s, beam, (lpVec3){ 0.0f, 4.9f, 0.0f }, pair, (lpVec3){ 0.0f, 3.15f, 0.0f }, 0.0f );
 	ENSURE( rope >= 0 );
@@ -314,7 +302,7 @@ static int TestLinkSurvivesSplit( void )
 	int rebuilds = 0;
 	for ( int tick = 0; tick < 90; ++tick )
 	{
-		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+		Run( &s, 1 );
 		rebuilds += lpWorld_GetStats( s.world ).linkRebuilds;
 		valid = valid && lpWorld_Validate( s.world );
 	}
@@ -335,8 +323,8 @@ static int TestLinkSurvivesSplit( void )
 // pieces snap under stress instead)
 static int HungPlank( Sim* s, int* left, int* right )
 {
-	int beam = AddPart( s, (lpVec3){ 0.0f, 5.0f, 0.0f }, (lpVec3){ 1.5f, 0.1f, 0.1f }, lp_wood, true );
-	int plank = AddPart( s, (lpVec3){ 0.0f, 3.0f, 0.0f }, (lpVec3){ 1.2f, 0.3f, 0.3f }, lp_stone, false );
+	int beam = AddBox( s, (lpVec3){ 0.0f, 5.0f, 0.0f }, (lpVec3){ 1.5f, 0.1f, 0.1f }, lp_wood, true );
+	int plank = AddBox( s, (lpVec3){ 0.0f, 3.0f, 0.0f }, (lpVec3){ 1.2f, 0.3f, 0.3f }, lp_stone, false );
 	for ( int k = 0; k < 2; ++k )
 	{
 		float x = k == 0 ? -1.1f : 1.1f;
@@ -420,8 +408,8 @@ static int TestLinkBreaksWhenAnchorEjected( void )
 static int TestLinkToGhostBreaks( void )
 {
 	Sim s = CreateSim( -1 );
-	int beam = AddPart( &s, (lpVec3){ 0.0f, 4.0f, 0.0f }, (lpVec3){ 0.5f, 0.1f, 0.1f }, lp_wood, true );
-	int block = AddPart( &s, (lpVec3){ 0.0f, 2.5f, 0.0f }, (lpVec3){ 0.1f, 0.1f, 0.1f }, lp_stone, false );
+	int beam = AddBox( &s, (lpVec3){ 0.0f, 4.0f, 0.0f }, (lpVec3){ 0.5f, 0.1f, 0.1f }, lp_wood, true );
+	int block = AddBox( &s, (lpVec3){ 0.0f, 2.5f, 0.0f }, (lpVec3){ 0.1f, 0.1f, 0.1f }, lp_stone, false );
 	int rope = Rope( &s, beam, (lpVec3){ 0.0f, 3.9f, 0.0f }, block, (lpVec3){ 0.0f, 2.6f, 0.0f }, 0.0f );
 	Run( &s, 5 );
 	lpConvertToGhost( s.world, block );
@@ -440,7 +428,7 @@ static int TestLinkToGhostBreaks( void )
 static int TestTinyEndTears( void )
 {
 	Sim s = CreateSim( -1 );
-	int heavy = AddPart( &s, (lpVec3){ 0.0f, 0.4f, 0.0f }, (lpVec3){ 0.4f, 0.4f, 0.4f }, lp_stone, false );
+	int heavy = AddBox( &s, (lpVec3){ 0.0f, 0.4f, 0.0f }, (lpVec3){ 0.4f, 0.4f, 0.4f }, lp_stone, false );
 	int pair = AddPair( &s, (lpVec3){ 0.5f, 0.4f, 0.0f }, 0.1f, (lpVec3){ 0.8f, 0.4f, 0.0f }, 0.2f );
 	lpLinkDef def = lpDefaultLinkDef( lp_linkWeld );
 	def.bodyA = heavy;
@@ -483,10 +471,8 @@ static lpRayHit Fire( Sim* s, lpVec3 from, lpVec3 to )
 static int TestRopeShotSnaps( void )
 {
 	Sim s = CreateSim( -1 );
-	int beam = AddPart( &s, (lpVec3){ 0.0f, 4.0f, 0.0f }, (lpVec3){ 1.0f, 0.1f, 0.1f }, lp_wood, true );
-	int sign = AddPart( &s, (lpVec3){ 0.0f, 2.5f, 0.0f }, (lpVec3){ 0.6f, 0.3f, 0.025f }, lp_wood, false );
-	int left = Rope( &s, beam, (lpVec3){ -0.5f, 3.9f, 0.0f }, sign, (lpVec3){ -0.5f, 2.8f, 0.0f }, 1000.0f );
-	int right = Rope( &s, beam, (lpVec3){ 0.5f, 3.9f, 0.0f }, sign, (lpVec3){ 0.5f, 2.8f, 0.0f }, 1000.0f );
+	int left, right;
+	int sign = HangSign( &s, &left, &right );
 	bool valid;
 	StepValidated( &s, 10, &valid );
 
@@ -517,8 +503,8 @@ static int TestRopeShotSnaps( void )
 static int TestBlastBreaksHinge( void )
 {
 	Sim s = CreateSim( -1 );
-	int post = AddPart( &s, (lpVec3){ 0.0f, 1.1f, 0.0f }, (lpVec3){ 0.1f, 1.1f, 0.1f }, lp_metal, true );
-	int door = AddPart( &s, (lpVec3){ 0.65f, 1.1f, 0.0f }, (lpVec3){ 0.5f, 1.0f, 0.025f }, lp_metal, false );
+	int post = AddBox( &s, (lpVec3){ 0.0f, 1.1f, 0.0f }, (lpVec3){ 0.1f, 1.1f, 0.1f }, lp_metal, true );
+	int door = AddBox( &s, (lpVec3){ 0.65f, 1.1f, 0.0f }, (lpVec3){ 0.5f, 1.0f, 0.025f }, lp_metal, false );
 	lpLinkDef def = lpDefaultLinkDef( lp_linkHinge );
 	def.bodyA = post;
 	def.bodyB = door;
@@ -534,13 +520,7 @@ static int TestBlastBreaksHinge( void )
 	float afterRifle = lpWorld_GetLinkState( s.world, hinge ).health;
 	ENSURE( lpWorld_GetLinkState( s.world, hinge ).alive && afterRifle == def.strength );
 
-	lpImpactDef im = { 0 };
-	im.point = (lpPos){ 0.425f, 1.1f, 0.3f };
-	im.radius = 1.4f;
-	im.energy = 80000.0f;
-	im.impulse = 12.0f;
-	im.explosion = true;
-	lpWorld_AddImpact( s.world, &im );
+	Grenade( &s, (lpPos){ 0.425f, 1.1f, 0.3f }, 12.0f );
 	StepValidated( &s, 10, &valid );
 	printf( "  hinge after a rifle round 2 m away: health %.0f of %.0f; after a grenade 0.42 m away: %s\n",
 			(double)afterRifle, (double)def.strength, lpWorld_GetLinkState( s.world, hinge ).alive ? "holds" : "torn off" );
@@ -563,21 +543,16 @@ static int TestDeferredNoDoubleDamage( void )
 	{
 		float x = k == 0 ? -0.7f : k == 1 ? 0.7f : 0.0f;
 		float z = k == 2 ? -0.7f : k == 3 ? 0.7f : 0.0f;
-		AddPart( &s, (lpVec3){ x, 0.3f, z }, (lpVec3){ 0.3f, 0.3f, 0.3f }, lp_stone, false );
+		AddBox( &s, (lpVec3){ x, 0.3f, z }, (lpVec3){ 0.3f, 0.3f, 0.3f }, lp_stone, false );
 	}
-	int postA = AddPart( &s, (lpVec3){ -2.0f, 0.5f, 0.4f }, (lpVec3){ 0.1f, 0.5f, 0.1f }, lp_wood, true );
-	int postB = AddPart( &s, (lpVec3){ 2.0f, 0.5f, 0.4f }, (lpVec3){ 0.1f, 0.5f, 0.1f }, lp_wood, true );
+	int postA = AddBox( &s, (lpVec3){ -2.0f, 0.5f, 0.4f }, (lpVec3){ 0.1f, 0.5f, 0.1f }, lp_wood, true );
+	int postB = AddBox( &s, (lpVec3){ 2.0f, 0.5f, 0.4f }, (lpVec3){ 0.1f, 0.5f, 0.1f }, lp_wood, true );
 	lpLinkDef def = lpDefaultLinkDef( lp_linkRope );
 	def.bodyA = postA;
 	def.bodyB = postB;
 	def.anchorA = (lpPos){ -2.0f, 1.0f, 0.4f };
 	def.anchorB = (lpPos){ 2.0f, 1.0f, 0.4f };
-	lpImpactDef im = { 0 };
-	im.point = (lpPos){ 0.0f, 0.3f, 0.0f };
-	im.radius = 1.4f;
-	im.energy = 80000.0f;
-	im.impulse = 12.0f;
-	im.explosion = true;
+	lpImpactDef im = Blast( (lpPos){ 0.0f, 0.3f, 0.0f }, 1.4f, 80000.0f, 12.0f );
 	float d = sqrtf( 0.7f * 0.7f + 0.4f * 0.4f ); // from the blast to the rope
 	float x = 1.0f - d / im.radius;
 	float once = im.energy * x * x / ( LP_PI * im.radius * im.radius );
@@ -589,7 +564,7 @@ static int TestDeferredNoDoubleDamage( void )
 	int deferred = 0;
 	for ( int tick = 0; tick < 6; ++tick )
 	{
-		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+		Run( &s, 1 );
 		deferred += lpWorld_GetStats( s.world ).deferredJobs;
 		valid = lpWorld_Validate( s.world );
 		ENSURE( valid );
@@ -608,8 +583,8 @@ static int TestDeferredNoDoubleDamage( void )
 static int TestSetRopeLength( void )
 {
 	Sim s = CreateSim( -1 );
-	int beam = AddPart( &s, (lpVec3){ 0.0f, 4.0f, 0.0f }, (lpVec3){ 0.5f, 0.1f, 0.1f }, lp_wood, true );
-	int block = AddPart( &s, (lpVec3){ 0.0f, 2.0f, 0.0f }, (lpVec3){ 0.2f, 0.2f, 0.2f }, lp_stone, false );
+	int beam = AddBox( &s, (lpVec3){ 0.0f, 4.0f, 0.0f }, (lpVec3){ 0.5f, 0.1f, 0.1f }, lp_wood, true );
+	int block = AddBox( &s, (lpVec3){ 0.0f, 2.0f, 0.0f }, (lpVec3){ 0.2f, 0.2f, 0.2f }, lp_stone, false );
 	int rope = Rope( &s, beam, (lpVec3){ 0.0f, 3.9f, 0.0f }, block, (lpVec3){ 0.0f, 2.2f, 0.0f }, 0.0f );
 	bool valid;
 	StepValidated( &s, 20, &valid );
@@ -644,7 +619,7 @@ static bool CantileverWithLoadFalls( bool hang )
 	int cantilever = lpCreateObject( s.world, &def );
 	if ( hang )
 	{
-		int load = AddPart( &s, (lpVec3){ 1.6f, 0.62f, 0.0f }, (lpVec3){ 0.28f, 0.28f, 0.28f }, lp_stone, false );
+		int load = AddBox( &s, (lpVec3){ 1.6f, 0.62f, 0.0f }, (lpVec3){ 0.28f, 0.28f, 0.28f }, lp_stone, false );
 		ENSURE( Rope( &s, cantilever, (lpVec3){ 1.6f, 1.3f, 0.0f }, load, (lpVec3){ 1.6f, 0.9f, 0.0f }, 0.0f ) >= 0 );
 	}
 	float before = StructureVolume( s.world );
@@ -721,7 +696,7 @@ static int TestYardCart( void )
 	bool valid = true;
 	for ( int tick = 0; tick < 240; ++tick )
 	{
-		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+		Run( &s, 1 );
 		lpWorldTransform xf;
 		if ( lpWorld_GetBodyTransform( s.world, cart, &xf ) && s.world->bodies.data[cart].generation == 0 )
 		{
@@ -753,8 +728,8 @@ static int TestYardCart( void )
 // A little yard of linked things, knocked about by a blast
 static void BuildAssembly( Sim* s )
 {
-	int beam = AddPart( s, (lpVec3){ 0.0f, 4.0f, -3.0f }, (lpVec3){ 2.0f, 0.1f, 0.1f }, lp_wood, true );
-	int sign = AddPart( s, (lpVec3){ -1.0f, 2.5f, -3.0f }, (lpVec3){ 0.6f, 0.3f, 0.025f }, lp_wood, false );
+	int beam = AddBox( s, (lpVec3){ 0.0f, 4.0f, -3.0f }, (lpVec3){ 2.0f, 0.1f, 0.1f }, lp_wood, true );
+	int sign = AddBox( s, (lpVec3){ -1.0f, 2.5f, -3.0f }, (lpVec3){ 0.6f, 0.3f, 0.025f }, lp_wood, false );
 	Rope( s, beam, (lpVec3){ -1.5f, 3.9f, -3.0f }, sign, (lpVec3){ -1.5f, 2.8f, -3.0f }, 2000.0f );
 	Rope( s, beam, (lpVec3){ -0.5f, 3.9f, -3.0f }, sign, (lpVec3){ -0.5f, 2.8f, -3.0f }, 2000.0f );
 	// A chain of four blocks on soft welds, hung from the beam by a ball joint
@@ -762,7 +737,7 @@ static void BuildAssembly( Sim* s )
 	for ( int i = 0; i < 4; ++i )
 	{
 		float y = 3.65f - 0.5f * (float)i;
-		int block = AddPart( s, (lpVec3){ 1.2f, y, -3.0f }, (lpVec3){ 0.2f, 0.2f, 0.2f }, lp_stone, false );
+		int block = AddBox( s, (lpVec3){ 1.2f, y, -3.0f }, (lpVec3){ 0.2f, 0.2f, 0.2f }, lp_stone, false );
 		lpLinkDef def = lpDefaultLinkDef( i == 0 ? lp_linkBall : lp_linkWeld );
 		def.bodyA = above;
 		def.bodyB = block;
@@ -782,15 +757,9 @@ static int RunAssembly( int workers, int ticks, uint64_t* hashes )
 	{
 		if ( tick == 20 )
 		{
-			lpImpactDef im = { 0 };
-			im.point = (lpPos){ 0.6f, 2.8f, -2.6f };
-			im.radius = 1.4f;
-			im.energy = 80000.0f;
-			im.impulse = 12.0f;
-			im.explosion = true;
-			lpWorld_AddImpact( s.world, &im );
+			Grenade( &s, (lpPos){ 0.6f, 2.8f, -2.6f }, 12.0f );
 		}
-		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+		Run( &s, 1 );
 		hashes[tick] = lpWorld_Hash( s.world );
 	}
 	int links = s.world->linkCount;
@@ -1002,13 +971,7 @@ static int TestMotorSurvivesSplit( void )
 	Arm a = AddArm( &s, Motor( 1000.0f, 0, 0.0f ), 0.0f, 0.0f, false, true );
 	Run( &s, 30 );
 	lpLinkState before = lpWorld_GetLinkState( s.world, a.link );
-	const lpBody* arm = s.world->bodies.data + a.arm;
-	lpPiece* inner = s.world->pieces.data + arm->pieces.data[0];
-	while ( inner->bonds.count > 0 )
-	{
-		lpBreakBond( s.world, inner->bonds.data[0] );
-	}
-	lpMarkDirty( s.world, a.arm );
+	Unbolt( &s, s.world->bodies.data[a.arm].pieces.data[0] );
 	int rebuilds = 0;
 	for ( int t = 0; t < 90; ++t )
 	{
@@ -1097,27 +1060,11 @@ static int TestMotorCost( void )
 	int links[200];
 	for ( int k = 0; k < 200; ++k )
 	{
-		lpPartDef post = lpDefaultPartDef();
-		post.halfExtents = (lpVec3){ 0.1f, 0.5f, 0.1f };
-		post.anchored = true;
-		lpObjectDef pd = lpDefaultObjectDef();
-		pd.transform.p = (lpPos){ -30.0f + 3.0f * (float)( k % 20 ), 0.5f, -15.0f + 3.0f * (float)( k / 20 ) };
-		pd.parts = &post;
-		pd.partCount = 1;
-		int p = lpCreateObject( s.world, &pd );
-		lpPartDef arm = lpDefaultPartDef();
-		arm.halfExtents = (lpVec3){ 0.5f, 0.05f, 0.05f };
-		arm.material = lp_wood;
-		lpObjectDef ad = lpDefaultObjectDef();
-		ad.isStatic = false;
-		ad.transform.p = (lpPos){ pd.transform.p.x + 0.6f, 1.05f, pd.transform.p.z };
-		ad.parts = &arm;
-		ad.partCount = 1;
-		int a = lpCreateObject( s.world, &ad );
+		float x = -30.0f + 3.0f * (float)( k % 20 ), z = -15.0f + 3.0f * (float)( k / 20 );
 		lpLinkDef hinge = lpDefaultLinkDef( lp_linkHinge );
-		hinge.bodyA = p;
-		hinge.bodyB = a;
-		hinge.anchorA = (lpPos){ pd.transform.p.x + 0.1f, 1.05f, pd.transform.p.z };
+		hinge.bodyA = AddBox( &s, (lpVec3){ x, 0.5f, z }, (lpVec3){ 0.1f, 0.5f, 0.1f }, lp_stone, true );
+		hinge.bodyB = AddBox( &s, (lpVec3){ x + 0.6f, 1.05f, z }, (lpVec3){ 0.5f, 0.05f, 0.05f }, lp_wood, false );
+		hinge.anchorA = (lpPos){ x + 0.1f, 1.05f, z };
 		hinge.axis = (lpVec3){ 0.0f, 1.0f, 0.0f };
 		hinge.motor = Motor( 200.0f, 0, 0.0f );
 		links[k] = lpCreateLink( s.world, &hinge );
