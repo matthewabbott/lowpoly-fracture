@@ -7,6 +7,7 @@
 #include "lockstep.h"
 #include "lpf/lplab.h"
 #include "script.h"
+#include "wcensus.h"
 
 #include <fenv.h>
 #include <stdlib.h>

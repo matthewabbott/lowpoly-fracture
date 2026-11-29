@@ -111,3 +111,8 @@ typedef struct lpCheckText
 void lpCheckText_Append( lpCheckText* t, const char* format, ... );
 // Prints JSON members (a counts text) a few to a line (an object of them broken too), each line indented
 void lpCheckText_Print( const char* members );
+
+// Every live bond joins two pieces that touch (lpTryBond's weld test with 3.5 cm, LP_WELD_CHECK_GRID, where it takes
+// 3 cm), and no two bonds join one pair. False, naming the first bond that does not, on stderr.
+#define LP_WELD_CHECK_GRID 2294
+bool lpWorld_ValidateBondGeometry( const lpWorld* world );

@@ -366,9 +366,8 @@ typedef struct lpBond
 
 // ---- welds ----
 
-// lpTryBond's weld margin (3 cm) and lpWorld_ValidateBondGeometry's (3.5 cm) in grid units, rounded up
+// lpTryBond's weld margin (3 cm) in grid units, rounded up
 #define LP_WELD_MARGIN_GRID 1967
-#define LP_WELD_CHECK_GRID 2294
 // The bounds filter in front of the weld test, two grid units wider than the margin so that the exact test decides
 // at the margin and the filter never does: a shape's bounds are its exact vertices rounded to floats, and the filter
 // adds in floats, each under a unit off within the grid's range
@@ -1031,6 +1030,3 @@ bool lpPairFilter( int pieceA, int pieceB, void* context );
 
 // Full invariant check. Returns false and prints the first violation.
 bool lpWorld_Validate( const lpWorld* world );
-
-// Every live bond joins two pieces that touch (within the weld margin), and no two bonds join one pair. Slower.
-bool lpWorld_ValidateBondGeometry( const lpWorld* world );

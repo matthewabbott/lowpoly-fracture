@@ -332,3 +332,45 @@ void lpCheckText_Print( const char* members )
 	}
 	printf( "\n" );
 }
+
+static bool lpBondGeometryFails( lpWeldWork* work, const char* message, int bond, int a, int b )
+{
+	lpFree( work );
+	fprintf( stderr, "lpWorld_ValidateBondGeometry: bond %d joins pieces %d and %d, %s\n", bond, a, b, message );
+	return false;
+}
+
+bool lpWorld_ValidateBondGeometry( const lpWorld* w )
+{
+	lpWeldWork* work = NULL;
+	for ( int i = 0; i < w->bonds.count; ++i )
+	{
+		const lpBond* bond = w->bonds.data + i;
+		if ( bond->alive == false )
+		{
+			continue;
+		}
+		// One bond a pair: a second bond would count its patch twice (twice the strength and the stiffness; and each
+		// cell of a later fracture bonded to the neighbour once per bond)
+		const lpPiece* pa = w->pieces.data + bond->a;
+		for ( int k = 0; k < pa->bonds.count; ++k )
+		{
+			const lpBond* other = w->bonds.data + pa->bonds.data[k];
+			if ( pa->bonds.data[k] > i && other->alive && other->a == bond->a && other->b == bond->b )
+			{
+				return lpBondGeometryFails( work, "which have a bond already", pa->bonds.data[k], bond->a, bond->b );
+			}
+		}
+		// lpTryBond's question for a weld, with half a centimetre to spare. A bond by a shared face passes it too: its
+		// faces are within 2 mm of each other where they overlap.
+		const lpShape* a = w->pieces.data[bond->a].shape;
+		const lpShape* b = w->pieces.data[bond->b].shape;
+		work = work == NULL ? lpAlloc( sizeof( lpWeldWork ) ) : work;
+		if ( lpShape_NearlyOverlapExact( a, b, LP_WELD_CHECK_GRID, work, NULL, NULL ) == false )
+		{
+			return lpBondGeometryFails( work, "that do not touch", i, bond->a, bond->b );
+		}
+	}
+	lpFree( work );
+	return true;
+}
