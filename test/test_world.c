@@ -1374,16 +1374,119 @@ static int TestLockstepLeave( void )
 	return 0;
 }
 
-// How far one step's queries reach: an impact asked for with a 10 m radius acts within maxImpactRadius, and a command's
-// ray finds a wall 200 m away but not one 300 m away (past maxRayRange), whatever range it asked for
-static int TestQueryBounds( void )
+// Two stone blocks falling side by side with a blast between them: one within maxImpactRadius of it, one past it but
+// within the 10 m the blast asks for. The blast is an impact (blast 1) or a flask's (2: a flask whose blast is 10 m,
+// set off by a small one; 3: the flask, not set off); 0: none. The blocks a few steps later.
+static void BlastBetween( int blast, lpBodyInfo* near, lpBodyInfo* far )
 {
 	Sim s = CreateSim( -1 );
-	lpImpactDef wide = { .point = { 0.0f, 0.5f, 0.0f }, .direction = { 0.0f, -1.0f, 0.0f }, .radius = 10.0f,
-			.energy = 1.0f };
-	lpWorld_AddImpact( s.world, &wide );
-	ENSURE( s.world->impacts.data[s.world->impacts.count - 1].radius == s.world->def.maxImpactRadius );
+	float cap = s.world->def.maxImpactRadius;
+	lpPartDef part = lpDefaultPartDef();
+	part.halfExtents = (lpVec3){ 0.2f, 0.2f, 0.2f };
+	part.material = lp_stone;
+	lpObjectDef def = ObjectDef( &part, 1, false );
+	def.transform.p = (lpPos){ 0.5f * cap, 10.0f, 0.0f };
+	int nearBody = lpCreateObject( s.world, &def );
+	def.transform.p = (lpPos){ -1.25f * cap, 10.0f, 0.0f };
+	int farBody = lpCreateObject( s.world, &def );
+	// Strong enough to break stone out to 6.5 m at 10 m (lpBreakRadius, impact.c), 3.4 m at 4
+	float energy = 800.0f * LP_PI * lpWorld_GetMaterial( s.world, lp_stone )->bondStrength;
+	lpImpactDef im = { .point = { 0.0f, 10.0f, 0.0f }, .radius = 10.0f, .energy = energy, .impulse = 12.0f,
+			.explosion = true };
+	if ( blast >= 2 )
+	{
+		part.material = lp_metal; // does not fracture: the blast is the flask's alone
+		def = ObjectDef( &part, 1, false );
+		def.transform.p = im.point;
+		def.detonator = (lpDetonatorDef){ 4.5f, 10.0f, energy, 12.0f };
+		lpCreateObject( s.world, &def );
+		im.radius = 0.3f; // what sets it off
+		im.energy = 100.0f;
+	}
+	if ( blast == 1 || blast == 2 )
+	{
+		lpWorld_AddImpact( s.world, &im );
+	}
+	Run( &s, 5 );
+	*near = lpWorld_GetBodyInfo( s.world, nearBody );
+	*far = lpWorld_GetBodyInfo( s.world, farBody );
 	DestroySim( &s );
+}
+
+static bool SameMotion( lpBodyInfo a, lpBodyInfo b )
+{
+	return a.alive == b.alive && a.pieceCount == b.pieceCount &&
+		   memcmp( &a.transform, &b.transform, sizeof( lpWorldTransform ) ) == 0 &&
+		   memcmp( &a.linearVelocity, &b.linearVelocity, sizeof( lpVec3 ) ) == 0 &&
+		   memcmp( &a.angularVelocity, &b.angularVelocity, sizeof( lpVec3 ) ) == 0;
+}
+
+// A steel crate landing hard 6 m from a wall of two stone blocks, in a world whose collision hits ask for a radius of
+// hitRadius and whose impacts reach at most cap: the world after it, and the impacts it made
+static uint64_t HardLanding( float hitRadius, float cap, int* impacts )
+{
+	lpWorldDef def = lpDefaultWorldDef();
+	def.hitRadiusMin = hitRadius;
+	def.hitRadiusMax = hitRadius;
+	def.maxImpactRadius = cap;
+	Sim s = CreateSimDef( def, -1 );
+	lpAddGround( s.world, 40.0f );
+	lpPartDef parts[2] = { lpDefaultPartDef(), lpDefaultPartDef() };
+	for ( int k = 0; k < 2; ++k )
+	{
+		parts[k].halfExtents = (lpVec3){ 0.3f, 0.3f, 0.3f };
+		parts[k].material = lp_stone;
+		parts[k].transform.p = (lpVec3){ 6.0f, 0.3f + 0.6f * (float)k, 0.0f };
+	}
+	lpObjectDef wall = ObjectDef( parts, 2, false );
+	lpCreateObject( s.world, &wall );
+	lpPartDef crate = lpDefaultPartDef();
+	crate.halfExtents = (lpVec3){ 0.5f, 0.5f, 0.5f };
+	crate.material = lp_metal;
+	lpObjectDef drop = ObjectDef( &crate, 1, false );
+	drop.transform.p = (lpPos){ 0.0f, 1.5f, 0.0f };
+	drop.linearVelocity = (lpVec3){ 0.0f, -40.0f, 0.0f };
+	lpCreateObject( s.world, &drop );
+	*impacts = 0;
+	for ( int tick = 0; tick < 30; ++tick )
+	{
+		Run( &s, 1 );
+		*impacts += lpWorld_GetStats( s.world ).impactsThisStep;
+	}
+	uint64_t hash = lpWorld_Hash( s.world );
+	DestroySim( &s );
+	return hash;
+}
+
+// How far one step's queries reach: an impact or a flask's blast asking for 10 m acts within maxImpactRadius, the
+// block past it is untouched, bit for bit; a collision hit asking for 10 m is the hit at the cap, bit for bit; and a
+// command's ray finds a wall 200 m away but not one 300 m away (past
+// maxRayRange), whatever range it asked for
+static int TestQueryBounds( void )
+{
+	lpBodyInfo calm[2], hit[2];
+	for ( int flask = 0; flask < 2; ++flask )
+	{
+		BlastBetween( flask ? 3 : 0, calm + 0, calm + 1 );
+		BlastBetween( flask ? 2 : 1, hit + 0, hit + 1 );
+		printf( "  a 10 m %s blast: the block within the cap %s, the one past it %s\n", flask ? "flask's" : "impact's",
+				SameMotion( calm[0], hit[0] ) ? "untouched" : "thrown",
+				SameMotion( calm[1], hit[1] ) ? "untouched" : "thrown" );
+		ENSURE( SameMotion( calm[0], hit[0] ) == false ); // the blast happened
+		ENSURE( SameMotion( calm[1], hit[1] ) );
+	}
+	// The wall is past the cap: hits asking for 10 m leave the world as hits of 4 m do, while with the cap at 10 m
+	// they reach it (the case would mean nothing otherwise)
+	int impacts[3];
+	float cap = lpDefaultWorldDef().maxImpactRadius;
+	uint64_t wide = HardLanding( 2.5f * cap, cap, impacts + 0 );
+	uint64_t capped = HardLanding( cap, cap, impacts + 1 );
+	uint64_t uncapped = HardLanding( 2.5f * cap, 2.5f * cap, impacts + 2 );
+	printf( "  a hard landing whose hits ask for %.0f m: %d impacts, %s the one at %.0f m (uncapped: %s)\n",
+			(double)( 2.5f * cap ), impacts[0], wide == capped ? "the same world as" : "not the same world as",
+			(double)cap, uncapped == capped ? "the same" : "another" );
+	ENSURE( impacts[0] > 0 && uncapped != capped );
+	ENSURE( wide == capped );
 
 	const float distances[2] = { 200.0f, 300.0f };
 	for ( int k = 0; k < 2; ++k )
