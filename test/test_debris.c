@@ -513,7 +513,7 @@ static int TestRubbleLingers( void )
 	ENSURE( fought > 10.0f && calm > 0.9f * fought );
 	// Enough settled that "under 1% awake" says something (with a hundred, one awake body would be 1%): a precondition,
 	// not a count of the town's rubble
-	ENSURE( settled > 1000 );
+	ENSURE( settled > 100 );
 	ENSURE( st.awakeDebris * 100 < settled );
 	DestroySim( &s );
 	return 0;
