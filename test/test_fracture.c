@@ -114,6 +114,17 @@ static int TestGrainPattern( void )
 	}
 	ENSURE( along > 1.5f * across );
 	FreeCells( cells, count );
+
+	// A grain at an angle to the slab's axes: the splinters tile it all the same (some other angles draw too few
+	// sites, a known defect, queued)
+	const lpVec3 grains[3] = { { 1.0f, 0.3f, 0.0f }, { 0.4f, 1.0f, 0.0f }, { 1.0f, 0.0f, 0.2f } };
+	for ( int k = 0; k < 3; ++k )
+	{
+		input.axis = lpNormalize( grains[k] );
+		count = PatternCells( &input, cells, NULL, &stats, &made );
+		ENSURE( count >= 4 && CheckTiling( &made, cells, count, 1e-5f ) == 0 );
+		FreeCells( cells, count );
+	}
 	return 0;
 }
 
