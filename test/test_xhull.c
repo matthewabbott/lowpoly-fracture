@@ -671,13 +671,46 @@ static int CheckPart( const lpPartDef* part, lpXPoly* x, lpXWork* work, lpGeomHu
 // Every piece of every scene carries its exact form: a valid exact polyhedron that the shape gives back value for value
 // (the same digest again), a physics hull from its own faces. The tools' throwables are made exact as authored
 // (CheckPart). Each scene's own welds, by their true distance (the weld census, check/wcensus.h): every pair within the
-// margin is welded, and none beyond it.
+// margin is welded, and none beyond it. And an exact piece's mass: an oblique pyramid, whose centroid is not its
+// vertices' mean, has its known volume and centroid by both mass functions.
 static int TestExactShapes( void )
 {
 	lpXPoly* x = malloc( sizeof( lpXPoly ) );
 	lpXWork* work = malloc( sizeof( lpXWork ) );
 	lpGeomHull* hull = malloc( sizeof( lpGeomHull ) );
 	int pieces = 0;
+
+	// A rectangle 2 m by 3 m and an apex 2 m above it, off to one side, 40 m out: volume 6 2 / 3 = 4 m^3, centroid the
+	// base's centre plus a quarter of the way to the apex. Every vertex is a grid point a float holds exactly, so both
+	// sums are exact to the doubles' rounding: 1e-9 relative
+	const lpVec3 at = { 40.0f, -25.0f, 7.0f };
+	lpVec3 pyramid[5] = { { 0.0f, 0.0f, 0.0f }, { 2.0f, 0.0f, 0.0f }, { 2.0f, 3.0f, 0.0f }, { 0.0f, 3.0f, 0.0f },
+						  { 3.0f, -1.0f, 2.0f } };
+	for ( int k = 0; k < 5; ++k )
+	{
+		pyramid[k] = lpAdd( pyramid[k], at );
+	}
+	ENSURE( lpXPoly_FromPoints( pyramid, 5, 0, x, work ) == lp_xBuilt );
+	lpVec3 rounded[5];
+	lpXPoly_Round( x, rounded );
+	const double expected[3] = { 40.0 + 1.5, -25.0 + 0.875, 7.0 + 0.5 }; // (1, 1.5, 0) + (2, -2.5, 2) / 4
+	for ( int precise = 0; precise < 2; ++precise )
+	{
+		double volume, centroid[3] = { 0.0, 0.0, 0.0 };
+		if ( precise )
+		{
+			lpXPoly_ComputeMassPrecise( x, &volume, centroid );
+		}
+		else
+		{
+			lpXPoly_ComputeMass( x, rounded, &volume, centroid );
+		}
+		ENSURE_REL( volume, 4.0, 1e-9 );
+		for ( int i = 0; i < 3; ++i )
+		{
+			ENSURE( fabs( centroid[i] - expected[i] ) <= 1e-9 * fabs( expected[i] ) );
+		}
+	}
 	for ( int scene = 0; scene < lp_sceneCount; ++scene )
 	{
 		lpWorldDef def = lpDefaultWorldDef();
