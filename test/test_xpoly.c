@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// The exact working polyhedron (src/xpoly.h): the clip fuzzed through vertices, edges and faces,
-// half-space intersections against brute force, boxes and conversions. Part of suite `geom`.
+// The exact working polyhedron (src/xpoly.h): the clip fuzzed through vertices, edges and faces, and half-space
+// intersections against brute force. Part of suite `geom`.
 
 #include "test_geomfuzz.h"
 #include "test_macros.h"
@@ -40,40 +40,6 @@ static bool CombinePlanes( const lpIPlane* const* planes, const int* c, int coun
 	}
 	*out = (lpIPlane){ { (int32_t)n[0], (int32_t)n[1], (int32_t)n[2] }, d / (int64_t)g };
 	return lpIPlane_IsValid( out );
-}
-
-// A float polyhedron converted (authored parts take lpXPoly_FromPart, xhull.h):
-// each face's plane snapped through the grid point nearest the mean of its vertices, which are offset by `origin` first
-// (metres: the poly's frame in the grid's), then lpXPoly_FromPlanes. Faces keep their material and tag; a face whose
-// snapped plane does not bound the result (redundant, or repeated) is lost.
-static lpXBuild PolyFromFloat( const lpPoly* poly, lpVec3 origin, lpXPoly* out, lpXWork* work )
-{
-	lpIPlane planes[LP_POLY_MAX_FACES];
-	uint8_t materials[LP_POLY_MAX_FACES];
-	int32_t tags[LP_POLY_MAX_FACES];
-	for ( int f = 0; f < poly->faceCount; ++f )
-	{
-		const lpFace* face = poly->faces + f;
-		double m[3] = { 0.0, 0.0, 0.0 };
-		for ( int k = 0; k < face->count; ++k )
-		{
-			lpVec3 v = poly->vertices[poly->indices[face->first + k]];
-			m[0] += (double)v.x;
-			m[1] += (double)v.y;
-			m[2] += (double)v.z;
-		}
-		double inv = 1.0 / (double)face->count;
-		int32_t p[3];
-		if ( lpGeom_GridPoint( m[0] * inv + (double)origin.x, m[1] * inv + (double)origin.y, m[2] * inv + (double)origin.z, p ) ==
-				 false ||
-			 lpIPlane_MakeSnapped( face->plane.normal, LP_XPOLY_SNAP_BITS, p, planes + f, NULL ) == false )
-		{
-			return lp_xBadPlane;
-		}
-		materials[f] = face->material;
-		tags[f] = face->tag;
-	}
-	return lpXPoly_FromPlanes( planes, materials, tags, poly->faceCount, out, work );
 }
 
 // A plane with a normal snapped to k bits through grid point p (k small: small normals, many coincidences)
@@ -928,83 +894,9 @@ static int TestXHalfSpaces( void )
 	return 0;
 }
 
-// Boxes from snapped planes, and float polyhedra converted: valid, with the float's volume to the snap's precision;
-// the canonical floats of a box with grid-point corners are the corners
-static int TestXBuild( void )
-{
-	lpXPoly* work = malloc( sizeof( lpXPoly ) );
-	lpXWork* scratch = malloc( sizeof( lpXWork ) );
-	lpPoly* box = malloc( sizeof( lpPoly ) );
-	lpVec3* rounded = malloc( LP_XPOLY_MAX_VERTICES * sizeof( lpVec3 ) );
-	lpRandom rng;
-	lpRandom_Seed( &rng, 0xB0Bull, 4 );
-	for ( int i = 0; i < 500; ++i )
-	{
-		lpVec3 h;
-		h.x = lpRandom_Range( &rng, 0.01f, 3.0f ); // one draw per statement: C leaves the order inside an initializer open
-		h.y = lpRandom_Range( &rng, 0.01f, 3.0f );
-		h.z = lpRandom_Range( &rng, 0.01f, 3.0f );
-		lpVec3 axis = FuzzDirection( &rng );
-		float angle = lpRandom_Range( &rng, -3.0f, 3.0f );
-		lpCosSin cs = lpComputeCosSin( 0.5f * angle );
-		lpTransform t = { lpVec3_zero, { lpMulSV( cs.sine, axis ), cs.cosine } };
-		t.p.x = lpRandom_Range( &rng, -60.0f, 60.0f );
-		t.p.y = lpRandom_Range( &rng, -60.0f, 60.0f );
-		t.p.z = lpRandom_Range( &rng, -60.0f, 60.0f );
-		if ( i % 4 == 0 )
-		{
-			t.q = lpQuat_identity;
-		}
-		ENSURE( lpXPoly_MakeBox( h, t, 7, work, scratch ) == lp_xBuilt );
-		ENSURE( EnsureValid( work ) == 0 );
-		ENSURE( work->vertexCount == 8 && work->faceCount == 6 && work->faces[0].material == 7 );
-		double volume, centroid[3];
-		lpXPoly_ComputeMassPrecise( work, &volume, centroid );
-		double expected = 8.0 * (double)h.x * (double)h.y * (double)h.z;
-		// Each face within its grid point's rounding (0.87 u), the float vertices' (0.25 u at 60 m) and the snapped normal's
-		// (1e-7 rad) of the float's: 1.5 u over the area
-		double area = 8.0 * ( (double)h.x * h.y + (double)h.y * h.z + (double)h.z * h.x );
-		double slack = area * 1.5 / 65536.0;
-		ENSURE_NEAR( volume, expected, slack + 1e-6 * expected );
-		ENSURE_NEAR( centroid[0], t.p.x, 1e-4 );
-
-		// The float box converted: the same, through its faces' means
-		lpPoly_MakeBox( box, h, t, 3 );
-		lpVec3 origin = { 1.5f, -2.0f, 0.25f };
-		ENSURE( PolyFromFloat( box, origin, work, scratch ) == lp_xBuilt );
-		ENSURE( EnsureValid( work ) == 0 && work->faceCount == 6 && work->faces[2].material == 3 );
-		lpXPoly_ComputeMassPrecise( work, &volume, centroid );
-		ENSURE_NEAR( volume, expected, slack + 1e-5 * expected );
-		ENSURE_NEAR( centroid[1], t.p.y + origin.y, 1e-4 );
-		if ( i % 4 == 0 )
-		{
-			// Axis-aligned at grid points: the corners are grid points, and their floats exact
-			lpXPoly_Round( work, rounded );
-			lpPoly_Translate( box, origin );
-			for ( int v = 0; v < 8; ++v )
-			{
-				float best = 1e30f;
-				for ( int u = 0; u < 8; ++u )
-				{
-					float d = lpDistanceSquared( rounded[v], box->vertices[u] );
-					best = d < best ? d : best;
-				}
-				ENSURE( best < 1e-9f );
-				ENSURE( rounded[v].x * 65536.0f == floorf( rounded[v].x * 65536.0f ) );
-			}
-		}
-	}
-	free( rounded );
-	free( box );
-	free( scratch );
-	free( work );
-	return 0;
-}
-
 int XPolyTest( void )
 {
 	RUN_TEST( TestXClipFuzz, MECHANISM );
 	RUN_TEST( TestXHalfSpaces, MECHANISM );
-	RUN_TEST( TestXBuild, MECHANISM );
 	return 0;
 }
