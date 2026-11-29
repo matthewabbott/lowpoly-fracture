@@ -387,6 +387,72 @@ static int TestRandomUnitVector( void )
 	return 0;
 }
 
+// Masonry: the loose bricks within half the break radius of the impact (centre to impact, in the wall's plane) shatter
+// into chips; the rest fly whole. A brick's loose cells (LP_SITE_LOOSE) are told apart by the course grid: course k
+// from the height, brick j along the run with the odd courses' half-brick offset. Several impacts on the wall of
+// TestMasonryGrid, each kept to the plan's own cell budget.
+static int TestMasonryChipsNearCentre( void )
+{
+	const float h = 0.15f, l = 0.3f, radius = 0.7f;
+	int chipped = 0, whole = 0;
+	for ( int shot = 0; shot < 6; ++shot )
+	{
+		lpPoly slab;
+		lpPoly_MakeBox( &slab, (lpVec3){ 1.6f, 0.8f, 0.15f }, (lpTransform){ { 1.6f, 0.8f, 0.0f }, lpQuat_identity }, 0 );
+		lpFractureInput input = { 0 };
+		input.parent = &slab;
+		input.impact = (lpVec3){ 1.1f + 0.23f * (float)shot, 0.62f + 0.07f * (float)shot, 0.15f };
+		input.radius = radius;
+		input.fragmentSize = 0.16f;
+		input.maxCells = 80;
+		input.pattern = lp_breakMasonry;
+		input.axis = (lpVec3){ 1.0f, 0.0f, 0.0f };
+		input.courseHeight = h;
+		input.brickLength = l;
+		input.seed = 3;
+		lpShape* cells[LP_MAX_SITES];
+		int sites[LP_MAX_SITES];
+		int count = PatternCells( &input, cells, sites, NULL, NULL );
+		ENSURE( count > 10 );
+		// loose cells by brick: [course][brick]
+		static int loose[16][16];
+		memset( loose, 0, sizeof( loose ) );
+		for ( int i = 0; i < count; ++i )
+		{
+			if ( sites[i] == LP_SITE_LOOSE )
+			{
+				lpVec3 c = cells[i]->centroid;
+				int k = (int)floorf( c.y / h );
+				int j = (int)floorf( ( c.x - ( ( k & 1 ) != 0 ? 0.5f * l : 0.0f ) ) / l );
+				ENSURE( k >= 0 && k < 16 && j >= -1 && j < 15 );
+				loose[k][j + 1] += 1;
+			}
+		}
+		for ( int k = 0; k < 16; ++k )
+		{
+			for ( int j = -1; j < 15; ++j )
+			{
+				if ( loose[k][j + 1] == 0 )
+				{
+					continue;
+				}
+				float du = ( (float)j + 0.5f ) * l + ( ( k & 1 ) != 0 ? 0.5f * l : 0.0f ) - input.impact.x;
+				float dy = ( (float)k + 0.5f ) * h - input.impact.y;
+				float d = sqrtf( du * du + dy * dy );
+				bool chips = loose[k][j + 1] >= 2;
+				chipped += chips ? 1 : 0;
+				whole += chips ? 0 : 1;
+				// chipped only within half the radius; within it always, while the job had room for a brick's chips
+				ENSURE( chips == false || d < 0.5f * radius );
+				ENSURE( chips || d >= 0.5f * radius || count + 4 > LP_MAX_SITES );
+			}
+		}
+		FreeCells( cells, count );
+	}
+	ENSURE( chipped > 0 && whole > 0 ); // both kinds were there
+	return 0;
+}
+
 // Chips tile the cell they came from, and with a grain axis every chip cut contains the axis (splinters stay long)
 static int TestChipCell( void )
 {
@@ -2188,6 +2254,7 @@ int FractureTest( void )
 	RUN_TEST( TestChipCell, MECHANISM );
 	RUN_TEST( TestRandomUnitVector, MECHANISM );
 	RUN_TEST( TestMasonryGrid, OUTCOME );
+	RUN_TEST( TestMasonryChipsNearCentre, MECHANISM );
 	RUN_TEST( TestFaceBondIsNear, MECHANISM );
 	RUN_TEST( TestOneBondPerPair, MECHANISM );
 	RUN_TEST( TestLongPieceSites, MECHANISM );
