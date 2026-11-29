@@ -135,7 +135,7 @@ typedef struct lpFractureCheck
 	int hullCells;
 	int hullsFaces;		// from the cell's own faces
 	int hullsWelded;	// of those, with vertices welded
-	int hullsReduced;	// from fewer of its vertices: expected none (--strict fails on one)
+	int hullsReduced;	// from fewer of its vertices: expected none (tools/check.py --fractures --strict fails on one)
 	int hullsNone;		// no hull: a violation
 	int hullsInvalid;	// a hull the physics engine's validator refuses, or one from the faces that is not the cell
 						// (lpFractureCheck_Hull's bounds): a violation
