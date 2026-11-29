@@ -269,8 +269,44 @@ void lpFracture_FreeJob( lpFractureJob* job );
 // with two cells or more its class and its physics hull's points, planes and face loops; then every bond with its
 // contact. A replay compares it with the recorded one (lpf_bench --replay-fractures).
 uint64_t lpFractureJob_Digest( const lpFractureJob* job );
-// The digest of what a job was given: everything its snapshot holds, which is all its run and its integration read
-// beside its output. The world asks both before and after a fracture hook (a hook may change nothing of a job).
+// ---- snapshots (read back by check/fcheck.h) ----
+
+// Version 6: a recording's digests are of this version (they cover the exact form of the cells and the hulls' face
+// loops). Only this version reads.
+#define LP_JOB_SNAPSHOT_VERSION 6
+#define LP_JOB_SNAPSHOT_MAX 8192 // bytes a snapshot takes at most
+
+// Everything lpFracture_RunJob reads (the poly and its exact form, the input, the tier thresholds, the merge slack and
+// the chip splits), the job's centre and local impact, and the impact that broke it (which the integration reads),
+// little-endian with exact float bits, behind a magic and a version and followed by a checksum. Writes it when it fits
+// in capacity (bytes may be NULL) and returns its size either way.
+int lpFractureJob_Write( const lpFractureJob* job, uint8_t* bytes, int capacity );
+
+// The job's fields a snapshot holds before its polyhedron, in their order, and what a read takes: an int in [lo, hi], a
+// float or each of a vector's within +-hi (m for coordinates and lengths)
+typedef enum lpSnapKind
+{
+	lp_snapInt,
+	lp_snapByte,
+	lp_snapBool,
+	lp_snapU64,
+	lp_snapF32,
+	lp_snapVec3,
+} lpSnapKind;
+
+typedef struct lpSnapField
+{
+	int offset;
+	lpSnapKind kind;
+	double lo, hi;
+} lpSnapField;
+
+#define LP_SNAP_FAR 1e4
+extern const lpSnapField lp_snapFields[];
+extern const int lp_snapFieldCount;
+
+// The digest of what a job was given: its snapshot's checksum. The world asks it and lpFractureJob_Digest before and
+// after a fracture hook (a hook may change nothing of a job).
 uint64_t lpFractureJob_InputDigest( const lpFractureJob* job );
 
 // What sees each finished job (lpWorld_SetFractureHook, world.h)

@@ -1115,70 +1115,196 @@ static uint64_t lpDigestShape( uint64_t h, const lpShape* s )
 	return h;
 }
 
-// What the job was given, field by field (everything its snapshot holds: lpFractureJob_Write, check/fcheck.h)
-uint64_t lpFractureJob_InputDigest( const lpFractureJob* job )
+// ---- snapshots ----
+
+typedef struct lpWriter
 {
-	uint64_t h = LP_HASH_INIT;
-	h = lpDigestU32( h, (uint32_t)job->piece );
-	h = lpDigestVec3( h, job->localImpact );
-	h = lpDigestVec3( h, job->center );
-	h = lpHashWords( h, &job->impact.point, sizeof( job->impact.point ) );
-	h = lpDigestVec3( h, job->impact.direction );
-	h = lpDigestFloat( h, job->impact.radius );
-	h = lpDigestFloat( h, job->impact.energy );
-	h = lpDigestFloat( h, job->impact.impulse );
-	h = lpDigestU32( h, job->impact.explosion ? 1u : 0u );
-	h = lpDigestFloat( h, job->particleVolume );
-	h = lpDigestFloat( h, job->ghostVolume );
-	h = lpDigestFloat( h, job->lightVolume );
-	h = lpDigestFloat( h, job->mergeSlack );
-	h = lpDigestU32( h, (uint32_t)job->chipSplits );
-	h = lpDigestU32( h, job->underLoad ? 1u : 0u );
-	const lpFractureInput* in = &job->input;
-	h = lpDigestVec3( h, in->impact );
-	h = lpDigestFloat( h, in->radius );
-	h = lpDigestFloat( h, in->fragmentSize );
-	h = lpDigestFloat( h, in->plateSize );
-	h = lpDigestU32( h, (uint32_t)in->maxCells );
-	h = lpDigestFloat( h, in->absorbVolume );
-	h = lpDigestU32( h, (uint32_t)in->pattern );
-	h = lpDigestVec3( h, in->axis );
-	h = lpDigestFloat( h, in->stretch );
-	h = lpDigestU32( h, in->interiorMaterial );
-	h = lpHashWords( h, &in->seed, sizeof( in->seed ) );
-	h = lpDigestU32( h, in->snap ? 1u : 0u );
-	h = lpDigestFloat( h, in->courseHeight );
-	h = lpDigestFloat( h, in->brickLength );
-	h = lpDigestVec3( h, in->gridOrigin );
-	h = lpDigestVec3( h, in->gridImpact );
-	h = lpDigestFloat( h, in->outerRadius );
-	h = lpHashWords( h, &in->planSeed, sizeof( in->planSeed ) );
+	uint8_t data[LP_JOB_SNAPSHOT_MAX];
+	int size;
+} lpWriter;
+
+static void lpPutU8( lpWriter* w, uint32_t v )
+{
+	if ( w->size < LP_JOB_SNAPSHOT_MAX )
+	{
+		w->data[w->size] = (uint8_t)v;
+	}
+	w->size += 1;
+}
+
+static void lpPutU16( lpWriter* w, uint32_t v )
+{
+	lpPutU8( w, v & 0xFFu );
+	lpPutU8( w, ( v >> 8 ) & 0xFFu );
+}
+
+static void lpPutU32( lpWriter* w, uint32_t v )
+{
+	for ( int k = 0; k < 4; ++k )
+	{
+		lpPutU8( w, ( v >> ( 8 * k ) ) & 0xFFu );
+	}
+}
+
+static void lpPutU64( lpWriter* w, uint64_t v )
+{
+	lpPutU32( w, (uint32_t)( v & 0xFFFFFFFFu ) );
+	lpPutU32( w, (uint32_t)( v >> 32 ) );
+}
+
+static void lpPutF32( lpWriter* w, float x )
+{
+	lpPutU32( w, lpBitsOf( x ) );
+}
+
+static void lpPutVec3( lpWriter* w, lpVec3 v )
+{
+	lpPutF32( w, v.x );
+	lpPutF32( w, v.y );
+	lpPutF32( w, v.z );
+}
+
+static uint64_t lpChecksum( const uint8_t* data, int size )
+{
+	return lpMix64( lpHashBytes( LP_HASH_INIT, data, (size_t)size ) );
+}
+
+const lpSnapField lp_snapFields[] = {
+	{ (int)offsetof( lpFractureJob, piece ), lp_snapInt, -1, INT32_MAX },
+	{ (int)offsetof( lpFractureJob, localImpact ), lp_snapVec3, 0, LP_SNAP_FAR },
+	{ (int)offsetof( lpFractureJob, center ), lp_snapVec3, 0, LP_SNAP_FAR },
+	{ (int)offsetof( lpFractureJob, impact.point ), lp_snapVec3, 0, 1e7 },
+	{ (int)offsetof( lpFractureJob, impact.direction ), lp_snapVec3, 0, 1e3 },
+	{ (int)offsetof( lpFractureJob, impact.radius ), lp_snapF32, 0, 1e7 },
+	{ (int)offsetof( lpFractureJob, impact.energy ), lp_snapF32, 0, 1e30 },
+	{ (int)offsetof( lpFractureJob, impact.impulse ), lp_snapF32, 0, 1e30 },
+	{ (int)offsetof( lpFractureJob, impact.explosion ), lp_snapBool, 0, 1 },
+	{ (int)offsetof( lpFractureJob, particleVolume ), lp_snapF32, 0, 1e9 },
+	{ (int)offsetof( lpFractureJob, ghostVolume ), lp_snapF32, 0, 1e9 },
+	{ (int)offsetof( lpFractureJob, lightVolume ), lp_snapF32, 0, 1e9 },
+	{ (int)offsetof( lpFractureJob, mergeSlack ), lp_snapF32, 0, 100 },
+	{ (int)offsetof( lpFractureJob, chipSplits ), lp_snapInt, 0, 64 },
+	{ (int)offsetof( lpFractureJob, input.impact ), lp_snapVec3, 0, LP_SNAP_FAR },
+	{ (int)offsetof( lpFractureJob, input.radius ), lp_snapF32, 0, LP_SNAP_FAR },
+	{ (int)offsetof( lpFractureJob, input.fragmentSize ), lp_snapF32, 0, LP_SNAP_FAR },
+	{ (int)offsetof( lpFractureJob, input.plateSize ), lp_snapF32, 0, LP_SNAP_FAR },
+	{ (int)offsetof( lpFractureJob, input.maxCells ), lp_snapInt, 0, 1 << 20 },
+	{ (int)offsetof( lpFractureJob, input.absorbVolume ), lp_snapF32, 0, 1e9 },
+	{ (int)offsetof( lpFractureJob, input.pattern ), lp_snapInt, lp_breakImpact, lp_breakMasonry },
+	{ (int)offsetof( lpFractureJob, input.axis ), lp_snapVec3, 0, 2 },
+	{ (int)offsetof( lpFractureJob, input.stretch ), lp_snapF32, 0, 1e3 },
+	{ (int)offsetof( lpFractureJob, input.interiorMaterial ), lp_snapByte, 0, lp_materialCount - 1 },
+	{ (int)offsetof( lpFractureJob, input.seed ), lp_snapU64, 0, 0 },
+	{ (int)offsetof( lpFractureJob, input.snap ), lp_snapBool, 0, 1 },
+	{ (int)offsetof( lpFractureJob, input.courseHeight ), lp_snapF32, 0, LP_SNAP_FAR },
+	{ (int)offsetof( lpFractureJob, input.brickLength ), lp_snapF32, 0, LP_SNAP_FAR },
+	{ (int)offsetof( lpFractureJob, input.gridOrigin ), lp_snapVec3, 0, LP_SNAP_FAR },
+	{ (int)offsetof( lpFractureJob, input.gridImpact ), lp_snapVec3, 0, LP_SNAP_FAR },
+	{ (int)offsetof( lpFractureJob, input.outerRadius ), lp_snapF32, 0, LP_SNAP_FAR },
+	{ (int)offsetof( lpFractureJob, input.planSeed ), lp_snapU64, 0, 0 },
+};
+const int lp_snapFieldCount = (int)( sizeof( lp_snapFields ) / sizeof( lp_snapFields[0] ) );
+
+int lpFractureJob_Write( const lpFractureJob* job, uint8_t* bytes, int capacity )
+{
+	lpWriter* w = lpAlloc( sizeof( lpWriter ) );
+	w->size = 0;
+	lpPutU8( w, 'L' );
+	lpPutU8( w, 'P' );
+	lpPutU8( w, 'F' );
+	lpPutU8( w, 'J' );
+	lpPutU32( w, LP_JOB_SNAPSHOT_VERSION );
+	for ( int k = 0; k < lp_snapFieldCount; ++k )
+	{
+		const char* place = (const char*)job + lp_snapFields[k].offset;
+		switch ( lp_snapFields[k].kind )
+		{
+			case lp_snapInt:
+				lpPutU32( w, (uint32_t)*(const int*)place );
+				break;
+			case lp_snapByte:
+				lpPutU8( w, *(const uint8_t*)place );
+				break;
+			case lp_snapBool:
+				lpPutU8( w, *(const bool*)place ? 1u : 0u );
+				break;
+			case lp_snapU64:
+				lpPutU64( w, *(const uint64_t*)place );
+				break;
+			case lp_snapF32:
+				lpPutF32( w, *(const float*)place );
+				break;
+			case lp_snapVec3:
+				lpPutVec3( w, *(const lpVec3*)place );
+				break;
+		}
+	}
+
 	const lpPoly* poly = &job->poly;
-	h = lpDigestU32( h, (uint32_t)poly->vertexCount );
-	h = lpDigestU32( h, (uint32_t)poly->faceCount );
-	h = lpDigestU32( h, (uint32_t)poly->indexCount );
+	lpPutU32( w, (uint32_t)poly->vertexCount );
+	lpPutU32( w, (uint32_t)poly->faceCount );
+	lpPutU32( w, (uint32_t)poly->indexCount );
 	for ( int i = 0; i < poly->vertexCount; ++i )
 	{
-		h = lpDigestVec3( h, poly->vertices[i] );
+		lpPutVec3( w, poly->vertices[i] );
 	}
 	for ( int f = 0; f < poly->faceCount; ++f )
 	{
 		const lpFace* face = poly->faces + f;
-		h = lpDigestVec3( h, face->plane.normal );
-		h = lpDigestFloat( h, face->plane.offset );
-		h = lpDigestU32( h, face->first );
-		h = lpDigestU32( h, face->count );
-		h = lpDigestU32( h, face->material );
-		h = lpDigestU32( h, (uint32_t)face->tag );
-		h = lpDigestPlane( h, job->planes + f );
+		lpPutVec3( w, face->plane.normal );
+		lpPutF32( w, face->plane.offset );
+		lpPutU16( w, face->first );
+		lpPutU8( w, face->count );
+		lpPutU8( w, face->material );
+		lpPutU32( w, (uint32_t)face->tag );
 	}
-	h = lpHashWords( h, poly->indices, (size_t)poly->indexCount );
-	h = lpHashWords( h, job->triples, 3 * (size_t)poly->vertexCount );
+	for ( int i = 0; i < poly->indexCount; ++i )
+	{
+		lpPutU8( w, poly->indices[i] );
+	}
+
+	// The exact form: the snapped axis, then a plane per face and a triple per vertex
 	for ( int k = 0; k < 3; ++k )
 	{
-		h = lpDigestU32( h, (uint32_t)job->grain[k] );
+		lpPutU8( w, (uint8_t)job->grain[k] );
 	}
-	return lpMix64( h );
+	for ( int f = 0; f < poly->faceCount; ++f )
+	{
+		for ( int k = 0; k < 3; ++k )
+		{
+			lpPutU32( w, (uint32_t)job->planes[f].n[k] );
+		}
+		lpPutU64( w, (uint64_t)job->planes[f].d );
+	}
+	for ( int i = 0; i < poly->vertexCount; ++i )
+	{
+		for ( int k = 0; k < 3; ++k )
+		{
+			lpPutU8( w, job->triples[i][k] );
+		}
+	}
+	lpPutU8( w, job->underLoad ? 1u : 0u );
+	LP_ASSERT( w->size + 8 <= LP_JOB_SNAPSHOT_MAX );
+	lpPutU64( w, lpChecksum( w->data, w->size ) );
+
+	int size = w->size;
+	if ( bytes != NULL && size <= capacity )
+	{
+		memcpy( bytes, w->data, (size_t)size );
+	}
+	lpFree( w );
+	return size;
+}
+
+// The checksum of the job's snapshot: everything it was given
+uint64_t lpFractureJob_InputDigest( const lpFractureJob* job )
+{
+	uint8_t* bytes = lpAlloc( LP_JOB_SNAPSHOT_MAX );
+	int size = lpFractureJob_Write( job, bytes, LP_JOB_SNAPSHOT_MAX );
+	LP_ASSERT( size <= LP_JOB_SNAPSHOT_MAX );
+	uint64_t digest = lpChecksum( bytes, size );
+	lpFree( bytes );
+	return digest;
 }
 
 uint64_t lpFractureJob_Digest( const lpFractureJob* job )

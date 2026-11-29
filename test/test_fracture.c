@@ -1083,15 +1083,16 @@ static int TestFullJobsShared( void )
 // lineages).
 static int TestMergedPiecesBounded( void )
 {
-	lpGrowthDef def = { lp_stone, { 6.0f, 3.0f, 3.0f }, 0.6f, 14000.0f, 16, 8, 4, false };
-	lpGrowth* g = malloc( sizeof( lpGrowth ) );
-	lpGrowth_Run( g, &def );
-	int deep = g->stopped[6] + g->stopped[7] + g->stopped[8];
-	// The lineages go deep, and the rule had work to do; no hull past what one holds, none missing, none reduced
+	lpGrowthDef def = { lp_stone, { 6.0f, 3.0f, 3.0f }, 0.6f, 14000.0f, 16, 8, 4, true };
+	lpGrowth* growth = malloc( sizeof( lpGrowth ) );
+	lpGrowth_Run( growth, &def );
+	int deep = growth->stopped[6] + growth->stopped[7] + growth->stopped[8];
+	// The lineages go deep, and the rule had work to do; every job valid (fcheck), every hull its cell's within the
+	// check's bounds and no more edges than one holds, none missing, none reduced
 	ENSURE( deep >= def.lineages * 3 / 4 );
-	ENSURE( g->mergeRefusals >= 1 );
-	ENSURE( g->hullEdgesMax > 0 && lpGrowth_Fault( g ) == false );
-	free( g );
+	ENSURE( growth->mergeRefusals >= 1 );
+	ENSURE( growth->hullEdgesMax > 0 && lpGrowth_Fault( growth ) == false );
+	free( growth );
 	return 0;
 }
 

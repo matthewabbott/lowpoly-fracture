@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Fracture jobs checked: a job's snapshot to and from bytes and the validators that say what
+// Fracture jobs checked: a job's snapshot read back (fracture.h writes it) and the validators that say what
 // "fractures exactly" means, with the census of coordinates and edges the exact grid needs. A library of its own
 // (lpf_check) for the tests and the bench: the engine does not link it (a job's digests, which the engine asks around
 // a fracture hook, are beside the job in src/fracture.h).
@@ -14,17 +14,6 @@
 #include "fracture.h"
 
 // ---- snapshots ----
-
-// Version 6: a recording's digests are of this version (they cover the exact form of the cells and the hulls' face
-// loops). Only this version reads.
-#define LP_JOB_SNAPSHOT_VERSION 6
-#define LP_JOB_SNAPSHOT_MAX 8192 // bytes a snapshot takes at most
-
-// Everything lpFracture_RunJob reads (the poly and its exact form, the input, the tier thresholds, the merge slack and
-// the chip splits), the job's centre and local impact, and the impact that broke it (which the integration reads),
-// little-endian with exact float bits, behind a magic and a version and followed by a checksum. Writes it when it fits
-// in capacity (bytes may be NULL) and returns its size either way.
-int lpFractureJob_Write( const lpFractureJob* job, uint8_t* bytes, int capacity );
 
 // Parses a snapshot into job, ready to run: its bonds array must be allocated (lpFractureJob_Create) and it must own no
 // cells. False, leaving the job empty, when the bytes are short or long, fail the checksum, are of another version, or
