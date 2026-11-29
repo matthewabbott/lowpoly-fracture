@@ -37,6 +37,40 @@ bool lpFractureJob_Read( lpFractureJob* job, const uint8_t* bytes, int size );
 lpFractureJob* lpFractureJob_Create( void );
 void lpFractureJob_Destroy( lpFractureJob* job );
 
+// ---- the counts, field by field ----
+
+// How a field of lpFractureStats, lpFractureCheck or lpShapeCensus sums over jobs
+typedef enum lpCountKind
+{
+	lp_countInt,	   // int, added
+	lp_countIntMax,	   // int, the largest kept
+	lp_countBins,	   // int[LP_CELL_BINS], added
+	lp_countFloat,	   // float, added
+	lp_countMs,		   // float, added: a CPU time, which differs from run to run (not a count)
+	lp_countDouble,	   // double, added
+	lp_countDoubleMax, // double, the largest kept
+	lp_countDoubleMin, // double, the least kept (DBL_MAX: none yet)
+} lpCountKind;
+
+// One field: its key in lpf_bench's counts (JSON; a dotted key is one inside an object, "hulls.cells" for
+// "hulls": {"cells": ...}, and the fields of one object are listed together), where it is, and how it sums
+typedef struct lpCountField
+{
+	const char* name;
+	int offset;
+	lpCountKind kind;
+} lpCountField;
+
+extern const lpCountField lp_fractureStatsFields[];
+extern const int lp_fractureStatsFieldCount;
+extern const lpCountField lp_fractureCheckFields[]; // its census is lpShapeCensus's fields
+extern const int lp_fractureCheckFieldCount;
+extern const lpCountField lp_shapeCensusFields[];
+extern const int lp_shapeCensusFieldCount;
+
+// Sums one struct's fields into a total, as each field's kind says
+void lpCountFields_Add( const lpCountField* fields, int count, void* total, const void* one );
+
 // Sums one job's stats into a total (counts and times added, maxima kept)
 void lpFractureStats_Add( lpFractureStats* total, const lpFractureStats* one );
 

@@ -9,6 +9,7 @@
 
 #include <float.h>
 #include <math.h>
+#include <stddef.h>
 
 // ---- snapshots ----
 
@@ -422,66 +423,175 @@ void lpFractureJob_Destroy( lpFractureJob* job )
 	lpFree( job );
 }
 
+// The fields, in the struct's order; a key is the field's name unless given
+#define LP_COUNT( type, key, field, kind ) { key, (int)offsetof( type, field ), kind }
+#define LP_STATS( field, kind ) LP_COUNT( lpFractureStats, #field, field, kind )
+#define LP_CHECK( field, kind ) LP_COUNT( lpFractureCheck, #field, field, kind )
+#define LP_CENSUS( field, kind ) LP_COUNT( lpShapeCensus, #field, field, kind )
+
+const lpCountField lp_fractureStatsFields[] = {
+	LP_STATS( failureCount, lp_countInt ),
+	LP_STATS( sitesDrawn, lp_countInt ),
+	LP_STATS( siteDraws, lp_countInt ),
+	LP_STATS( siteGiveUps, lp_countInt ),
+	LP_STATS( leftWhole, lp_countInt ),
+	LP_STATS( leftWholeCells, lp_countInt ),
+	LP_STATS( sliversAbsorbed, lp_countInt ),
+	LP_STATS( cellsDropped, lp_countInt ),
+	LP_STATS( cutsRefused, lp_countInt ),
+	LP_STATS( radialTrees, lp_countInt ),
+	LP_STATS( patternCells, lp_countInt ),
+	LP_STATS( cellsRefractured, lp_countInt ),
+	LP_STATS( dustVolume, lp_countFloat ),
+	LP_STATS( sliverVolume, lp_countFloat ),
+	LP_STATS( noHullVolume, lp_countFloat ),
+	LP_STATS( hullFailVolume, lp_countFloat ),
+	LP_STATS( droppedVolume, lp_countFloat ),
+	LP_STATS( mergeTried, lp_countInt ),
+	LP_STATS( mergeTooBig, lp_countInt ),
+	LP_STATS( mergeTooManyEdges, lp_countInt ),
+	LP_STATS( mergePrerejected, lp_countInt ),
+	LP_STATS( mergeHulls, lp_countInt ),
+	LP_STATS( mergeAccepted, lp_countInt ),
+	LP_STATS( mergeRetagged, lp_countInt ),
+	LP_STATS( mergeBridges, lp_countInt ),
+	LP_STATS( bondsByTag, lp_countInt ),
+	LP_STATS( bondFacetsJoined, lp_countInt ),
+	LP_STATS( bondsByContact, lp_countInt ),
+	LP_STATS( hullsBuilt, lp_countInt ),
+	LP_STATS( hullsFaces, lp_countInt ),
+	LP_STATS( hullsWelded, lp_countInt ),
+	LP_STATS( hullsReduced, lp_countInt ),
+	LP_STATS( reducedVolume, lp_countFloat ),
+	LP_STATS( hullFailsOther, lp_countInt ),
+	LP_STATS( hullFailsThin, lp_countInt ),
+	LP_STATS( thinVolume, lp_countFloat ),
+	LP_STATS( ghostsChipped, lp_countInt ),
+	LP_STATS( chipsMade, lp_countInt ),
+	LP_STATS( exactClips, lp_countInt ),
+	LP_STATS( clipOverflows, lp_countInt ),
+	LP_STATS( siteDuplicates, lp_countInt ),
+	LP_STATS( sitesOutside, lp_countInt ),
+	LP_STATS( sitesUnbisected, lp_countInt ),
+	LP_STATS( planeRejects, lp_countInt ),
+	LP_STATS( partitionsDiscarded, lp_countInt ),
+	LP_STATS( outputCells, lp_countInt ),
+	LP_STATS( maxFaces, lp_countIntMax ),
+	LP_STATS( maxVertices, lp_countIntMax ),
+	LP_STATS( faceBins, lp_countBins ),
+	LP_STATS( vertexBins, lp_countBins ),
+	LP_STATS( voronoiMs, lp_countMs ),
+	LP_STATS( mergeMs, lp_countMs ),
+	LP_STATS( hullMs, lp_countMs ),
+	LP_STATS( bondMs, lp_countMs ),
+	LP_STATS( chipMs, lp_countMs ),
+};
+const int lp_fractureStatsFieldCount = (int)( sizeof( lp_fractureStatsFields ) / sizeof( lp_fractureStatsFields[0] ) );
+
+const lpCountField lp_fractureCheckFields[] = {
+	LP_COUNT( lpFractureCheck, "checkedJobs", jobs, lp_countInt ),
+	LP_COUNT( lpFractureCheck, "checkedPatternCells", patternCells, lp_countInt ),
+	LP_COUNT( lpFractureCheck, "checkedOutputCells", outputCells, lp_countInt ),
+	LP_CHECK( tilingViolations, lp_countInt ),
+	LP_CHECK( tilingGaps, lp_countInt ),
+	LP_CHECK( tilingMaxError, lp_countDoubleMax ),
+	LP_CHECK( overlapPairs, lp_countInt ),
+	LP_CHECK( overlapViolations, lp_countInt ),
+	LP_CHECK( overlapMax, lp_countDoubleMax ),
+	LP_CHECK( overlapMaxRelative, lp_countDoubleMax ),
+	LP_CHECK( overlapTotal, lp_countDouble ),
+	LP_CHECK( siblingFaces, lp_countInt ),
+	LP_CHECK( siblingExact, lp_countInt ),
+	LP_CHECK( siblingCovered, lp_countInt ),
+	LP_CHECK( siblingNear, lp_countInt ),
+	LP_CHECK( siblingUnmatched, lp_countInt ),
+	LP_CHECK( siblingMaxDistance, lp_countDoubleMax ),
+	LP_CHECK( siblingUnmatchedArea, lp_countDouble ),
+	LP_CHECK( siblingMaxUnmatchedArea, lp_countDoubleMax ),
+	LP_CHECK( invalidCells, lp_countInt ),
+	LP_CHECK( exactCells, lp_countInt ),
+	LP_CHECK( floatDegenerateFaces, lp_countInt ),
+	LP_CHECK( floatSameVertices, lp_countInt ),
+	LP_CHECK( maxConvexExcess, lp_countDoubleMax ),
+	LP_CHECK( maxPlanarity, lp_countDoubleMax ),
+	LP_CHECK( keepersChecked, lp_countInt ),
+	LP_CHECK( containViolations, lp_countInt ),
+	LP_CHECK( maxContainExcess, lp_countDoubleMax ),
+	LP_CHECK( chipSets, lp_countInt ),
+	LP_CHECK( chipViolations, lp_countInt ),
+	LP_CHECK( chipMaxTilingError, lp_countDoubleMax ),
+	LP_CHECK( chipMaxOverlap, lp_countDoubleMax ),
+	LP_CHECK( chipMismatches, lp_countInt ),
+	LP_COUNT( lpFractureCheck, "hulls.cells", hullCells, lp_countInt ),
+	LP_COUNT( lpFractureCheck, "hulls.faces", hullsFaces, lp_countInt ),
+	LP_COUNT( lpFractureCheck, "hulls.welded", hullsWelded, lp_countInt ),
+	LP_COUNT( lpFractureCheck, "hulls.reduced", hullsReduced, lp_countInt ),
+	LP_COUNT( lpFractureCheck, "hulls.none", hullsNone, lp_countInt ),
+	LP_COUNT( lpFractureCheck, "hulls.invalid", hullsInvalid, lp_countInt ),
+	LP_COUNT( lpFractureCheck, "hulls.maxEdges", hullMaxEdges, lp_countIntMax ),
+	LP_COUNT( lpFractureCheck, "hulls.reducedLoss", hullReducedLoss, lp_countDouble ),
+	LP_COUNT( lpFractureCheck, "hulls.maxOffPlane", hullMaxOffPlane, lp_countDoubleMax ),
+	LP_COUNT( lpFractureCheck, "hulls.maxOutside", hullMaxOutside, lp_countDoubleMax ),
+	LP_COUNT( lpFractureCheck, "hulls.maxCut", hullMaxCut, lp_countDoubleMax ),
+	LP_COUNT( lpFractureCheck, "hulls.maxVolumeOff", hullMaxVolumeOff, lp_countDoubleMax ),
+	LP_CHECK( validatorOverflows, lp_countInt ),
+	LP_CHECK( measuresHalved, lp_countInt ),
+};
+const int lp_fractureCheckFieldCount = (int)( sizeof( lp_fractureCheckFields ) / sizeof( lp_fractureCheckFields[0] ) );
+
+const lpCountField lp_shapeCensusFields[] = {
+	LP_CENSUS( shapes, lp_countInt ),
+	LP_CENSUS( maxCoordinate, lp_countDoubleMax ),
+	LP_CENSUS( beyondRange, lp_countInt ),
+	LP_CENSUS( minEdge, lp_countDoubleMin ),
+	LP_CENSUS( minFaceArea, lp_countDoubleMin ),
+	LP_CENSUS( closePairs, lp_countInt ),
+	LP_CENSUS( gridCollisions, lp_countInt ),
+	LP_CENSUS( maxFaces, lp_countIntMax ),
+	LP_CENSUS( maxVertices, lp_countIntMax ),
+};
+const int lp_shapeCensusFieldCount = (int)( sizeof( lp_shapeCensusFields ) / sizeof( lp_shapeCensusFields[0] ) );
+
+void lpCountFields_Add( const lpCountField* fields, int count, void* total, const void* one )
+{
+	for ( int k = 0; k < count; ++k )
+	{
+		char* t = (char*)total + fields[k].offset;
+		const char* o = (const char*)one + fields[k].offset;
+		switch ( fields[k].kind )
+		{
+			case lp_countInt:
+				*(int*)t += *(const int*)o;
+				break;
+			case lp_countIntMax:
+				*(int*)t = *(const int*)o > *(int*)t ? *(const int*)o : *(int*)t;
+				break;
+			case lp_countBins:
+				for ( int b = 0; b < LP_CELL_BINS; ++b )
+				{
+					( (int*)t )[b] += ( (const int*)o )[b];
+				}
+				break;
+			case lp_countFloat:
+			case lp_countMs:
+				*(float*)t += *(const float*)o;
+				break;
+			case lp_countDouble:
+				*(double*)t += *(const double*)o;
+				break;
+			case lp_countDoubleMax:
+				*(double*)t = *(const double*)o > *(double*)t ? *(const double*)o : *(double*)t;
+				break;
+			case lp_countDoubleMin:
+				*(double*)t = *(const double*)o < *(double*)t ? *(const double*)o : *(double*)t;
+				break;
+		}
+	}
+}
+
 void lpFractureStats_Add( lpFractureStats* total, const lpFractureStats* one )
 {
-	total->failureCount += one->failureCount;
-	total->sitesDrawn += one->sitesDrawn;
-	total->siteDraws += one->siteDraws;
-	total->siteGiveUps += one->siteGiveUps;
-	total->leftWhole += one->leftWhole;
-	total->leftWholeCells += one->leftWholeCells;
-	total->sliversAbsorbed += one->sliversAbsorbed;
-	total->cellsDropped += one->cellsDropped;
-	total->cutsRefused += one->cutsRefused;
-	total->radialTrees += one->radialTrees;
-	total->patternCells += one->patternCells;
-	total->cellsRefractured += one->cellsRefractured;
-	total->dustVolume += one->dustVolume;
-	total->sliverVolume += one->sliverVolume;
-	total->noHullVolume += one->noHullVolume;
-	total->hullFailVolume += one->hullFailVolume;
-	total->droppedVolume += one->droppedVolume;
-	total->mergeTried += one->mergeTried;
-	total->mergeTooBig += one->mergeTooBig;
-	total->mergeTooManyEdges += one->mergeTooManyEdges;
-	total->mergePrerejected += one->mergePrerejected;
-	total->mergeHulls += one->mergeHulls;
-	total->mergeAccepted += one->mergeAccepted;
-	total->mergeRetagged += one->mergeRetagged;
-	total->mergeBridges += one->mergeBridges;
-	total->bondsByTag += one->bondsByTag;
-	total->bondFacetsJoined += one->bondFacetsJoined;
-	total->bondsByContact += one->bondsByContact;
-	total->hullsBuilt += one->hullsBuilt;
-	total->hullsFaces += one->hullsFaces;
-	total->hullsWelded += one->hullsWelded;
-	total->hullsReduced += one->hullsReduced;
-	total->reducedVolume += one->reducedVolume;
-	total->hullFailsOther += one->hullFailsOther;
-	total->hullFailsThin += one->hullFailsThin;
-	total->thinVolume += one->thinVolume;
-	total->ghostsChipped += one->ghostsChipped;
-	total->chipsMade += one->chipsMade;
-	total->exactClips += one->exactClips;
-	total->clipOverflows += one->clipOverflows;
-	total->siteDuplicates += one->siteDuplicates;
-	total->sitesOutside += one->sitesOutside;
-	total->sitesUnbisected += one->sitesUnbisected;
-	total->partitionsDiscarded += one->partitionsDiscarded;
-	total->planeRejects += one->planeRejects;
-	total->outputCells += one->outputCells;
-	total->maxFaces = one->maxFaces > total->maxFaces ? one->maxFaces : total->maxFaces;
-	total->maxVertices = one->maxVertices > total->maxVertices ? one->maxVertices : total->maxVertices;
-	for ( int k = 0; k < LP_CELL_BINS; ++k )
-	{
-		total->faceBins[k] += one->faceBins[k];
-		total->vertexBins[k] += one->vertexBins[k];
-	}
-	total->voronoiMs += one->voronoiMs;
-	total->mergeMs += one->mergeMs;
-	total->hullMs += one->hullMs;
-	total->bondMs += one->bondMs;
-	total->chipMs += one->chipMs;
+	lpCountFields_Add( lp_fractureStatsFields, lp_fractureStatsFieldCount, total, one );
 }
 
 // ---- geometry in double ----
@@ -721,19 +831,6 @@ void lpShapeCensus_Add( lpShapeCensus* census, const lpShape* s )
 	}
 }
 
-static void lpAddCensus( lpShapeCensus* total, const lpShapeCensus* one )
-{
-	total->shapes += one->shapes;
-	total->maxCoordinate = one->maxCoordinate > total->maxCoordinate ? one->maxCoordinate : total->maxCoordinate;
-	total->beyondRange += one->beyondRange;
-	total->minEdge = one->minEdge < total->minEdge ? one->minEdge : total->minEdge;
-	total->minFaceArea = one->minFaceArea < total->minFaceArea ? one->minFaceArea : total->minFaceArea;
-	total->closePairs += one->closePairs;
-	total->gridCollisions += one->gridCollisions;
-	total->maxFaces = one->maxFaces > total->maxFaces ? one->maxFaces : total->maxFaces;
-	total->maxVertices = one->maxVertices > total->maxVertices ? one->maxVertices : total->maxVertices;
-}
-
 void lpFractureCheck_Init( lpFractureCheck* check )
 {
 	memset( check, 0, sizeof( *check ) );
@@ -745,56 +842,10 @@ static double lpMaxD( double a, double b )
 	return a > b ? a : b;
 }
 
-void lpFractureCheck_Add( lpFractureCheck* t, const lpFractureCheck* o )
+void lpFractureCheck_Add( lpFractureCheck* total, const lpFractureCheck* one )
 {
-	t->jobs += o->jobs;
-	t->patternCells += o->patternCells;
-	t->outputCells += o->outputCells;
-	t->tilingViolations += o->tilingViolations;
-	t->tilingGaps += o->tilingGaps;
-	t->tilingMaxError = lpMaxD( t->tilingMaxError, o->tilingMaxError );
-	t->overlapPairs += o->overlapPairs;
-	t->overlapViolations += o->overlapViolations;
-	t->overlapMax = lpMaxD( t->overlapMax, o->overlapMax );
-	t->overlapMaxRelative = lpMaxD( t->overlapMaxRelative, o->overlapMaxRelative );
-	t->overlapTotal += o->overlapTotal;
-	t->siblingFaces += o->siblingFaces;
-	t->siblingExact += o->siblingExact;
-	t->siblingCovered += o->siblingCovered;
-	t->siblingNear += o->siblingNear;
-	t->siblingUnmatched += o->siblingUnmatched;
-	t->siblingMaxDistance = lpMaxD( t->siblingMaxDistance, o->siblingMaxDistance );
-	t->siblingUnmatchedArea += o->siblingUnmatchedArea;
-	t->siblingMaxUnmatchedArea = lpMaxD( t->siblingMaxUnmatchedArea, o->siblingMaxUnmatchedArea );
-	t->invalidCells += o->invalidCells;
-	t->exactCells += o->exactCells;
-	t->floatDegenerateFaces += o->floatDegenerateFaces;
-	t->floatSameVertices += o->floatSameVertices;
-	t->maxConvexExcess = lpMaxD( t->maxConvexExcess, o->maxConvexExcess );
-	t->maxPlanarity = lpMaxD( t->maxPlanarity, o->maxPlanarity );
-	t->keepersChecked += o->keepersChecked;
-	t->containViolations += o->containViolations;
-	t->maxContainExcess = lpMaxD( t->maxContainExcess, o->maxContainExcess );
-	t->chipSets += o->chipSets;
-	t->chipViolations += o->chipViolations;
-	t->chipMaxTilingError = lpMaxD( t->chipMaxTilingError, o->chipMaxTilingError );
-	t->chipMaxOverlap = lpMaxD( t->chipMaxOverlap, o->chipMaxOverlap );
-	t->chipMismatches += o->chipMismatches;
-	lpAddCensus( &t->census, &o->census );
-	t->hullCells += o->hullCells;
-	t->hullsFaces += o->hullsFaces;
-	t->hullsWelded += o->hullsWelded;
-	t->hullsReduced += o->hullsReduced;
-	t->hullsNone += o->hullsNone;
-	t->hullsInvalid += o->hullsInvalid;
-	t->hullMaxEdges = o->hullMaxEdges > t->hullMaxEdges ? o->hullMaxEdges : t->hullMaxEdges;
-	t->hullReducedLoss += o->hullReducedLoss;
-	t->hullMaxOffPlane = lpMaxD( t->hullMaxOffPlane, o->hullMaxOffPlane );
-	t->hullMaxOutside = lpMaxD( t->hullMaxOutside, o->hullMaxOutside );
-	t->hullMaxCut = lpMaxD( t->hullMaxCut, o->hullMaxCut );
-	t->hullMaxVolumeOff = lpMaxD( t->hullMaxVolumeOff, o->hullMaxVolumeOff );
-	t->validatorOverflows += o->validatorOverflows;
-	t->measuresHalved += o->measuresHalved;
+	lpCountFields_Add( lp_fractureCheckFields, lp_fractureCheckFieldCount, total, one );
+	lpCountFields_Add( lp_shapeCensusFields, lp_shapeCensusFieldCount, &total->census, &one->census );
 }
 
 int lpFractureCheck_Violations( const lpFractureCheck* c )
