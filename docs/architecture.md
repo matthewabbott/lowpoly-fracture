@@ -262,7 +262,7 @@ differs.
   - *The drift guard:* a load is compared both with the last sample and with the load the last judgement solved for
     (`lpPiece.acceptedLoad`), so a load that creeps by less than the threshold at each look still seeds the region
     when the structure solves again (`TestStressDriftGuard`).
-  - *Measured* (spike S1 and milestone 10's F1, perf-log): the keep's breach, hole and local hit decide on the same
+  - *Measured* (spike S1 and milestone 10's F1): the keep's breach, hole and local hit decide on the same
     steps with the same breaks; the oracle sees no more error. A removed support needs almost the whole structure
     before the boundary is quiet: the quasi-static answer is global, and the speed only spreads it over steps.
 - `lpWorld_HashStress` hashes the solver's state (solutions, loads, utilizations, strains, solves in progress); a
@@ -526,4 +526,5 @@ cached per piece, `src/whull.h`; since milestone 11a's C8 the engine calls no qu
 
 ## Where to go next
 
-See [roadmap.md](roadmap.md); open performance work is the backlog in [perf-log.md](perf-log.md).
+See [roadmap.md](roadmap.md); open performance work is its milestone 17, and what changes cost is
+[perf-log.md](perf-log.md).

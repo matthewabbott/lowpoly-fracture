@@ -937,6 +937,9 @@ Candidates logged so far:
   preconditioner reusing the rigid clusters as its coarse space, a nested-iteration settle;
 - the creak loop over stored overloads only; budget units calibrated to time;
 - a spinning barrier in the task pool;
+- the sandbox's renderer: `Renderer_Sync` walks every piece and body transform each frame; a change feed from the
+  core (pieces whose mesh changed, bodies that moved) would make it O(changes), and static scrap could be merged into
+  render chunks per grid cell;
 - memory on the floor machine: 432-byte bodies and 296-byte pieces carrying stress and ghost fields everywhere, hulls
   held twice, the fracture scratch (T0 #22); vehicles and rigs that never die (T0 #23);
 - fracture's fidelity under load (from milestone 11a). The owner accepts a break that looks different when the engine
