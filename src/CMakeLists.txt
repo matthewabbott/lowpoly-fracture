@@ -76,8 +76,8 @@ foreach(source ${lpf_seam_sources})
 	endif()
 endforeach()
 
-# The backend's extras (phys_extra.h: Box3D's quickhull and GJK distance) are for tests and the bench: the engine, the
-# scenes and the apps build their hulls and decide their welds without them (milestone 11a's C8).
+# The backend's extra (phys_extra.h: Box3D's GJK distance) is for tests and the weld census: the engine, the scenes and
+# the apps decide their welds without it (milestone 11a's C8).
 file(GLOB_RECURSE lpf_extra_sources
 	${PROJECT_SOURCE_DIR}/src/*.[ch] ${PROJECT_SOURCE_DIR}/include/lpf/*.h ${PROJECT_SOURCE_DIR}/scenes/*.[ch]
 	${PROJECT_SOURCE_DIR}/app/*.c ${PROJECT_SOURCE_DIR}/app/*.cpp ${PROJECT_SOURCE_DIR}/app/*.h)

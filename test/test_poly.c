@@ -470,11 +470,10 @@ static lpQuat ThinRandomQuat( lpRandom* rng )
 	return lpMakeQuatFromAxisAngle( lpNormalize( axis ), a );
 }
 
-// A thin shape from a seed: its points (the count is returned, 0 for none), its kind and its width. Plates (0), plates
-// cut by up to five planes (1) and wedges (2) are convex solids a given thickness through; the clouds are points on a
-// plane (3), on a line (4), or a box's corners several times over (5), each moved by up to the width. A quarter are
-// axis-aligned, half lie out to 120 m.
-static int ThinShape( uint64_t seed, lpVec3* points, int* kindOut, float* widthOut )
+// A thin solid from a seed: its points (the count is returned, 0 for none). Plates (30%), plates cut by up to five
+// planes (30%) and wedges (10%), each a given thickness through; the other 30% of seeds give none (they were point
+// clouds for Box3D's quickhull, which the engine no longer runs). A quarter are axis-aligned, half lie out to 120 m.
+static int ThinShape( uint64_t seed, lpVec3* points )
 {
 	lpRandom rng;
 	lpRandom_Seed( &rng, seed, 77 );
@@ -493,11 +492,9 @@ static int ThinShape( uint64_t seed, lpVec3* points, int* kindOut, float* widthO
 	float pz = lpRandom_Range( &rng, -range, range );
 	lpVec3 p = { px, py, pz };
 	int kind = (int)( lpRandom_Float( &rng ) * 10.0f );
-	kind = kind < 3 ? 0 : kind < 6 ? 1 : kind < 7 ? 2 : kind - 4; // 30% plates, 30% cut, 10% wedges, 10% each cloud
+	kind = kind < 3 ? 0 : kind < 6 ? 1 : kind < 7 ? 2 : kind - 4; // plates, cut plates, wedges; 3 and over: none
 
 	int count = 0;
-	float width = t;
-
 	if ( kind <= 2 )
 	{
 		// The plate is cut by the engine's own exact clip, in its own frame with its thickness scaled up by a power of
@@ -571,90 +568,8 @@ static int ThinShape( uint64_t seed, lpVec3* points, int* kindOut, float* widthO
 			poly.vertices[i].z /= scale;
 			points[i] = lpAdd( p, lpRotateVector( q, poly.vertices[i] ) );
 		}
-		for ( int f = 0; f < poly.faceCount; ++f )
-		{
-			// the face's plane in the plate's own frame, the thickness as it is
-			lpPlane* plane = &poly.faces[f].plane;
-			lpVec3 m = { plane->normal.x, plane->normal.y, plane->normal.z * scale };
-			float length = lpLength( m );
-			plane->normal = lpMulSV( 1.0f / length, m );
-			plane->offset /= length;
-		}
-		width = ThinWidthOf( &poly );
 	}
-	else
-	{
-		// clouds: points on a plane, on a line, or a box's corners several times over, each off by up to t
-		count = 6 + (int)( lpRandom_Float( &rng ) * 40.0f );
-		float exact = lpRandom_Float( &rng ); // a third of the clouds have no jitter at all
-		for ( int i = 0; i < count; ++i )
-		{
-			float u = lpRandom_Range( &rng, -1.0f, 1.0f );
-			float v = lpRandom_Range( &rng, -1.0f, 1.0f );
-			float jx = lpRandom_Range( &rng, -0.5f, 0.5f );
-			float jy = lpRandom_Range( &rng, -0.5f, 0.5f );
-			float jz = lpRandom_Range( &rng, -0.5f, 0.5f );
-			float pick = lpRandom_Float( &rng );
-			lpVec3 local;
-			if ( kind == 3 )
-			{
-				local = (lpVec3){ u * hx, v * hy, 0.0f };
-			}
-			else if ( kind == 4 )
-			{
-				local = (lpVec3){ u * hx, 0.0f, 0.0f };
-			}
-			else
-			{
-				int corner = (int)( pick * 8.0f ) & 7;
-				local = (lpVec3){ ( corner & 1 ) ? hx : -hx, ( corner & 2 ) ? hy : -hy, ( corner & 4 ) ? 0.3f : -0.3f };
-			}
-			if ( exact >= 0.33f )
-			{
-				local = lpAdd( local, (lpVec3){ jx * t, jy * t, jz * t } );
-			}
-			points[i] = lpAdd( p, lpRotateVector( q, local ) );
-		}
-		width = exact < 0.33f && kind != 5 ? 0.0f : t;
-	}
-
-	*kindOut = kind;
-	*widthOut = width;
 	return count;
-}
-
-// Quickhull must return for any points: a hull, or NULL. Box3D's went round for ever, or walked into freed edges, on
-// hulls that collapse as they are built (extern/box3d/PATCHES.md): slabs micrometres thick, needles, flat clouds. The
-// plate here is one exact fracture met. The first 1600 seeds; lpf_test --fuzz n poly TestQuickhullThin runs more (on a
-// build with asserts and ASan). Solids at least LP_HULL_MIN_WIDTH wide all get a hull.
-static int TestQuickhullThin( void )
-{
-	float t = 1.953125e-06f;
-	lpVec3 plate[8] = { { 3.98670959f, 0.600006104f, 0.600006104f }, { 3.68670654f, 0.600006104f, 0.600006104f },
-						{ 3.98670959f, 0.75f, 0.600006104f },		 { 3.68670654f, 0.75f, 0.600006104f },
-						{ 3.68670654f, 0.75f, 0.600006104f - t },	 { 3.68670654f, 0.600006104f, 0.600006104f - t },
-						{ 3.98670959f, 0.75f, 0.600006104f - t },	 { 3.98670959f, 0.600006104f, 0.600006104f - t } };
-	ENSURE( lpPhys_CreateHull( plate, 8, LP_PHYS_MAX_POINTS ) == NULL );
-	int solidWide = 0, solidWideHulls = 0;
-	int seeds = lp_testFuzz > 0 ? lp_testFuzz : 1600;
-	for ( int seed = 0; seed < seeds; ++seed )
-	{
-		lpVec3 points[LP_PHYS_MAX_POINTS];
-		int kind = 0;
-		float width = 0.0f;
-		int count = ThinShape( (uint64_t)seed, points, &kind, &width );
-		lpPhysHull* hull = count > 0 ? lpPhys_CreateHull( points, count, LP_PHYS_MAX_POINTS ) : NULL;
-		bool solidAndWide = count > 0 && kind <= 2 && width >= LP_HULL_MIN_WIDTH;
-		solidWide += solidAndWide ? 1 : 0;
-		solidWideHulls += solidAndWide && hull != NULL ? 1 : 0;
-		if ( hull != NULL )
-		{
-			ENSURE( lpPhys_IsValidHull( hull ) );
-			lpPhys_DestroyHull( hull );
-		}
-	}
-	ENSURE( solidWide > 200 && solidWideHulls == solidWide );
-	return 0;
 }
 
 // ---- a piece's physics hull from its own faces (whull.h) ----
@@ -874,7 +789,7 @@ static int TestWeldedHull( void )
 }
 
 // Any solid that is not thin gets a hull, by the whole of lpShape_CreateHullWelded and by its reduced step alone (as
-// if the first had refused): TestQuickhullThin's plates, cut plates and wedges and needles (prisms of 3 to 12 sides, 40
+// if the first had refused): ThinShape's plates, cut plates and wedges and needles (prisms of 3 to 12 sides, 40
 // um to 1 cm across, up to 32 m long), made exact. A thin one gets none, by rule. Shapes a tenth of a millimetre thick
 // are where a weld of that width could take a real edge for a cluster: only vertices within LP_HULL_WELD_PLANE of each
 // other's planes are joined, so none of these loses its thickness. Needles are judged up to LP_NEEDLE_JUDGED times as
@@ -892,10 +807,7 @@ static int TestWeldedHullThin( void )
 		int count = 0;
 		if ( seed < seeds )
 		{
-			int kind = 0;
-			float width = 0.0f;
-			count = ThinShape( (uint64_t)seed, points, &kind, &width );
-			count = kind <= 2 ? count : 0;
+			count = ThinShape( (uint64_t)seed, points );
 		}
 		else if ( seed % 4 == 0 )
 		{
@@ -997,7 +909,6 @@ int PolyTest( void )
 {
 	RUN_TEST( TestContactAtOverlap, MECHANISM );
 	RUN_TEST( TestHullFromFaces, MECHANISM );
-	RUN_TEST( TestQuickhullThin, MECHANISM );
 	RUN_TEST( TestWeldedHull, MECHANISM );
 	RUN_TEST( TestWeldedHullThin, MECHANISM );
 	RUN_TEST( TestGjkFlatTetrahedron, MECHANISM );

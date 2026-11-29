@@ -97,20 +97,20 @@
      without asserts, builds a cone of one or two faces that ends as NULL. Trigger: points within 0.1 um to 0.25 mm of
      a line (a needle). Now: it fails the builder, so a build with asserts returns NULL as a release build did, in
      place of aborting. No release result changes (4,000,000 shapes, the counts the same before and after).
-  A hull with volume never meets any of them: every `lpf_bench` hash is unchanged (24 of 24, state and solver). The
-  fuzz is `lpf_test`'s `TestQuickhullThin` with more seeds: `build/gcc-asan/bin/lpf_test --fuzz 4000000 poly
-  TestQuickhullThin` (ASan and UBSan, Box3D's asserts on; 112 s on the Spark). Seeded shapes: plates, plates cut by up
-  to five planes, wedges, points on a plane, on a line, and a box's corners repeated, 0.1 um to 1.6 mm wide, a quarter
-  axis-aligned, half out to 120 m. Result: 0 hangs, 0 crashes, 0 sanitizer errors, 0 aborts, every hull returned valid
-  (`b3ValidateHull`); the same on a build with ASan and no asserts. Before the patch, of the first 1600 seeds 196
+  A hull with volume never meets any of them: every `lpf_bench` hash is unchanged (24 of 24, state and solver). The fuzz
+  was `lpf_test`'s `TestQuickhullThin` with more seeds (`--fuzz 4000000`; ASan and UBSan, Box3D's asserts on; 112 s on
+  the Spark). The engine stopped running quickhull at C6, and that test and `lpPhys_CreateHull` went in the density pass
+  (2026-11-28), so no test exercises this patch now: the record below is what it was. Seeded shapes: plates, plates cut
+  by up to five planes, wedges, points on a plane, on a line, and a box's corners repeated, 0.1 um to 1.6 mm wide, a
+  quarter axis-aligned, half out to 120 m. Result: 0 hangs, 0 crashes, 0 sanitizer errors, 0 aborts, every hull returned
+  valid (`b3ValidateHull`); the same on a build with ASan and no asserts. Before the patch, of the first 1600 seeds 196
   never returned and 5 crashed (those 1600 run in every `lpf_test`). Without a hull, by width, solids (plates, cut
-  plates, wedges): under 0.1 um 99.5%, 0.1 to 0.32 um 99.4%, 0.32 to 1 um 96%, 1 to 3.2 um 84%, 3.2 to 10 um 71%, 10
-  to 32 um 42%, 32 um to 0.1 mm 1.1% (3303 of 311,589), 0.1 mm and over 0 of 746,834. That last number is the margin
-  of `lpShape_CreateHull`'s guard, which gives no hull to a shape under 0.1 mm wide (`LP_HULL_MIN_WIDTH`, dust by
-  rule, counted): what the guard lets through, quickhull builds. The exact masonry pattern also does not cut within 30
-  um of a piece's surface (`LP_XPATTERN_THIN`), which is where the slab came from. Clouds can fail at any width (a
-  needle, four corners of one face) and NULL is their answer. Physics hulls leave quickhull at C6
-  (`b3CreateHullFromFaces`).
+  plates, wedges): under 0.1 um 99.5%, 0.1 to 0.32 um 99.4%, 0.32 to 1 um 96%, 1 to 3.2 um 84%, 3.2 to 10 um 71%, 10 to
+  32 um 42%, 32 um to 0.1 mm 1.1% (3303 of 311,589), 0.1 mm and over 0 of 746,834. That last number is the margin of
+  `lpShape_CreateHull`'s guard, which gives no hull to a shape under 0.1 mm wide (`LP_HULL_MIN_WIDTH`, dust by rule,
+  counted): what the guard lets through, quickhull builds. The exact masonry pattern also does not cut within 30 um of a
+  piece's surface (`LP_XPATTERN_THIN`), which is where the slab came from. Clouds can fail at any width (a needle, four
+  corners of one face) and NULL is their answer. Physics hulls leave quickhull at C6 (`b3CreateHullFromFaces`).
 - `hull.c`, `b3UpdateHullBulkProperties`: the sums are in double (volume, centroid, area, the six inertia sums, and the
   Steiner term, which was `b3Steiner` in floats), and the results are rounded to float once, at the end. The inner
   radius is still the float plane distances of the rounded centre. Why: the function refuses a hull whose volume, area

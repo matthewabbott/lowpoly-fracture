@@ -175,7 +175,7 @@ lpVec3 lpPhys_GetMaxExtent( const lpPhys* p, lpPhysBody body ); // from the cent
 #define LP_PHYS_MAX_HULL_FACES 128
 #define LP_PHYS_MAX_HULL_EDGES 128 // whole edges, not half-edges
 
-// A hull from known topology: the engine's only way to a hull (the backend's quickhull is an extra, phys_extra.h).
+// A hull from known topology: the engine's only way to a hull.
 // Points, and per face its plane (outward unit normal) and its loop of point indices, counter clockwise seen from
 // outside, the loops back to back in indices (faceSizes[i] of them for face i). Hull vertex i is point i, hull face i
 // is face i, and its loop starts where given. The faces must close up round a convex polyhedron using every point;
