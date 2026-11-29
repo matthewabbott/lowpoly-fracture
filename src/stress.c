@@ -34,7 +34,6 @@
 #include <float.h>
 #include <limits.h>
 #include <math.h>
-#include <stdio.h>
 
 static const lpVec6 lp_vec6Zero = { { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f } };
 
@@ -954,11 +953,6 @@ static int lpStressSnap( lpWorld* w, const lpStressJob* job, bool jointsHold, in
 		{
 			continue;
 		}
-		if ( w->def.debugLog )
-		{
-			printf( "[lpf]   slender piece %d: length %.2f, worst utilization %.2f at %.2f, strain %.2f\n", cut->piece,
-					(double)cut->length, (double)cut->worst, (double)cut->worstAt, (double)p->strain );
-		}
 		queued += lpStrainSlender( w, job->xf, cut->piece, strained, slender );
 	}
 	return queued;
@@ -1087,8 +1081,8 @@ static void lpStressOracle( lpWorld* w, lpStressJob* job, const lpVec6* x )
 	// Where a decision is made: the error on joints both solves read within twice their limit (past that they break
 	// at once either way; a dry joint in the slightest tension reads in the tens), and the joints one would strain and
 	// the other not
-	float worst = 0.0f, worstExact = 0.0f, worstReduced = 0.0f;
-	int worstEdge = -1, flips = 0;
+	float worst = 0.0f;
+	int flips = 0;
 	for ( int k = 0; k < s->edges.count; ++k )
 	{
 		const lpStressEdge* e = s->edges.data + k;
@@ -1100,24 +1094,10 @@ static void lpStressOracle( lpWorld* w, lpStressJob* job, const lpVec6* x )
 		float rho2 = lpBondUtilization( w, bond, e->t1, e->t2, lpMulSV( s->forceScale, f2 ), lpMulSV( s->forceScale, m2 ) );
 		float off = lpAbsFloat( rho1 - rho2 );
 		flips += ( rho1 > 1.0f ) != ( rho2 > 1.0f ) ? 1 : 0;
-		if ( lpMaxFloat( rho1, rho2 ) <= 2.0f && off > worst )
-		{
-			worst = off;
-			worstExact = rho1;
-			worstReduced = rho2;
-			worstEdge = k;
-		}
+		worst = lpMaxFloat( rho1, rho2 ) <= 2.0f && off > worst ? off : worst;
 	}
 	job->oracleWorst = worst;
 	job->oracleFlips = flips;
-	if ( w->def.debugLog && worstEdge >= 0 )
-	{
-		const lpStressEdge* e = s->edges.data + worstEdge;
-		const lpBond* bond = w->bonds.data + e->bond;
-		printf( "[lpf]   oracle: %d iterations; worst joint %d at %.1f %.1f %.1f: exact %.3f, reduced %.3f (clusters %d and %d)\n",
-				state.iterations, e->bond, (double)bond->centroid.x, (double)bond->centroid.y, (double)bond->centroid.z,
-				(double)worstExact, (double)worstReduced, w->pieces.data[bond->a].cluster, w->pieces.data[bond->b].cluster );
-	}
 	lpSystemFree( &exact );
 }
 
@@ -1422,18 +1402,6 @@ static void lpFormClusters( lpWorld* w, const lpStressJob* job )
 	}
 	body->clusters = clusters;
 	body->clusterStamp += 1;
-	if ( w->def.debugLog )
-	{
-		int eligible = 0, clustered = 0, largest = 0;
-		for ( int i = 0; i < n; ++i )
-		{
-			eligible += sets[i].eligible ? 1 : 0;
-			clustered += w->pieces.data[s->nodes.data[i]].cluster != 0 ? 1 : 0;
-			largest = sets[i].parent == i && sets[i].size > largest ? sets[i].size : largest;
-		}
-		printf( "[lpf] tick %llu stress: body %d, %d of %d nodes may cluster, %d in %d clusters (the largest %d), radius %.2f\n",
-				(unsigned long long)w->tick, job->body, eligible, n, clustered, clusters, largest, (double)radius );
-	}
 }
 
 // Phase 3, a region solve still in progress: every joint over its limit outside the region strains on, as if the
@@ -1502,23 +1470,11 @@ static void lpStressJudge( lpWorld* w, const lpStressJob* job )
 			w->oracleWorst = job->oracleWorst;
 			w->oracleMeter = job->meterWorst;
 		}
-		if ( w->def.debugLog )
-		{
-			printf( "[lpf] tick %llu stress: body %d, %s solve against the exact one: worst joint utilization off by %.4f, "
-					"%d flipped, the meter read %.4f\n",
-					(unsigned long long)w->tick, job->body, job->clustered ? "reduced" : "region", (double)job->oracleWorst, job->oracleFlips,
-					(double)job->meterWorst );
-		}
 	}
 	if ( job->dissolved > 0 )
 	{
 		body->meterRounds += 1;
 		w->stats.stressDissolved += job->dissolved;
-		if ( w->def.debugLog )
-		{
-			printf( "[lpf] tick %llu stress: body %d, the residual meter dissolved %d clusters (round %d)\n",
-					(unsigned long long)w->tick, job->body, job->dissolved, body->meterRounds );
-		}
 	}
 	if ( job->solve.converged == false )
 	{
@@ -1565,7 +1521,6 @@ static void lpStressJudge( lpWorld* w, const lpStressJob* job )
 
 	// Accepted: the pieces changed since the last judgement were its seeds (a region solve accepts its region, and the
 	// fixed pieces, whose changes reached it through what they hold); a reduced system's region awaits its audit
-	int seeds = 0;
 	for ( int i = 0; i < body->pieces.count; ++i )
 	{
 		int pi = body->pieces.data[i];
@@ -1573,7 +1528,6 @@ static void lpStressJudge( lpWorld* w, const lpStressJob* job )
 		bool fixed = lpFixed( body, pi, p );
 		if ( job->front == false || fixed || ( p->solveSlot >= 0 && s->depth.data[p->solveSlot] == 0 ) )
 		{
-			seeds += p->changed > p->accepted ? 1 : 0;
 			p->accepted = w->changeSerial;
 			p->unaudited = job->front && fixed == false ? job->clustered : p->unaudited;
 			p->acceptedLoad = p->stressLoad; // what this judgement solved for: the drift guard compares with it
@@ -1604,14 +1558,6 @@ static void lpStressJudge( lpWorld* w, const lpStressJob* job )
 	}
 	body->strainedLastCheck = strained > 0;
 	w->stats.stressBreaks += broken;
-	if ( w->def.debugLog )
-	{
-		printf( "[lpf] tick %llu stress: body %d, %d nodes (%d changed), %d bonds, %d iterations over %d steps, peak "
-				"utilization %.2f, %d strained, %d broke; solved on %d groups and %d bonds, %d clusters now\n",
-				(unsigned long long)w->tick, job->body, n, seeds, edges, job->solve.iterations, body->stressSteps + 1,
-				(double)job->peak, strained, broken, job->clustered ? body->reduced->system.nodes.count : n,
-				job->clustered ? body->reduced->system.edges.count : edges, body->clusters );
-	}
 	body->stressSteps = 0;
 	if ( body->unsettled )
 	{
@@ -2080,11 +2026,6 @@ static void lpStressAudits( lpWorld* w )
 		b->auditing = true;
 		w->audit = ref;
 		lpMarkDirty( w, ref.body );
-		if ( w->def.debugLog )
-		{
-			printf( "[lpf] tick %llu stress: body %d audited (provisional since tick %llu, %d calm steps)\n", (unsigned long long)w->tick,
-					ref.body, (unsigned long long)( b->provisionalTick - 1 ), w->calmSteps );
-		}
 		return;
 	}
 }
