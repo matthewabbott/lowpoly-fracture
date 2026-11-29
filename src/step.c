@@ -246,8 +246,9 @@ void lpWorld_Step( lpWorld* w, float timeStep, int subStepCount )
 		lpProcessImpact( w, &impact );
 		if ( impact.impulse > 0.0f )
 		{
-			lpForce force = { impact.point, impact.direction, impact.explosion ? 1.5f * impact.radius : impact.radius,
-							  impact.impulse, impact.explosion };
+			// A blast pushes past what it breaks, but no further than one step's impact reaches (maxImpactRadius)
+			float reach = impact.explosion ? lpMinFloat( 1.5f * impact.radius, w->def.maxImpactRadius ) : impact.radius;
+			lpForce force = { impact.point, impact.direction, reach, impact.impulse, impact.explosion };
 			lpArray_Push( w->forces, force );
 		}
 	}
