@@ -1149,6 +1149,7 @@ void lpCollectHits( lpWorld* w )
 		lpImpactDef impact = { 0 };
 		impact.point = hit.point;
 		impact.radius = lpClampFloat( w->def.hitRadiusScale * lpCbrt( hit.energy ), w->def.hitRadiusMin, w->def.hitRadiusMax );
+		impact.radius = lpMinFloat( impact.radius, w->def.maxImpactRadius ); // how far one step's impact reaches
 		impact.energy = hit.energy;
 		lpArray_Push( w->nextImpacts, impact );
 	}
