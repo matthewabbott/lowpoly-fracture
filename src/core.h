@@ -77,44 +77,57 @@ void* lpRealloc( void* p, size_t size );
 void lpFree( void* p );
 
 // Growable array of T: `T* data; int count; int capacity;` embedded in a struct via LP_ARRAY(T) name.
-#define LP_ARRAY( T )                                                                                                  \
-	struct                                                                                                             \
-	{                                                                                                                  \
-		T* data;                                                                                                       \
-		int count;                                                                                                     \
-		int capacity;                                                                                                  \
+#define LP_ARRAY( T ) \
+	struct \
+	{ \
+		T* data; \
+		int count; \
+		int capacity; \
 	}
 
-#define lpArray_Reserve( a, n )                                                                                        \
-	do                                                                                                                 \
-	{                                                                                                                  \
-		if ( ( n ) > ( a ).capacity )                                                                                  \
-		{                                                                                                              \
-			int lpNewCap_ = ( a ).capacity < 16 ? 16 : ( a ).capacity;                                                 \
-			while ( lpNewCap_ < ( n ) )                                                                                \
-				lpNewCap_ *= 2;                                                                                        \
-			( a ).data = lpRealloc( ( a ).data, (size_t)lpNewCap_ * sizeof( *( a ).data ) );                           \
-			( a ).capacity = lpNewCap_;                                                                                \
-		}                                                                                                              \
-	}                                                                                                                  \
+#define lpArray_Reserve( a, n ) \
+	do \
+	{ \
+		if ( ( n ) > ( a ).capacity ) \
+		{ \
+			int lpNewCap_ = ( a ).capacity < 16 ? 16 : ( a ).capacity; \
+			while ( lpNewCap_ < ( n ) ) \
+				lpNewCap_ *= 2; \
+			( a ).data = lpRealloc( ( a ).data, (size_t)lpNewCap_ * sizeof( *( a ).data ) ); \
+			( a ).capacity = lpNewCap_; \
+		} \
+	} \
 	while ( 0 )
 
-#define lpArray_Push( a, v )                                                                                           \
-	do                                                                                                                 \
-	{                                                                                                                  \
-		lpArray_Reserve( a, ( a ).count + 1 );                                                                         \
-		( a ).data[( a ).count++] = ( v );                                                                             \
-	}                                                                                                                  \
+#define lpArray_Push( a, v ) \
+	do \
+	{ \
+		lpArray_Reserve( a, ( a ).count + 1 ); \
+		( a ).data[( a ).count++] = ( v ); \
+	} \
 	while ( 0 )
 
-#define lpArray_Free( a )                                                                                              \
-	do                                                                                                                 \
-	{                                                                                                                  \
-		lpFree( ( a ).data );                                                                                          \
-		( a ).data = NULL;                                                                                             \
-		( a ).count = 0;                                                                                               \
-		( a ).capacity = 0;                                                                                            \
-	}                                                                                                                  \
+// Grows the array to n entries (when shorter), the new ones zeroed
+#define lpArray_GrowZeroed( a, n ) \
+	do \
+	{ \
+		if ( ( n ) > ( a ).count ) \
+		{ \
+			lpArray_Reserve( a, n ); \
+			memset( ( a ).data + ( a ).count, 0, sizeof( *( a ).data ) * (size_t)( ( n ) - ( a ).count ) ); \
+			( a ).count = ( n ); \
+		} \
+	} \
+	while ( 0 )
+
+#define lpArray_Free( a ) \
+	do \
+	{ \
+		lpFree( ( a ).data ); \
+		( a ).data = NULL; \
+		( a ).count = 0; \
+		( a ).capacity = 0; \
+	} \
 	while ( 0 )
 
 // PCG32 (O'Neill). Integer only, so bit-identical everywhere.

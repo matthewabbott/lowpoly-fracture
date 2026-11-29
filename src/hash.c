@@ -613,6 +613,19 @@ void lpHashCategories( const lpWorld* w, uint64_t sums[lp_hashCategoryCount] )
 	}
 }
 
+// Runs fcn on each chunk: across the pool when there are several, else on the caller
+static void lpHashChunks( const lpWorld* w, int chunks, lpTaskFcn* fcn, void* job )
+{
+	if ( chunks > 1 )
+	{
+		lpTaskPool_ParallelFor( w->tasks, chunks, fcn, job );
+	}
+	else if ( chunks == 1 )
+	{
+		fcn( 0, job );
+	}
+}
+
 #define LP_CONTACT_CHUNK 2048 // contact slots per job of the contact walk
 
 typedef struct lpContactJob
@@ -692,32 +705,12 @@ static void lpHashFlushPieces( const lpWorld* w )
 {
 	lpHashCache* c = w->hash;
 	int n = w->pieces.count;
-	if ( c->pieceSlots.count < n )
-	{
-		int old = c->pieceSlots.count;
-		lpArray_Reserve( c->pieceSlots, n );
-		memset( c->pieceSlots.data + old, 0, sizeof( uint64_t ) * (size_t)( n - old ) );
-		c->pieceSlots.count = n;
-	}
-	if ( c->pieceMarked.count < n )
-	{
-		int old = c->pieceMarked.count;
-		lpArray_Reserve( c->pieceMarked, n );
-		memset( c->pieceMarked.data + old, 0, (size_t)( n - old ) );
-		c->pieceMarked.count = n;
-	}
+	lpArray_GrowZeroed( c->pieceSlots, n );
+	lpArray_GrowZeroed( c->pieceMarked, n );
 	int changes = c->pieceChanged.count;
 	lpArray_Reserve( c->fresh, changes > 0 ? changes : 1 );
 	lpPieceRehash job = { w, c->fresh.data };
-	int chunks = ( changes + LP_REHASH_CHUNK - 1 ) / LP_REHASH_CHUNK;
-	if ( chunks > 1 )
-	{
-		lpTaskPool_ParallelFor( w->tasks, chunks, lpRehashPieceChunk, &job );
-	}
-	else if ( chunks == 1 )
-	{
-		lpRehashPieceChunk( 0, &job );
-	}
+	lpHashChunks( w, ( changes + LP_REHASH_CHUNK - 1 ) / LP_REHASH_CHUNK, lpRehashPieceChunk, &job );
 	for ( int k = 0; k < changes; ++k )
 	{
 		int i = c->pieceChanged.data[k];
@@ -734,20 +727,8 @@ static void lpHashFlush( const lpWorld* w )
 {
 	lpHashCache* c = w->hash;
 	int n = w->bodies.count;
-	if ( c->slots.count < 3 * n )
-	{
-		int old = c->slots.count;
-		lpArray_Reserve( c->slots, 3 * n );
-		memset( c->slots.data + old, 0, sizeof( uint64_t ) * (size_t)( 3 * n - old ) );
-		c->slots.count = 3 * n;
-	}
-	if ( c->marked.count < n )
-	{
-		int old = c->marked.count;
-		lpArray_Reserve( c->marked, n );
-		memset( c->marked.data + old, 0, (size_t)( n - old ) );
-		c->marked.count = n;
-	}
+	lpArray_GrowZeroed( c->slots, 3 * n );
+	lpArray_GrowZeroed( c->marked, n );
 	lpArray_Reserve( c->contacts, n > 0 ? n : 1 );
 	c->contacts.count = n;
 	if ( c->valid == false )
@@ -806,15 +787,7 @@ static void lpHashFlush( const lpWorld* w )
 	int slots = lpPhys_GetContactSlotCount( w->phys );
 	lpArray_Reserve( c->records, slots > 0 ? slots : 1 );
 	lpContactJob contactJob = { w, slots };
-	int contactChunks = ( slots + LP_CONTACT_CHUNK - 1 ) / LP_CONTACT_CHUNK;
-	if ( contactChunks > 1 )
-	{
-		lpTaskPool_ParallelFor( w->tasks, contactChunks, lpRunContactChunk, &contactJob );
-	}
-	else if ( contactChunks == 1 )
-	{
-		lpRunContactChunk( 0, &contactJob );
-	}
+	lpHashChunks( w, ( slots + LP_CONTACT_CHUNK - 1 ) / LP_CONTACT_CHUNK, lpRunContactChunk, &contactJob );
 	for ( int k = 0; k < slots; ++k ) // added up after, so the sums are the same whatever the split
 	{
 		const lpPhysContactHash* r = c->records.data + k;
@@ -830,15 +803,7 @@ static void lpHashFlush( const lpWorld* w )
 	int changes = c->changed.count;
 	lpArray_Reserve( c->fresh, 3 * changes );
 	lpRehash job = { w, c->changed.data, changes, c->fresh.data };
-	int chunks = ( changes + LP_REHASH_CHUNK - 1 ) / LP_REHASH_CHUNK;
-	if ( chunks > 1 )
-	{
-		lpTaskPool_ParallelFor( w->tasks, chunks, lpRehashChunk, &job );
-	}
-	else
-	{
-		lpRehashChunk( 0, &job );
-	}
+	lpHashChunks( w, ( changes + LP_REHASH_CHUNK - 1 ) / LP_REHASH_CHUNK, lpRehashChunk, &job );
 	// A big structure's stress element, its parts in parallel
 	for ( int k = 0; k < changes; ++k )
 	{

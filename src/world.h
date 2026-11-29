@@ -299,16 +299,14 @@ typedef struct lpPiece
 	lpPhysShape shapeId; // null while the piece is on a ghost or scrap body
 	LP_ARRAY( int ) bonds;
 	LP_ARRAY( int ) links; // links with an end on this piece
-	// The plane an anchored piece is held to the world through: the exact plane of the part's face that points most
-	// downward when its object is made. A cell kept on the piece stays anchored exactly when it has a face on this
-	// plane (plane identity: milestone 11a's C8c); cells inherit it either way. Hashed.
+	// The plane an anchored piece is held to the world through: the exact plane of its part's most downward face. A
+	// cell stays anchored exactly when it has a face on this plane; cells inherit it either way.
 	lpIPlane anchorPlane;
 	lpVec3 axis; // grain axis (wood) or pane normal (glass), body frame
-	// The axis as exact fracture takes it (milestone 11a, C5): the primitive integer direction nearest it with
-	// |g_i| <= LP_GRAIN_AXIS_MAX (geom.h), snapped once when the piece's object is made, inherited by its fragments
-	// as it is, and hashed
+	// The axis as exact fracture takes it: the primitive integer direction nearest it with |g_i| <= LP_GRAIN_AXIS_MAX
+	// (geom.h), snapped when its object is made and inherited by its fragments
 	int8_t grain[3];
-	uint8_t weakened; // times a blast under load left it whole (impact.c); inherited by its fragments, hashed
+	uint8_t weakened; // times a blast under load left it whole (impact.c); inherited by its fragments
 	uint32_t color;
 	uint32_t seed;
 	uint32_t generation;
@@ -318,8 +316,8 @@ typedef struct lpPiece
 	int solveSlot;	// stress solve: node index, -1 for anchored pieces
 	lpVec6 stressX; // stress solve: last solution in newtons of load (the warm start after a topology change)
 	lpVec6 stressLoad; // contact load from what rests on it (newtons, body frame), sampled when a solve starts
-	lpVec6 stressResidual; // newtons: what its structure's last judged solve left unbalanced at it, within its tolerance.
-						   // A correction solves only for what changed since, so it does not chase this everywhere.
+	lpVec6 stressResidual; // newtons left unbalanced at it by its structure's last judged solve (within tolerance): a
+						   // correction solves only for what changed since, so it does not chase this everywhere
 	float strain; // stress overload accumulated inside the piece (slender pieces break mid-span at 1)
 	int cluster;	   // the rigid cluster it moves with in its structure's stress solve (from 1), 0: a node of its own
 	float slenderRho;  // slender pieces: the worst section's utilization at the last judged solve (0: not slender)
@@ -368,7 +366,7 @@ typedef struct lpBond
 
 // ---- welds ----
 
-// lpTryBond's weld margin (3 cm) in grid units, rounded up: the exact test's. And lpWorld_ValidateBondGeometry's 3.5 cm
+// lpTryBond's weld margin (3 cm) and lpWorld_ValidateBondGeometry's (3.5 cm) in grid units, rounded up
 #define LP_WELD_MARGIN_GRID 1967
 #define LP_WELD_CHECK_GRID 2294
 // The bounds filter in front of the weld test, two grid units wider than the margin so that the exact test decides
@@ -376,15 +374,14 @@ typedef struct lpBond
 // adds in floats, each under a unit off within the grid's range
 #define LP_WELD_FILTER ( (float)( LP_WELD_MARGIN_GRID + 2 ) / 65536.0f )
 
-// What lpTryBond did with a pair whose bounds come within the filter, for a tool's hook (lpWorld_SetBondHook). It is
-// lpTryBond's own, on its stack, the contact too: a hook reads it during the call and keeps no pointer to it.
+// What lpTryBond did with a pair whose bounds come within the filter, for a tool's hook (lpWorld_SetBondHook): on
+// lpTryBond's stack, the contact too, so a hook keeps no pointer to it
 typedef struct lpBondTry
 {
 	int a, b;	// the pieces
 	int parent; // in the step: the fractured piece that a is a cell of and b was a neighbour of; -1: an object being made
 	int bond;	// the bond made, or -1
-	// Bonded by a shared face (the float face test, at this tolerance, found this contact); else a bond is a weld
-	bool byFace;
+	bool byFace; // the float face test found this contact at this tolerance; else a bond is a weld
 	float tolerance;
 	const lpContact* contact;
 } lpBondTry;
@@ -529,9 +526,8 @@ typedef struct lpPendingBlast
 	int detonator;
 } lpPendingBlast;
 
-// An object registered for spawning by command (lpWorld_AddTemplate): its def, with its own copy of the parts and points,
-// and each part's shape made once (NULL: the part makes none) with its half extents: a spawn, applied in the step,
-// copies them instead of building its hulls again
+// An object registered for spawning by command (lpWorld_AddTemplate): its def with its own copy of the parts and
+// points, and each part's shape made once (NULL: none) with its half extents, which a spawn copies
 typedef struct lpTemplate
 {
 	lpObjectDef def;
@@ -594,9 +590,9 @@ typedef struct lpDeferredJob
 	bool snap; // a stress snap inside the piece: fracture only, no bond damage around it
 } lpDeferredJob;
 
-// The state hash kept current (hash.c): each body slot's element hashes in the three body categories (lp_hashBodies,
-// lp_hashStress, lp_hashBackend) and their sums, and the bodies marked as changed since (lpHashMark). Allocated with
-// the world, so a const world can bring it up to date.
+// The state hash kept current (hash.c): each body slot's element hashes in the three body categories (bodies, stress,
+// backend) and their sums, and the bodies marked as changed since (lpHashMark). Behind a pointer, so a const world can
+// bring it up to date.
 typedef struct lpHashCache
 {
 	bool valid;					   // the slots and sums are current, but for the marked bodies
@@ -663,8 +659,7 @@ struct lpWorld
 	LP_ARRAY( lpBodyRef ) audits; // provisional structures in the order they became so (stress.c)
 	lpBodyRef audit;			  // the one being audited (body -1: none)
 	int calmSteps;				  // consecutive steps with the stress budget at most half used and nothing waiting
-	// Tests: every solve on a reduced system is checked against an exact fine solve of the same change, and the worst
-	// joint utilization difference is kept (lpStressOracle)
+	// Tests: every reduced solve checked against an exact solve of the same change (lpStressOracle)
 	bool stressOracle;
 	float oracleWorst;	// over the solves since it was reset
 	float oracleMeter;	// what the meter read at that solve
@@ -706,8 +701,7 @@ struct lpWorld
 	int fullJobsThisStep;
 	int fullJobLimit;
 	LP_ARRAY( int ) impactLimits;
-	// Room for the exact jobs, one per worker thread, each made by its worker the first time it runs a job (4.5 MB):
-	// scratch only, so which worker ran a job never shows
+	// Scratch for the exact jobs, one per worker thread, made by its worker the first time it runs a job
 	lpFractureWork* fractureWork[LP_MAX_WORKERS];
 	lpFractureHook* fractureHook; // lpWorld_SetFractureHook
 	void* fractureHookContext;
@@ -720,9 +714,8 @@ struct lpWorld
 	uint64_t tick;
 	float lastTimeStep; // of the last physics step, to turn contact impulses into forces
 	uint64_t pieceSerial;
-	int reducedHulls; // pieces whose physics hull the world built from fewer of their vertices (whull.h's second step:
-					  // authored parts, and pieces that had no hull yet), and the volume those hulls leave out, m^3.
-					  // Counted, not hashed; none expected (TestExactShapes)
+	int reducedHulls; // pieces whose physics hull was built from fewer of their vertices (whull.h), and the volume
+					  // those hulls leave out, m^3; none expected (TestExactShapes)
 	float reducedHullVolume;
 	uint32_t impactSerial;
 	uint32_t changeSerial; // stamps pieces whose bonds or loads change (lpPiece.changed)
@@ -741,7 +734,7 @@ static inline lpVec3 lpFrameVelocity( lpVec3 v, lpVec3 omega, lpQuat q, lpVec3 l
 
 // A body made at a moving body's frame (a fracture cell, a split component, a ghost made a physics body again) starts
 // with the velocity of the frame's origin: setting its mass moves its centre and adds the spin's share there, so each
-// point gets its own velocity once (giving it the centre's twice made chips fly at hundreds of m/s)
+// point gets its own velocity once
 static inline lpVec3 lpOriginVelocity( lpVec3 v, lpVec3 omega, lpQuat q, lpVec3 localCenter )
 {
 	return lpAdd( v, lpCross( omega, lpRotateVector( q, lpNeg( localCenter ) ) ) );
@@ -783,7 +776,6 @@ static inline void lpGuardFp( lpWorld* w )
 }
 int lpCompareBodyRef( const void* a, const void* b ); // by body, then generation
 
-// Tier thresholds (volume, m^3) of a material, scaled by the world's debrisScale
 // bonds and dirty bodies (world.c)
 void lpBreakBond( lpWorld* w, int bondIndex );
 int lpAddBond( lpWorld* w, int a, int b, const lpContact* contact, uint8_t joint );
@@ -803,14 +795,12 @@ void lpPlanImpacts( lpWorld* w );
 // Returns what is left over.
 int lpShareFullJobs( const int* counts, int impactCount, int budget, int* shares );
 void lpApplyForces( lpWorld* w );
-// For tools (lpf_bench --check-fractures and --record-fractures, tests; impact.c): fn( context, job ) sees every fracture
-// job in phase 3, in job order, once it ran and before its cells become pieces; NULL removes it. It cannot change the
-// simulation: the job is const, and its output digest is checked unchanged after the call (a hard failure, in every
-// build). Not in lpf.h: the job is an internal type.
+// For tools (impact.c): fn( context, job ) sees every fracture job in phase 3, in job order, once it ran and before its
+// cells become pieces; NULL removes it. It cannot change the simulation: the job is const, and its output digest is
+// checked unchanged after the call (a hard failure in every build).
 void lpWorld_SetFractureHook( lpWorld* world, lpFractureHook* fn, void* context );
-// For tools (the weld census, check/wcensus.h: lpf_bench --check-welds; world.c): fn( context, world, tried ) sees
-// every pair lpTryBond tries from now on, once it is decided; NULL removes it. It cannot change the simulation: the
-// world is const.
+// For tools (check/wcensus.h): fn( context, world, tried ) sees every pair lpTryBond tries, once it is decided; NULL
+// removes it
 void lpWorld_SetBondHook( lpWorld* world, lpBondHook* fn, void* context );
 // For tools (tests of milestone 11a's authored parts; world.c): fn( context, world, def, body, first ) sees every object
 // lpCreateObject makes, once its pieces are attached and bonded: the def as given (its parts in the object frame), its
@@ -874,13 +864,13 @@ uint8_t lpSuppliedMask( const lpPiece* p );			  // channels fed at all here
 // Before the supply update: leaks drain their pools and close; a pool that crosses a sixteenth asks for an update
 void lpDrainPools( lpWorld* w, float timeStep );
 float lpSupplyOf( const lpPiece* p, uint8_t channels ); // the worst of those channels here, 0 to 1 (1 for none)
-// Carriers' connections changed at pieces a and b (-1: none): supply is updated, and its changes travel from there
 // The piece across a bond from piece
 static inline int lpBondOther( const lpBond* bond, int piece )
 {
 	return bond->a == piece ? bond->b : bond->a;
 }
 
+// Carriers' connections changed at pieces a and b (-1: none): supply is updated, and its changes travel from there
 static inline void lpCarriersChanged( lpWorld* w, uint8_t channels, int a, int b )
 {
 	w->supplyDirty = w->supplyDirty || channels != 0;
@@ -946,7 +936,6 @@ int lpCheckStructures( lpWorld* w, bool settle );
 // Something changed what a structure carries (a hit, a link's pull): check it again next step with fresh loads. During
 // the step's splits the dirty list is being walked, so there it waits with the structures to check again.
 void lpRequestStressCheck( lpWorld* w, int bodyIndex, bool duringSplits );
-// A piece's bonds, their health or its load changed (for the stress check's seeds)
 #define LP_HASH_BODY 1	// its body element (motion, pieces, bonds, loose state) and its physics engine element
 #define LP_HASH_STRESS 2 // its stress element
 
@@ -959,13 +948,7 @@ static inline void lpHashMarkParts( lpWorld* w, int body, uint8_t parts )
 	{
 		return; // nothing is cached yet: the next hash computes every slot
 	}
-	if ( body >= c->marked.count )
-	{
-		int old = c->marked.count;
-		lpArray_Reserve( c->marked, body + 1 );
-		memset( c->marked.data + old, 0, (size_t)( body + 1 - old ) );
-		c->marked.count = body + 1;
-	}
+	lpArray_GrowZeroed( c->marked, body + 1 );
 	if ( c->marked.data[body] == 0 )
 	{
 		lpArray_Push( c->changed, body );
@@ -981,13 +964,7 @@ static inline void lpHashMarkPiece( lpWorld* w, int piece )
 	{
 		return;
 	}
-	if ( piece >= c->pieceMarked.count )
-	{
-		int old = c->pieceMarked.count;
-		lpArray_Reserve( c->pieceMarked, piece + 1 );
-		memset( c->pieceMarked.data + old, 0, (size_t)( piece + 1 - old ) );
-		c->pieceMarked.count = piece + 1;
-	}
+	lpArray_GrowZeroed( c->pieceMarked, piece + 1 );
 	if ( c->pieceMarked.data[piece] == 0 )
 	{
 		c->pieceMarked.data[piece] = 1;
@@ -1007,6 +984,7 @@ static inline void lpHashMarkStress( lpWorld* w, int body )
 	lpHashMarkParts( w, body, LP_HASH_STRESS );
 }
 
+// A piece's bonds, their health or its load changed (for the stress check's seeds)
 static inline void lpTouchPiece( lpWorld* w, int piece )
 {
 	w->pieces.data[piece].changed = ++w->changeSerial;
@@ -1054,6 +1032,5 @@ bool lpPairFilter( int pieceA, int pieceB, void* context );
 // Full invariant check. Returns false and prints the first violation.
 bool lpWorld_Validate( const lpWorld* world );
 
-// Every live bond joins two pieces that touch (within the weld margin), and no two bonds join one pair. Slower; for
-// tests.
+// Every live bond joins two pieces that touch (within the weld margin), and no two bonds join one pair. Slower.
 bool lpWorld_ValidateBondGeometry( const lpWorld* world );
