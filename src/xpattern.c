@@ -524,8 +524,8 @@ static int lpXRadial( lpXCut* cut, const lpXPoly* parent, const int8_t* grain, l
 
 // The grid point a joint n.x = d is made through, a function of the joint alone, so that every piece it crosses is
 // cut by one exact plane: the point nearest n d, the joint's own point nearest the origin. A joint across the run can
-// have that point outside the grid's cube and still cross the cube (a diagonal run, a wall near the cube's corner:
-// the review of 11a). Then the coordinate of n d that is out is put on the cube's face and another is solved from the
+// have that point outside the grid's cube and still cross the cube (a diagonal run, a wall near the cube's corner).
+// Then the coordinate of n d that is out is put on the cube's face and another is solved from the
 // joint; with a normal in a coordinate plane, as a joint's is, that finds a point whenever the joint crosses the
 // cube. False when it finds none: the joint is past the grid's range.
 static bool lpXJointPoint( lpVec3 n, float d, int32_t p[3] )

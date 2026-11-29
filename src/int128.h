@@ -167,7 +167,7 @@ static inline lpI128 lpI128_ShlPortable( lpI128 a, int k )
 
 // MSVC x64 (not clang-cl) compiles an unsigned conversion to double as a branch on the top bit, and the ternaries below
 // as branches: on geometry's values, whose low words and signs are as good as random, half of them mispredict (the
-// conversion took about 5 ns; milestone 11a, C2b). It takes the branchless forms of the same arithmetic; every other
+// conversion took about 5 ns). It takes the branchless forms of the same arithmetic; every other
 // compiler has a branchless conversion of its own (ucvtf on ARM64, a magic-number sequence on x64) and selects without
 // branching, so takes the plain forms. Both give the same bits (TestInt128).
 #if defined( _MSC_VER ) && !defined( __clang__ ) && ( defined( _M_X64 ) || defined( _M_AMD64 ) ) && !defined( _M_ARM64EC )

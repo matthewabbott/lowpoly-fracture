@@ -146,8 +146,8 @@ int lpBuildFacetMesh( const lpShape* shape, const lpFacetParams* params, lpVerte
 		const lpFace* face = shape->faces + f;
 
 		// The loop, less the vertices within LP_FACET_WELD of the one before them: an exact shape has clusters of
-		// vertices micrometres apart where a merged piece's bridge or a hull's facet meets its other faces (milestone
-		// 11a), and each would add a triangle no one can see. A face left with fewer than three has no area to draw.
+		// vertices micrometres apart where a merged piece's bridge or a hull's facet meets its other faces, and
+		// each would add a triangle no one can see. A face left with fewer than three has no area to draw.
 		lpVec3 loop[LP_POLY_MAX_VERTICES];
 		int loopCount = 0;
 		for ( int k = 0; k < face->count; ++k )

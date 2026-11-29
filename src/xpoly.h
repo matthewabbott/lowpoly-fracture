@@ -1,22 +1,21 @@
 // SPDX-License-Identifier: MIT
-// The exact working polyhedron (milestone 11a), which every cut in the engine is made on: faces on canonical integer
-// planes (geom.h), each vertex the meeting point of three of its faces with that point cached in homogeneous int128.
-// The clip is exact: no tolerance, no plane shift, no failure but capacity. The float lpPoly (poly.h) carries a
-// polyhedron's rounded floats where floats are wanted: mass, render meshes, site draws, the masonry plan.
+// The exact working polyhedron, which every cut in the engine is made on: faces on canonical integer planes (geom.h),
+// each vertex the meeting point of three of its faces with that point cached in homogeneous int128. The clip is exact:
+// no tolerance, no plane shift, no failure but capacity. The float lpPoly (poly.h) carries a polyhedron's rounded
+// floats where floats are wanted: mass, render meshes, site draws, the masonry plan.
 //
 // Coordinates are the grid's (geom.h): grid units of 2^-16 m in the object frame, every plane in range, so every
 // vertex, classification and product stays inside geom.h's bit budget. Floats only come out of it: each vertex rounded
-// once to the float nearest the exact point (lpXPoly_Round), and masses in doubles from those floats (the plan's rule
-// 22: thresholds are deterministic doubles from canonical floats).
+// once to the float nearest the exact point (lpXPoly_Round), and masses in doubles from those floats (deterministic
+// thresholds from canonical floats).
 //
 // The defining triple. Each vertex keeps three of its faces whose planes meet only there, and the point they gave when
 // the vertex was made (Cramer's rule, so the triple's order does not matter). A clip that drops a face through a kept
 // vertex (only a vertex exactly on the cutting plane can lose one) picks the triple again: the cap and the two faces
 // whose cap edges meet at the vertex, which always meet in one point (the cap edges are not collinear). The cached
-// point is kept as it was, not recomputed from the new triple: it is still the same point (the validator checks the
-// incidence), and both halves of a clip, which may re-pick differently, keep the same values for it. The planes are not
-// kept by value: a vertex always has three faces of its own to name (C5's lpShape stores face triples, not planes), and
-// indices cost 3 bytes against 72.
+// point is kept as it was, not recomputed from the new triple: it is the same point (the validator checks the
+// incidence), and both halves of a clip, which may re-pick differently, keep the same values for it. Triples are face
+// indices, not planes (3 bytes against 72).
 
 #pragma once
 
@@ -70,22 +69,20 @@ typedef struct lpXClipStats
 // Copies the used part
 void lpXPoly_Copy( lpXPoly* out, const lpXPoly* in );
 
-// ---- clipping in a vertex pool (milestone 11a, C2b) ----
+// ---- clipping in a vertex pool ----
 //
-// A clip keeps most of its input's vertices, and copying each one (its point, doubles and triple: 91 bytes) into the
-// output was most of the exact Voronoi stage's bookkeeping (C2). A working polyhedron (lpXCell) names its vertices by
-// their place in a pool (lpXPool) that holds each point and its doubles once: a clip copies a 2-byte reference and the
-// triple of each vertex it keeps, and appends the vertices it makes to the pool. Cells are what the builders clip
-// (the Voronoi stage, lpXPoly_FromPlanes and through it the merge's pieces, the weld test); lpXPoly stays the result
-// and the public form, and lpXCell_ToPoly makes it value for value as lpXPoly_Clip's sequence of clips would have.
+// A clip keeps most of its input's vertices. A working polyhedron (lpXCell) names its vertices by their place in a pool
+// (lpXPool) that holds each point and its doubles once: a clip copies a 2-byte reference and the triple of each vertex
+// it keeps, and appends the vertices it makes to the pool. Cells are what the builders clip (the Voronoi stage,
+// lpXPoly_FromPlanes and through it the merge's pieces, the weld test); lpXPoly stays the result and the public form,
+// and lpXCell_ToPoly makes it value for value as lpXPoly_Clip's sequence of clips would have.
 //
 // A pool belongs to one job or one thread, never shared, so nothing in it depends on scheduling. Its first `base`
-// vertices (a job's parent: lpXPool_Load) outlive the cells made from them; lpXPool_Restart drops the rest, for the next
-// cell. A clip needs room for LP_XPOLY_MAX_VERTICES new vertices: lpXPool_Reserve makes it before each clip, moving the
-// cell's own vertices down to the base when the pool is nearly full (counted; another cell's references above the base
-// go stale). A cell's references increase along its vertex list (a clip keeps vertices in order and appends new ones
-// above every live one), so the move runs forward in place, and it changes no value.
-
+// vertices (a job's parent: lpXPool_Load) outlive the cells made from them; lpXPool_Restart drops the rest, for the
+// next cell. A clip needs room for LP_XPOLY_MAX_VERTICES new vertices: lpXPool_Reserve makes it before each clip,
+// moving the cell's own vertices down to the base when the pool is nearly full (counted; another cell's references
+// above the base go stale). A cell's references increase along its vertex list (a clip keeps vertices in order and
+// appends new ones above every live one), so the move runs forward in place, and it changes no value.
 #define LP_XPOOL_CAPACITY 1024
 
 typedef struct lpXPool
@@ -185,7 +182,7 @@ void lpXPoly_ComputeMassPrecise( const lpXPoly* poly, double* volume, double cen
 // same loops, materials and tags
 void lpXPoly_ToPoly( const lpXPoly* poly, const lpVec3* rounded, lpPoly* out );
 
-// ---- the exact form on a piece's shape (milestone 11a, C5) ----
+// ---- the exact form on a piece's shape ----
 
 // The shape of an exact polyhedron (poly.h): its vertices rounded (lpXPoly_Round), its float planes from the integer
 // ones (lpXPoly_ToPoly), volume, centroid, bounds and radius from those floats as lpShape_Create computes them, and the
@@ -227,36 +224,28 @@ bool lpXPoly_SamePoint( const lpXPoly* a, int va, const lpXPoly* b, int vb );
 // tags (not the doubles, which only estimate)
 uint64_t lpXPoly_Digest( const lpXPoly* poly );
 
-// ---- welds: the grown-plane test (milestone 11a, C3; both ways and on shapes since C7) ----
+// ---- welds: the grown-plane test ----
 //
 // a reaches b when a, clipped by b's face planes each pushed outward by more than margin |n| (its "growth": the least
 // integer t with t > margin |n|, exact), keeps a volume (lpXPoly_GrownInside). a and b nearly overlap when each reaches
 // the other: no direction of either one's faces separates the two by more than the margin. Exact (clips and integer
-// square roots only), and a superset of distance <= margin: for p in a and q in b at most margin apart,
-// n.p - d <= n.q - d + |n| |p - q| <= margin |n| < t on every face of b, so p lies strictly inside b grown, and a,
-// which has a volume, keeps one there; the same with the two exchanged. It takes more than distance <= margin only
-// where an edge or corner of each faces the other, since grown planes meet margin / sin(theta / 2) out from an edge of
-// dihedral angle theta (sqrt(2) margin for a right angle) and further at corners.
+// square roots only), and a superset of distance <= margin: for p in a and q in b at most margin apart, n.p - d <= n.q
+// - d + |n| |p - q| <= margin |n| < t on every face of b, so p lies strictly inside b grown, and a, which has a volume,
+// keeps one there; the same with the two exchanged. It takes more than distance <= margin only where an edge or corner
+// of each faces the other, since grown planes meet margin / sin(theta / 2) out from an edge of dihedral angle theta
+// (sqrt(2) margin for a right angle) and further at corners. Asked both ways on purpose: one way alone passes from far
+// off where a vertex faces a knife edge.
 //
-// C3 built it one way or the other, which held every pair the float weld test of the time took by its vertex tests (it
-// went with milestone 11a's C8): a vertex of one within the margin of every face plane of the other is a grown-plane
-// test of its own, and passes from far off where it faces a knife edge. Both ways gives that up on purpose. Over the ladder's twelve
-// runs (2026-11-28, 16,984 pairs tried in the step, 9,565 welded by the float test) both ways leaves out 73 the float
-// test took, every one by its vertex test and every one between 3.05 and 13.8 cm apart for a margin of 3 cm, and takes
-// 51 it refused, between 3.06 and 9.2 cm (47 under 4.25 cm, edge to edge). All 9,432 pairs truly within the margin are
-// taken by both; beyond it the float test took 133, both ways takes 111, one way or the other would take 640 (up to
-// 16.7 cm). The rule is "within the margin", so what is lost was never right.
-//
-// A grown plane that would leave the grid's range holds all of it and is skipped; so is a clip out of room (both keep
-// a superset). margin in grid units, at most 2^20.
+// A grown plane that would leave the grid's range holds all of it and is skipped; so is a clip out of room (both keep a
+// superset). margin in grid units, at most 2^20.
 bool lpXPoly_GrownInside( const lpXPoly* a, const lpXPoly* b, int64_t margin, lpXWork* work );
 bool lpXPoly_NearlyOverlap( const lpXPoly* a, const lpXPoly* b, int64_t margin, lpXWork* work );
 
 // A plane's growth for a margin (grid units, at most 2^20): the least integer t > margin |n|
 int64_t lpXPoly_Growth( const lpIPlane* plane, int64_t margin );
 
-// The same answer for two shapes with their exact forms, mostly without a clip: lpTryBond's weld test for two exact
-// pieces (world.c; at 1,967 grid units, 3 cm) and lpWorld_ValidateBondGeometry's (at 3.5 cm) since C7b. Each
+// The same answer for two shapes with their exact forms, mostly without a clip: lpTryBond's weld test (world.c) and
+// lpWorld_ValidateBondGeometry's. Each
 // direction is first decided on a's own exact vertices (its triples' meeting points) against b's grown planes, exactly:
 //   - a vertex of a strictly inside every grown plane of b: a point of a in b's open grown region, so a keeps a volume
 //     around it there. a reaches b;

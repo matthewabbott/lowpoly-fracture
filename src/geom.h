@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Exact geometry on the grid (milestone 11a): integer planes, vertices as the meeting of three planes, and the
+// Exact geometry on the grid: integer planes, vertices as the meeting of three planes, and the
 // predicates on them, all exact. Fracture's topology decisions (side of a plane, incidence, coplanarity) are made here;
 // floats only round the results for display and physics.
 //
@@ -25,11 +25,11 @@
 //                                                      sums of n4  <= 36 A^4 P                < 2^124.17
 //                                                      |S|         <= 16 A^3 D = 48 A^4 P     < 2^124.59
 //   a grid point against a plane, n.p - d              |n.p - d|   <= 2 D = 6 A P             < 2^49.59 (int64)
-// Every value fits a signed int128 (|v| < 2^127) with two bits to spare. The triangle inequality alone would give
-// 18 A^3 P (2^99.17) for X and 48 A^4 P for S's last step; the determinant bound is what keeps X below 2^99 (the
-// milestone plan's W < 2^75, numerators < 2^99 and S < 2^125 all hold). Every bound is reached, by planes whose
-// normals and offsets are +-A and +-D in a Hadamard sign pattern (not canonical: the predicates need only the ranges),
-// and TestPredicateBudget checks the int128 results there against a 256-bit reference.
+// Every value fits a signed int128 (|v| < 2^127) with two bits to spare. The triangle inequality alone would give 18
+// A^3 P (2^99.17) for X and 48 A^4 P for S's last step; the determinant bound is what keeps X below 2^99. Every bound
+// is reached, by planes whose normals and offsets are +-A and +-D in a Hadamard sign pattern (not canonical: the
+// predicates need only the ranges), and TestPredicateBudget checks the int128 results there against a 256-bit
+// reference.
 
 #pragma once
 
@@ -55,7 +55,7 @@ typedef struct lpIPlane
 // The point where three planes meet, in homogeneous coordinates: (x/w, y/w, z/w), w > 0. Cramer's rule on the three
 // planes, so the same three in any order give the same values (but not the same point from another triple: compare
 // points by incidence, classifying one against the other's planes, never by cross-multiplying, which needs 173 bits).
-// Fracture keeps one beside its defining plane triple (milestone 11a's plan): 64 bytes, no padding.
+// 64 bytes, no padding.
 typedef struct lpIVertex
 {
 	lpI128 x, y, z, w;
@@ -116,13 +116,11 @@ bool lpIPlane_MakeBisector( const int32_t a[3], const int32_t b[3], lpIPlane* pl
 // what keeps |n_i| <= A for sites far apart. Any two sites at most `span` lattice steps apart on every axis get a plane
 // (span = floor(A / (2 |K|_inf)), |K|_inf the largest absolute row sum), so the job's lattice is the smallest power of
 // two that fits its extent in span steps: no bisector of the job is ever rejected.
-// Precision against the float design (the owner's choice, 2026-10-07: |g_i| <= 16 with Q = 64): the axis is within
-// 2.53 degrees (halfway from (1, 0, 0) to (16, 1, 1)); the stretch is quantised through c = t / 64 (wood's 3.5 is stored as 8 / sqrt(5) = 3.578, cells 2% longer; a
-// material can be tuned to a stored value), and stretches up to 11.3 are taken (quantised ones reach 8). The span is
-// 131071 steps for an axis-aligned grain at 3.5 (a 4 m piece gets a lattice of 4 u, 61 um) and 134 for the worst axis,
-// (15, 16, 16) (a 1 m piece gets 512 u, 7.8 mm; a 4 m one 2048 u, 3.1 cm): the lattice C1 built with |g_i| <= 8 and
-// Q = 256, whose axis was up to 5.0 degrees off. The axis is snapped once, when a piece's object is made
-// (lpGeom_SnapAxis; the piece keeps it and its fragments inherit it), and lpIMetric_MakeAxis takes it as it is.
+// The axis is within 2.53 degrees of the float one (halfway from (1, 0, 0) to (16, 1, 1)); the stretch is quantised
+// through c = t / 64 (wood's 3.5 is stored as 8 / sqrt(5) = 3.578). The span is 131071 steps for an axis-aligned grain
+// at 3.5 and 134 for the worst axis, (15, 16, 16) (a 1 m piece gets a lattice of 512 u, 7.8 mm). The axis is snapped
+// once, when a piece's object is made (lpGeom_SnapAxis; its fragments inherit it), and lpIMetric_MakeAxis takes it as
+// it is.
 #define LP_GRAIN_AXIS_MAX 16
 #define LP_GRAIN_Q 64
 
@@ -161,7 +159,7 @@ bool lpIPlane_MakeSnappedD( const double normal[3], int k, const int32_t p[3], l
 bool lpIPlane_MakeAxial( const int32_t g[3], const int32_t p[3], lpVec3 direction, int k, lpIPlane* plane,
 						 lpGeomReject* why );
 
-// e. The supporting plane of exact points (the merge's bridges, milestone 11a's C3): the normal snapped as in c and made
+// e. The supporting plane of exact points (the merge's bridges): the normal snapped as in c and made
 // primitive, and d the least integer with every point inside or on (n.X <= d W). The plane holds them all exactly and
 // is no further than a unit of d (1 / |n| grid units: below 2^-23 u at k = 23) from the outermost. Each n.X / W is
 // estimated in double and the integer settled by classification (exact; the same plane on every machine). The points
@@ -179,8 +177,8 @@ bool lpGeom_SnapDirectionD( const double direction[3], int k, int32_t out[3] );
 
 // The primitive integer direction with |g_i| <= LP_GRAIN_AXIS_MAX nearest the axis (sign: first nonzero component
 // positive; of two equally near, the lower (x, y, z)). False for a zero or non-finite axis. A search of 768 candidates
-// around the axis's own ratios, about 2 us; lpGeom_SnapAxisBrute scores all 18,513 and is what the search is tested
-// against (and checked against at each object's creation in assert builds).
+// around the axis's own ratios; lpGeom_SnapAxisBrute scores all 18,513 and is what the search is tested against (and
+// checked against at each object's creation in assert builds).
 bool lpGeom_SnapAxis( lpVec3 axis, int32_t g[3] );
 bool lpGeom_SnapAxisBrute( lpVec3 axis, int32_t g[3] );
 

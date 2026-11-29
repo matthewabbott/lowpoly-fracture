@@ -80,11 +80,9 @@ static float lpSiteDistance( const lpSiteParams* params, lpVec3 p, lpVec3 focus 
 	return lpLength( v );
 }
 
-// Each loop of draws (inner, ring, far) gives up when its first params->firstDraws draws place no site (milestone
-// 11a, C5's option 3): on a piece the damage barely reaches nearly every draw misses (outside the damage sphere, thinned
-// out by the density, not inside the piece by the margin), and a job that never splits used to pay for all of them. A
-// loop that has placed a site runs its attempts out as before, so a job that is doing well draws what it drew. A
-// count, so the same on every machine. Now and then a piece that would have split on a late draw stays whole.
+// Each loop of draws (inner, ring, far) gives up when its first params->firstDraws draws place no site: on a piece the
+// damage barely reaches nearly every draw misses (outside the damage sphere, thinned out by the density, not inside
+// the piece by the margin). A loop that has placed a site runs its attempts out. A count, so the same on every machine.
 // tally (may be NULL): [0] draws made, [1] loops that gave up.
 static int lpGenerateImpactSites( const lpPoly* parent, const lpSiteParams* params, lpRandom* rng, lpVec3* sites, int* tally )
 {
@@ -267,7 +265,7 @@ int lpFracture_VoronoiSitesWithin( const lpFractureInput* input, lpVec3* sites, 
 	bool grain = input->pattern == lp_breakGrain && input->stretch > 1.0f;
 	if ( grain )
 	{
-		squashed = lpAlloc( sizeof( lpPoly ) ); // the parent copied only to be squashed (C2b)
+		squashed = lpAlloc( sizeof( lpPoly ) ); // the parent copied only to be squashed
 		*squashed = *input->parent;
 		parent = squashed;
 		lpVec3 a = input->axis;
@@ -491,7 +489,7 @@ int lpMasonryPlan_Make( const lpFractureInput* input, int capacity, lpMasonryPla
 		u0 = u < u0 ? u : u0;
 		u1 = u > u1 ? u : u1;
 	}
-	// The ranges first (the review of 11a): every course and brick index below comes from one of these quotients, a
+	// The ranges first: every course and brick index below comes from one of these quotients, a
 	// few bricks either way. Past the limit (a grid finer than the range can count, an impact or a radius out of this
 	// world; not a number), the integers would overflow, so: the impact pattern. A piece within the grid's range on a
 	// grid of a millimetre or more is far inside it (128 m / 1 mm is 2^17).
@@ -642,11 +640,9 @@ static bool lpFacetsSeen( const lpShape* shape, const int* siteToCell, int f, in
 
 // Two cells of one fracture touch in one contact and get one bond, whatever the number of faces it runs over. A cell
 // has one face against each neighbour until the keeper merge joins cells: the piece made of two has a facet against a
-// neighbour of both from each, on different planes, and the neighbour has its two faces against the piece. Bonded
-// facet by facet, as it was, the pair held several bonds, and every later fracture of one of the two bonded each of
-// its cells to the other once per bond, each time over the whole patch (the review of 11a: joints up to five times as
-// strong as their patch). So: every face of the shape against cell b, from f on, as one patch (lpShape_FacesContact).
-// Returns the faces joined past the first.
+// neighbour of both from each, on different planes, and the neighbour has its two faces against the piece. Bonded facet
+// by facet, the pair would hold several bonds, each over the whole patch on a later fracture. So: every face of the
+// shape against cell b, from f on, as one patch (lpShape_FacesContact). Returns the faces joined past the first.
 static int lpFacetsContact( const lpShape* shape, const int* siteToCell, int f, int b, lpContact* contact )
 {
 	int faces[LP_POLY_MAX_FACES];
@@ -711,7 +707,7 @@ int lpFindCellBonds( lpShape* const* cells, const int* cellSites, int count, lpC
 		{
 			for ( int b = a + 1; b < count && n < capacity; ++b )
 			{
-				// Cells share a face where they hold one plane (C7: no tolerance)
+				// Cells share a face where they hold one plane (no tolerance)
 				if ( lpBoxesTouch( cells[a]->bounds, cells[b]->bounds, LP_BOND_BOUNDS ) == false )
 				{
 					continue;
@@ -882,7 +878,7 @@ void lpFracture_RunJobIn( lpFractureJob* job, lpFractureWork* work )
 		job->cellClass[i] = lpFracture_ClassifyCell( job, job->cells[i], job->cellSites[i] );
 	}
 
-	// Under load, a blast that throws nothing out of the piece leaves it whole (milestone 11a, C5's option 1): every
+	// Under load, a blast that throws nothing out of the piece leaves it whole: every
 	// cell has its centroid beyond the break radius, so all would stay on the piece, merged back into one or as plates
 	// with damaged bonds between them. The merge, the hulls and the bonds are most of such a job's cost. No cells: the
 	// piece is as it was, and impact.c marks it as weakened.
@@ -944,7 +940,7 @@ void lpFracture_RunJobIn( lpFractureJob* job, lpFractureWork* work )
 
 	// Merged back into one piece, and no chips to come of it: the piece stays whole (impact.c drops a job of fewer than
 	// two cells), so its physics hull, bonds and chips would be thrown away. The job's output is the same without them:
-	// below two cells, classes and hulls are not part of it (milestone 11a, C2b).
+	// below two cells, classes and hulls are not part of it.
 	bool chipped = job->cellCount == 1 && job->cellClass[0] == lp_cellGhost && job->chipSplits > 0;
 	if ( job->cellCount < 2 && chipped == false )
 	{

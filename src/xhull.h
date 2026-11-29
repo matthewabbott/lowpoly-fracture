@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Exact convex hulls of grid points, and authored parts made exact with them (milestone 11a, C3). Since C5 the engine
-// uses both: authored parts are converted when their object is made (world.c), and fracture cells merge through the
-// hull (xmerge.h).
+// Exact convex hulls of grid points, and authored parts made exact with them when their object is made (world.c);
+// fracture cells merge through the hull (xmerge.h).
 //
 // The hull (lpGeom_Hull). Points are int32 grid coordinates within the grid's range (geom.h). Every decision is the
 // sign of an orientation, det[b - a; c - a; d - a], computed exactly; nothing is estimated. Incremental (beneath and
@@ -70,12 +69,11 @@ typedef struct lpGeomHull
 // faces are written for a solid hull only.
 lpHullKind lpGeom_Hull( const int32_t ( *points )[3], int count, lpGeomHull* hull );
 
-// ---- the hull in two steps (milestone 11a, C2b) ----
+// ---- the hull in two steps ----
 //
 // lpGeom_Hull is a triangulation of the points (incremental, every decision an orientation) and then its faces (the
 // triangles exactly coplanar across an edge joined, the corners found, everything sorted). The merge decides most pairs
-// against it on the triangulation alone, whose volume and inside are the hull's (the triangles tile the faces, on their
-// planes, facing out), and makes the faces only for the pairs it takes.
+// on the triangulation alone, whose volume and inside are the hull's, and makes the faces only for the pairs it takes.
 
 #define LP_HULL_MAX_TRIS LP_HULL_MAX_FACES // 2 V - 4 for the V points a triangulation can hold
 
@@ -193,22 +191,19 @@ int lpGeom_Orient( const int32_t a[3], const int32_t b[3], const int32_t c[3], c
 // planes (always eight corners of three faces each).
 //
 // Near-coplanar faces. Authored points that are coplanar in float (a log's sides, a frustum's) come off the grid up to
-// 0.87 u from their plane, so their exact hull splits such a face into facets a unit or two out of plane. Adjacent faces
-// merge, those with the least deviation first, while the merged face's vertices fit in a slab LP_XPART_FLAT grid units
-// thick (61 um; normal to the area-weighted mean of the faces' normals): the one tolerance of the authoring path.
+// 0.87 u from their plane, so their exact hull splits such a face into facets a unit or two out of plane. Adjacent
+// faces merge, least deviation first, while the merged face's vertices fit in a slab LP_XPART_FLAT grid units thick
+// (normal to the area-weighted mean of the faces' normals): the one tolerance of the authoring path.
 //
-// Planes. A face that merged nothing and whose primitive normal fits an lpIPlane keeps its exact plane: every vertex of
-// it stays on it, exactly. Any other face is snapped (lpIPlane_MakeSnappedD at LP_XPOLY_SNAP_BITS) through one of its
-// vertices, its anchor, which stays on it exactly; its other vertices move off by up to 8.4e-8 times their distance
-// from the anchor (a fraction of a micrometre), or up to the slab for a merged face. Three planes always meet in one
-// point, but four or more meet in one only if each passes through it: a hull vertex of d >= 4 faces becomes a cluster of
-// up to d - 2 vertices a tiny distance apart unless every snapped face through it is anchored there. Anchors are chosen
-// for that, as a weighted independent set (a face has one anchor, so two vertices on one snapped face cannot both keep):
-// greedily, the vertex saving the most (d - 3) per vertex it blocks first, the lowest index on ties; a face left over is
-// anchored at its vertex of most faces. The clusters left are counted. A triangulated hull (a rock, a canopy: random
-// points) keeps few: about one vertex in four, so its exact form has about twice Box3D's vertices. A cluster's spread is
-// about the snap's 8.4e-8 times the face's size over the angle between its nearly parallel faces (TestAuthoredHulls:
-// up to 9 u on the scenes' 35 cm rocks); prisms, frustums and boxes have three faces a corner and none.
+// Planes. A face that merged nothing and whose primitive normal fits an lpIPlane keeps its exact plane. Any other face
+// is snapped (lpIPlane_MakeSnappedD at LP_XPOLY_SNAP_BITS) through one of its vertices, its anchor, which stays on it
+// exactly; its other vertices move off by up to 8.4e-8 times their distance from the anchor, or up to the slab for a
+// merged face. Four or more planes meet in one point only if each passes through it: a hull vertex of d >= 4 faces
+// becomes a cluster of up to d - 2 vertices a tiny distance apart unless every snapped face through it is anchored
+// there. Anchors are chosen for that, as a weighted independent set (a face has one anchor): greedily, the vertex
+// saving the most (d - 3) per vertex it blocks first, the lowest index on ties; a face left over is anchored at its
+// vertex of most faces. The clusters left are counted. Prisms, frustums and boxes have three faces a corner and none; a
+// triangulated hull (a rock) keeps about one vertex in four.
 
 #define LP_XPART_FLAT 4.0 // grid units: the slab near-coplanar faces merge within
 

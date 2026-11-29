@@ -1,31 +1,25 @@
 // SPDX-License-Identifier: MIT
-// The keeper merge (milestone 11a, C3; the engine's since C5): lpFracture_RunJob merges the Voronoi patterns' keepers
-// with it. Touching cells that stay on the piece merge while the convex hull of their union stays within (1 + slack)
-// of the volume the cells really had: fewer, chunkier pieces for the same look (a broken log end is one piece, not
-// four). The hull spills into neighbouring cells' space by at most the slack, and never over the centroid of a cell of
-// another class (the ejecta) or over the impact point itself, so knocked-out notches stay open and a snapped beam
-// stays snapped. Cells are exact polyhedra in the object frame (xpoly.h).
+// The keeper merge: lpFracture_RunJob merges the Voronoi patterns' keepers with it. Touching cells that stay on the
+// piece merge while the convex hull of their union stays within (1 + slack) of the volume the cells really had: fewer,
+// chunkier pieces for the same look. The hull spills into neighbouring cells' space by at most the slack, and never
+// over the centroid of a cell of another class (the ejecta) or over the impact point itself, so knocked-out notches
+// stay open and a snapped beam stays snapped. Cells are exact polyhedra in the object frame (xpoly.h).
 //
 // A pair: the exact hull (xhull.h) of the grid points nearest the two cells' vertices decides: its volume against the
-// allowance, and no keep-out point (the impact, the centroids of the
-// cells that do not merge) strictly inside it (both on the hull's triangulation, its faces made only for a pair taken:
-// C2b). The merged piece is then
-// - the cells' faces whose planes hold the other cell (every vertex inside or on, exactly): the union's own faces, which
-//   keep their tag and material by provenance; a face between the two never holds the other;
+// allowance, and no keep-out point strictly inside it (both on the hull's triangulation, its faces made only for a pair
+// taken). The merged piece is then
+// - the cells' faces whose planes hold the other cell (every vertex inside or on, exactly): the union's own faces,
+//   which keep their tag and material by provenance; a face between the two never holds the other;
 // - and bridges for the hull's facets that no such face explains. A facet is explained when one face's plane holds a
-//   vertex nearest each of its corners, or when every corner lies within LP_XPART_FLAT grid units of one face's plane
-//   (a sliver the rounding made along the edge of a face). The facets left join where near-coplanar
-//   (lpGeomHull_MergeFlat, the authoring rule: rounding splits a gap's face into facets), and each group is one bridge:
-//   its area-weighted normal snapped (k = 23), its offset the least integer that holds every vertex of both cells
-//   (lpIPlane_MakeSupport). Bridges are cut faces of the interior material.
-// The piece holds both cells exactly, by construction: every plane holds every vertex of both (a bridge left out only
-// makes the piece larger). It is the intersection of those half-spaces (lpXPoly_FromPlanes); past 64 faces or 128
-// vertices the merge is refused (counted). A bridge misses the cells' vertices by a fraction of a unit (they are not grid
-// points, and its normal is snapped), so where it meets kept faces at a hull vertex the vertex splits into a cluster, as
-// authored parts' do: pieces have about a tenth more vertices than a quickhull of their points (the four rungs).
-//
-// The clusters compound: a merged piece that breaks again hands them to its cells, whose merges add more. So a merge
-// whose piece would have more than LP_MERGE_MAX_EDGES edges is refused too, and the two cells stay two pieces.
+//   vertex nearest each of its corners, or when every corner lies within LP_XPART_FLAT grid units of one face's plane.
+//   The facets left join where near-coplanar (lpGeomHull_MergeFlat), and each group is one bridge: its area-weighted
+//   normal snapped (k = 23), its offset the least integer that holds every vertex of both cells (lpIPlane_MakeSupport).
+//   Bridges are cut faces of the interior material.
+// The piece holds both cells exactly, by construction: every plane holds every vertex of both. It is the intersection
+// of those half-spaces (lpXPoly_FromPlanes); past xpoly's limits the merge is refused (counted). A bridge misses the
+// cells' vertices by a fraction of a unit, so where it meets kept faces the vertex splits into a cluster, as authored
+// parts' do. The clusters compound over generations, so a merge whose piece would have more than LP_MERGE_MAX_EDGES
+// edges is refused too, and the two cells stay two pieces.
 
 #pragma once
 
@@ -33,16 +27,9 @@
 #include "xhull.h"
 
 // The most edges (V + F - 2) a merged piece may have: what a physics hull holds (Box3D's 128), so that the merge never
-// makes a piece that cannot have one. Measured on a 6 x 3 x 3 m stone block whose largest piece is hit again for ten
-// generations, 200 lineages (lpf_bench --growth): without this bound the largest cell grows 52, 82, 100, 106, 116,
-// 120, 122 vertices by generation (183 edges; the ceiling is only LP_HULL_MAX_POINTS on the merge's input), and 4 cells
-// in 90,867 jobs got no hull and turned to dust, 1.64 m^3 of stone lost by no rule. With it no cell passes 84 vertices
-// and 126 edges at any generation and nothing is lost; the mean cell and the job's time are what they were. A limit on
-// the two cells' vertices together does not do it (at 96, 64 or 48 clusters still carry cells past 100 vertices).
-// The bound is on the pieces the merge makes, not on every cell: a cell cut plainly from a piece at the bound has the
-// cut's faces more and can pass it (132 edges seen from a piece of 126, the review of 11a). Its hull is asked the hull's
-// own limit after its welds (whull.h), and lpf_bench --growth counts such cells by generation: the largest exact form
-// levels off at this bound from the third or fourth generation on, it does not climb.
+// makes a piece that cannot have one (without it, pieces hit again generation after generation grow past it: lpf_bench
+// --growth). The bound is on the pieces the merge makes: a cell cut from a piece at the bound has the cut's faces more
+// and can pass it; its hull is asked the hull's own limit after its welds (whull.h).
 #define LP_MERGE_MAX_EDGES 128
 
 typedef struct lpXMergeStats
@@ -70,7 +57,7 @@ typedef struct lpXMergeStats
 // Room for a job's merge, about 2.4 MB: allocate it once
 typedef struct lpXMergeWork
 {
-	lpHullTriangulation triangulation; // the decision's (C2b: faces only for the pairs taken)
+	lpHullTriangulation triangulation; // the decision's (faces only for the pairs taken)
 	lpGeomHull hull;
 	lpHullFlat flat;
 	lpXWork clip; // lpXPoly_FromPlanes's pool and cells

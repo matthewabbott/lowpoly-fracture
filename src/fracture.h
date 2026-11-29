@@ -64,8 +64,8 @@ static inline int lpCellBin( bool faces, int count )
 	return bin;
 }
 
-// What a fracture job did. Counted and timed, never hashed and never branched on: deterministic counts (milestone
-// 11a's before-numbers, lpf_bench --check-fractures), CPU times that are not.
+// What a fracture job did. Counted and timed, never hashed and never branched on: deterministic counts (lpf_bench
+// --check-fractures), CPU times that are not.
 typedef struct lpFractureStats
 {
 	int failureCount; // cuts not made: a plane a constructor refused, or a clip out of room (never seen on the runs)
@@ -84,7 +84,7 @@ typedef struct lpFractureStats
 	int cellsRefractured; // cells left whole for the same impact to refracture at once (masonry over the cell limit)
 
 	// Volume that leaves the simulation, by the rule that took it (m^3): only these rules delete volume, and a cell a
-	// pattern has no room for is never dropped (milestone 11a's masonry fix: walls job 7 once lost 23% of its wall)
+	// pattern has no room for is never dropped
 	float dustVolume;	 // ejecta below the particle volume: a puff of particles
 	float sliverVolume;	 // cells left on the piece below the absorb volume: dust
 	float noHullVolume;	 // cells that needed a physics hull and got none: dust (impact.c)
@@ -122,7 +122,7 @@ typedef struct lpFractureStats
 	int ghostsChipped;
 	int chipsMade;
 
-	// The cuts (milestone 11a, C5: every one exact)
+	// The cuts (every one exact)
 	int exactClips;		// exact clips of the patterns and the chips (no tolerance, no shift)
 	int clipOverflows;	// of those, out of room for the result (the cut was not made; in failureCount too)
 	int siteDuplicates; // Voronoi sites rounded onto an earlier one
@@ -146,12 +146,9 @@ typedef struct lpFractureStats
 } lpFractureStats;
 
 #define LP_MAX_SITES 128
-// A loop of site draws that has placed no site gives up after this many draws (milestone 11a's C5, option 3). 64 and
-// "before the first site", not the "32 refused in a row" first proposed: the generator refuses most draws by design
-// (its 1/d density: 41 draws a site on the keep), so 32 misses in a row come up in jobs that are doing well, and that
-// rule made 29 to 52% of a rung's jobs differ and took 10 to 57% of its cells (a coarser fracture, which the fragment
-// size already buys). This one touches the pieces the damage barely reaches: 4 to 8% of the jobs differ, 1 to 5% fewer
-// cells (the table is in docs/research/m11a-exact-fracture.md, "C5c").
+// A loop of site draws that has placed no site gives up after this many draws. Not "this many refused in a row": the
+// generator refuses most draws by design (its 1/d density), so misses in a row come up in jobs that are doing well;
+// this rule touches only the pieces the damage barely reaches (docs/research/m11a-exact-fracture.md, "C5c").
 #define LP_SITE_FIRST_DRAWS 64
 
 // A cell's site (the patterns' cellSites) is its Voronoi site, or one of these for patterns without sites
@@ -209,8 +206,8 @@ typedef struct lpFractureJob
 	lpVec3 center;		// piece centroid; the fracture runs in a frame centered here
 	lpImpactDef impact; // what broke it: new bonds between its cells start with the damage it did there
 	lpPoly poly;
-	// The piece's exact form (milestone 11a, C5; every piece has one since C8), in the body frame's grid: a plane for
-	// each face of poly and three faces for each of its vertices (lpShape's own). The job cuts exactly by it
+	// The piece's exact form, in the body frame's grid: a plane for each face of poly and three faces for each of its
+	// vertices (lpShape's own). The job cuts exactly by it
 	// (xpattern.h) and its cells carry theirs; poly, its floats in a frame at the piece's centre, is what the draws read.
 	int8_t grain[3]; // the piece's snapped axis (the grain's metric, the planes about an axis)
 	// Under load (lpWorldDef.fullFractureJobsPerStep; impact.c sets it before the jobs run): a job whose pattern ejects

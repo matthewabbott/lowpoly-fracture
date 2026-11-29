@@ -176,7 +176,7 @@ static lpClipResult lpXClipTopology( const lpXClipIn* in, const int8_t* side, co
 		int count = face->count;
 
 		// Kept only with a vertex strictly inside: a face meeting the plane in a vertex or an edge from outside has
-		// nothing left with area. Its classes at once, without a branch a vertex (C2b): the smallest, the largest, and
+		// nothing left with area. Its classes at once, without a branch a vertex: the smallest, the largest, and
 		// how many vertices lie on the plane.
 		int lowest = 1;
 		int highest = -1;

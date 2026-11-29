@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The fracture patterns (milestone 11a, C5; the only ones since C8): what lpFracture_RunJob cuts a piece with, on its
+// The fracture patterns: what lpFracture_RunJob cuts a piece with, on its
 // exact form (lpShape's planes and triples). Every cut is an exact clip (xpoly.h) by a canonical integer plane from one
 // of geom.h's constructors, so the cells tile their parent exactly, a face two cells share lies on one plane and its
 // negation, and the vertices they share are the same points (and round to the same floats). Cells come out in the

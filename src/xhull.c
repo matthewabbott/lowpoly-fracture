@@ -86,12 +86,11 @@ static int lpHullEdge( const lpHullTri* t, int a, int b )
 // Adds point q beyond the triangles it sees strictly; false on an inconsistency (never: every test is exact)
 static bool lpHullInsert( lpHullBuild* b, int q )
 {
-	// The triangles q sees strictly (milestone 11a, C2b; testing every slot was a third of the hull's time). They are one
-	// disc of the surface (the horizon below is one cycle), so a walk across edges from one of them finds them all, testing
-	// only them and their neighbours. The first: among the triangles the last point made, which q, the next point in
-	// sorted order, most often sees; else the first slot that sees it. Then in slot order, so that everything below runs
-	// as it did when every slot was tested: the same triangles in the same slots. Outside an insertion no triangle is
-	// marked visible.
+	// The triangles q sees strictly. They are one disc of the surface (the horizon below is one cycle), so a walk
+	// across edges from one of them finds them all, testing only them and their neighbours. The first: among the
+	// triangles the last point made, which q, the next point in sorted order, most often sees; else the first slot that
+	// sees it. Then in slot order, so that everything below runs as it did when every slot was tested: the same
+	// triangles in the same slots. Outside an insertion no triangle is marked visible.
 	int start = -1;
 	for ( int r = 0; r < b->recentCount && start < 0; ++r )
 	{

@@ -856,14 +856,14 @@ int lpFractureCheck_Violations( const lpFractureCheck* c )
 		   c->validatorOverflows;
 }
 
-// ---- the checks on exact cells (milestone 11a, C5) ----
+// ---- the checks on exact cells ----
 //
 // A cell with its exact form is judged on it: volumes from the exact points (precise to 2^-50 of the cell's size),
 // overlap by exact clips, validity by the exact validator, containment by classification. Its floats are each the
 // nearest to an exact point, so they lie off their planes by rounding, and two points of a cluster may round to one
 // float: those are measured (the census, the largest excess) and are not violations.
 
-// A cell's exact form. Every shape the engine makes has one (milestone 11a's C8), and the checks are made on it.
+// A cell's exact form. Every shape the engine makes has one, and the checks are made on it.
 static void lpXOf( const lpShape* shape, lpXPoly* out )
 {
 	bool exact = lpShape_ToXPoly( shape, out );

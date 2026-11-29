@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
-// Fracture jobs checked (milestone 11a): a job's snapshot to and from bytes and the validators that say what
+// Fracture jobs checked: a job's snapshot to and from bytes and the validators that say what
 // "fractures exactly" means, with the census of coordinates and edges the exact grid needs. A library of its own
 // (lpf_check) for the tests and the bench: the engine does not link it (a job's digests, which the engine asks around
 // a fracture hook, are beside the job in src/fracture.h).
 // Pure (the validators re-run a job's pattern and stages on their own copies), but for the census of a world's parts.
 // No file I/O: lpf_bench --check-fractures, --record-fractures and --replay-fractures do that (bench/fractures.c).
 // Validators run sequentially (in phase 3, or in a replay); nothing they compute reaches the simulation. Every cell
-// is judged on its exact form (the engine makes no shape without one: C8), exactly; a shape without it is not theirs
+// is judged on its exact form (the engine makes no shape without one), exactly; a shape without it is not theirs
 // to check (an assert). What a violation's floats show (how far, how much) only sizes it.
 
 #pragma once
@@ -15,22 +15,21 @@
 
 // ---- snapshots ----
 
-// 2: the masonry plan's impact, outer radius and seed; 3: the piece's exact form; 4: whether the job is under load;
-// 5: no float clip's tolerance and no flag for a job without its exact form (milestone 11a's C8: there is none);
-// 6: the same bytes, and a job's digest covers more (the review of 11a: the exact form of its cells and its hulls'
-// face loops), so a recording's digests are of this version. Only this version reads.
+// Version 6: a recording's digests are of this version (they cover the exact form of the cells and the hulls' face
+// loops). Only this version reads.
 #define LP_JOB_SNAPSHOT_VERSION 6
 #define LP_JOB_SNAPSHOT_MAX 8192 // bytes a snapshot takes at most
 
-// Everything lpFracture_RunJob reads (the poly and its exact form, the input, the tier thresholds, the merge slack and the chip splits),
-// the job's centre and local impact, and the impact that broke it (which the integration reads), little-endian with
-// exact float bits, behind a magic and a version and followed by a checksum. Writes it when it fits in capacity
-// (bytes may be NULL) and returns its size either way.
+// Everything lpFracture_RunJob reads (the poly and its exact form, the input, the tier thresholds, the merge slack and
+// the chip splits), the job's centre and local impact, and the impact that broke it (which the integration reads),
+// little-endian with exact float bits, behind a magic and a version and followed by a checksum. Writes it when it fits
+// in capacity (bytes may be NULL) and returns its size either way.
 int lpFractureJob_Write( const lpFractureJob* job, uint8_t* bytes, int capacity );
 
 // Parses a snapshot into job, ready to run: its bonds array must be allocated (lpFractureJob_Create) and it must own no
 // cells. False, leaving the job empty, when the bytes are short or long, fail the checksum, are of another version, or
-// hold a value out of range (counts past the polyhedron's limits, an index past its vertices, a float that is not finite).
+// hold a value out of range (counts past the polyhedron's limits, an index past its vertices, a float that is not
+// finite).
 bool lpFractureJob_Read( lpFractureJob* job, const uint8_t* bytes, int size );
 
 // A job for replays and checks, with its bonds array and no cells; destroying it frees its cells and hulls too
@@ -76,7 +75,7 @@ void lpFractureStats_Add( lpFractureStats* total, const lpFractureStats* one );
 
 // ---- validators ----
 
-// The exact grid of milestone 11a: 2^-16 m, within +-128 m of the object's origin
+// The exact grid: 2^-16 m, within +-128 m of the object's origin
 #define LP_CHECK_GRID ( 1.0 / 65536.0 )
 #define LP_CHECK_RANGE 128.0
 // Volumes are summed in double from the exact points (each precise to about 2^-50 of its cell), so tiling is held to
@@ -153,7 +152,7 @@ typedef struct lpFractureCheck
 	// g. census of the output cells (in the object frame: the job's centre plus its poly)
 	lpShapeCensus census;
 
-	// h. hulls (milestone 11a, C6): the job's own hull of every cell that needs one and is not thin
+	// h. hulls: the job's own hull of every cell that needs one and is not thin
 	// (lpShape_CreateHull, src/whull.h), measured against its cell
 	int hullCells;
 	int hullsFaces;		// from the cell's own faces

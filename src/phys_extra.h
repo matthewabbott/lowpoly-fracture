@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Two services of the Box3D backend that the engine does not use (milestone 11a's C8) and that a physics backend need
+// Two services of the Box3D backend that the engine does not use and that a physics backend need
 // not provide, so they are not in phys.h: quickhull and the GJK distance. Hulls come from the pieces' own faces
 // (whull.h) and welds from the exact weld test (xpoly.h). Tests and the bench include this header, to test Box3D's own
 // (extern/box3d/PATCHES.md) and to measure ours against it; nothing under src/, scenes/ or app/ may (the build's scan

@@ -28,8 +28,8 @@ static int lpTrailingZeros64( uint64_t x )
 #endif
 }
 
-// Stein's binary gcd: Euclid's answer (a gcd is unique) without a division. Euclid's 64-bit remainders (40 to 90 cycles
-// each on x64) made a bisector cost about 140 ns, 15 classifications (milestone 11a, C2b). gcd(0, b) = b.
+// Stein's binary gcd: Euclid's answer (a gcd is unique) without a division, which costs 40 to 90 cycles on x64.
+// gcd(0, b) = b.
 uint64_t lpGcd64( uint64_t a, uint64_t b )
 {
 	if ( a == 0 || b == 0 )
@@ -613,7 +613,7 @@ static int64_t lpRoundToGrid( const lpI128* xp, const lpI128* wp, double e )
 	int64_t q = e < 0.0 ? -(int64_t)r : (int64_t)r;
 #else
 	// x64: floor is a library call below SSE4.1, and the truncation (exact for ae < 2^63) is the same; the half added as
-	// an integer, without a branch on the fraction (as good as random; C2b)
+	// an integer, without a branch on the fraction (as good as random)
 	double f = (double)(int64_t)ae;
 	int64_t magnitude = (int64_t)f + ( ae - f >= 0.5 ? 1 : 0 );
 	int64_t q = e < 0.0 ? -magnitude : magnitude;

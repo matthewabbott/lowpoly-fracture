@@ -141,11 +141,11 @@ static bool lpXVoronoiCell( const lpXCell* parent, const int32_t ( *sites )[3], 
 	return true;
 }
 
-// Every two sites that stay get a bisector. Two grid sites 2^23 units or more apart on an axis (a piece longer than
-// 128 m) can have one past a plane's range (geom.h, constructor a), and a cell cut by some of its bisectors and not by
-// others overlaps its neighbours: the review of 11a had two sites in a box 254 m long come out as two cells, each the
-// whole box. So the later site of such a pair goes before any cell is made (counted). Nothing to do, and one pass over
-// the sites, when they lie within 2^23 of each other on every axis: on every piece under 128 m long.
+// Every two sites that stay get a bisector. Two grid sites 2^23 units or more apart on an axis (a piece longer than 128
+// m) can have one past a plane's range (geom.h, constructor a), and a cell cut by some of its bisectors and not by
+// others overlaps its neighbours (two sites in a box 254 m long would make two cells, each the whole box). So the later
+// site of such a pair goes before any cell is made (counted). Nothing to do, and one pass over the sites, when they lie
+// within 2^23 of each other on every axis: on every piece under 128 m long.
 static int lpXDropUnbisected( int32_t ( *sites )[3], int siteCount, lpXVoronoiStats* stats )
 {
 	bool near = true;
@@ -271,8 +271,7 @@ int lpXVoronoi_Run( const lpXPoly* parent, const lpFractureInput* input, lpVec3 
 	double volumes[LP_MAX_SITES];
 	double centroids[LP_MAX_SITES][3];
 	int count = 0;
-	// The parent's vertices, the pool's base for every cell: loaded only once two sites are known (a fifth to a third of
-	// the jobs draw fewer: C2b)
+	// The parent's vertices, the pool's base for every cell: loaded only once two sites are known (many jobs draw fewer)
 	bool loaded = siteCount >= 2;
 	int rejectsBefore = stats->planeRejects;
 	int64_t overflowsBefore = stats->clip.overflows;

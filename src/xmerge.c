@@ -64,7 +64,7 @@ bool lpXMerge_PairSorted( const lpXPoly* a, const int32_t ( *gridA )[3], const u
 	}
 
 	// The decision: the exact hull of the vertices' grid points, its volume and the keep-out points, on its triangulation
-	// (the same values as on its faces: C2b), whose faces are made only for a pair taken
+	// (the same values as on its faces), whose faces are made only for a pair taken
 	memcpy( work->points, gridA, sizeof( work->points[0] ) * (size_t)na );
 	memcpy( work->points + na, gridB, sizeof( work->points[0] ) * (size_t)nb );
 	stats->hulls += 1;

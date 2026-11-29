@@ -70,7 +70,7 @@ float lpPoly_MaxDistanceSquared( const lpPoly* poly, lpVec3 point );
 float lpPoly_SignedDistance( const lpPoly* poly, lpVec3 point );
 
 // lpPoly_SignedDistance( poly, point ) > -margin, decided at the first face plane less than margin above the point (the
-// same face distances, so the same answer; milestone 11a, C2b): a point not inside by the margin
+// same face distances, so the same answer): a point not inside by the margin
 bool lpPoly_OutsideMargin( const lpPoly* poly, lpVec3 point, float margin );
 
 // Topology and geometry checks for tests: closed 2-manifold with consistent orientation, planar faces,
@@ -92,7 +92,7 @@ typedef struct lpShape
 	float radius; // max distance from centroid to a vertex
 	uint64_t digest; // of its geometry (vertices, faces, indices, volume, centroid, the exact form), for the state hash
 
-	// The exact form (milestone 11a, C5), in the object frame's grid (geom.h), or both NULL for a float shape: each
+	// The exact form, in the object frame's grid (geom.h), or both NULL for a float shape: each
 	// face's integer plane, and for each vertex three of its faces whose planes meet only there. The floats above are
 	// then derived from it and never the other way: a vertex is the float nearest its exact point, a face's plane the
 	// integer one's unit normal and offset in metres (lpShape_CreateExact, xpoly.h; lpShape_ToXPoly gives the exact
@@ -101,8 +101,8 @@ typedef struct lpShape
 	uint8_t ( *triples )[3];
 } lpShape;
 
-// Returns NULL for a degenerate polyhedron (non-positive volume). A float shape (no exact form): no piece has one
-// (milestone 11a's C8); tests and tools make them.
+// Returns NULL for a degenerate polyhedron (non-positive volume). A float shape (no exact form): no piece has one;
+// tests and tools make them.
 lpShape* lpShape_Create( const lpPoly* poly );
 
 // lpShape_Create with the exact form copied in (a plane per face and a triple per vertex; both NULL: a float shape).
@@ -132,9 +132,9 @@ static inline bool lpBoxesTouch( lpAABB a, lpAABB b, float margin )
 // lpFractureStats's hullFailsThin and thinVolume).
 bool lpShape_IsThin( const lpShape* shape );
 
-// The physics hull from the shape's own faces, planes and loops, as they are (whull.h's lpShape_CreateHull, the
-// engine's way to a hull, welds a corner's vertices first). Vertex i is the shape's vertex i and face i its face i. NULL if the backend refuses them: over its limits
-// (LP_PHYS_MAX_HULL_EDGES edges), or not one closed, consistently oriented surface with a volume.
+// The physics hull from the shape's own faces, planes and loops, as they are (whull.h's lpShape_CreateHull welds a
+// corner's vertices first). Vertex i is the shape's vertex i and face i its face i. NULL if the backend refuses them:
+// over its limits (LP_PHYS_MAX_HULL_EDGES edges), or not one closed, consistently oriented surface with a volume.
 lpPhysHull* lpShape_CreateHullFromFaces( const lpShape* shape );
 
 // The least patch that bonds two pieces, m^2 (1 cm^2): a rule on a measured area, not a tolerance on a predicate
@@ -172,7 +172,7 @@ bool lpShape_Contact( const lpShape* a, const lpShape* b, float tolerance, lpCon
 // The same for two shapes with their exact forms, with no tolerance: the faces two pieces share are those on exactly
 // opposite integer planes (a plane and its negation: one plane of the grid, seen from either side). The patch, its
 // area, centroid and extents are measured as lpShape_Contact measures them, on the float loops. What a fracture job's
-// cells are asked (milestone 11a, C7): siblings cut by one plane hold it exactly. Not what authored parts are asked:
+// cells are asked: siblings cut by one plane hold it exactly. Not what authored parts are asked:
 // each part is made exact on its own, and two faces authored at one float position can land a grid unit apart.
 bool lpShape_ContactExact( const lpShape* a, const lpShape* b, lpContact* contact );
 

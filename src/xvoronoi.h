@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The exact Voronoi stage (milestone 11a): the engine's impact and grain patterns, through xpattern.h. From a fracture
+// The exact Voronoi stage: the engine's impact and grain patterns, through xpattern.h. From a fracture
 // job's input and its exact parent (in the object frame):
 // - the sites drawn in floats (lpFracture_VoronoiSites, fracture.h) rounded to the grid, de-duplicated, and kept only
 //   strictly inside the parent (exactly, in int64);
@@ -10,7 +10,7 @@
 // - each cell's vertices rounded to floats, its mass in doubles from them, and its shape from those; then slivers
 //   absorbed: a cell beyond the damage radius and smaller than the input's absorbVolume loses its site, and the cells
 //   are made again (up to three passes).
-// A grain job (C5) takes the piece's snapped axis: the metric is made from it and the material's stretch
+// A grain job takes the piece's snapped axis: the metric is made from it and the material's stretch
 // (lpIMetric_MakeAxis), its lattice sized for the parent; the sites, unsquashed, go to the lattice's nearest points, the
 // bisectors are the metric's, and neighbours are taken nearest first by its length (exact, in lattice steps), with the
 // early out in it too. The cells are the metric's Voronoi cells of those sites: the axis and the stretch are quantised.
@@ -39,7 +39,7 @@ typedef struct lpXVoronoiStats
 } lpXVoronoiStats;
 
 // The stage's room, about 1.9 MB: allocate it once per job (or thread). Each cell is clipped as an lpXCell in the pool,
-// whose base is the parent's vertices (milestone 11a, C2b), and made a polyhedron once.
+// whose base is the parent's vertices, and made a polyhedron once.
 typedef struct lpXVoronoiWork
 {
 	lpXWork clip;
