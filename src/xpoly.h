@@ -1,21 +1,16 @@
 // SPDX-License-Identifier: MIT
 // The exact working polyhedron, which every cut in the engine is made on: faces on canonical integer planes (geom.h),
-// each vertex the meeting point of three of its faces with that point cached in homogeneous int128. The clip is exact:
-// no tolerance, no plane shift, no failure but capacity. The float lpPoly (poly.h) carries a polyhedron's rounded
-// floats where floats are wanted: mass, render meshes, site draws, the masonry plan.
+// each vertex the meeting point of three of its faces, cached in homogeneous int128. The clip is exact: no tolerance,
+// no plane shift, no failure but capacity. The float lpPoly (poly.h) carries the rounded floats where floats are
+// wanted: mass, render meshes, site draws, the masonry plan.
 //
-// Coordinates are the grid's (geom.h): grid units of 2^-16 m in the object frame, every plane in range, so every
-// vertex, classification and product stays inside geom.h's bit budget. Floats only come out of it: each vertex rounded
-// once to the float nearest the exact point (lpXPoly_Round), and masses in doubles from those floats (deterministic
-// thresholds from canonical floats).
+// Coordinates are the grid's (geom.h), every plane in range, so everything stays inside geom.h's bit budget. Floats
+// only come out: each vertex rounded once to the nearest float (lpXPoly_Round), masses in doubles from those floats.
 //
-// The defining triple. Each vertex keeps three of its faces whose planes meet only there, and the point they gave when
-// the vertex was made (Cramer's rule, so the triple's order does not matter). A clip that drops a face through a kept
-// vertex (only a vertex exactly on the cutting plane can lose one) picks the triple again: the cap and the two faces
-// whose cap edges meet at the vertex, which always meet in one point (the cap edges are not collinear). The cached
-// point is kept as it was, not recomputed from the new triple: it is the same point (the validator checks the
-// incidence), and both halves of a clip, which may re-pick differently, keep the same values for it. Triples are face
-// indices, not planes (3 bytes against 72).
+// The defining triple: each vertex keeps three of its faces whose planes meet only there, and the point they gave. A
+// clip that drops a face through a kept vertex (only a vertex exactly on the cutting plane can lose one) picks the
+// triple again: the cap and the two faces whose cap edges meet at the vertex (never collinear). The cached point stays
+// as it was (the same point; the validator checks the incidence), so both halves of a clip keep the same values.
 
 #pragma once
 
@@ -26,8 +21,7 @@
 #define LP_XPOLY_MAX_FACES LP_POLY_MAX_FACES
 #define LP_XPOLY_MAX_INDICES LP_POLY_MAX_INDICES
 
-// The faces of the box at the grid's range that lpXPoly_FromPlanes starts from: one surviving means the half-spaces
-// were unbounded (or reach past the grid's range)
+// The faces of the range box lpXPoly_FromPlanes starts from: one surviving means the half-spaces were unbounded
 #define LP_TAG_RANGE ( -3 )
 
 typedef struct lpXFace
@@ -39,8 +33,8 @@ typedef struct lpXFace
 	int32_t tag;
 } lpXFace;
 
-// Fixed capacity, so clipping never allocates. Face loops are counter clockwise seen from outside. Every face holds
-// exactly the vertices on its plane, and every vertex is strictly inside every other face's plane.
+// Fixed capacity, so clipping never allocates. Face loops are counter clockwise from outside; every face holds exactly
+// the vertices on its plane, and every vertex is strictly inside every other face's plane.
 typedef struct lpXPoly
 {
 	int vertexCount;
@@ -66,23 +60,17 @@ typedef struct lpXClipStats
 	int64_t repicked; // kept vertices whose triple lost a face
 } lpXClipStats;
 
-// Copies the used part
 void lpXPoly_Copy( lpXPoly* out, const lpXPoly* in );
 
 // ---- clipping in a vertex pool ----
 //
-// A clip keeps most of its input's vertices. A working polyhedron (lpXCell) names its vertices by their place in a pool
-// (lpXPool) that holds each point and its doubles once: a clip copies a 2-byte reference and the triple of each vertex
-// it keeps, and appends the vertices it makes to the pool. Cells are what the builders clip (the Voronoi stage,
-// lpXPoly_FromPlanes and through it the merge's pieces, the weld test); lpXPoly stays the result and the public form,
-// and lpXCell_ToPoly makes it value for value as lpXPoly_Clip's sequence of clips would have.
+// A clip keeps most of its input's vertices, so a working polyhedron (lpXCell) names its vertices by their place in a
+// pool (lpXPool) that holds each point once: a clip copies references and appends the vertices it makes. The builders
+// clip cells; lpXCell_ToPoly gives the same lpXPoly, value for value, as lpXPoly_Clip's clips would have.
 //
-// A pool belongs to one job or one thread, never shared, so nothing in it depends on scheduling. Its first `base`
-// vertices (a job's parent: lpXPool_Load) outlive the cells made from them; lpXPool_Restart drops the rest, for the
-// next cell. A clip needs room for LP_XPOLY_MAX_VERTICES new vertices: lpXPool_Reserve makes it before each clip,
-// moving the cell's own vertices down to the base when the pool is nearly full (counted; another cell's references
-// above the base go stale). A cell's references increase along its vertex list (a clip keeps vertices in order and
-// appends new ones above every live one), so the move runs forward in place, and it changes no value.
+// A pool belongs to one job or thread, so nothing in it depends on scheduling. Its first `base` vertices (lpXPool_Load)
+// outlive the cells made from them; lpXPool_Restart drops the rest. A cell's references increase along its vertex list,
+// so lpXPool_Reserve can move them down to the base in place when the pool is nearly full, changing no value.
 #define LP_XPOOL_CAPACITY 1024
 
 typedef struct lpXPool
@@ -106,7 +94,7 @@ typedef struct lpXCell
 	uint8_t indices[LP_XPOLY_MAX_INDICES];
 } lpXCell;
 
-// Room for the builders below that take one (about 100 KB): one per job or thread
+// Room for the builders below (about 100 KB): one per job or thread
 typedef struct lpXWork
 {
 	lpXPool pool;
@@ -123,27 +111,26 @@ static inline void lpXPool_Restart( lpXPool* pool )
 }
 
 // Room for one clip of cell: when fewer than LP_XPOLY_MAX_VERTICES are free, the cell's vertices above the base move
-// down to it (no value changes; other cells' references above the base go stale)
+// down to it (other cells' references above the base go stale)
 void lpXPool_Reserve( lpXPool* pool, lpXCell* cell );
 
-// lpXPoly_ClipCounted on a cell: the same decisions, the same output once made a polyhedron. The pool needs room
-// (lpXPool_Reserve): without it the clip does nothing and returns lp_clipOverflow (counted). `out` must not alias `in`.
+// lpXPoly_ClipCounted on a cell, with the same decisions. Without room in the pool (lpXPool_Reserve) it does nothing
+// and returns lp_clipOverflow. `out` must not alias `in`.
 lpClipResult lpXCell_Clip( const lpXCell* in, lpXPool* pool, const lpIPlane* plane, uint8_t material, int32_t tag, lpXCell* out,
 						   lpXClipStats* stats );
 
 // The cell as a polyhedron: its vertices' points and doubles from the pool, in its order
 void lpXCell_ToPoly( const lpXCell* cell, const lpXPool* pool, lpXPoly* out );
 
-// Keep the part with n.x <= d. Exact in every case: a vertex on the plane stays and joins the cap; an edge crossing it
-// gets a new vertex (its two faces and the plane); a face that meets the plane in a vertex or an edge only is kept when
-// it has a vertex strictly inside, dropped otherwise; nothing outside the plane (a face may lie in it): unchanged, `out`
-// not written; nothing strictly inside: empty. The cap (the plane, material, tag) is the last face, chained from the
-// half-edges the plane left unmatched. Clipping by a plane and by its exact negation gives two halves whose caps hold
-// the same vertices, value for value, in opposite orders. lp_clipOverflow when a limit is reached (`out` is then
-// garbage); lp_clipFailed only for an input that is not a valid polyhedron (asserted). `out` must not alias `in`.
+// Keep the part with n.x <= d, exactly: a vertex on the plane stays and joins the cap; an edge crossing it gets a new
+// vertex (its two faces and the plane); a face touching the plane in a vertex or an edge is kept when it has a vertex
+// strictly inside; nothing outside: unchanged, `out` not written; nothing strictly inside: empty. The cap is the last
+// face. A plane and its negation give two halves whose caps hold the same vertices, value for value, in opposite
+// orders. lp_clipOverflow at a limit (`out` is then garbage); lp_clipFailed only for an invalid input (asserted).
+// `out` must not alias `in`.
 lpClipResult lpXPoly_Clip( const lpXPoly* in, const lpIPlane* plane, uint8_t material, int32_t tag, lpXPoly* out );
 
-// lpXPoly_Clip, counted into stats (NULL: not counted)
+// lpXPoly_Clip, counted into stats (or NULL)
 lpClipResult lpXPoly_ClipCounted( const lpXPoly* in, const lpIPlane* plane, uint8_t material, int32_t tag, lpXPoly* out,
 								  lpXClipStats* stats );
 
@@ -156,9 +143,8 @@ typedef enum lpXBuild
 	lp_xBadPlane, // a plane out of range or not canonical
 } lpXBuild;
 
-// The intersection of half-spaces: the box at the grid's range clipped by each in turn, as a cell in work's pool
-// (materials and tags NULL: 0 and LP_TAG_EXTERIOR). A face's material and tag are its plane's; of planes repeated, the
-// first one's.
+// The intersection of half-spaces: the range box clipped by each in turn. A face's material and tag are its plane's
+// (NULL: 0 and LP_TAG_EXTERIOR), the first one's when planes repeat.
 lpXBuild lpXPoly_FromPlanes( const lpIPlane* planes, const uint8_t* materials, const int32_t* tags, int count, lpXPoly* out,
 							 lpXWork* work );
 
@@ -174,41 +160,33 @@ void lpXPoly_Round( const lpXPoly* poly, lpVec3* rounded );
 // Volume (m^3) and centroid (metres) in doubles from the rounded vertices (the deterministic thresholds' mass)
 void lpXPoly_ComputeMass( const lpXPoly* poly, const lpVec3* rounded, double* volume, double centroid[3] );
 
-// Volume and centroid from the exact vertices taken relative to a grid point (each offset exact in int128, then one
-// division in double): precise to about 2^-50 of the polyhedron's size, for checks (tiling to 1e-9 and better)
+// Volume and centroid from the exact vertices relative to a grid point: precise to about 2^-50 of the size, for checks
 void lpXPoly_ComputeMassPrecise( const lpXPoly* poly, double* volume, double centroid[3] );
 
-// The float polyhedron of the rounded vertices: face planes from the integer ones (unit normal, offset in metres), the
-// same loops, materials and tags
+// The float polyhedron of the rounded vertices, its face planes from the integer ones
 void lpXPoly_ToPoly( const lpXPoly* poly, const lpVec3* rounded, lpPoly* out );
 
 // ---- the exact form on a piece's shape ----
 
-// The shape of an exact polyhedron (poly.h): its vertices rounded (lpXPoly_Round), its float planes from the integer
-// ones (lpXPoly_ToPoly), volume, centroid, bounds and radius from those floats as lpShape_Create computes them, and the
-// exact form beside them (each face's plane, each vertex's triple). NULL when the float volume is not positive.
+// The shape of an exact polyhedron: its floats (lpXPoly_Round, lpXPoly_ToPoly) measured as lpShape_Create measures
+// them, and the exact form beside them (each face's plane, each vertex's triple). NULL for a float volume not positive.
 lpShape* lpShape_CreateExact( const lpXPoly* poly );
 
-// The same when the caller has the float polyhedron already (lpXPoly_Round and lpXPoly_ToPoly: a stage that needs the
-// floats for a decision before it makes the shape)
+// The same when the caller has the float polyhedron already
 lpShape* lpShape_CreateExactFrom( const lpXPoly* poly, const lpPoly* rounded );
 
-// The exact polyhedron of a shape that has its exact form: the same faces, loops, materials, tags and triples, each
-// vertex the meeting point of its triple's planes again, with its doubles. The same points exactly; a vertex whose
-// triple a clip re-picked comes back in that triple's homogeneous values, not the ones it was first made with (the
-// same rational point, so every classification and rounding agrees). False for a float shape (out is not written).
+// The exact polyhedron of a shape with its exact form, each vertex its triple's meeting point again (a re-picked
+// triple gives other homogeneous values for the same point). False for a float shape (out is not written).
 bool lpShape_ToXPoly( const lpShape* shape, lpXPoly* out );
 
-// The same from the parts of an exact form held apart (a fracture job's snapshot: its float polyhedron's faces and
-// loops, with the planes and the triples beside it)
+// The same from an exact form's parts held apart (a fracture job's snapshot)
 void lpXPoly_FromForm( const lpFace* faces, int faceCount, const uint8_t* indices, int indexCount, int vertexCount,
 					   const lpIPlane* planes, const uint8_t ( *triples )[3], lpXPoly* out );
 
-// NULL when the polyhedron is valid, else what is wrong. Topology is decided exactly: counts in range, canonical
-// planes and no two faces on one plane; faces of three vertices or more, none repeated; a closed 2-manifold, each edge
-// in two faces in opposite directions, V - E + F = 2; every vertex exactly on every face whose loop holds it and
-// strictly inside every other face's plane; every vertex's triple three faces holding it whose planes meet in one point,
-// with the cached point on all three. Then the orientation, counter clockwise from outside: a positive volume.
+// NULL when the polyhedron is valid, else what is wrong, decided exactly: counts in range, canonical planes, no two
+// faces on one plane; faces of three vertices or more; a closed 2-manifold (each edge in two faces in opposite
+// directions, V - E + F = 2); every vertex exactly on the faces whose loops hold it and strictly inside the others;
+// every triple three such faces meeting in one point, the cached point; and a positive volume.
 const char* lpXPoly_Validate( const lpXPoly* poly );
 
 static inline bool lpXPoly_IsValid( const lpXPoly* poly )
@@ -216,12 +194,10 @@ static inline bool lpXPoly_IsValid( const lpXPoly* poly )
 	return lpXPoly_Validate( poly ) == NULL;
 }
 
-// True if vertex va of a and vertex vb of b are the same point: va is on the three planes of vb's triple (by
-// incidence, never by cross-multiplying)
+// True if vertex va of a and vertex vb of b are the same point, by incidence
 bool lpXPoly_SamePoint( const lpXPoly* a, int va, const lpXPoly* b, int vb );
 
-// The exact polyhedron's digest, field by field: counts, the exact points, triples, face planes, loops, materials and
-// tags (not the doubles, which only estimate)
+// The digest of the exact fields (not the doubles, which only estimate)
 uint64_t lpXPoly_Digest( const lpXPoly* poly );
 
 // ---- welds: the grown-plane test ----
@@ -244,18 +220,16 @@ bool lpXPoly_NearlyOverlap( const lpXPoly* a, const lpXPoly* b, int64_t margin, 
 // A plane's growth for a margin (grid units, at most 2^20): the least integer t > margin |n|
 int64_t lpXPoly_Growth( const lpIPlane* plane, int64_t margin );
 
-// The same answer for two shapes with their exact forms, mostly without a clip: lpTryBond's weld test (world.c) and
-// lpWorld_ValidateBondGeometry's. Each
-// direction is first decided on a's own exact vertices (its triples' meeting points) against b's grown planes, exactly:
+// The same answer for two shapes with their exact forms, mostly without a clip (lpTryBond's weld test, world.c). Each
+// direction is first decided on a's exact vertices against b's grown planes:
 //   - a vertex of a strictly inside every grown plane of b: a point of a in b's open grown region, so a keeps a volume
 //     around it there. a reaches b;
 //   - a grown plane of b with every vertex of a on it or beyond: a, the hull of its vertices, has no point strictly
 //     inside that plane, so nothing of it is left there. a does not reach b, and the pair is refused;
 //   - neither: the clip decides, by the planes some vertex of a is on or beyond (the others cut nothing of a, nor of
 //     any part of it).
-// No tolerance and no slack: the check and the clip are the same exact classifications (lpIVertex_ClassifyFrom), and
-// builds with asserts run the clip behind every checked answer. The order the check asks in changes what it costs,
-// never what it says. `how` (or NULL) says what decided each direction.
+// No tolerance: the check and the clip make the same exact classifications, and assert builds run the clip behind every
+// checked answer. `how` (or NULL) says what decided each direction.
 typedef enum lpWeldHow
 {
 	lp_weldNotAsked, // the other direction had refused the pair already

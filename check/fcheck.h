@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: MIT
-// Fracture jobs checked: a job's snapshot read back (fracture.h writes it) and the validators that say what
-// "fractures exactly" means, with the census of coordinates and edges the exact grid needs. A library of its own
-// (lpf_check) for the tests and the bench: the engine does not link it (a job's digests, which the engine asks around
-// a fracture hook, are beside the job in src/fracture.h).
-// Pure (the validators re-run a job's pattern and stages on their own copies), but for the census of a world's parts.
-// No file I/O: lpf_bench --check-fractures, --record-fractures and --replay-fractures do that (bench/fractures.c).
-// Validators run sequentially (in phase 3, or in a replay); nothing they compute reaches the simulation. Every cell
-// is judged on its exact form (the engine makes no shape without one), exactly; a shape without it is not theirs
-// to check (an assert). What a violation's floats show (how far, how much) only sizes it.
+// Fracture jobs checked (lpf_check, for the tests and the bench; the engine does not link it): a job's snapshot read
+// back (fracture.h writes it), the validators that say what "fractures exactly" means, and the census of coordinates
+// and edges. Pure (the validators re-run a job's stages on their own copies) but for the census of a world's parts; no
+// file I/O (bench/fractures.c does that); nothing reaches the simulation. Every cell is judged exactly on its exact
+// form; what a violation's floats show only sizes it.
 
 #pragma once
 
@@ -15,10 +11,8 @@
 
 // ---- snapshots ----
 
-// Parses a snapshot into job, ready to run: its bonds array must be allocated (lpFractureJob_Create) and it must own no
-// cells. False, leaving the job empty, when the bytes are short or long, fail the checksum, are of another version, or
-// hold a value out of range (counts past the polyhedron's limits, an index past its vertices, a float that is not
-// finite).
+// Parses a snapshot into job, ready to run (its bonds allocated, no cells owned). False, leaving the job empty, for
+// bytes short or long, a bad checksum, another version, or a value out of range.
 bool lpFractureJob_Read( lpFractureJob* job, const uint8_t* bytes, int size );
 
 // A job for replays and checks, with its bonds array and no cells; destroying it frees its cells and hulls too
@@ -40,8 +34,8 @@ typedef enum lpCountKind
 	lp_countDoubleMin, // double, the least kept (DBL_MAX: none yet)
 } lpCountKind;
 
-// One field: its key in lpf_bench's counts (JSON; a dotted key is one inside an object, "hulls.cells" for
-// "hulls": {"cells": ...}, and the fields of one object are listed together), where it is, and how it sums
+// One field: its key in lpf_bench's JSON counts ("hulls.cells" for "hulls": {"cells": ...}, an object's fields listed
+// together), where it is, and how it sums
 typedef struct lpCountField
 {
 	const char* name;
@@ -67,8 +61,7 @@ void lpFractureStats_Add( lpFractureStats* total, const lpFractureStats* one );
 // The exact grid: 2^-16 m, within +-128 m of the object's origin
 #define LP_CHECK_GRID ( 1.0 / 65536.0 )
 #define LP_CHECK_RANGE 128.0
-// Volumes are summed in double from the exact points (each precise to about 2^-50 of its cell), so tiling is held to
-// this, not to zero
+// Volumes are summed in double from the exact points (about 2^-50 of a cell), so tiling is held to this, not zero
 #define LP_CHECK_TILING 1e-9
 
 // Coordinates, edges and close vertices of some shapes, each in its object frame
@@ -108,11 +101,8 @@ typedef struct lpFractureCheck
 	// cells on its exactly negated plane
 	int siblingFaces;
 	int siblingExact;	// its twin: one face on the exactly negated plane with the same vertices
-	int siblingCovered; // covered by faces on the exactly negated plane that reach past it, or by several, which meet it
-						// at T-junctions (a masonry plate under its bricks, radial rings across a wedge's side): all
-						// they can do
-	int siblingNear;	// neither, but covered in floats by faces on a near plane (normals within 0.9999, offsets within
-						// 1 mm; uncovered under 1e-3 of it or 1e-8 m^2): a violation
+	int siblingCovered; // covered by faces on the negated plane that reach past it or meet it at T-junctions
+	int siblingNear;	// neither, but covered in floats by faces on a near plane: a violation
 	int siblingUnmatched; // a violation
 	double siblingMaxDistance;	   // of a near face's vertex from the faces covering it, m
 	double siblingUnmatchedArea;   // in total, m^2
@@ -141,12 +131,11 @@ typedef struct lpFractureCheck
 	// g. census of the output cells (in the object frame: the job's centre plus its poly)
 	lpShapeCensus census;
 
-	// h. hulls: the job's own hull of every cell that needs one and is not thin
-	// (lpShape_CreateHull, src/whull.h), measured against its cell
+	// h. hulls: the job's own hull of every cell that needs one and is not thin, measured against its cell
 	int hullCells;
 	int hullsFaces;		// from the cell's own faces
 	int hullsWelded;	// of those, with vertices welded
-	int hullsReduced;	// from fewer of its vertices: expected none (tools/check-fractures.py --strict fails on one)
+	int hullsReduced;	// from fewer of its vertices: expected none (--strict fails on one)
 	int hullsNone;		// no hull: a violation
 	int hullsInvalid;	// a hull the physics engine's validator refuses, or one from the faces that is not the cell
 						// (lpFractureCheck_Hull's bounds): a violation
@@ -164,13 +153,12 @@ void lpFractureCheck_Init( lpFractureCheck* check );
 void lpFractureCheck_Add( lpFractureCheck* total, const lpFractureCheck* one );
 int lpFractureCheck_Violations( const lpFractureCheck* check );
 
-// Validates a finished job (before it is integrated): runs its pattern again for a to c, the job again without chips
-// for e and f when it chipped, and checks its own cells for d and g. Adds to check.
+// Validates a finished job before it is integrated: its pattern again for a to c, the job again without chips for e
+// and f when it chipped, its own cells for d, g and h. Adds to check.
 void lpFractureJob_Validate( const lpFractureJob* job, lpFractureCheck* check );
 
-// The checks one by one, on cells in one frame (tests inject faults through these). Tiling returns the relative error.
-// The cells are checked on their exact form (volumes from the exact points, overlap by exact clips, validity by
-// lpXPoly_Validate, containment by classification); Tiling takes the exact parent.
+// The checks one by one, on cells in one frame (tests inject faults through these); Tiling takes the exact parent and
+// returns the relative error
 struct lpXPoly;
 double lpFractureCheck_Tiling( lpFractureCheck* check, const struct lpXPoly* parent, lpShape* const* cells, int count );
 void lpFractureCheck_Overlap( lpFractureCheck* check, lpShape* const* cells, int count );

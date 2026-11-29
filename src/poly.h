@@ -14,9 +14,8 @@
 #define LP_POLY_MAX_FACES 64
 #define LP_POLY_MAX_INDICES 512
 
-// Face tag for authored outer surface. Cut faces get a tag >= 0 naming the cut (site or plane id) while their
-// fracture is being computed; afterwards they are normalised to LP_TAG_CUT so a later fracture of the same piece
-// cannot mistake them for its own site indices.
+// Face tag for authored outer surface. Cut faces carry a tag >= 0 naming the cut while their fracture runs, then
+// LP_TAG_CUT, so a later fracture cannot mistake them for its own sites.
 #define LP_TAG_EXTERIOR ( -1 )
 #define LP_TAG_CUT ( -2 )
 
@@ -29,8 +28,7 @@ typedef struct lpFace
 	int32_t tag;
 } lpFace;
 
-// Working polyhedron with fixed capacity, so clipping never allocates. Face loops are counter clockwise
-// seen from outside.
+// A polyhedron's floats, fixed capacity. Face loops are counter clockwise seen from outside.
 typedef struct lpPoly
 {
 	int vertexCount;
@@ -50,31 +48,26 @@ typedef enum lpClipResult
 	lp_clipFailed,
 } lpClipResult;
 
-// A box in floats (a job's parent in tests; an object's parts are made exact: lpXPoly_MakeBox, xpoly.h). This
-// polyhedron is not cut: the clip is the exact one (xpoly.h), and this is its rounded result, which the draws, the
-// plans and the render mesh read.
+// A box in floats (a job's parent in tests; objects' parts are made exact). Nothing cuts an lpPoly: it is the exact
+// clip's rounded result, which the draws, the plans and the render mesh read.
 void lpPoly_MakeBox( lpPoly* poly, lpVec3 halfExtents, lpTransform transform, uint8_t material );
 
 void lpPoly_Translate( lpPoly* poly, lpVec3 translation );
 
-// Apply a linear map (e.g. a non-uniform scale along the wood grain). Face planes are rebuilt with
-// Newell's method. Convexity is preserved by any invertible linear map.
+// Apply an invertible linear map (e.g. a scale along the grain); face planes rebuilt with Newell's method
 void lpPoly_ApplyLinear( lpPoly* poly, lpMatrix3 m );
 
 void lpPoly_ComputeMass( const lpPoly* poly, float* volume, lpVec3* centroid );
 lpAABB lpPoly_ComputeBounds( const lpPoly* poly );
 float lpPoly_MaxDistanceSquared( const lpPoly* poly, lpVec3 point );
 
-// max over face planes of the signed plane distance: exact inside and outside faces, a lower bound
-// of the true distance near edges and corners.
+// The largest signed face-plane distance: exact inside and outside faces, a lower bound near edges and corners
 float lpPoly_SignedDistance( const lpPoly* poly, lpVec3 point );
 
-// lpPoly_SignedDistance( poly, point ) > -margin, decided at the first face plane less than margin above the point (the
-// same face distances, so the same answer): a point not inside by the margin
+// lpPoly_SignedDistance( poly, point ) > -margin, decided at the first face that says so
 bool lpPoly_OutsideMargin( const lpPoly* poly, lpVec3 point, float margin );
 
-// Topology and geometry checks for tests: closed 2-manifold with consistent orientation, planar faces,
-// convex (every vertex behind every plane), Euler characteristic 2.
+// For tests: a closed, consistently oriented 2-manifold of planar faces, convex, Euler characteristic 2
 bool lpPoly_IsValid( const lpPoly* poly, float tolerance );
 
 // Compact immutable copy owned by a piece. One allocation holds all arrays.
@@ -92,21 +85,17 @@ typedef struct lpShape
 	float radius; // max distance from centroid to a vertex
 	uint64_t digest; // of its geometry (vertices, faces, indices, volume, centroid, the exact form), for the state hash
 
-	// The exact form, in the object frame's grid (geom.h), or both NULL for a float shape: each
-	// face's integer plane, and for each vertex three of its faces whose planes meet only there. The floats above are
-	// then derived from it and never the other way: a vertex is the float nearest its exact point, a face's plane the
-	// integer one's unit normal and offset in metres (lpShape_CreateExact, xpoly.h; lpShape_ToXPoly gives the exact
-	// polyhedron back, value for value). Fracture cuts the exact form, so a piece's cells tile it exactly.
+	// The exact form in the object frame's grid, or both NULL for a float shape: each face's integer plane and each
+	// vertex's triple (xpoly.h). The floats above derive from it, never the other way; fracture cuts the exact form, so
+	// a piece's cells tile it exactly.
 	lpIPlane* planes;
 	uint8_t ( *triples )[3];
 } lpShape;
 
-// Returns NULL for a degenerate polyhedron (non-positive volume). A float shape (no exact form): no piece has one;
-// tests and tools make them.
+// A float shape (no piece has one; tests and tools make them); NULL for a non-positive volume
 lpShape* lpShape_Create( const lpPoly* poly );
 
-// lpShape_Create with the exact form copied in (a plane per face and a triple per vertex; both NULL: a float shape).
-// lpShape_CreateExact (xpoly.h) is what calls it.
+// lpShape_Create with the exact form copied in (both NULL: a float shape); lpShape_CreateExact calls it
 lpShape* lpShape_CreateWithPlanes( const lpPoly* poly, const lpIPlane* planes, const uint8_t ( *triples )[3] );
 // A copy that owns its memory (a template's shape, copied for each object spawned from it)
 lpShape* lpShape_Clone( const lpShape* shape );
@@ -127,23 +116,20 @@ static inline bool lpBoxesTouch( lpAABB a, lpAABB b, float margin )
 }
 
 #define LP_HULL_MIN_WIDTH 1e-4f
-// Thinner than LP_HULL_MIN_WIDTH (0.1 mm): behind one of its faces the shape reaches no farther than that. Such a
-// shape gets no physics hull, so a fracture cell that needs one turns to dust (a rule that removes volume, counted:
-// lpFractureStats's hullFailsThin and thinVolume).
+// Behind one of its faces the shape reaches no farther than LP_HULL_MIN_WIDTH. It gets no physics hull, so a fracture
+// cell that needs one turns to dust (a counted rule: hullFailsThin, thinVolume).
 bool lpShape_IsThin( const lpShape* shape );
 
-// The physics hull from the shape's own faces, planes and loops, as they are (whull.h's lpShape_CreateHull welds a
-// corner's vertices first). Vertex i is the shape's vertex i and face i its face i. NULL if the backend refuses them:
-// over its limits (LP_PHYS_MAX_HULL_EDGES edges), or not one closed, consistently oriented surface with a volume.
+// The physics hull of the shape's own faces as they are (lpShape_CreateHull welds first), vertex and face i the
+// shape's i. NULL if the backend refuses them: past LP_PHYS_MAX_HULL_EDGES, or not one closed oriented surface.
 lpPhysHull* lpShape_CreateHullFromFaces( const lpShape* shape );
 
 // The least patch that bonds two pieces, m^2 (1 cm^2): a rule on a measured area, not a tolerance on a predicate
 #define LP_BOND_MIN_AREA 1e-4f
 
-// How far apart the bounds of two exact cells of one job can lie when the cells share a face: each bound is a vertex
-// rounded to the nearest float (within 2^-18 m of the exact one inside the grid's +-128 m), so two that meet exactly
-// are at most 2^-17 m apart as floats, and the sum in lpBoxesTouch rounds by 2^-18 m more: under one grid unit
-// (2^-16 m). The filter in front of the exact face test never decides.
+// How far apart the bounds of two exact cells sharing a face can lie: each bound is a vertex rounded to the nearest
+// float (within 2^-18 m inside +-128 m), so two meeting exactly are within 2^-17 m, and lpBoxesTouch's sum rounds by
+// 2^-18 m more: under one grid unit. The filter in front of the exact face test never decides.
 #define LP_BOND_BOUNDS ( 1.0f / 65536.0f )
 
 // Where two pieces touch: the patch a bond sits on
@@ -169,18 +155,14 @@ static inline void lpContactBasis( lpVec3 n, lpVec3* t1, lpVec3* t2 )
 // overlap (A's face and B's projected on it), B's plane is within `tolerance` of A's: the gap there, whatever the frame.
 bool lpShape_Contact( const lpShape* a, const lpShape* b, float tolerance, lpContact* contact );
 
-// The same for two shapes with their exact forms, with no tolerance: the faces two pieces share are those on exactly
-// opposite integer planes (a plane and its negation: one plane of the grid, seen from either side). The patch, its
-// area, centroid and extents are measured as lpShape_Contact measures them, on the float loops. What a fracture job's
-// cells are asked: siblings cut by one plane hold it exactly. Not what authored parts are asked:
-// each part is made exact on its own, and two faces authored at one float position can land a grid unit apart.
+// The same for two exact shapes, with no tolerance: faces count on exactly opposite integer planes, the patch measured
+// on the float loops as lpShape_Contact does. For a fracture job's cells (siblings cut by one plane hold it exactly),
+// not authored parts (each made exact on its own: faces authored together can land a grid unit apart).
 bool lpShape_ContactExact( const lpShape* a, const lpShape* b, lpContact* contact );
 
 // The contact a face of `shape` makes with whatever lies on it (Voronoi siblings share whole faces)
 void lpShape_FaceContact( const lpShape* shape, int faceIndex, lpContact* contact );
 
-// Several faces of one shape as one patch, measured as lpShape_Contact measures several patches: the areas summed, the
-// centroid weighted by them, the normal of the largest face and the extents of every face's vertices. One face is
-// lpShape_FaceContact of it, to the bit. (The facets a cell shares with one neighbour that a keeper merge made of
-// several cells: one contact, bent where the facets meet.)
+// Several faces of one shape as one patch (a merged piece's facets against one neighbour), measured as lpShape_Contact
+// measures several patches; one face gives lpShape_FaceContact's, to the bit
 void lpShape_FacesContact( const lpShape* shape, const int* faces, int count, lpContact* contact );

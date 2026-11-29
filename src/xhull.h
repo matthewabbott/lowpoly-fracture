@@ -4,12 +4,10 @@
 //
 // The hull (lpGeom_Hull). Points are int32 grid coordinates within the grid's range (geom.h). Every decision is the
 // sign of an orientation, det[b - a; c - a; d - a], computed exactly; nothing is estimated. Incremental (beneath and
-// beyond) over the points in a total order: duplicates dropped, a point strictly beyond some facet added, one on or
-// inside the hull skipped; triangles that are exactly coplanar across an edge then merge into one face, and loop
-// vertices where the boundary goes straight on (points on an edge or inside a face) are dropped, so the faces are the
-// hull's true faces and its vertices its true corners. The output is a function of the set of points alone: the points
-// are sorted first (x, then y, then z), the vertices come out in that order, the faces by their first edge, and each loop
-// starts at its lowest vertex.
+// beyond) over the points sorted (x, then y, then z): a point strictly beyond some facet is added, one on or inside
+// skipped; triangles exactly coplanar across an edge merge into one face and points on an edge or inside a face are
+// dropped, so the faces are the hull's true faces and its vertices its true corners. The output is a function of the
+// set of points alone: vertices sorted, faces by their first edge, each loop from its lowest vertex.
 //
 // The bit budget. For points within a span S on every axis (the largest coordinate less the smallest), the orientation
 // is affine in each coordinate, so its largest magnitude over the box is at a corner, where each column of b - a,
@@ -71,9 +69,8 @@ lpHullKind lpGeom_Hull( const int32_t ( *points )[3], int count, lpGeomHull* hul
 
 // ---- the hull in two steps ----
 //
-// lpGeom_Hull is a triangulation of the points (incremental, every decision an orientation) and then its faces (the
-// triangles exactly coplanar across an edge joined, the corners found, everything sorted). The merge decides most pairs
-// on the triangulation alone, whose volume and inside are the hull's, and makes the faces only for the pairs it takes.
+// lpGeom_Hull is a triangulation of the points and then its faces. The merge decides most pairs on the triangulation
+// alone, whose volume and inside are the hull's, and makes the faces only for the pairs it takes.
 
 #define LP_HULL_MAX_TRIS LP_HULL_MAX_FACES // 2 V - 4 for the V points a triangulation can hold
 
@@ -123,8 +120,7 @@ static inline int lpGeom_ComparePoints( const int32_t a[3], const int32_t b[3] )
 // The points' indices in the hull's order: by x, then y, then z, then index (count at most LP_HULL_MAX_POINTS)
 void lpGeom_SortPoints( const int32_t ( *points )[3], int count, uint8_t* order );
 
-// lpGeom_HullTriangulate for a caller that has that order already (the merge keeps each cell's and merges two): the
-// same triangulation, slot for slot. The order is the caller's to get right (asserted).
+// lpGeom_HullTriangulate for a caller that has that order already: the same triangulation, slot for slot (asserted)
 lpHullKind lpGeom_HullTriangulateSorted( const int32_t ( *points )[3], int count, const uint8_t* order,
 										 lpHullTriangulation* t );
 
@@ -147,10 +143,9 @@ bool lpGeomHull_FacePlane( const lpGeomHull* hull, int f, lpIPlane* plane );
 
 // ---- near-coplanar faces ----
 //
-// Merged as the authoring path merges them, and the merge's bridges: adjacent faces, least deviation first (the largest
-// distance of either's vertices from the other's plane; face indices on ties), join while the joined face's vertices
-// fit in a slab `thickness` grid units thick normal to the area-weighted mean of their unit normals. Decisions in
-// deterministic doubles from the exact integers (a design tolerance, not a topology decision).
+// For the authoring path and the merge's bridges: adjacent faces, least deviation first (face indices on ties), join
+// while the joined face's vertices fit in a slab `thickness` grid units thick normal to their area-weighted mean
+// normal. Deterministic doubles from the exact integers: a design tolerance, not a topology decision.
 
 typedef struct lpFlatCandidate
 {
@@ -185,36 +180,29 @@ int lpGeom_Orient( const int32_t a[3], const int32_t b[3], const int32_t c[3], c
 
 // ---- authored parts made exact ----
 //
-// A part authored as points (scenes' lpHull, lpPartDef.points) becomes an exact polyhedron at creation: the points
-// rounded to the grid in the object frame, their exact hull, its near-coplanar faces merged, each face's plane made, and
-// the polyhedron the intersection of those half-spaces (lpXPoly_FromPlanes). Boxes take lpXPoly_MakeBox's six snapped
-// planes (always eight corners of three faces each).
+// A part authored as points becomes an exact polyhedron at creation: the points rounded to the grid in the object
+// frame, their exact hull, its near-coplanar faces merged, each face's plane made, and the intersection of those
+// half-spaces. Boxes take lpXPoly_MakeBox's six snapped planes.
 //
-// Near-coplanar faces. Authored points that are coplanar in float (a log's sides, a frustum's) come off the grid up to
-// 0.87 u from their plane, so their exact hull splits such a face into facets a unit or two out of plane. Adjacent
-// faces merge, least deviation first, while the merged face's vertices fit in a slab LP_XPART_FLAT grid units thick
-// (normal to the area-weighted mean of the faces' normals): the one tolerance of the authoring path.
+// Near-coplanar faces: points coplanar in float (a log's sides) come off the grid up to 0.87 u from their plane, so
+// the exact hull splits such a face into facets; they merge within a slab LP_XPART_FLAT units thick, the one tolerance
+// of the authoring path.
 //
-// Planes. A face that merged nothing and whose primitive normal fits an lpIPlane keeps its exact plane. Any other face
-// is snapped (lpIPlane_MakeSnappedD at LP_XPOLY_SNAP_BITS) through one of its vertices, its anchor, which stays on it
-// exactly; its other vertices move off by up to 8.4e-8 times their distance from the anchor, or up to the slab for a
-// merged face. Four or more planes meet in one point only if each passes through it: a hull vertex of d >= 4 faces
-// becomes a cluster of up to d - 2 vertices a tiny distance apart unless every snapped face through it is anchored
-// there. Anchors are chosen for that, as a weighted independent set (a face has one anchor): greedily, the vertex
-// saving the most (d - 3) per vertex it blocks first, the lowest index on ties; a face left over is anchored at its
-// vertex of most faces. Prisms, frustums and boxes have three faces a corner and no clusters; a triangulated hull (a
-// rock) keeps about one vertex in four.
+// Planes: a face that merged nothing and whose primitive normal fits keeps its exact plane; any other is snapped
+// (LP_XPOLY_SNAP_BITS) through one of its vertices, its anchor. Four or more planes meet in one point only if each
+// passes through it, so a hull vertex of d >= 4 faces becomes a cluster of up to d - 2 vertices unless every snapped
+// face through it is anchored there. Anchors are chosen greedily as a weighted independent set: the vertex saving the
+// most (d - 3) per vertex it blocks first, the lowest index on ties; a face left over is anchored at its vertex of
+// most faces.
 
 #define LP_XPART_FLAT 4.0 // grid units: the slab near-coplanar faces merge within
 
-// The points (object frame, metres) made exact as above, with material on every face and LP_TAG_EXTERIOR.
-// lp_xEmpty also for points that make no solid (flat, a line, a point); lp_xBadPlane for a
-// point off the grid; lp_xOverflow for more than LP_HULL_MAX_POINTS points or a polyhedron past xpoly's limits.
+// The points (object frame, metres) made exact as above, material on every face. lp_xEmpty for points that make no
+// solid, lp_xBadPlane for a point off the grid, lp_xOverflow past LP_HULL_MAX_POINTS or xpoly's limits.
 lpXBuild lpXPoly_FromPoints( const lpVec3* points, int count, uint8_t material, lpXPoly* out, lpXWork* work );
 
 // A part as lpCreateObject makes it: a box by lpXPoly_MakeBox, points by lpXPoly_FromPoints
 lpXBuild lpXPoly_FromPart( const lpPartDef* part, lpXPoly* out, lpXWork* work );
 
-// The polyhedron of a hull's exact faces, when every face's primitive normal fits an lpIPlane (points less than about
-// 4.4 cm apart always do; so do faces on simple slopes): lp_xBadPlane otherwise. Its vertices are the hull's, exactly.
+// The polyhedron of a hull's exact faces, its vertices the hull's; lp_xBadPlane when a face's normal does not fit
 lpXBuild lpXPoly_FromHull( const lpGeomHull* hull, lpXPoly* out, lpXWork* work );
