@@ -783,6 +783,34 @@ static int TestWeldedHull( void )
 		lpShape_Destroy( shape );
 	}
 
+	// Plates: a 40-gon 0.3 mm thick, square to the axes (its rim faces have no z), keeps by the reduced step alone every
+	// vertex farther out than the weld; one 0.05 mm thick is thin, so it gets no hull and says so
+	for ( int plate = 0; plate < 2; ++plate )
+	{
+		lpVec3 rim[80];
+		for ( int i = 0; i < 40; ++i )
+		{
+			lpCosSin cs = lpComputeCosSin( 2.0f * LP_PI * (float)i / 40.0f );
+			rim[2 * i] = (lpVec3){ 3.0f + 0.4f * cs.cosine, 1.0f + 0.4f * cs.sine, 2.0f };
+			rim[2 * i + 1] = (lpVec3){ rim[2 * i].x, rim[2 * i].y, 2.0f + ( plate == 0 ? 3e-4f : 5e-5f ) };
+		}
+		shape = ExactShape( rim, 80, 0 );
+		ENSURE( shape != NULL && lpShape_IsThin( shape ) == ( plate == 1 ) );
+		if ( plate == 0 )
+		{
+			hull = lpShape_CreateHullReduced( shape, LP_HULL_MAX_POINTS );
+			ENSURE( hull != NULL && lpPhys_IsValidHull( hull ) );
+			lpPhysHull_Measure( hull, shape, &r );
+			ENSURE( r.edgeCount <= LP_PHYS_MAX_HULL_EDGES && r.cut <= 2.0f * LP_HULL_WELD );
+			lpPhys_DestroyHull( hull );
+		}
+		else
+		{
+			ENSURE( lpShape_CreateHullWelded( shape, &r ) == NULL && r.path == lp_hullPathNone );
+		}
+		lpShape_Destroy( shape );
+	}
+
 	free( poly );
 	free( exact );
 	return 0;
