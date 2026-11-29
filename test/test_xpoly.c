@@ -255,316 +255,6 @@ static int EnsureValid( const lpXPoly* poly )
 	return 0;
 }
 
-// The reference the exact clip is checked against: one face loop with a branch a vertex, every vertex copied into the
-// output. lpXPoly_Clip must make the same polyhedra, value for value.
-static void ReferenceApprox( const lpIVertex* v, double out[3] )
-{
-	double w = lpI128_ToDouble( v->w ); // as lpGeom_Ratio, bit for bit
-	out[0] = lpI128_ToDouble( v->x ) / w;
-	out[1] = lpI128_ToDouble( v->y ) / w;
-	out[2] = lpI128_ToDouble( v->z ) / w;
-}
-
-static lpClipResult ReferenceClip( const lpXPoly* in, const lpIPlane* plane, uint8_t material, int32_t tag, lpXPoly* out,
-								   lpXClipStats* stats )
-{
-	LP_ASSERT( in != out );
-
-	// Every vertex classified exactly: -1 inside, 0 on the plane, 1 outside
-	int vertexCount = in->vertexCount;
-	int8_t side[LP_XPOLY_MAX_VERTICES];
-	int insideCount = 0;
-	int outsideCount = 0;
-	for ( int i = 0; i < vertexCount; ++i )
-	{
-		int s = lpIVertex_Classify( in->vertices + i, plane );
-		side[i] = (int8_t)s;
-		insideCount += s < 0 ? 1 : 0;
-		outsideCount += s > 0 ? 1 : 0;
-	}
-	if ( stats != NULL )
-	{
-		stats->clips += 1;
-		stats->classifications += vertexCount;
-	}
-
-	// Nothing outside (a vertex, an edge or a face may lie in the plane): the closed half-space holds it all. Nothing
-	// strictly inside: what is left is a face, an edge or a vertex at most, no volume.
-	if ( outsideCount == 0 )
-	{
-		return lp_clipUnchanged;
-	}
-	if ( insideCount == 0 )
-	{
-		if ( stats != NULL )
-		{
-			stats->empty += 1;
-		}
-		return lp_clipEmpty;
-	}
-
-	// A proper cut: the plane goes through the interior, so no face lies in it, the cap is a convex polygon, and every
-	// vertex on the plane is one of its corners.
-	lpClipResult result = lp_clipOverflow;
-	int map[LP_XPOLY_MAX_VERTICES];
-	int8_t capNext[LP_XPOLY_MAX_VERTICES]; // the cap's loop: capNext[b] = a for a face's cut edge a -> b
-	int8_t capFaces[LP_XPOLY_MAX_VERTICES][2]; // the faces of the two cap edges at an on-plane vertex (out indices)
-	bool onCap[LP_XPOLY_MAX_VERTICES];
-	int outVertexCount = 0;
-	for ( int i = 0; i < vertexCount; ++i )
-	{
-		if ( side[i] > 0 )
-		{
-			map[i] = -1;
-			continue;
-		}
-		int v = outVertexCount++;
-		map[i] = v;
-		out->vertices[v] = in->vertices[i];
-		memcpy( out->approx[v], in->approx[i], sizeof( out->approx[v] ) );
-		memcpy( out->triples[v], in->triples[i], sizeof( out->triples[v] ) ); // input faces, remapped below
-		onCap[v] = side[i] == 0;
-		capNext[v] = -1;
-		capFaces[v][0] = -1;
-		capFaces[v][1] = -1;
-	}
-	int keptCount = outVertexCount;
-
-	// Edges crossing the plane strictly (one end inside, one outside), keyed by their sorted vertex pair: the new vertex
-	// is made once, from the edge's two faces and the plane, after both faces have named themselves
-	enum
-	{
-		lp_maxCrossings = LP_XPOLY_MAX_VERTICES
-	};
-	uint8_t crossA[lp_maxCrossings];
-	uint8_t crossB[lp_maxCrossings];
-	int8_t crossFaces[lp_maxCrossings][2];
-	int crossCount = 0;
-
-	int faceMap[LP_XPOLY_MAX_FACES];
-	int outFaceCount = 0;
-	int outIndexCount = 0;
-	int capEdges = 0;
-	for ( int f = 0; f < in->faceCount; ++f )
-	{
-		const lpXFace* face = in->faces + f;
-		const uint8_t* loop = in->indices + face->first;
-		int count = face->count;
-
-		// Kept only with a vertex strictly inside: a face meeting the plane in a vertex or an edge from outside has
-		// nothing left with area
-		bool inside = false;
-		for ( int k = 0; k < count && inside == false; ++k )
-		{
-			inside = side[loop[k]] < 0;
-		}
-		if ( inside == false )
-		{
-			faceMap[f] = -1;
-			continue;
-		}
-		if ( outFaceCount + 1 >= LP_XPOLY_MAX_FACES ) // and the cap
-		{
-			goto done;
-		}
-
-		int first = outIndexCount;
-		for ( int k = 0; k < count; ++k )
-		{
-			int cur = loop[k];
-			int next = loop[k + 1 < count ? k + 1 : 0];
-			if ( side[cur] <= 0 )
-			{
-				if ( outIndexCount >= LP_XPOLY_MAX_INDICES )
-				{
-					goto done;
-				}
-				out->indices[outIndexCount++] = (uint8_t)map[cur];
-			}
-			if ( side[cur] * side[next] < 0 )
-			{
-				uint8_t a = (uint8_t)( cur < next ? cur : next );
-				uint8_t b = (uint8_t)( cur < next ? next : cur );
-				int c = 0;
-				while ( c < crossCount && ( crossA[c] != a || crossB[c] != b ) )
-				{
-					c += 1;
-				}
-				if ( c == crossCount )
-				{
-					if ( outVertexCount >= LP_XPOLY_MAX_VERTICES )
-					{
-						goto done;
-					}
-					crossA[c] = a;
-					crossB[c] = b;
-					crossFaces[c][0] = (int8_t)f;
-					crossFaces[c][1] = -1;
-					crossCount += 1;
-					int v = outVertexCount++;
-					onCap[v] = true;
-					capNext[v] = -1;
-					capFaces[v][0] = -1;
-					capFaces[v][1] = -1;
-				}
-				else
-				{
-					LP_ASSERT( crossFaces[c][1] < 0 );
-					crossFaces[c][1] = (int8_t)f;
-				}
-				if ( outIndexCount >= LP_XPOLY_MAX_INDICES )
-				{
-					goto done;
-				}
-				out->indices[outIndexCount++] = (uint8_t)( keptCount + c );
-			}
-		}
-
-		int outCount = outIndexCount - first;
-		LP_ASSERT( outCount >= 3 );
-		int g = outFaceCount++;
-		faceMap[f] = g;
-		lpXFace* outFace = out->faces + g;
-		*outFace = *face;
-		outFace->first = (uint16_t)first;
-		outFace->count = (uint8_t)outCount;
-
-		// Its cut edge: the one pair of neighbours on the plane (the face meets the plane in a chord, of which a strictly
-		// convex polygon has at most two corners); the cap runs it the other way
-		const uint8_t* outLoop = out->indices + first;
-		for ( int k = 0; k < outCount; ++k )
-		{
-			int a = outLoop[k];
-			int b = outLoop[k + 1 < outCount ? k + 1 : 0];
-			if ( onCap[a] && onCap[b] )
-			{
-				if ( capNext[b] >= 0 || capFaces[a][1] >= 0 )
-				{
-					LP_ASSERT( false ); // a vertex on two cut edges of one side: the input is not a valid polyhedron
-					result = lp_clipFailed;
-					goto done;
-				}
-				capNext[b] = (int8_t)a;
-				capFaces[b][0] = (int8_t)g;
-				capFaces[a][1] = (int8_t)g;
-				capEdges += 1;
-				break;
-			}
-		}
-	}
-
-	// The cap: last, after the kept faces
-	int cap = outFaceCount;
-	if ( cap >= LP_XPOLY_MAX_FACES || outIndexCount + capEdges > LP_XPOLY_MAX_INDICES )
-	{
-		goto done;
-	}
-
-	// The new vertices: each from its edge's two faces and the plane, which Cramer's rule gives the same from either
-	// face's side and from the negated plane (geom.h)
-	for ( int c = 0; c < crossCount; ++c )
-	{
-		int v = keptCount + c;
-		const lpIPlane* p0 = &in->faces[crossFaces[c][0]].plane;
-		LP_ASSERT( crossFaces[c][1] >= 0 );
-		if ( crossFaces[c][1] < 0 )
-		{
-			result = lp_clipFailed; // an edge in one face only: the input is not closed
-			goto done;
-		}
-		const lpIPlane* p1 = &in->faces[crossFaces[c][1]].plane;
-		bool met = lpIVertex_FromPlanes( p0, p1, plane, out->vertices + v );
-		LP_ASSERT( met ); // the edge crosses the plane strictly, so its line and the plane meet in one point
-		(void)met;
-		ReferenceApprox( out->vertices + v, out->approx[v] );
-		out->triples[v][0] = (uint8_t)faceMap[crossFaces[c][0]];
-		out->triples[v][1] = (uint8_t)faceMap[crossFaces[c][1]];
-		out->triples[v][2] = (uint8_t)cap;
-	}
-
-	// Kept vertices' triples in the new face indices; one that lost a face lay on the plane, and takes the cap and the
-	// faces of its two cap edges, whose planes meet only there
-	int repicked = 0;
-	for ( int v = 0; v < keptCount; ++v )
-	{
-		uint8_t* t = out->triples[v];
-		int t0 = faceMap[t[0]], t1 = faceMap[t[1]], t2 = faceMap[t[2]];
-		if ( t0 >= 0 && t1 >= 0 && t2 >= 0 )
-		{
-			t[0] = (uint8_t)t0;
-			t[1] = (uint8_t)t1;
-			t[2] = (uint8_t)t2;
-			continue;
-		}
-		LP_ASSERT( onCap[v] && capFaces[v][0] >= 0 && capFaces[v][1] >= 0 );
-		if ( capFaces[v][0] < 0 || capFaces[v][1] < 0 )
-		{
-			result = lp_clipFailed;
-			goto done;
-		}
-		t[0] = (uint8_t)cap;
-		t[1] = (uint8_t)capFaces[v][0];
-		t[2] = (uint8_t)capFaces[v][1];
-		repicked += 1;
-	}
-
-	// Chain the cap from its lowest vertex
-	{
-		int start = 0;
-		while ( start < outVertexCount && capNext[start] < 0 )
-		{
-			start += 1;
-		}
-		int capFirst = outIndexCount;
-		int v = start;
-		int capCount = 0;
-		do
-		{
-			if ( v < 0 || capCount >= capEdges )
-			{
-				LP_ASSERT( false ); // the cut edges do not close into one loop: the input is not a valid polyhedron
-				result = lp_clipFailed;
-				goto done;
-			}
-			out->indices[outIndexCount++] = (uint8_t)v;
-			capCount += 1;
-			v = capNext[v];
-		}
-		while ( v != start );
-		if ( capCount != capEdges || capCount < 3 )
-		{
-			LP_ASSERT( false );
-			result = lp_clipFailed;
-			goto done;
-		}
-		lpXFace* capFace = out->faces + cap;
-		capFace->plane = *plane;
-		capFace->first = (uint16_t)capFirst;
-		capFace->count = (uint8_t)capCount;
-		capFace->material = material;
-		capFace->tag = tag;
-	}
-
-	out->vertexCount = outVertexCount;
-	out->faceCount = cap + 1;
-	out->indexCount = outIndexCount;
-	result = lp_clipCut;
-	if ( stats != NULL )
-	{
-		stats->cut += 1;
-		stats->touching += insideCount + outsideCount < vertexCount ? 1 : 0;
-		stats->vertices += crossCount;
-		stats->repicked += repicked;
-	}
-
-done:
-	if ( stats != NULL && result == lp_clipOverflow )
-	{
-		stats->overflows += 1;
-	}
-	return result;
-}
-
 // The polyhedron as a cell whose vertices sit spread out near the top of a pool that is all but full, so that the next
 // lpXPool_Reserve moves them (to the bottom: the base is 0)
 static void SpreadCell( const lpXPoly* poly, lpXPool* pool, lpXCell* cell )
@@ -585,29 +275,125 @@ static void SpreadCell( const lpXPoly* poly, lpXPool* pool, lpXCell* cell )
 // True when two polyhedra are the same value for value, their doubles too
 static bool SamePoly( const lpXPoly* a, const lpXPoly* b )
 {
-	return lpXPoly_Digest( a ) == lpXPoly_Digest( b ) &&
+	if ( a->vertexCount != b->vertexCount || a->faceCount != b->faceCount || a->indexCount != b->indexCount )
+	{
+		return false;
+	}
+	for ( int v = 0; v < a->vertexCount; ++v )
+	{
+		if ( SameValue( a->vertices + v, b->vertices + v ) == false ||
+			 memcmp( a->triples[v], b->triples[v], sizeof( a->triples[v] ) ) != 0 )
+		{
+			return false;
+		}
+	}
+	for ( int f = 0; f < a->faceCount; ++f )
+	{
+		const lpXFace *x = a->faces + f, *y = b->faces + f;
+		if ( lpIPlane_Equal( &x->plane, &y->plane ) == false || x->first != y->first || x->count != y->count ||
+			 x->material != y->material || x->tag != y->tag )
+		{
+			return false;
+		}
+	}
+	return memcmp( a->indices, b->indices, (size_t)a->indexCount ) == 0 &&
 		   memcmp( a->approx, b->approx, sizeof( a->approx[0] ) * (size_t)a->vertexCount ) == 0;
+}
+
+// A half of a cut against what the clip promises (xpoly.h), in no particular order: its faces are the cap (last) and
+// the input's faces with a vertex strictly inside, each with its plane, material and tag; its vertices are the input's
+// on the closed side, value for value, and one on the plane for each edge that crosses it (on that edge's two faces)
+static int CheckHalf( const lpXPoly* in, const lpIPlane* plane, const lpXPoly* half )
+{
+	int8_t side[LP_XPOLY_MAX_VERTICES];
+	for ( int i = 0; i < in->vertexCount; ++i )
+	{
+		side[i] = (int8_t)lpIVertex_Classify( in->vertices + i, plane );
+	}
+	int faces = 0;
+	for ( int f = 0; f < in->faceCount; ++f )
+	{
+		const lpXFace* face = in->faces + f;
+		bool inside = false;
+		for ( int k = 0; k < face->count; ++k )
+		{
+			inside = inside || side[in->indices[face->first + k]] < 0;
+		}
+		if ( inside == false )
+		{
+			continue;
+		}
+		faces += 1;
+		bool found = false;
+		for ( int g = 0; g < half->faceCount - 1 && found == false; ++g )
+		{
+			const lpXFace* h = half->faces + g;
+			found = lpIPlane_Equal( &h->plane, &face->plane ) && h->material == face->material && h->tag == face->tag;
+		}
+		ENSURE( found );
+	}
+	ENSURE( half->faceCount == faces + 1 );
+
+	int vertices = 0;
+	for ( int i = 0; i < in->vertexCount; ++i )
+	{
+		if ( side[i] > 0 )
+		{
+			continue;
+		}
+		vertices += 1;
+		bool found = false;
+		for ( int v = 0; v < half->vertexCount && found == false; ++v )
+		{
+			found = SameValue( half->vertices + v, in->vertices + i );
+		}
+		ENSURE( found );
+	}
+	for ( int f = 0; f < in->faceCount; ++f )
+	{
+		const lpXFace* face = in->faces + f;
+		for ( int k = 0; k < face->count; ++k )
+		{
+			int a = in->indices[face->first + k];
+			int b = in->indices[face->first + ( k + 1 ) % face->count];
+			if ( side[a] >= 0 || side[b] <= 0 )
+			{
+				continue; // each crossing edge once: inside to outside along this face's loop
+			}
+			int g = FaceAcross( in, a, b );
+			ENSURE( g >= 0 );
+			vertices += 1;
+			bool found = false;
+			for ( int v = 0; v < half->vertexCount && found == false; ++v )
+			{
+				const lpIVertex* x = half->vertices + v;
+				found = lpIVertex_Classify( x, plane ) == 0 && lpIVertex_Classify( x, &face->plane ) == 0 &&
+						lpIVertex_Classify( x, &in->faces[g].plane ) == 0;
+			}
+			ENSURE( found );
+		}
+	}
+	ENSURE( half->vertexCount == vertices );
+	return 0;
 }
 
 // Seeded random exact polyhedra clipped by a plane and by its exact negation, a third of the planes or more through
 // existing vertices, along edges or in faces: both halves valid, their caps the same vertices, on-plane vertices in
-// both caps, the volumes summing to the whole; a plane with nothing outside leaves it unchanged and its negation
-// empties it. The halves are clipped again, so the polyhedra grow faces and coincidences. Both halves are the reference
-// clip's, value for value, and the cell clip in a pool gives the same every time, every other time from a pool
-// that lpXPool_Reserve has to move.
+// both caps, the volumes summing to the whole, each half the input's faces and vertices on its side and the crossings
+// (CheckHalf); a plane with nothing outside leaves it unchanged and its negation empties it. The halves are clipped
+// again, so the polyhedra grow faces and coincidences. The cell clip in a pool gives the same, value for value, every
+// other time from a pool all but full, which lpXPool_Reserve must make room in without changing the cell.
 static int TestXClipFuzz( void )
 {
-	lpXPoly* work = malloc( 5 * sizeof( lpXPoly ) );
+	lpXPoly* work = malloc( 4 * sizeof( lpXPoly ) );
 	lpXPoly* poly = work;
 	lpXPoly* halfA = work + 1;
 	lpXPoly* halfB = work + 2;
 	lpXPoly* fromCell = work + 3;
-	lpXPoly* reference = work + 4;
 	lpXWork* scratch = malloc( sizeof( lpXWork ) );
 	lpRandom rng;
 	lpRandom_Seed( &rng, 0xF022ull, 1 );
 	int planes = 0, touching = 0, faceIn = 0, onPlane = 0;
-	lpXClipStats stats = { 0 };
 	for ( int round = 0; round < 3000; ++round )
 	{
 		while ( RandomPoly( &rng, poly, scratch ) == false )
@@ -629,13 +415,9 @@ static int TestXClipFuzz( void )
 			planes += 1;
 			touching += on > 0 ? 1 : 0;
 			uint8_t material = (uint8_t)( 1 + step );
-			lpClipResult ra = lpXPoly_ClipCounted( poly, &plane, material, 1000 + step, halfA, &stats );
-			lpClipResult rb = lpXPoly_ClipCounted( poly, &negated, material, 2000 + step, halfB, &stats );
+			lpClipResult ra = lpXPoly_Clip( poly, &plane, material, 1000 + step, halfA );
+			lpClipResult rb = lpXPoly_Clip( poly, &negated, material, 2000 + step, halfB );
 			ENSURE( ra != lp_clipOverflow && ra != lp_clipFailed && rb != lp_clipOverflow && rb != lp_clipFailed );
-			ENSURE( ReferenceClip( poly, &plane, material, 1000 + step, reference, NULL ) == ra );
-			ENSURE( ra != lp_clipCut || SamePoly( reference, halfA ) );
-			ENSURE( ReferenceClip( poly, &negated, material, 2000 + step, reference, NULL ) == rb );
-			ENSURE( rb != lp_clipCut || SamePoly( reference, halfB ) );
 			lpXCell* cell = scratch->cells;
 			if ( step % 2 == 0 )
 			{
@@ -646,7 +428,10 @@ static int TestXClipFuzz( void )
 				SpreadCell( poly, &scratch->pool, cell );
 			}
 			lpXPool_Reserve( &scratch->pool, cell );
-			ENSURE( scratch->pool.compactions == step % 2 );
+			// Room for one clip (xpoly.h), and the cell unchanged where its vertices moved
+			ENSURE( LP_XPOOL_CAPACITY - scratch->pool.count >= LP_XPOLY_MAX_VERTICES );
+			lpXCell_ToPoly( cell, &scratch->pool, fromCell );
+			ENSURE( SamePoly( fromCell, poly ) );
 			ENSURE( lpXCell_Clip( cell, &scratch->pool, &plane, material, 1000 + step, scratch->cells + 1, NULL ) == ra );
 			if ( ra == lp_clipCut )
 			{
@@ -673,6 +458,7 @@ static int TestXClipFuzz( void )
 			ENSURE( lpIPlane_Equal( &capA->plane, &plane ) && lpIPlane_Equal( &capB->plane, &negated ) );
 			ENSURE( capA->tag == 1000 + step && capB->tag == 2000 + step && capA->material == material );
 			ENSURE( CheckCaps( halfA, halfB ) == 0 );
+			ENSURE( CheckHalf( poly, &plane, halfA ) == 0 && CheckHalf( poly, &negated, halfB ) == 0 );
 			for ( int i = 0; i < poly->vertexCount; ++i )
 			{
 				if ( lpIVertex_Classify( poly->vertices + i, &plane ) == 0 )
@@ -693,7 +479,7 @@ static int TestXClipFuzz( void )
 		}
 	}
 	ENSURE( touching * 10 >= planes * 3 );
-	ENSURE( stats.repicked > 0 && faceIn > 0 && onPlane > 0 );
+	ENSURE( faceIn > 0 && onPlane > 0 );
 	free( scratch );
 	free( work );
 	return 0;

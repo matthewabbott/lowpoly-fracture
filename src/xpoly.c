@@ -940,25 +940,6 @@ bool lpShape_ToXPoly( const lpShape* shape, lpXPoly* out )
 	return true;
 }
 
-// ---- checks ----
-
-uint64_t lpXPoly_Digest( const lpXPoly* poly )
-{
-	int counts[3] = { poly->vertexCount, poly->faceCount, poly->indexCount };
-	uint64_t h = lpHashWords( LP_HASH_INIT, counts, sizeof( counts ) );
-	h = lpHashWords( h, poly->vertices, sizeof( lpIVertex ) * (size_t)poly->vertexCount ); // four words each, no padding
-	h = lpHashWords( h, poly->triples, sizeof( poly->triples[0] ) * (size_t)poly->vertexCount );
-	for ( int f = 0; f < poly->faceCount; ++f )
-	{
-		const lpXFace* face = poly->faces + f;
-		int64_t fields[7] = { face->plane.n[0], face->plane.n[1], face->plane.n[2], face->plane.d, face->first, face->count,
-							  (int64_t)face->material << 32 | (uint32_t)face->tag };
-		h = lpHashWords( h, fields, sizeof( fields ) );
-	}
-	h = lpHashWords( h, poly->indices, (size_t)poly->indexCount );
-	return lpMix64( h );
-}
-
 // ---- welds: the grown-plane test ----
 
 int64_t lpXPoly_Growth( const lpIPlane* plane, int64_t margin )

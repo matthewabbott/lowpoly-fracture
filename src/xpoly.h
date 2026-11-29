@@ -192,9 +192,6 @@ const char* lpXPoly_Validate( const lpXPoly* poly );
 // True if vertex va of a and vertex vb of b are the same point, by incidence
 bool lpXPoly_SamePoint( const lpXPoly* a, int va, const lpXPoly* b, int vb );
 
-// The digest of the exact fields (not the doubles, which only estimate)
-uint64_t lpXPoly_Digest( const lpXPoly* poly );
-
 // ---- welds: the grown-plane test ----
 //
 // a reaches b when a, clipped by b's face planes each pushed outward by more than margin |n| (its "growth": the least
