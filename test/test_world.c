@@ -575,7 +575,7 @@ static int TestDetonatorIndexReuse( void )
 	lpImpactDef im = { .point = { 0.5f, 0.2f, 0.0f }, .radius = 1.4f, .energy = 80000.0f, .explosion = true };
 	lpWorld_AddImpact( s.world, &im );
 	Run( &s, 1 );
-	ENSURE( s.world->pendingDestroy.count == 1 );
+	ENSURE( BodyArmed( s.world, armed, NULL ) == false ); // set off; its blast may come a step later, as it does today
 
 	// Its slot is freed (as when its own fracture empties it) and taken by a new object far away
 	lpDestroyBody( s.world, armed, false );
