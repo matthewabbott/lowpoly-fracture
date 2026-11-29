@@ -733,16 +733,6 @@ bool lpGeomHull_FacePlane( const lpGeomHull* hull, int f, lpIPlane* plane )
 
 // ---- vertex masks ----
 
-static int lpBitCount( uint64_t x )
-{
-	int n = 0;
-	for ( ; x != 0; x &= x - 1 )
-	{
-		n += 1;
-	}
-	return n;
-}
-
 static int lpLowBit( uint64_t x )
 {
 	int n = 0;
@@ -974,26 +964,16 @@ typedef struct lpPartWork
 	int32_t tags[LP_HULL_MAX_FACES];
 } lpPartWork;
 
-static lpXBuild lpPartFail( lpXPartStats* stats, lpPartWork* w, lpXBuild result )
+static lpXBuild lpPartFail( lpPartWork* w, lpXBuild result )
 {
-	stats->failures += 1;
 	lpFree( w );
 	return result;
 }
 
-lpXBuild lpXPoly_FromPoints( const lpVec3* points, int count, uint8_t material, lpXPoly* out, lpXWork* work,
-							 lpXPartStats* stats )
+lpXBuild lpXPoly_FromPoints( const lpVec3* points, int count, uint8_t material, lpXPoly* out, lpXWork* work )
 {
-	lpXPartStats ignored;
-	if ( stats == NULL )
-	{
-		memset( &ignored, 0, sizeof( ignored ) );
-		stats = &ignored;
-	}
-	stats->parts += 1;
 	if ( count > LP_HULL_MAX_POINTS )
 	{
-		stats->failures += 1;
 		return lp_xOverflow;
 	}
 	lpPartWork* w = lpAlloc( sizeof( lpPartWork ) );
@@ -1001,24 +981,20 @@ lpXBuild lpXPoly_FromPoints( const lpVec3* points, int count, uint8_t material, 
 	{
 		if ( lpGeom_GridPoint( (double)points[i].x, (double)points[i].y, (double)points[i].z, w->grid[i] ) == false )
 		{
-			return lpPartFail( stats, w, lp_xBadPlane );
+			return lpPartFail( w, lp_xBadPlane );
 		}
 	}
 	lpHullKind kind = lpGeom_Hull( (const int32_t( * )[3])w->grid, count, &w->hull );
 	if ( kind != lp_hullSolid )
 	{
-		return lpPartFail( stats, w, kind == lp_hullOffGrid ? lp_xBadPlane : lp_xEmpty );
+		return lpPartFail( w, kind == lp_hullOffGrid ? lp_xBadPlane : lp_xEmpty );
 	}
 	const lpGeomHull* hull = &w->hull;
 	int faceCount = hull->faceCount;
 	int vertexCount = hull->vertexCount;
-	stats->hullFaces += faceCount;
-	stats->hullVertices += vertexCount;
 
 	// Near-coplanar faces merged; one face a group, in the order of its lowest hull face
 	lpGeomHull_MergeFlat( hull, LP_XPART_FLAT, NULL, &w->flat );
-	stats->merged += w->flat.joins;
-	stats->widestSlab = w->flat.widest > stats->widestSlab ? w->flat.widest : stats->widestSlab;
 	int count2 = 0;
 	for ( int f = 0; f < faceCount; ++f )
 	{
@@ -1034,7 +1010,7 @@ lpXBuild lpXPoly_FromPoints( const lpVec3* points, int count, uint8_t material, 
 	}
 	if ( count2 > LP_XPOLY_MAX_FACES )
 	{
-		return lpPartFail( stats, w, lp_xOverflow );
+		return lpPartFail( w, lp_xOverflow );
 	}
 
 	// Anchors: vertices of four faces or more take every snapped face through them, where all of those are free (below);
@@ -1116,117 +1092,22 @@ lpXBuild lpXPoly_FromPoints( const lpVec3* points, int count, uint8_t material, 
 		if ( face->exact == false &&
 			 lpIPlane_MakeSnappedD( face->normal, LP_XPOLY_SNAP_BITS, hull->points[face->anchor], &face->plane, NULL ) == false )
 		{
-			return lpPartFail( stats, w, lp_xBadPlane );
+			return lpPartFail( w, lp_xBadPlane );
 		}
 		w->planes[f] = face->plane;
 		w->materials[f] = material;
 		w->tags[f] = LP_TAG_EXTERIOR;
-		stats->exactPlanes += face->exact ? 1 : 0;
-		stats->snappedPlanes += face->exact ? 0 : 1;
 	}
 	lpXBuild built = lpXPoly_FromPlanes( w->planes, w->materials, w->tags, count2, out, work );
-	if ( built != lp_xBuilt )
-	{
-		return lpPartFail( stats, w, built );
-	}
-
-	// What became of the hull's vertices: each vertex of the polyhedron lies at the one hull vertex its three faces
-	// share (or at none: a stray)
-	int faceOf[LP_XPOLY_MAX_FACES];
-	bool present[LP_XPOLY_MAX_FACES] = { false };
-	for ( int g = 0; g < out->faceCount; ++g )
-	{
-		faceOf[g] = -1;
-		for ( int f = 0; f < count2 && faceOf[g] < 0; ++f )
-		{
-			faceOf[g] = lpIPlane_Equal( &out->faces[g].plane, &w->faces[f].plane ) ? f : -1;
-		}
-		if ( faceOf[g] >= 0 )
-		{
-			present[faceOf[g]] = true;
-		}
-	}
-	for ( int f = 0; f < count2; ++f )
-	{
-		stats->lostFaces += present[f] ? 0 : 1;
-	}
-	int at[LP_XPOLY_MAX_VERTICES];
-	int hits[LP_HULL_MAX_POINTS] = { 0 };
-	for ( int v = 0; v < out->vertexCount; ++v )
-	{
-		uint64_t common[2] = { ~0ull, ~0ull };
-		for ( int i = 0; i < 3; ++i )
-		{
-			int f = faceOf[out->triples[v][i]];
-			common[0] &= f >= 0 ? w->faces[f].mask[0] : 0;
-			common[1] &= f >= 0 ? w->faces[f].mask[1] : 0;
-		}
-		int bits = lpBitCount( common[0] ) + lpBitCount( common[1] );
-		at[v] = bits == 1 ? ( common[0] != 0 ? lpLowBit( common[0] ) : 64 + lpLowBit( common[1] ) ) : -1;
-		stats->stray += at[v] < 0 ? 1 : 0;
-		if ( at[v] >= 0 )
-		{
-			hits[at[v]] += 1;
-		}
-	}
-	for ( int f = 0; f < out->faceCount; ++f )
-	{
-		const lpXFace* face = out->faces + f;
-		for ( int k = 0; k < face->count; ++k )
-		{
-			int a = out->indices[face->first + k], b = out->indices[face->first + ( k + 1 < face->count ? k + 1 : 0 )];
-			double dx = out->approx[a][0] - out->approx[b][0];
-			double dy = out->approx[a][1] - out->approx[b][1];
-			double dz = out->approx[a][2] - out->approx[b][2];
-			double d = sqrt( dx * dx + dy * dy + dz * dz );
-			stats->shortestEdge = stats->shortestEdge == 0.0 || d < stats->shortestEdge ? d : stats->shortestEdge;
-			if ( at[a] != at[b] || at[a] < 0 )
-			{
-				stats->shortestSpan = stats->shortestSpan == 0.0 || d < stats->shortestSpan ? d : stats->shortestSpan;
-			}
-		}
-	}
-	for ( int h = 0; h < vertexCount; ++h )
-	{
-		stats->corners4 += w->degree[h] >= 4 ? 1 : 0;
-		stats->kept4 += w->degree[h] >= 4 && hits[h] == 1 ? 1 : 0;
-		if ( hits[h] < 2 )
-		{
-			continue;
-		}
-		stats->clusters += 1;
-		stats->clusterVertices += hits[h];
-		for ( int a = 0; a < out->vertexCount; ++a )
-		{
-			for ( int b = a + 1; b < out->vertexCount && at[a] == h; ++b )
-			{
-				if ( at[b] == h )
-				{
-					double dx = out->approx[a][0] - out->approx[b][0];
-					double dy = out->approx[a][1] - out->approx[b][1];
-					double dz = out->approx[a][2] - out->approx[b][2];
-					double d = sqrt( dx * dx + dy * dy + dz * dz );
-					stats->widestCluster = d > stats->widestCluster ? d : stats->widestCluster;
-				}
-			}
-		}
-	}
 	lpFree( w );
-	return lp_xBuilt;
+	return built;
 }
 
-lpXBuild lpXPoly_FromPart( const lpPartDef* part, lpXPoly* out, lpXWork* work, lpXPartStats* stats )
+lpXBuild lpXPoly_FromPart( const lpPartDef* part, lpXPoly* out, lpXWork* work )
 {
 	if ( part->pointCount > 0 )
 	{
-		return lpXPoly_FromPoints( part->points, part->pointCount, part->material, out, work, stats );
+		return lpXPoly_FromPoints( part->points, part->pointCount, part->material, out, work );
 	}
-	lpXBuild built = lpXPoly_MakeBox( part->halfExtents, part->transform, part->material, out, work );
-	if ( stats != NULL )
-	{
-		stats->parts += 1;
-		stats->boxes += 1;
-		stats->failures += built == lp_xBuilt ? 0 : 1;
-	}
-	return built;
+	return lpXPoly_MakeBox( part->halfExtents, part->transform, part->material, out, work );
 }

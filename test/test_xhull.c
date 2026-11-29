@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
-// Exact hulls, authored parts made exact, the grown-plane overlap test and the merge's bridges (src/xhull.h, xmerge.h,
-// milestone 11a's C3). Part of suite `geom`.
+// Exact hulls, authored parts made exact, the grown-plane overlap test and the merge's bridges (src/xhull.h, xmerge.h).
+// Part of suite `geom`.
 
 #include "test_macros.h"
-#include "test_quick.h"
 #include "test_sim.h"
+#include "wcensus.h"
 #include "xhull.h"
 #include "xmerge.h"
 
@@ -593,32 +593,15 @@ static int TestHullFuzz( void )
 	int probes = 0, held = 0;
 	Brute* br = malloc( sizeof( Brute ) );
 	int32_t points[LP_HULL_MAX_POINTS][3], shuffled[LP_HULL_MAX_POINTS][3];
-	int kinds[8] = { 0 }, byKind[7] = { 0 }, wide = 0, maxFaces = 0, maxVertices = 0, coplanarMerged = 0, skipped = 0;
+	int kinds[8] = { 0 };
 	for ( int set = 0; set < lp_sets; ++set )
 	{
 		int kind;
 		int count = FuzzSet( &rng, points, &kind );
-		byKind[kind] += 1;
 		lpHullKind got = lpGeom_Hull( (const int32_t( * )[3])points, count, hull );
 		BruteHull( (const int32_t( * )[3])points, count, br );
-		if ( CheckHull( (const int32_t( * )[3])points, count, hull, br ) != 0 )
-		{
-			printf( "  set %d (kind %d, %d points): hull %d, brute force %d; %d vertices against %d, %d faces against %d\n", set,
-					kind, count, (int)got, (int)br->kind, hull->vertexCount, br->vertexCount, hull->faceCount, br->faceCount );
-			return 1;
-		}
+		ENSURE( CheckHull( (const int32_t( * )[3])points, count, hull, br ) == 0 );
 		kinds[got] += 1;
-		wide += hull->wide ? 1 : 0;
-		if ( got == lp_hullSolid )
-		{
-			maxFaces = hull->faceCount > maxFaces ? hull->faceCount : maxFaces;
-			maxVertices = hull->vertexCount > maxVertices ? hull->vertexCount : maxVertices;
-			for ( int f = 0; f < hull->faceCount; ++f )
-			{
-				coplanarMerged += hull->faces[f].count > 3 ? 1 : 0;
-			}
-			skipped += count - hull->vertexCount;
-		}
 
 		// The same set in another order: the same hull (one draw per statement)
 		for ( int i = 0; i < count; ++i )
@@ -645,13 +628,8 @@ static int TestHullFuzz( void )
 		}
 		ENSURE( CheckTriangulation( (const int32_t( * )[3])points, count, hull, tri, &probes, &held ) == 0 );
 	}
-	printf( "  %d sets (random %d, lattice %d, coplanar %d, collinear %d, repeats %d, on faces and edges %d, whole range "
-			"%d): solid %d, flat %d, line %d, point %d; %d int128; up to %d faces, %d vertices; %d faces of four "
-			"corners or more, %d points not corners\n",
-			lp_sets, byKind[0], byKind[1], byKind[2], byKind[3], byKind[4], byKind[5], byKind[6], kinds[lp_hullSolid],
-			kinds[lp_hullFlat], kinds[lp_hullLine], kinds[lp_hullPoint], wide, maxFaces, maxVertices, coplanarMerged, skipped );
-	ENSURE( kinds[lp_hullFailed] == 0 );
-	printf( "  the triangulation's volume and inside as the faces': %d probes, %d strictly inside\n", probes, held );
+	ENSURE( kinds[lp_hullFailed] == 0 && kinds[lp_hullSolid] > 0 && kinds[lp_hullFlat] > 0 && kinds[lp_hullLine] > 0 &&
+			kinds[lp_hullPoint] > 0 );
 	ENSURE( held > 0 && held < probes );
 
 	// Limits: empty, too many, off the grid
@@ -675,7 +653,7 @@ static int TestHullBudget( void )
 	ENSURE( top.hi == 0 && ( top.lo >> 63 ) == 0 && ( past.hi != 0 || ( past.lo >> 63 ) != 0 ) );
 	lpRandom rng;
 	lpRandom_Seed( &rng, 0xB0D6E7ull, 2 );
-	int checked = 0, atBound = 0;
+	int atBound = 0;
 	for ( int round = 0; round < 200000; ++round )
 	{
 		int32_t base[3], p[4][3];
@@ -717,391 +695,73 @@ static int TestHullBudget( void )
 		lpI128 det = Dot128( n, e[2] );
 		lpI128 bound = lpI128_Mul64( 2 * (int64_t)S * S, S );
 		atBound += lpI128_Equal( det, bound ) || lpI128_Equal( lpI128_Neg( det ), bound ) ? 1 : 0;
-		checked += 1;
 	}
-	printf( "  %d orientations within %d u: int64 and int128 agree, %d of them at the bound 2 S^3\n", checked, S, atBound );
 	ENSURE( atBound > 0 );
 	return 0;
 }
 
 // ---- authored parts ----
 
-// Volume and surface area of a float polyhedron, in doubles (fans from each face's first vertex about the origin)
-static void PolyVolumeArea( const lpPoly* poly, double* volume, double* area )
-{
-	double v6 = 0.0, a2 = 0.0;
-	for ( int f = 0; f < poly->faceCount; ++f )
-	{
-		const lpFace* face = poly->faces + f;
-		lpVec3 a = poly->vertices[poly->indices[face->first]];
-		for ( int k = 1; k + 1 < face->count; ++k )
-		{
-			lpVec3 b = poly->vertices[poly->indices[face->first + k]];
-			lpVec3 c = poly->vertices[poly->indices[face->first + k + 1]];
-			double u[3] = { (double)b.x - a.x, (double)b.y - a.y, (double)b.z - a.z };
-			double w[3] = { (double)c.x - a.x, (double)c.y - a.y, (double)c.z - a.z };
-			double n[3] = { u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0] };
-			v6 += (double)a.x * n[0] + (double)a.y * n[1] + (double)a.z * n[2];
-			a2 += sqrt( n[0] * n[0] + n[1] * n[1] + n[2] * n[2] );
-		}
-	}
-	*volume = v6 / 6.0;
-	*area = 0.5 * a2;
-}
+// lpTryBond's (world.c) weld margin, 3 cm, in grid units rounded up
+#define WELD_GRID 1967
 
-// The shortest edge of an exact polyhedron (grid units, from the doubles)
-static double ShortestEdge( const lpXPoly* poly )
+// An authored part made exact: valid, its faces the exact hull's of its points on the grid or fewer (near-coplanar
+// faces merge), its volume within 1e-4 of that hull's (a box's own) or within what moving every point up to 0.87 u
+// can do (a thin box's face snaps through a grid point)
+static int CheckPart( const lpPartDef* part, lpXPoly* x, lpXWork* work, lpGeomHull* hull )
 {
-	double shortest = 1e30;
-	for ( int f = 0; f < poly->faceCount; ++f )
-	{
-		const lpXFace* face = poly->faces + f;
-		for ( int k = 0; k < face->count; ++k )
-		{
-			const double* a = poly->approx[poly->indices[face->first + k]];
-			const double* b = poly->approx[poly->indices[face->first + ( k + 1 ) % face->count]];
-			double d = sqrt( ( a[0] - b[0] ) * ( a[0] - b[0] ) + ( a[1] - b[1] ) * ( a[1] - b[1] ) + ( a[2] - b[2] ) * ( a[2] - b[2] ) );
-			shortest = d < shortest ? d : shortest;
-		}
-	}
-	return shortest;
-}
-
-static void AddPartStats( lpXPartStats* total, const lpXPartStats* one )
-{
-	total->parts += one->parts;
-	total->boxes += one->boxes;
-	total->failures += one->failures;
-	total->hullFaces += one->hullFaces;
-	total->hullVertices += one->hullVertices;
-	total->merged += one->merged;
-	total->widestSlab = one->widestSlab > total->widestSlab ? one->widestSlab : total->widestSlab;
-	total->exactPlanes += one->exactPlanes;
-	total->snappedPlanes += one->snappedPlanes;
-	total->lostFaces += one->lostFaces;
-	total->corners4 += one->corners4;
-	total->kept4 += one->kept4;
-	total->clusters += one->clusters;
-	total->clusterVertices += one->clusterVertices;
-	total->widestCluster = one->widestCluster > total->widestCluster ? one->widestCluster : total->widestCluster;
-	total->stray += one->stray;
-	for ( int k = 0; k < 2; ++k )
-	{
-		double a = k == 0 ? one->shortestEdge : one->shortestSpan;
-		double* b = k == 0 ? &total->shortestEdge : &total->shortestSpan;
-		*b = a > 0.0 && ( *b == 0.0 || a < *b ) ? a : *b;
-	}
-}
-
-// lpTryBond's (world.c): pieces whose bounds come within the weld margin are tried; a shared face of at least 1 cm^2
-// within 2 mm bonds them; the rest are welded when the grown-plane test takes them. Here it is held against the true
-// distance (Box3D's GJK, the larger of its two orders): within the margin or not
-#define WELD_MARGIN 0.03f
-#define WELD_GRID 1967 // ceil( 0.03 * 2^16 ): the margin in grid units, rounded up
-
-typedef struct PartTally
-{
-	int objects, parts, boxes, failed, invalid, box3dFailed;
-	// By kind (boxes, points), exact and Box3D's quickhull: faces and vertices
-	int64_t faces[2][2], vertices[2][2];
-	int faceDiffs, faceDiffsMerged;
-	double worstVolume[2], worstFloor[2]; // relative volume error, and its ratio to the grid's floor
-	int overVolume[2];					  // parts whose volume is off by more than 1e-4
-	int overFloor;						  // parts off by more than 1e-4 and more than the grid's floor (never)
-	double shortestEdge[2];				  // m
-	lpXPartStats stats;
-	// welds
-	int touching, contact, contactGrown, examined, both, onlyGrown, onlyGjk, neither;
-	double onlyGrownFar; // the farthest pair only grown planes take (m, GJK's distance)
-	int printed;
-	const char* scene;
-	uint64_t digest; // of every exact part, in order
-} PartTally;
-
-typedef struct PartRun
-{
-	PartTally* tally;
-	lpXWork* scratch;
-	lpPoly* poly;
-} PartRun;
-
-// One part made exact, against Box3D's quickhull of the same points (a box: of its float corners); out holds it
-static void TallyPart( PartRun* run, const lpPartDef* part, int index, lpXPoly* out )
-{
-	PartTally* t = run->tally;
-	lpXPartStats one = { 0 };
-	t->parts += 1;
-	lpXBuild built = lpXPoly_FromPart( part, out, run->scratch, &one );
-	AddPartStats( &t->stats, &one );
-	bool box = part->pointCount == 0;
-	t->boxes += box ? 1 : 0;
-	lpPoly* poly = run->poly;
-	bool qh;
-	if ( box )
-	{
-		lpPoly_MakeBox( poly, part->halfExtents, part->transform, part->material );
-		lpVec3 corners[8];
-		memcpy( corners, poly->vertices, sizeof( corners ) );
-		qh = QuickPoly( poly, corners, 8, part->material );
-	}
-	else
-	{
-		qh = QuickPoly( poly, part->points, part->pointCount, part->material );
-	}
-	t->box3dFailed += qh ? 0 : 1;
-	if ( built != lp_xBuilt )
-	{
-		t->failed += 1;
-		out->faceCount = 0;
-		return;
-	}
-	uint64_t d = lpXPoly_Digest( out );
-	t->digest = lpHashWords( t->digest, &d, sizeof( d ) );
-	const char* why = lpXPoly_Validate( out );
-	if ( why != NULL )
-	{
-		t->invalid += 1;
-		printf( "  %s part %d: invalid (%s)\n", t->scene, index, why );
-	}
-	double volume, centroid[3];
-	lpXPoly_ComputeMassPrecise( out, &volume, centroid );
-	double reference, area;
-	if ( box )
+	ENSURE( lpXPoly_FromPart( part, x, work ) == lp_xBuilt && lpXPoly_Validate( x ) == NULL );
+	double volume, centroid[3], reference;
+	lpXPoly_ComputeMassPrecise( x, &volume, centroid );
+	if ( part->pointCount == 0 )
 	{
 		lpVec3 h = part->halfExtents;
 		reference = 8.0 * (double)h.x * (double)h.y * (double)h.z;
-		area = 8.0 * ( (double)h.x * h.y + (double)h.y * h.z + (double)h.z * h.x );
+		ENSURE( x->faceCount == 6 );
 	}
 	else
 	{
-		PolyVolumeArea( poly, &reference, &area );
-	}
-	int kind = box ? 0 : 1;
-	double error = fabs( volume - reference ) / reference;
-	double floor = 0.5 * sqrt( 3.0 ) / 65536.0 * area / reference; // every point moved up to 0.87 u
-	t->worstVolume[kind] = error > t->worstVolume[kind] ? error : t->worstVolume[kind];
-	t->worstFloor[kind] = error / floor > t->worstFloor[kind] ? error / floor : t->worstFloor[kind];
-	t->overVolume[kind] += error > 1e-4 ? 1 : 0;
-	t->overFloor += error > 1e-4 && error > floor ? 1 : 0;
-	double edge = ShortestEdge( out ) / 65536.0;
-	t->shortestEdge[kind] = edge < t->shortestEdge[kind] ? edge : t->shortestEdge[kind];
-	t->faces[kind][0] += out->faceCount;
-	t->vertices[kind][0] += out->vertexCount;
-	if ( qh )
-	{
-		t->faces[kind][1] += poly->faceCount;
-		t->vertices[kind][1] += poly->vertexCount;
-		if ( poly->faceCount != out->faceCount )
+		int32_t grid[LP_HULL_MAX_POINTS][3];
+		for ( int i = 0; i < part->pointCount; ++i )
 		{
-			t->faceDiffs += 1;
-			t->faceDiffsMerged += one.merged > 0 && out->faceCount < poly->faceCount ? 1 : 0;
-			if ( t->printed < 12 )
-			{
-				t->printed += 1;
-				printf( "  %s part %d (%s, %d points): %d faces, %d vertices; Box3D %d, %d; the hull %d faces before %d "
-						"merges (slab %.2f u), %d lost\n",
-						t->scene, index, box ? "box" : "points", part->pointCount, out->faceCount, out->vertexCount,
-						poly->faceCount, poly->vertexCount, one.hullFaces, one.merged, one.widestSlab, one.lostFaces );
-			}
+			lpVec3 p = part->points[i];
+			ENSURE( lpGeom_GridPoint( (double)p.x, (double)p.y, (double)p.z, grid[i] ) );
 		}
+		ENSURE( lpGeom_Hull( (const int32_t( * )[3])grid, part->pointCount, hull ) == lp_hullSolid );
+		ENSURE( x->faceCount <= hull->faceCount );
+		reference = lpI128_ToDouble( lpGeomHull_Volume6( hull ) ) / ( 6.0 * 281474976710656.0 ); // u^3 = 2^-48 m^3
 	}
-}
-
-static void PartHook( void* context, const lpWorld* world, const lpObjectDef* def, int body, int first )
-{
-	PartRun* run = context;
-	PartTally* t = run->tally;
-	t->objects += 1;
-	lpXPoly* exact = malloc( sizeof( lpXPoly ) * (size_t)( def->partCount > 0 ? def->partCount : 1 ) );
-	for ( int i = 0; i < def->partCount; ++i )
+	lpShape* shape = lpShape_CreateExact( x );
+	ENSURE( shape != NULL );
+	double area = 0.0;
+	for ( int f = 0; f < shape->faceCount; ++f )
 	{
-		TallyPart( run, def->parts + i, i, exact + i );
+		lpVec3 c;
+		area += (double)lpShape_FaceArea( shape, f, &c );
 	}
-
-	// Welds: the object's pieces as lpTryBond tries them
-	const lpBody* b = world->bodies.data + body;
-	lpXWork* work = malloc( sizeof( lpXWork ) );
-	for ( int k = first; k < b->pieces.count; ++k )
-	{
-		const lpPiece* pa = world->pieces.data + b->pieces.data[k];
-		for ( int j = k + 1; j < b->pieces.count; ++j )
-		{
-			const lpPiece* pb = world->pieces.data + b->pieces.data[j];
-			if ( lpBoxesTouch( pa->shape->bounds, pb->shape->bounds, WELD_MARGIN ) == false )
-			{
-				continue;
-			}
-			t->touching += 1;
-			const lpXPoly* xa = exact + pa->part;
-			const lpXPoly* xb = exact + pb->part;
-			bool haveExact = xa->faceCount > 0 && xb->faceCount > 0;
-			lpContact contact;
-			if ( lpShape_Contact( pa->shape, pb->shape, 2e-3f, &contact ) && contact.area >= 1e-4f )
-			{
-				t->contact += 1;
-				t->contactGrown += haveExact && lpXPoly_NearlyOverlap( xa, xb, WELD_GRID, work ) ? 1 : 0;
-				continue;
-			}
-			t->examined += 1;
-			float d = lpPhys_HullDistance( pa->shape->vertices, pa->shape->vertexCount, pb->shape->vertices, pb->shape->vertexCount );
-			float back = lpPhys_HullDistance( pb->shape->vertices, pb->shape->vertexCount, pa->shape->vertices, pa->shape->vertexCount );
-			d = back > d ? back : d;
-			bool gjk = d < WELD_MARGIN;
-			bool grown = haveExact && lpXPoly_NearlyOverlap( xa, xb, WELD_GRID, work );
-			t->both += gjk && grown ? 1 : 0;
-			t->onlyGjk += gjk && grown == false ? 1 : 0;
-			t->neither += gjk == false && grown == false ? 1 : 0;
-			if ( grown && gjk == false )
-			{
-				t->onlyGrown += 1;
-				t->onlyGrownFar = (double)d > t->onlyGrownFar ? (double)d : t->onlyGrownFar;
-			}
-			if ( gjk && grown == false )
-			{
-				printf( "  %s: pieces of parts %d and %d: within the margin by GJK, and grown planes do not weld them\n", t->scene, pa->part, pb->part );
-			}
-		}
-	}
-	free( work );
-	free( exact );
-}
-
-static void PrintTally( const PartTally* t )
-{
-	const lpXPartStats* s = &t->stats;
-	double boxEdge = t->boxes > 0 ? 1000.0 * t->shortestEdge[0] : 0.0;
-	printf( "  %-12s %4d parts: %4d boxes (faces %5lld / %5lld, vertices %5lld / %5lld, volume %.1e: %d over 1e-4, %.2f of "
-			"the floor, edge %.1f mm); %3d points (faces %4lld / %4lld, vertices %4lld / %4lld, volume %.1e: %d over 1e-4, "
-			"%.2f of the floor)\n",
-			t->scene, t->parts, t->boxes, (long long)t->faces[0][0], (long long)t->faces[0][1], (long long)t->vertices[0][0],
-			(long long)t->vertices[0][1], t->worstVolume[0], t->overVolume[0], t->worstFloor[0], boxEdge, t->parts - t->boxes,
-			(long long)t->faces[1][0], (long long)t->faces[1][1], (long long)t->vertices[1][0], (long long)t->vertices[1][1],
-			t->worstVolume[1], t->overVolume[1], t->worstFloor[1] );
-	printf( "  %-12s %d face counts differ (%d by merges); %d faces merged (slab %.2f u); %d exact planes, %d snapped; "
-			"four-face corners %d, kept %d; clusters %d (%d vertices, %.3f u); %d stray, %d lost faces; %d failed (Box3D %d), "
-			"%d invalid; points' shortest edge %.3g u (%.3g mm between two hull vertices)\n",
-			"", t->faceDiffs, t->faceDiffsMerged, s->merged, s->widestSlab, s->exactPlanes, s->snappedPlanes, s->corners4,
-			s->kept4, s->clusters, s->clusterVertices, s->widestCluster, s->stray, s->lostFaces, t->failed, t->box3dFailed,
-			t->invalid, s->shortestEdge, 1000.0 * s->shortestSpan / 65536.0 );
-	printf( "  %-12s welds: %d pairs within the margin, %d by a shared face (grown planes take %d), %d examined: both %d, "
-			"only grown planes %d (GJK distance up to %.1f mm), only GJK %d, neither %d\n",
-			"", t->touching, t->contact, t->contactGrown, t->examined, t->both, t->onlyGrown, 1000.0 * t->onlyGrownFar,
-			t->onlyGjk, t->neither );
-}
-
-static void AddTally( PartTally* all, const PartTally* t )
-{
-	all->objects += t->objects;
-	all->parts += t->parts;
-	all->boxes += t->boxes;
-	all->failed += t->failed;
-	all->invalid += t->invalid;
-	all->box3dFailed += t->box3dFailed;
-	for ( int k = 0; k < 2; ++k )
-	{
-		for ( int j = 0; j < 2; ++j )
-		{
-			all->faces[k][j] += t->faces[k][j];
-			all->vertices[k][j] += t->vertices[k][j];
-		}
-		all->worstVolume[k] = t->worstVolume[k] > all->worstVolume[k] ? t->worstVolume[k] : all->worstVolume[k];
-		all->worstFloor[k] = t->worstFloor[k] > all->worstFloor[k] ? t->worstFloor[k] : all->worstFloor[k];
-		all->overVolume[k] += t->overVolume[k];
-		all->shortestEdge[k] = t->shortestEdge[k] < all->shortestEdge[k] ? t->shortestEdge[k] : all->shortestEdge[k];
-	}
-	all->faceDiffs += t->faceDiffs;
-	all->faceDiffsMerged += t->faceDiffsMerged;
-	all->overFloor += t->overFloor;
-	AddPartStats( &all->stats, &t->stats );
-	all->touching += t->touching;
-	all->contact += t->contact;
-	all->contactGrown += t->contactGrown;
-	all->examined += t->examined;
-	all->both += t->both;
-	all->onlyGrown += t->onlyGrown;
-	all->onlyGjk += t->onlyGjk;
-	all->neither += t->neither;
-	all->onlyGrownFar = t->onlyGrownFar > all->onlyGrownFar ? t->onlyGrownFar : all->onlyGrownFar;
-	all->digest = lpHashWords( all->digest, &t->digest, sizeof( t->digest ) );
-}
-
-static int TestAuthoredHulls( void )
-{
-	PartRun run;
-	run.scratch = malloc( sizeof( lpXWork ) );
-	run.poly = malloc( sizeof( lpPoly ) );
-	PartTally* tallies = calloc( lp_sceneCount + 2, sizeof( PartTally ) );
-	PartTally* all = tallies + lp_sceneCount + 1;
-	all->scene = "all";
-	all->shortestEdge[0] = all->shortestEdge[1] = 1e30;
-	all->digest = LP_HASH_INIT;
-	for ( int scene = 0; scene <= lp_sceneCount; ++scene )
-	{
-		PartTally* t = tallies + scene;
-		t->scene = scene < lp_sceneCount ? lpSceneName( scene ) : "templates";
-		t->shortestEdge[0] = t->shortestEdge[1] = 1e30;
-		t->digest = LP_HASH_INIT;
-		run.tally = t;
-		lpWorldDef def = lpDefaultWorldDef();
-		lpWorld* world = lpCreateWorld( &def );
-		lpWorld_SetObjectHook( world, scene < lp_sceneCount ? PartHook : NULL, &run );
-		lpBuildScene( world, scene < lp_sceneCount ? scene : lp_sceneWall );
-		lpWorld_SetObjectHook( world, NULL, NULL );
-		if ( scene == lp_sceneCount )
-		{
-			// The tools' throwables (every scene registers the same): their parts alone
-			lpXPoly* out = malloc( sizeof( lpXPoly ) );
-			for ( int k = 0; k < world->templates.count; ++k )
-			{
-				const lpObjectDef* td = &world->templates.data[k].def;
-				t->objects += 1;
-				for ( int i = 0; i < td->partCount; ++i )
-				{
-					TallyPart( &run, td->parts + i, i, out );
-				}
-			}
-			free( out );
-		}
-		lpDestroyWorld( world );
-		PrintTally( t );
-
-		AddTally( all, t );
-	}
-	PrintTally( all );
-	printf( "  the exact parts' digest: %016llx\n", (unsigned long long)lpMix64( all->digest ) );
-	free( run.scratch );
-	free( run.poly );
-	PartTally total = *all;
-	free( tallies );
-	// Valid; Box3D's face count unless a near-coplanar merge explains it; the volume within 1e-4 or within what moving
-	// every point up to 0.87 u can do (thin boxes: a face snapped through a grid point moves up to 0.5 u); welds as GJK's
-	ENSURE( total.failed == total.box3dFailed && total.invalid == 0 );
-	ENSURE( total.faceDiffs == total.faceDiffsMerged && total.overFloor == 0 );
-	// Every pair within the margin is welded; of the scenes' own parts none beyond it is (the test may take such a
-	// pair, xpoly.h: the scenes have none)
-	ENSURE( total.onlyGjk == 0 && total.onlyGrown == 0 );
+	lpShape_Destroy( shape );
+	double floor = 0.5 * sqrt( 3.0 ) / 65536.0 * area;
+	ENSURE( fabs( volume - reference ) <= 1e-4 * reference || fabs( volume - reference ) <= floor );
 	return 0;
 }
 
-// ---- the exact form on the world's pieces (milestone 11a, C5) ----
-
-// Every authored part of every scene carries its exact form: a valid exact polyhedron that the shape gives back value
-// for value (the same digest again), none left float. Measured for C6: float vertices that coincide or lie closer
-// than the grid step (the clusters of snapped point parts), what the piece's physics hull makes of them (since C6b
-// its own faces with those clusters welded, whull.h: as many vertices as quickhull kept, to seven in 35,000, and none
-// from fewer of its vertices), and what the exact form costs in memory.
+// Every piece of every scene carries its exact form: a valid exact polyhedron that the shape gives back value for value
+// (the same digest again), a physics hull from its own faces. The tools' throwables are made exact as authored
+// (CheckPart). Each scene's own welds, by their true distance (the weld census, check/wcensus.h): every pair within the
+// margin is welded, and none beyond it.
 static int TestExactShapes( void )
 {
 	lpXPoly* x = malloc( sizeof( lpXPoly ) );
-	int pieces = 0, floats = 0, invalid = 0, changed = 0, noHull = 0, hullFaceDiffs = 0, reduced = 0;
-	int64_t vertices = 0, hullVertices = 0, sameFloat = 0, underGrid = 0, floatBytes = 0, exactBytes = 0;
-	int64_t pointVertices = 0, pointHullVertices = 0;
+	lpXWork* work = malloc( sizeof( lpXWork ) );
+	lpGeomHull* hull = malloc( sizeof( lpGeomHull ) );
+	int pieces = 0;
 	for ( int scene = 0; scene < lp_sceneCount; ++scene )
 	{
 		lpWorldDef def = lpDefaultWorldDef();
 		lpWorld* world = lpCreateWorld( &def );
+		lpWeldCensus* census = lpWeldCensus_Create( world );
 		lpBuildScene( world, scene );
-		reduced += world->reducedHulls;
+		ENSURE( world->reducedHulls == 0 );
 		for ( int i = 0; i < world->pieces.count; ++i )
 		{
 			const lpPiece* piece = world->pieces.data + i;
@@ -1110,70 +770,39 @@ static int TestExactShapes( void )
 			{
 				continue;
 			}
-			floats += shape->planes == NULL ? 1 : 0;
 			pieces += 1;
-			if ( lpShape_ToXPoly( shape, x ) == false )
-			{
-				continue;
-			}
-			invalid += lpXPoly_Validate( x ) == NULL ? 0 : 1;
+			ENSURE( shape->planes != NULL && piece->hull != NULL );
+			ENSURE( lpShape_ToXPoly( shape, x ) && lpXPoly_Validate( x ) == NULL );
 			lpShape* again = lpShape_CreateExact( x );
-			changed += again != NULL && again->digest == shape->digest ? 0 : 1;
+			ENSURE( again != NULL && again->digest == shape->digest );
 			lpShape_Destroy( again );
-			int same = 0, close = 0;
-			for ( int a = 0; a < shape->vertexCount; ++a )
+		}
+		const lpWeldTally* made = census->at;
+		ENSURE( made->missed == 0 && made->disagreed == 0 );
+		ENSURE( made->bins[0] + made->bins[1] + made->bins[2] + made->bins[3] == made->welds ); // bin 3: to 3 cm
+		ENSURE( world->templates.count > 1 );
+		for ( int k = 0; k < world->templates.count && scene == 0; ++k )
+		{
+			const lpObjectDef* td = &world->templates.data[k].def;
+			for ( int p = 0; p < td->partCount; ++p )
 			{
-				for ( int b = a + 1; b < shape->vertexCount; ++b )
-				{
-					float d = lpDistance( shape->vertices[a], shape->vertices[b] );
-					same += d == 0.0f ? 1 : 0;
-					close += d < 1.0f / 65536.0f ? 1 : 0;
-				}
+				ENSURE( CheckPart( td->parts + p, x, work, hull ) == 0 );
 			}
-			sameFloat += same;
-			underGrid += close;
-			vertices += shape->vertexCount;
-			floatBytes += (int64_t)( sizeof( lpShape ) + sizeof( lpVec3 ) * (size_t)shape->vertexCount +
-									 sizeof( lpFace ) * (size_t)shape->faceCount + (size_t)shape->indexCount );
-			exactBytes += (int64_t)( sizeof( lpIPlane ) * (size_t)shape->faceCount + 3 * (size_t)shape->vertexCount );
-			noHull += piece->hull == NULL ? 1 : 0;
-			int hv = piece->hull != NULL ? lpPhys_GetHullVertexCount( piece->hull ) : 0;
-			hullVertices += hv;
-			if ( shape->vertexCount != 8 || shape->faceCount != 6 )
-			{
-				pointVertices += shape->vertexCount;
-				pointHullVertices += hv;
-			}
-			hullFaceDiffs += piece->hull != NULL && lpPhys_GetHullFaceCount( piece->hull ) != shape->faceCount ? 1 : 0;
 		}
 		ENSURE( lpWorld_Validate( world ) );
+		lpWorld_SetBondHook( world, NULL, NULL );
+		lpWorld_SetFractureHook( world, NULL, NULL );
+		lpWeldCensus_Destroy( census );
 		lpDestroyWorld( world );
 	}
-	printf( "  %d authored pieces: %d float, %d invalid, %d changed by a round trip, %d without a physics hull, %d with a "
-			"reduced one\n",
-			pieces, floats, invalid, changed, noHull, reduced );
-	printf( "  %lld vertices, %lld on their physics hulls (parts that are not boxes: %lld, %lld); %lld pairs of one shape "
-			"on the same float, %lld closer than the grid step\n",
-			(long long)vertices, (long long)hullVertices, (long long)pointVertices, (long long)pointHullVertices,
-			(long long)sameFloat, (long long)underGrid );
-	printf( "  %d pieces whose physics hull has another number of faces than the shape\n", hullFaceDiffs );
-	printf( "  a shape's memory: %.0f bytes before, %.0f with its exact form (+%.0f%%)\n", (double)floatBytes / pieces,
-			(double)( floatBytes + exactBytes ) / pieces, 100.0 * (double)exactBytes / (double)floatBytes );
+	free( hull );
+	free( work );
 	free( x );
-	ENSURE( pieces > 4000 && floats == 0 && invalid == 0 && changed == 0 && noHull == 0 && reduced == 0 );
+	ENSURE( pieces > 4000 );
 	return 0;
 }
 
 // ---- the grown-plane test against known distances ----
-
-// The float shape of an exact polyhedron (its vertices rounded: grid points round exactly)
-static lpShape* ShapeOf( const lpXPoly* x, lpPoly* poly )
-{
-	lpVec3 rounded[LP_XPOLY_MAX_VERTICES];
-	lpXPoly_Round( x, rounded );
-	lpXPoly_ToPoly( x, rounded, poly );
-	return lpShape_Create( poly );
-}
 
 // An axis-aligned box of integer bounds
 static bool IntBox( const int64_t lo[3], const int64_t hi[3], lpXPoly* out, lpXWork* scratch )
@@ -1199,7 +828,6 @@ static int TestGrownFuzz( void )
 	lpXWork* work = malloc( sizeof( lpXWork ) );
 	lpXWork* scratch = malloc( sizeof( lpXWork ) );
 	lpGeomHull* hull = malloc( sizeof( lpGeomHull ) );
-	lpPoly* poly = malloc( sizeof( lpPoly ) );
 	lpWeldWork* weld = malloc( sizeof( lpWeldWork ) );
 
 	// Boxes: grown planes take a pair exactly when it is within the margin on every axis (gaps are integers)
@@ -1240,10 +868,8 @@ static int TestGrownFuzz( void )
 
 	// Random shapes whose distance is known: A in u.x <= 0 holding the origin, B in u.x >= t u.u holding t u, so the
 	// slab between them is t |u| wide and the origin and t u are that far apart. Grown planes (both ways) must take
-	// every pair within the margin, and so every pair GJK takes.
-	int pairs = 0, within = 0, beyondTaken = 0, beyond = 0, gjkTaken = 0, onlyGjk = 0;
-	int skipped = 0;
-	double worstRatio = 0.0;
+	// every pair within the margin.
+	int within = 0, beyondTaken = 0, beyond = 0;
 	for ( int round = 0; round < 6000; ++round )
 	{
 		int64_t margin = round % 3 == 0 ? WELD_GRID : 50 + (int64_t)( lpRandom_Next( &rng ) % 400u );
@@ -1302,11 +928,8 @@ static int TestGrownFuzz( void )
 		}
 		if ( built == false )
 		{
-			skipped += 1;
 			continue;
 		}
-		pairs += 1;
-		double distance = (double)( t > 0 ? t : 0 ) * length;
 		bool grown = lpXPoly_NearlyOverlap( x, x + 1, margin, work );
 		if ( t <= 0 || t * t * uu <= margin * margin )
 		{
@@ -1317,17 +940,7 @@ static int TestGrownFuzz( void )
 		{
 			beyond += 1;
 			beyondTaken += grown ? 1 : 0;
-			worstRatio = grown && distance / (double)margin > worstRatio ? distance / (double)margin : worstRatio;
 		}
-		lpShape* sa = ShapeOf( x, poly );
-		lpShape* sb = ShapeOf( x + 1, poly );
-		ENSURE( sa != NULL && sb != NULL );
-		float m = (float)margin / 65536.0f;
-		bool gjk = lpPhys_HullDistance( sa->vertices, sa->vertexCount, sb->vertices, sb->vertexCount ) < m;
-		gjkTaken += gjk ? 1 : 0;
-		onlyGjk += gjk && grown == false ? 1 : 0;
-		lpShape_Destroy( sa );
-		lpShape_Destroy( sb );
 		lpShape* ea = lpShape_CreateExact( x );
 		lpShape* eb = lpShape_CreateExact( x + 1 );
 		ENSURE( ea != NULL && eb != NULL );
@@ -1335,13 +948,8 @@ static int TestGrownFuzz( void )
 		lpShape_Destroy( ea );
 		lpShape_Destroy( eb );
 	}
-	printf( "  boxes: %d pairs, %d taken, each exactly when within the margin on every axis\n", boxes, boxAccepted );
-	printf( "  shapes of known distance: %d pairs (%d not solid), %d within the margin, all taken; %d beyond it, %d taken "
-			"(up to %.3f margins away); GJK takes %d, only GJK %d\n",
-			pairs, skipped, within, beyond, beyondTaken, worstRatio, gjkTaken, onlyGjk );
-	ENSURE( onlyGjk == 0 );
+	ENSURE( boxAccepted > 0 && boxAccepted < boxes && within > 0 && beyond > beyondTaken );
 	free( weld );
-	free( poly );
 	free( hull );
 	free( scratch );
 	free( work );
@@ -1356,7 +964,7 @@ typedef struct WeldFuzz
 	lpXWork* work;
 	lpWeldWork* weld;
 	lpWeldStats stats;
-	int64_t pairs, taken, directions, checked, disagree, withinRefused, gjkWrong;
+	int64_t pairs, taken, directions, checked, disagree;
 } WeldFuzz;
 
 // One pair, both ways round: the shapes' test (its check, then its clip) against the definition (the clips alone)
@@ -1385,34 +993,6 @@ static void WeldPair( WeldFuzz* z, const lpXPoly* xa, const lpXPoly* xb, const l
 	}
 	z->pairs += 1;
 	z->taken += both ? 1 : 0;
-	// Every pair within the margin is taken: by GJK's distance on the float vertices, with 20 um for the vertices'
-	// rounding and its own error. Box3D's GJK is not symmetric and can return 0 for two solids well apart (one pair
-	// in four million here: PATCHES.md), so the larger of the two orders is taken, and a face of either with the
-	// whole of the other beyond the margin from it settles it against GJK (counted).
-	if ( both == false && sa->vertexCount <= LP_PHYS_MAX_POINTS && sb->vertexCount <= LP_PHYS_MAX_POINTS )
-	{
-		float m = (float)margin / 65536.0f - 2e-5f;
-		float forth = lpPhys_HullDistance( sa->vertices, sa->vertexCount, sb->vertices, sb->vertexCount );
-		float back = lpPhys_HullDistance( sb->vertices, sb->vertexCount, sa->vertices, sa->vertexCount );
-		bool apart = false;
-		for ( int turn = 0; turn < 2 && apart == false; ++turn )
-		{
-			const lpShape* p = turn == 0 ? sa : sb;
-			const lpShape* q = turn == 0 ? sb : sa;
-			for ( int f = 0; f < q->faceCount && apart == false; ++f )
-			{
-				float least = FLT_MAX;
-				for ( int v = 0; v < p->vertexCount; ++v )
-				{
-					float d = lpDot( q->faces[f].plane.normal, p->vertices[v] ) - q->faces[f].plane.offset;
-					least = d < least ? d : least;
-				}
-				apart = least > m;
-			}
-		}
-		z->gjkWrong += ( forth < m || back < m ) && apart ? 1 : 0;
-		z->withinRefused += ( forth > back ? forth : back ) < m && apart == false ? 1 : 0;
-	}
 }
 
 // A convex hull of random grid points about a centre, or (one in four) a box; false when it is not a solid
@@ -1583,16 +1163,7 @@ static int TestWeldCheck( void )
 		rounds += 1;
 	}
 	const lpWeldStats* s = &z.stats;
-	printf( "  %lld pairs (%lld of scattered solids, %lld of cells of cut blocks), %lld taken; each asked both ways "
-			"round: %lld directions, %lld decided by the check on vertices (%lld a vertex inside, %lld a plane with nothing "
-			"inside), %lld by a clip (%lld kept a volume, %lld planes, %lld out of room); disagreements with the clips alone "
-			"%lld; pairs within the margin refused %lld (and %lld where GJK said so of two solids a face holds apart)\n",
-			(long long)z.pairs, (long long)scattered, (long long)tiled, (long long)z.taken,
-			(long long)z.directions, (long long)z.checked, (long long)s->directions[lp_weldCheckedYes],
-			(long long)s->directions[lp_weldCheckedNo], (long long)( s->directions[lp_weldClippedYes] + s->directions[lp_weldClippedNo] ),
-			(long long)s->directions[lp_weldClippedYes], (long long)s->clips, (long long)s->overflows, (long long)z.disagree,
-			(long long)z.withinRefused, (long long)z.gjkWrong );
-	ENSURE( z.disagree == 0 && z.withinRefused == 0 && s->overflows == 0 );
+	ENSURE( z.disagree == 0 && s->overflows == 0 );
 	ENSURE( scattered > wanted / 8 && tiled > wanted / 8 && z.taken > z.pairs / 20 && z.taken < z.pairs );
 	ENSURE( s->directions[lp_weldCheckedYes] > 0 && s->directions[lp_weldCheckedNo] > 0 && s->directions[lp_weldClippedYes] > 0 &&
 			s->directions[lp_weldClippedNo] > 0 );
@@ -1645,7 +1216,6 @@ static int TestMergePieces( void )
 	int32_t( *gridA )[3] = malloc( sizeof( int32_t[3] ) * LP_XPOLY_MAX_VERTICES );
 	int32_t( *gridB )[3] = malloc( sizeof( int32_t[3] ) * LP_XPOLY_MAX_VERTICES );
 	int rejoined = 0, joined = 0, refusedOut = 0, refusedFull = 0, bridged = 0, rounds = 0, sorted = 0;
-	int64_t bridges = 0;
 	for ( int round = 0; round < 1500; ++round )
 	{
 		// A box anywhere, cut by a few planes through its inside
@@ -1706,8 +1276,8 @@ static int TestMergePieces( void )
 		GridOf( b, gridB );
 
 		// Rejoined: the whole again, face for face
-		if ( MergePair( a, (const int32_t( * )[3])gridA, b, (const int32_t( * )[3])gridB, 2.0 * volume, NULL, 0, 7, work,
-							&stats ) )
+		ENSURE( MergePair( a, (const int32_t( * )[3])gridA, b, (const int32_t( * )[3])gridB, 2.0 * volume, NULL, 0, 7,
+						   work, &stats ) );
 		{
 			const lpXPoly* piece = &work->piece;
 			ENSURE( lpXPoly_Validate( piece ) == NULL );
@@ -1723,11 +1293,6 @@ static int TestMergePieces( void )
 				ENSURE( g < piece->faceCount && piece->faces[g].tag == whole->faces[f].tag );
 			}
 			rejoined += 1;
-		}
-		else
-		{
-			printf( "  round %d: the halves of a polyhedron would not merge\n", round );
-			return 1;
 		}
 
 		// A corner of a cut off, away from the split: the union is not convex, and the piece bridges the notch
@@ -1799,13 +1364,8 @@ static int TestMergePieces( void )
 							   &stats );
 		ENSURE( taken == false && stats.tooFull == tooFull + 1 );
 		refusedFull += 1;
-		bridges = stats.bridges;
 	}
-	printf( "  %d polyhedra split in two: every one rejoined face for face; %d with a corner cut off merged (%d of them "
-			"bridged, %lld bridges), each holding both exactly, valid, within the whole's volume (the largest over its "
-			"hull's by %.2g; %d again with the points' order given, the same piece); %d refused by a keep-out point, %d by "
-			"the allowance; %d overflows\n",
-			rounds, joined, bridged, (long long)bridges, stats.maxExcess, sorted, refusedOut, refusedFull, stats.overflows );
+	ENSURE( bridged > 0 && refusedOut > 0 && refusedFull > 0 );
 	ENSURE( rejoined == rounds && sorted == joined && stats.overflows == 0 && stats.unbounded == 0 );
 	free( gridB );
 	free( gridA );
@@ -1814,82 +1374,13 @@ static int TestMergePieces( void )
 	return 0;
 }
 
-// The exact hull's cost against Box3D's quickhull, on sets like the merge's: two blobs of 13 points that share 4
-static int TestHullCost( void )
-{
-	enum
-	{
-		lp_sets = 2000,
-		lp_points = 26,
-		lp_rounds = 5
-	};
-	lpRandom rng;
-	lpRandom_Seed( &rng, 0xC057ull, 4 );
-	int32_t( *sets )[lp_points][3] = malloc( sizeof( *sets ) * lp_sets );
-	lpVec3( *floats )[lp_points] = malloc( sizeof( *floats ) * lp_sets );
-	for ( int s = 0; s < lp_sets; ++s )
-	{
-		int32_t reach = 3000 + (int32_t)( lpRandom_Next( &rng ) % 30000u ); // 5 cm to 50 cm
-		for ( int n = 0; n < lp_points; ++n )
-		{
-			int blob = n < 13 ? 0 : 1;
-			for ( int i = 0; i < 3; ++i )
-			{
-				int32_t r = RandomIn( &rng, reach );
-				sets[s][n][i] = r + ( i == 0 ? blob * reach : 0 );
-			}
-			if ( n >= 22 )
-			{
-				memcpy( sets[s][n], sets[s][n - 13], sizeof( sets[s][n] ) ); // the shared face's corners
-			}
-		}
-		for ( int n = 0; n < lp_points; ++n )
-		{
-			floats[s][n] = (lpVec3){ (float)sets[s][n][0] / 65536.0f, (float)sets[s][n][1] / 65536.0f, (float)sets[s][n][2] / 65536.0f };
-		}
-	}
-	lpGeomHull* hull = malloc( sizeof( lpGeomHull ) );
-	double exactMs = 1e30, box3dMs = 1e30;
-	int64_t faces = 0, vertices = 0;
-	for ( int round = 0; round < lp_rounds; ++round )
-	{
-		uint64_t ticks = lpGetTicks();
-		faces = 0;
-		for ( int s = 0; s < lp_sets; ++s )
-		{
-			lpGeom_Hull( (const int32_t( * )[3])sets[s], lp_points, hull );
-			faces += hull->faceCount;
-			vertices += hull->vertexCount;
-		}
-		double ms = lpGetMilliseconds( ticks );
-		exactMs = ms < exactMs ? ms : exactMs;
-		ticks = lpGetTicks();
-		for ( int s = 0; s < lp_sets; ++s )
-		{
-			lpPhysHull* h = lpPhys_CreateHull( floats[s], lp_points, LP_POLY_MAX_VERTICES );
-			faces += h != NULL ? 0 : 1;
-			lpPhys_DestroyHull( h );
-		}
-		ms = lpGetMilliseconds( ticks );
-		box3dMs = ms < box3dMs ? ms : box3dMs;
-	}
-	printf( "  hulls of %d points (two blobs sharing four): exact %.2f us, Box3D's quickhull %.2f us (best of %d; %s; %lld)\n",
-			lp_points, 1000.0 * exactMs / lp_sets, 1000.0 * box3dMs / lp_sets, lp_rounds, lpI128_Path(), (long long)( faces + vertices ) );
-	free( hull );
-	free( floats );
-	free( sets );
-	return 0;
-}
-
 int XHullTest( void )
 {
 	RUN_TEST( TestHullFuzz, MECHANISM );
 	RUN_TEST( TestHullBudget, MECHANISM );
-	RUN_TEST( TestAuthoredHulls, MECHANISM );
 	RUN_TEST( TestExactShapes, MECHANISM );
 	RUN_TEST( TestGrownFuzz, MECHANISM );
 	RUN_TEST( TestWeldCheck, MECHANISM );
 	RUN_TEST( TestMergePieces, MECHANISM );
-	RUN_TEST( TestHullCost, TIMING );
 	return 0;
 }

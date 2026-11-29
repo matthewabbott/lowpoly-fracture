@@ -944,7 +944,7 @@ static int lpAddDetonator( lpWorld* w, const lpDetonatorDef* def )
 static const char* lpMakePartShape( const lpPartDef* part, lpXPoly* exact, lpVec3* extents, lpShape** shape )
 {
 	*shape = NULL;
-	lpXBuild built = lpXPoly_FromPart( part, exact, (lpXWork*)( exact + 1 ), NULL );
+	lpXBuild built = lpXPoly_FromPart( part, exact, (lpXWork*)( exact + 1 ) );
 	if ( built == lp_xUnbounded || built == lp_xBadPlane )
 	{
 		return "it reaches past 128 m from its object's origin, or is not finite (an object spans +-128 m in its own "
@@ -1217,17 +1217,7 @@ int lpCreateObjectFrom( lpWorld* w, const lpObjectDef* def, const lpTemplate* fr
 	{
 		lpMarkDirty( w, bodyIndex ); // one stress check, so a structure that cannot stand comes down
 	}
-	if ( w->objectHook != NULL )
-	{
-		w->objectHook( w->objectHookContext, w, def, bodyIndex, first );
-	}
 	return bodyIndex;
-}
-
-void lpWorld_SetObjectHook( lpWorld* world, lpObjectHook* fn, void* context )
-{
-	world->objectHook = fn;
-	world->objectHookContext = context;
 }
 
 void lpWorld_AddImpact( lpWorld* w, const lpImpactDef* impact )

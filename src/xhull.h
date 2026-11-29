@@ -202,41 +202,18 @@ int lpGeom_Orient( const int32_t a[3], const int32_t b[3], const int32_t c[3], c
 // becomes a cluster of up to d - 2 vertices a tiny distance apart unless every snapped face through it is anchored
 // there. Anchors are chosen for that, as a weighted independent set (a face has one anchor): greedily, the vertex
 // saving the most (d - 3) per vertex it blocks first, the lowest index on ties; a face left over is anchored at its
-// vertex of most faces. The clusters left are counted. Prisms, frustums and boxes have three faces a corner and none; a
-// triangulated hull (a rock) keeps about one vertex in four.
+// vertex of most faces. Prisms, frustums and boxes have three faces a corner and no clusters; a triangulated hull (a
+// rock) keeps about one vertex in four.
 
 #define LP_XPART_FLAT 4.0 // grid units: the slab near-coplanar faces merge within
 
-typedef struct lpXPartStats
-{
-	int parts;
-	int boxes;
-	int failures;		// parts that made no polyhedron (counted, as lpCreateObject skips them)
-	int hullFaces;		// the exact hulls' faces
-	int hullVertices;
-	int merged;			// faces merged into a near-coplanar neighbour
-	double widestSlab;	// the thickest merged face's slab (grid units)
-	int exactPlanes;	// faces on their exact plane
-	int snappedPlanes;	// faces snapped through an anchor
-	int lostFaces;		// faces whose plane did not bound the polyhedron
-	int corners4;		// hull vertices of four faces or more
-	int kept4;			// of those, every face through it: one vertex
-	int clusters;		// hull vertices that became several
-	int clusterVertices; // the vertices they became
-	double widestCluster; // the largest distance between two vertices of one cluster (grid units)
-	int stray;			// vertices of the polyhedron at no hull vertex (topology the snap changed)
-	double shortestEdge;  // grid units, of any part (0: none yet): inside a cluster, a tiny fraction of a unit
-	double shortestSpan;  // the shortest edge between vertices at two different hull vertices
-} lpXPartStats;
-
-// The points (object frame, metres) made exact as above, with material on every face and LP_TAG_EXTERIOR. Counted into
-// stats (NULL: not counted). lp_xEmpty also for points that make no solid (flat, a line, a point); lp_xBadPlane for a
+// The points (object frame, metres) made exact as above, with material on every face and LP_TAG_EXTERIOR.
+// lp_xEmpty also for points that make no solid (flat, a line, a point); lp_xBadPlane for a
 // point off the grid; lp_xOverflow for more than LP_HULL_MAX_POINTS points or a polyhedron past xpoly's limits.
-lpXBuild lpXPoly_FromPoints( const lpVec3* points, int count, uint8_t material, lpXPoly* out, lpXWork* work,
-							 lpXPartStats* stats );
+lpXBuild lpXPoly_FromPoints( const lpVec3* points, int count, uint8_t material, lpXPoly* out, lpXWork* work );
 
 // A part as lpCreateObject makes it: a box by lpXPoly_MakeBox, points by lpXPoly_FromPoints
-lpXBuild lpXPoly_FromPart( const lpPartDef* part, lpXPoly* out, lpXWork* work, lpXPartStats* stats );
+lpXBuild lpXPoly_FromPart( const lpPartDef* part, lpXPoly* out, lpXWork* work );
 
 // The polyhedron of a hull's exact faces, when every face's primitive normal fits an lpIPlane (points less than about
 // 4.4 cm apart always do; so do faces on simple slopes): lp_xBadPlane otherwise. Its vertices are the hull's, exactly.

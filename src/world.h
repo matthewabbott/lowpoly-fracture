@@ -610,9 +610,6 @@ typedef struct lpHashCache
 	uint64_t pieceSum;
 } lpHashCache;
 
-// What sees each object lpCreateObject makes (lpWorld_SetObjectHook)
-typedef void lpObjectHook( void* context, const lpWorld* world, const lpObjectDef* def, int body, int first );
-
 struct lpWorld
 {
 	lpWorldDef def; // def.materials and def.joints point at the world's own copies below
@@ -707,8 +704,6 @@ struct lpWorld
 	lpBondHook* bondHook; // lpWorld_SetBondHook
 	void* bondHookContext;
 	lpWeldWork* weldWork; // room for the exact weld test, made when first needed
-	lpObjectHook* objectHook; // lpWorld_SetObjectHook
-	void* objectHookContext;
 
 	uint64_t tick;
 	float lastTimeStep; // of the last physics step, to turn contact impulses into forces
@@ -801,11 +796,6 @@ void lpWorld_SetFractureHook( lpWorld* world, lpFractureHook* fn, void* context 
 // For tools (check/wcensus.h): fn( context, world, tried ) sees every pair lpTryBond tries, once it is decided; NULL
 // removes it
 void lpWorld_SetBondHook( lpWorld* world, lpBondHook* fn, void* context );
-// For tools (tests of milestone 11a's authored parts; world.c): fn( context, world, def, body, first ) sees every object
-// lpCreateObject makes, once its pieces are attached and bonded: the def as given (its parts in the object frame), its
-// body, and where its pieces start in that body's piece list (each from there on names its part, lpPiece.part; a part
-// that made no piece has none). NULL removes it. It must not change the world.
-void lpWorld_SetObjectHook( lpWorld* world, lpObjectHook* fn, void* context );
 // Commands (command.c): the current tick's, as the step begins; templates freed with the world
 void lpApplyCommands( lpWorld* w );
 // The state hash (hash.c): every category's sum of element hashes, recomputed whole

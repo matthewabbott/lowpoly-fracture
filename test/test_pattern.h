@@ -24,8 +24,8 @@ static inline lpFractureJob* PatternJob( const lpFractureInput* input, lpPoly* m
 	const lpPoly* parent = input->parent;
 	lpXPoly* exact = malloc( sizeof( lpXPoly ) + sizeof( lpXWork ) );
 	lpShape* shape = NULL;
-	lpXBuild built =
-		lpXPoly_FromPoints( parent->vertices, parent->vertexCount, parent->faces[0].material, exact, (lpXWork*)( exact + 1 ), NULL );
+	lpXWork* work = (lpXWork*)( exact + 1 );
+	lpXBuild built = lpXPoly_FromPoints( parent->vertices, parent->vertexCount, parent->faces[0].material, exact, work );
 	if ( built == lp_xBuilt )
 	{
 		shape = lpShape_CreateExact( exact );

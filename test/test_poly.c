@@ -114,7 +114,7 @@ static lpShape* ExactShape( const lpVec3* points, int count )
 {
 	lpXPoly* exact = malloc( sizeof( lpXPoly ) + sizeof( lpXWork ) );
 	lpShape* shape = NULL;
-	if ( lpXPoly_FromPoints( points, count, 0, exact, (lpXWork*)( exact + 1 ), NULL ) == lp_xBuilt )
+	if ( lpXPoly_FromPoints( points, count, 0, exact, (lpXWork*)( exact + 1 ) ) == lp_xBuilt )
 	{
 		shape = lpShape_CreateExact( exact );
 	}
