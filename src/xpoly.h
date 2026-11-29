@@ -51,13 +51,7 @@ typedef struct lpXPoly
 typedef struct lpXClipStats
 {
 	int64_t clips;
-	int64_t cut;
-	int64_t empty;
 	int64_t overflows; // out of vertices, faces or indices: the clip did nothing
-	int64_t touching;  // cuts with a vertex exactly on the plane (kept, and joining the cap)
-	int64_t classifications;
-	int64_t vertices; // made where an edge crosses the plane
-	int64_t repicked; // kept vertices whose triple lost a face
 } lpXClipStats;
 
 void lpXPoly_Copy( lpXPoly* out, const lpXPoly* in );
@@ -75,9 +69,8 @@ void lpXPoly_Copy( lpXPoly* out, const lpXPoly* in );
 
 typedef struct lpXPool
 {
-	int count;		 // vertices in use
-	int base;		 // the first `base` outlive every cell made from them
-	int compactions; // lpXPool_Reserve's moves since the pool was last loaded
+	int count; // vertices in use
+	int base;  // the first `base` outlive every cell made from them
 	lpIVertex vertices[LP_XPOOL_CAPACITY];
 	double approx[LP_XPOOL_CAPACITY][3]; // as lpXPoly's
 } lpXPool;

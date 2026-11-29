@@ -115,7 +115,6 @@ static lpClipResult lpXClipTopology( const lpXClipIn* in, const int8_t* side, co
 	if ( stats != NULL )
 	{
 		stats->clips += 1;
-		stats->classifications += vertexCount;
 	}
 
 	// Nothing outside (a vertex, an edge or a face may lie in the plane): the closed half-space holds it all. Nothing
@@ -126,10 +125,6 @@ static lpClipResult lpXClipTopology( const lpXClipIn* in, const int8_t* side, co
 	}
 	if ( insideCount == 0 )
 	{
-		if ( stats != NULL )
-		{
-			stats->empty += 1;
-		}
 		return lp_clipEmpty;
 	}
 
@@ -385,7 +380,6 @@ static lpClipResult lpXClipTopology( const lpXClipIn* in, const int8_t* side, co
 
 	// Kept vertices' triples in the new face indices; one that lost a face lay on the plane, and takes the cap and the
 	// faces of its two cap edges, whose planes meet only there
-	int repicked = 0;
 	for ( int v = 0; v < keptCount; ++v )
 	{
 		uint8_t* t = triples[v];
@@ -406,7 +400,6 @@ static lpClipResult lpXClipTopology( const lpXClipIn* in, const int8_t* side, co
 		t[0] = (uint8_t)cap;
 		t[1] = (uint8_t)capFaces[v][0];
 		t[2] = (uint8_t)capFaces[v][1];
-		repicked += 1;
 	}
 
 	// Chain the cap from its lowest vertex
@@ -452,13 +445,6 @@ static lpClipResult lpXClipTopology( const lpXClipIn* in, const int8_t* side, co
 	out->keptCount = keptCount;
 	out->crossCount = crossings.count;
 	result = lp_clipCut;
-	if ( stats != NULL )
-	{
-		stats->cut += 1;
-		stats->touching += insideCount + outsideCount < vertexCount ? 1 : 0;
-		stats->vertices += crossings.count;
-		stats->repicked += repicked;
-	}
 
 done:
 	if ( stats != NULL && result == lp_clipOverflow )
@@ -532,7 +518,6 @@ void lpXPool_Load( lpXPool* pool, const lpXPoly* poly, lpXCell* cell )
 	memcpy( pool->approx, poly->approx, sizeof( poly->approx[0] ) * vertexCount );
 	pool->count = poly->vertexCount;
 	pool->base = poly->vertexCount;
-	pool->compactions = 0;
 	cell->vertexCount = poly->vertexCount;
 	cell->faceCount = poly->faceCount;
 	cell->indexCount = poly->indexCount;
@@ -571,7 +556,6 @@ void lpXPool_Reserve( lpXPool* pool, lpXCell* cell )
 		to += 1;
 	}
 	pool->count = to;
-	pool->compactions += 1;
 }
 
 lpClipResult lpXCell_Clip( const lpXCell* in, lpXPool* pool, const lpIPlane* plane, uint8_t material, int32_t tag, lpXCell* out,
@@ -687,7 +671,6 @@ static void lpXMakeRange( lpXPool* pool, lpXCell* cell )
 	cell->indexCount = 24;
 	pool->count = 8;
 	pool->base = 0;
-	pool->compactions = 0;
 }
 
 lpXBuild lpXPoly_FromPlanes( const lpIPlane* planes, const uint8_t* materials, const int32_t* tags, int count, lpXPoly* out,
@@ -1027,7 +1010,6 @@ static void lpXPool_LoadShape( lpXPool* pool, const lpShape* shape, const lpIVer
 	memcpy( pool->approx, approx, sizeof( approx[0] ) * vertexCount );
 	pool->count = shape->vertexCount;
 	pool->base = shape->vertexCount;
-	pool->compactions = 0;
 	cell->vertexCount = shape->vertexCount;
 	cell->faceCount = shape->faceCount;
 	cell->indexCount = shape->indexCount;
