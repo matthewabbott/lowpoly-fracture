@@ -25,6 +25,7 @@ typedef struct StandReport
 	float sink;		   // how far the torso settled below where it was built, m
 	float tilt;		   // worst tilt over the last half, radians
 	float torqueShare; // peak motor torque over its cap after the first second (the landing)
+	float gap;		   // worst distance between a hinge's two ends after the first second, m
 	int worstJoint;
 	int asleepTick;	   // first tick the torso slept (-1: never)
 	float speed;	   // of the torso at the end
@@ -53,6 +54,11 @@ static StandReport Stand( int subSteps, int ticks, float drop )
 		for ( int i = 0; i < lpWorld_GetLinkCapacity( s.world ); ++i )
 		{
 			lpLinkState st = lpWorld_GetLinkState( s.world, i );
+			if ( t >= 60 && st.alive && st.type == lp_linkHinge )
+			{
+				// Each end is placed by its own body (link.c), so their distance is the joint's gap
+				r.gap = fmaxf( r.gap, lpLength( lpSubPos( st.pointB, st.pointA ) ) );
+			}
 			float share = st.alive && st.motorCap > 0.0f ? st.motorTorque / st.motorCap : 0.0f;
 			if ( t >= 60 && share > r.torqueShare )
 			{
@@ -73,7 +79,7 @@ static StandReport Stand( int subSteps, int ticks, float drop )
 }
 
 // Box3D holds a 3.6 t mech on 18 servos at 4 substeps: built resting on the ground or dropped 5 cm, it settles within
-// 3 cm, level, its servos under 70%, and falls asleep (R1's words)
+// 3 cm, level, its servos under 70%, no joint gaping over 1 cm, and falls asleep (R1's words)
 static int TestKitStands( void )
 {
 	int subSteps[3] = { 4, 4, 8 };
@@ -81,12 +87,13 @@ static int TestKitStands( void )
 	for ( int k = 0; k < 3; ++k )
 	{
 		StandReport r = Stand( subSteps[k], 600, drops[k] );
-		printf( "  %d substeps, dropped %.2f m: sag %.3f m, tilt %.2f deg, torque/cap %.2f (joint %d) after 1 s, asleep at tick %d\n",
-				subSteps[k], drops[k], r.sink - drops[k], r.tilt * 57.29578f, r.torqueShare, r.worstJoint, r.asleepTick );
+		printf( "  %d substeps, dropped %.2f m: sag %.3f m, tilt %.2f deg, torque/cap %.2f (joint %d), worst gap %.4f m after 1 s, "
+				"asleep at tick %d\n",
+				subSteps[k], drops[k], r.sink - drops[k], r.tilt * 57.29578f, r.torqueShare, r.worstJoint, r.gap, r.asleepTick );
 		ENSURE( r.valid );
 		ENSURE( r.sink - drops[k] < 0.03f && r.tilt < 0.0175f && r.speed < 0.001f );
 		ENSURE( r.asleepTick >= 0 && r.asleepTick < 240 );
-		ENSURE( r.torqueShare < 0.7f );
+		ENSURE( r.torqueShare < 0.7f && r.gap < 0.01f );
 	}
 	return 0;
 }
