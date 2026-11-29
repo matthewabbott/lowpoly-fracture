@@ -51,7 +51,7 @@ static int lpXHullVertexAt( const lpGeomHull* hull, const int32_t p[3] )
 	return -1;
 }
 
-bool lpXMerge_PairSorted( const lpXPoly* a, const int32_t ( *gridA )[3], const uint8_t* orderA, const lpXPoly* b,
+lpXMergeResult lpXMerge_PairSorted( const lpXPoly* a, const int32_t ( *gridA )[3], const uint8_t* orderA, const lpXPoly* b,
 						  const int32_t ( *gridB )[3], const uint8_t* orderB, double allowedVolume,
 						  const int32_t ( *keepOut )[3], int keepOutCount, uint8_t interiorMaterial, lpXMergeWork* work,
 						  lpXMergeStats* stats )
@@ -60,7 +60,7 @@ bool lpXMerge_PairSorted( const lpXPoly* a, const int32_t ( *gridA )[3], const u
 	if ( n > LP_HULL_MAX_POINTS )
 	{
 		stats->tooBig += 1;
-		return false;
+		return lp_xMergeTooBig;
 	}
 
 	// The decision: the exact hull of the vertices' grid points, its volume and the keep-out points, on its triangulation
@@ -103,7 +103,7 @@ bool lpXMerge_PairSorted( const lpXPoly* a, const int32_t ( *gridA )[3], const u
 	if ( lpGeom_HullTriangulateSorted( (const int32_t( * )[3])work->points, n, order, &work->triangulation ) != lp_hullSolid )
 	{
 		stats->flat += 1;
-		return false;
+		return lp_xMergeFlat;
 	}
 	double hullVolume = lpI128_ToDouble( lpHullTriangulation_Volume6( triangulation ) ) / 6.0 / 281474976710656.0; // u^3 = 2^-48 m^3
 	bool keptOut = false;
@@ -114,17 +114,17 @@ bool lpXMerge_PairSorted( const lpXPoly* a, const int32_t ( *gridA )[3], const u
 	if ( ( hullVolume <= allowedVolume ) == false )
 	{
 		stats->tooFull += 1;
-		return false;
+		return lp_xMergeTooFull;
 	}
 	if ( keptOut )
 	{
 		stats->keptOut += 1;
-		return false;
+		return lp_xMergeKeptOut;
 	}
 	if ( lpGeom_HullFaces( triangulation, &work->hull ) != lp_hullSolid )
 	{
 		stats->flat += 1; // never: the triangulation was solid
-		return false;
+		return lp_xMergeFlat;
 	}
 
 	// The cells' faces whose planes hold the other cell, each plane once (both cells keep the parent's faces); which of
@@ -250,12 +250,12 @@ bool lpXMerge_PairSorted( const lpXPoly* a, const int32_t ( *gridA )[3], const u
 	{
 		stats->overflows += built == lp_xOverflow ? 1 : 0;
 		stats->unbounded += built == lp_xOverflow ? 0 : 1;
-		return false;
+		return built == lp_xOverflow ? lp_xMergeOverflow : lp_xMergeUnbounded;
 	}
 	if ( work->piece.vertexCount + work->piece.faceCount - 2 > LP_MERGE_MAX_EDGES )
 	{
 		stats->tooManyEdges += 1;
-		return false;
+		return lp_xMergeTooManyEdges;
 	}
 	const lpXPoly* piece = &work->piece;
 	stats->accepted += 1;
@@ -280,7 +280,7 @@ bool lpXMerge_PairSorted( const lpXPoly* a, const int32_t ( *gridA )[3], const u
 		double excess = volume / hullVolume - 1.0;
 		stats->maxExcess = excess > stats->maxExcess ? excess : stats->maxExcess;
 	}
-	return true;
+	return lp_xMergeTaken;
 }
 
 static void lpXGrid( const lpXPoly* cell, int32_t ( *grid )[3] )
@@ -462,7 +462,7 @@ int lpXMerge_Cells( lpXPoly* cells, lpShape** shapes, int* cellSites, uint8_t* c
 								 lpXMerge_PairSorted( cells + a, (const int32_t( * )[3])work->grid[a], work->order[a], cells + b,
 													  (const int32_t( * )[3])work->grid[b], work->order[b], (double)allowed,
 													  (const int32_t( * )[3])keepOut, keepOutCount, interiorMaterial, work,
-													  &again ) == false ) );
+													  &again ) != lp_xMergeTaken ) );
 #endif
 					continue;
 				}
@@ -485,13 +485,13 @@ int lpXMerge_Cells( lpXPoly* cells, lpShape** shapes, int* cellSites, uint8_t* c
 						work->gridValid[c] = true;
 					}
 				}
-				int refusals = stats->flat + stats->tooFull + stats->keptOut;
-				if ( lpXMerge_PairSorted( cells + a, (const int32_t( * )[3])work->grid[a], work->order[a], cells + b,
-										  (const int32_t( * )[3])work->grid[b], work->order[b], (double)allowed,
-										  (const int32_t( * )[3])keepOut, keepOutCount, interiorMaterial, work,
-										  stats ) == false )
+				lpXMergeResult result =
+					lpXMerge_PairSorted( cells + a, (const int32_t( * )[3])work->grid[a], work->order[a], cells + b,
+										 (const int32_t( * )[3])work->grid[b], work->order[b], (double)allowed,
+										 (const int32_t( * )[3])keepOut, keepOutCount, interiorMaterial, work, stats );
+				if ( result != lp_xMergeTaken )
 				{
-					if ( stats->flat + stats->tooFull + stats->keptOut != refusals )
+					if ( result == lp_xMergeFlat || result == lp_xMergeTooFull || result == lp_xMergeKeptOut )
 					{
 						refused[0] = stateLow; // the hull's refusal, not the piece's limits
 						refused[1] = stateHigh;

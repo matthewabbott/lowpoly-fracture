@@ -68,9 +68,24 @@ typedef struct lpXMergeWork
 	lpPoly poly;
 } lpXMergeWork;
 
-// One pair (allowedVolume in m^3, keep-out points on the grid): true with the merged piece in work->piece. gridA and
-// gridB: each cell's vertices rounded to the grid; orderA and orderB: their lpGeom_SortPoints (NULL: sorted here).
-bool lpXMerge_PairSorted( const lpXPoly* a, const int32_t ( *gridA )[3], const uint8_t* orderA, const lpXPoly* b,
+// What a pair's merge came to: taken, or why not. The hull's own refusals (flat, too full, a keep-out point inside)
+// hold while both cells stay as they are; the others are the limits of the points and of the piece.
+typedef enum lpXMergeResult
+{
+	lp_xMergeTaken,
+	lp_xMergeTooBig,	   // more than LP_HULL_MAX_POINTS vertices between the two
+	lp_xMergeFlat,		   // the grid points of both lie on one plane
+	lp_xMergeTooFull,	   // the hull's volume past the allowance
+	lp_xMergeKeptOut,	   // a keep-out point strictly inside the hull
+	lp_xMergeOverflow,	   // the piece past xpoly's limits
+	lp_xMergeUnbounded,	   // the planes left the piece unbounded (never)
+	lp_xMergeTooManyEdges, // the piece past LP_MERGE_MAX_EDGES
+} lpXMergeResult;
+
+// One pair (allowedVolume in m^3, keep-out points on the grid): lp_xMergeTaken with the merged piece in work->piece,
+// else why not (counted into stats too). gridA and gridB: each cell's vertices rounded to the grid; orderA and orderB:
+// their lpGeom_SortPoints (NULL: sorted here).
+lpXMergeResult lpXMerge_PairSorted( const lpXPoly* a, const int32_t ( *gridA )[3], const uint8_t* orderA, const lpXPoly* b,
 						  const int32_t ( *gridB )[3], const uint8_t* orderB, double allowedVolume,
 						  const int32_t ( *keepOut )[3], int keepOutCount, uint8_t interiorMaterial, lpXMergeWork* work,
 						  lpXMergeStats* stats );

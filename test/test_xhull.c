@@ -1112,7 +1112,7 @@ static int TestWeldCheck( void )
 // ---- the merge's pieces ----
 
 // One pair merged, its points sorted there
-static bool MergePair( const lpXPoly* a, const int32_t ( *gridA )[3], const lpXPoly* b, const int32_t ( *gridB )[3],
+static lpXMergeResult MergePair( const lpXPoly* a, const int32_t ( *gridA )[3], const lpXPoly* b, const int32_t ( *gridB )[3],
 					   double allowedVolume, const int32_t ( *keepOut )[3], int keepOutCount, uint8_t interiorMaterial,
 					   lpXMergeWork* work, lpXMergeStats* stats )
 {
@@ -1204,7 +1204,7 @@ static int TestMergePieces( void )
 
 		// Rejoined: the whole again, face for face
 		ENSURE( MergePair( a, (const int32_t( * )[3])gridA, b, (const int32_t( * )[3])gridB, 2.0 * volume, NULL, 0, 7,
-						   work, &stats ) );
+						   work, &stats ) == lp_xMergeTaken );
 		{
 			const lpXPoly* piece = &work->piece;
 			ENSURE( lpXPoly_Validate( piece ) == NULL );
@@ -1236,10 +1236,10 @@ static int TestMergePieces( void )
 			continue;
 		}
 		GridOf( cut, gridA );
-		int before = stats.accepted;
 		int64_t bridgesBefore = stats.bridges;
-		if ( MergePair( cut, (const int32_t( * )[3])gridA, b, (const int32_t( * )[3])gridB, 2.0 * volume, NULL, 0, 7, work,
-							&stats ) )
+		// Taken: its hull is within the whole's volume, inside the allowance, and nothing is kept out
+		ENSURE( MergePair( cut, (const int32_t( * )[3])gridA, b, (const int32_t( * )[3])gridB, 2.0 * volume, NULL, 0, 7, work,
+						   &stats ) == lp_xMergeTaken );
 		{
 			const lpXPoly* piece = &work->piece;
 			ENSURE( lpXPoly_Validate( piece ) == NULL );
@@ -1258,7 +1258,7 @@ static int TestMergePieces( void )
 			lpXMergeStats sortedStats;
 			memset( &sortedStats, 0, sizeof( sortedStats ) );
 			ENSURE( lpXMerge_PairSorted( cut, (const int32_t( * )[3])gridA, orderA, b, (const int32_t( * )[3])gridB, orderB,
-										 2.0 * volume, NULL, 0, 7, work, &sortedStats ) );
+										 2.0 * volume, NULL, 0, 7, work, &sortedStats ) == lp_xMergeTaken );
 			ENSURE( piece->vertexCount == kept->vertexCount && piece->faceCount == kept->faceCount &&
 					piece->indexCount == kept->indexCount );
 			ENSURE( memcmp( piece->vertices, kept->vertices, sizeof( lpIVertex ) * (size_t)kept->vertexCount ) == 0 );
@@ -1272,7 +1272,6 @@ static int TestMergePieces( void )
 			}
 			sorted += 1;
 		}
-		ENSURE( stats.accepted == before + 1 );
 
 		// Refused: a keep-out point inside (the centre of a's grid points), or too little allowance
 		int32_t inside[1][3];
@@ -1281,15 +1280,11 @@ static int TestMergePieces( void )
 			inside[0][i] = centre[i];
 		}
 		GridOf( a, gridA );
-		int keptOut = stats.keptOut;
-		bool taken = MergePair( a, (const int32_t( * )[3])gridA, b, (const int32_t( * )[3])gridB, 2.0 * volume,
-									(const int32_t( * )[3])inside, 1, 7, work, &stats );
-		ENSURE( taken == false && stats.keptOut == keptOut + 1 );
+		ENSURE( MergePair( a, (const int32_t( * )[3])gridA, b, (const int32_t( * )[3])gridB, 2.0 * volume,
+						   (const int32_t( * )[3])inside, 1, 7, work, &stats ) == lp_xMergeKeptOut );
 		refusedOut += 1;
-		int tooFull = stats.tooFull;
-		taken = MergePair( a, (const int32_t( * )[3])gridA, b, (const int32_t( * )[3])gridB, 0.5 * volume, NULL, 0, 7, work,
-							   &stats );
-		ENSURE( taken == false && stats.tooFull == tooFull + 1 );
+		ENSURE( MergePair( a, (const int32_t( * )[3])gridA, b, (const int32_t( * )[3])gridB, 0.5 * volume, NULL, 0, 7, work,
+						   &stats ) == lp_xMergeTooFull );
 		refusedFull += 1;
 	}
 	ENSURE( bridged > 0 && refusedOut > 0 && refusedFull > 0 );
