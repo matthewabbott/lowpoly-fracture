@@ -179,6 +179,23 @@ jobs:
           diff <(tail -n +2 out/sandbox/bench.w1.txt) out/sandbox/sandbox_hashes.txt > /dev/null \
             && echo "the sandbox's 120 ticks hash as lpf_bench's" || { echo "the sandbox's hashes differ from lpf_bench's"; exit 1; }
 
+      # The co-op scenarios (test/coop/*.py, all seven) with the sandbox the step above built: coop.py starts an Xvfb
+      # per session (no DISPLAY here) and drives the windows over their control ports. Non-blocking until it has run
+      # clean 20 times in a row on CI; then drop continue-on-error and it blocks like the rest.
+      - name: Co-op scenarios
+        if: matrix.sandbox
+        continue-on-error: true
+        shell: bash
+        timeout-minutes: 10
+        run: |
+          status=0
+          LPF_SANDBOX=$PWD/build/sandbox/bin/sandbox python3 tools/coop.py test > out/sandbox/coop.txt 2>&1 || status=$?
+          cat out/sandbox/coop.txt
+          for d in build/coop/*/; do  # each scenario's windows' logs (and Xvfb's), into the leg's artifact
+            mkdir -p out/sandbox/coop/$(basename $d) && cp $d/*.log out/sandbox/coop/$(basename $d)/ 2>/dev/null || true
+          done
+          exit $status
+
       - name: Keep the x64 binaries for the emulators
         if: matrix.keepbin
         shell: bash

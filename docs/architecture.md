@@ -472,8 +472,10 @@ hold:
     requests in the same order give the same session, hash for hash.
 - **The director.** `tools/coop.py` (Python, standard library only) launches a session, one window per player, and
   sends requests by player. It also takes turns and side-by-side screenshots, slows a joiner's link, and runs the
-  scenarios in `test/coop` (claim, turns, desync, latency, leave, late, reproducible). These run locally, since they
-  need windows. CI runs the network faults headless with `lpf_bench --net-delay`, `--net-stall` and `--leave-at`.
+  scenarios in `test/coop` (claim, turns, desync, latency, leave, late, reproducible). They need windows: locally, or on
+  CI's Linux sandbox leg under Xvfb (non-blocking until 20 clean runs); `check.py` stays headless. What a window learns
+  over the network (a stop, a refusal, ticks run) a scenario waits for with a bound (`coop.until`), never a sleep. CI
+  also runs the network faults headless with `lpf_bench --net-delay`, `--net-stall` and `--leave-at`.
 ## Lineage
 
 Box3D was chosen over Jolt (mature, with vehicles, but larger and harder to change) for its hackability and its
