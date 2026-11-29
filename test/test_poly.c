@@ -505,7 +505,8 @@ static bool SpannedBySimplex( const lpPhysHull* hull, const lpShape* shape )
 }
 
 // lpShape_CreateHullWelded. From its own faces when they fit: a box as it is, and a box with a corner cut 4 um deep
-// (three vertices where one was) with those welded into one. The reduced hull when they do not: cells that once had no
+// (three vertices where one was) with those welded into one, and a corner cut by a sliver whose welded face goes and
+// takes the vertex it leaves on two faces. The reduced hull when they do not: cells that once had no
 // hull (hull_cells.h) each get one of at most 128 edges holding all but a thousandth of the cell, and a prism of 43
 // sides too. And the reduced hull keeps what a fixed set of directions would miss: the apex of a low pyramid, and of a
 // shallow cap on a block, which none of a cube's 26 directions reaches. With room for four points only, the reduced
@@ -546,6 +547,26 @@ static int TestWeldedHull( void )
 	// the vertex that stands for the three is a quarter of a unit off the faces the other two were on
 	ENSURE( r.offPlane > 2e-6f && r.offPlane < LP_HULL_WELD_PLANE );
 	ENSURE( r.outside < 1e-6f && r.cut < LP_HULL_WELD_PLANE );
+	ENSURE_REL( r.volume, shape->volume, 1e-5 );
+	lpPhys_DestroyHull( hull );
+	lpShape_Destroy( shape );
+
+	// A corner cut by a sliver, half a unit along x and y and 1000 down z, and the opposite corner cut off square (a
+	// triangle that stays): the weld drops the sliver's triangle, and its far vertex, left on two faces only, goes too
+	lpIPlane sliver[8];
+	memcpy( sliver, cut, 6 * sizeof( lpIPlane ) );
+	sliver[6] = (lpIPlane){ { 2000, 2000, 1 }, 2 * 2000 * (int64_t)h - 1000 + h };
+	sliver[7] = (lpIPlane){ { -1, -1, -1 }, 3 * h - 16384 };
+	ENSURE( lpXPoly_FromPlanes( sliver, NULL, NULL, 8, exact, work ) == lp_xBuilt );
+	shape = lpShape_CreateExact( exact );
+	ENSURE( shape != NULL && shape->vertexCount == 12 && shape->faceCount == 8 );
+	hull = lpShape_CreateHullFaces( shape, 0.0f, &welded ); // as they are
+	ENSURE( hull != NULL && welded == false );
+	ENSURE( lpPhys_GetHullVertexCount( hull ) == 12 && lpPhys_GetHullFaceCount( hull ) == 8 );
+	lpPhys_DestroyHull( hull );
+	hull = lpShape_CreateHullWelded( shape, &r );
+	ENSURE( hull != NULL && lpPhys_IsValidHull( hull ) );
+	ENSURE( r.path == lp_hullPathFaces && r.welded && r.vertexCount == 10 && r.faceCount == 7 && r.edgeCount == 15 );
 	ENSURE_REL( r.volume, shape->volume, 1e-5 );
 	lpPhys_DestroyHull( hull );
 	lpShape_Destroy( shape );
