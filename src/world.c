@@ -299,9 +299,6 @@ int lpAllocPiece( lpWorld* w )
 	p->body = -1;
 	p->nextFree = -1;
 	p->shapeId = lp_nullPhysShape;
-	memset( &p->stressX, 0, 5 * sizeof( lpVec6 ) );
-	p->strain = 0.0f;
-	p->accepted = 0;
 	lpTouchPiece( w, index ); // a new piece is a seed of its structure's next solve
 	return index;
 }
@@ -371,7 +368,6 @@ int lpAllocBody( lpWorld* w )
 	lpBody* b = w->bodies.data + index;
 	b->alive = true;
 	b->gravityScale = 1.0f;
-	b->inertiaRadius = 0.0f;
 	b->nextFree = -1;
 	b->createdTick = w->tick;
 	b->gridSlot = -1;
@@ -706,8 +702,7 @@ void lpTryBond( lpWorld* w, int a, int b, int parent )
 		tried.byFace = true;
 		tried.contact = &contact;
 	}
-	// The exact test: grown planes both ways, so neither one's faces separate the two by more than the margin (xpoly.h;
-	// milestone 11a, C7)
+	// The exact test: grown planes both ways, so neither one's faces separate the two by more than the margin (xpoly.h)
 	else if ( lpShape_NearlyOverlapExact( pa->shape, pb->shape, LP_WELD_MARGIN_GRID, lpGetWeldWork( w ), NULL, NULL ) )
 	{
 		// A weld: a nominal square patch facing from one centroid to the other
@@ -942,12 +937,10 @@ static int lpAddDetonator( lpWorld* w, const lpDetonatorDef* def )
 	return w->detonators.count;
 }
 
-// A part's shape as an object gets it: the part made exact (milestone 11a, C5), a box from six snapped planes, points
-// through the exact hull, on the object frame's grid (xhull.h). Its shape is that polyhedron's, floats and all: a face
-// lies within half a grid unit (7.6 um) of where it was authored. extents gets its half extents (a box's own, the
-// bounds of points' polyhedron). exact (with an lpXWork after it) is the caller's scratch.
-// Every piece is exact (C8): a part that cannot be made so makes no shape, and the object is refused. Returns NULL
-// when the shape is made, else what is wrong with the part, for the message.
+// A part's shape as an object gets it: the part made exact on the object frame's grid (a box from six snapped planes,
+// points through the exact hull, xhull.h), a face within half a grid unit of where it was authored. extents gets its
+// half extents. exact (with an lpXWork after it) is the caller's scratch. Returns NULL when the shape is made, else
+// what is wrong with the part, for the message (the object is then refused).
 static const char* lpMakePartShape( const lpPartDef* part, lpXPoly* exact, lpVec3* extents, lpShape** shape )
 {
 	*shape = NULL;
@@ -986,50 +979,94 @@ static lpPhysHull* lpMakePartHull( const lpShape* shape, lpHullPath* path, const
 	return hull;
 }
 
-static void lpRefuseObject( const char* who, int part, int partCount, const char* wrong )
+typedef struct lpMadePart
 {
-	fprintf( stderr, "%s: refused, parts[%d] (of %d) cannot be made: %s\n", who, part, partCount, wrong );
+	lpShape* shape;
+	lpPhysHull* hull;
+	lpVec3 extents;
+	lpHullPath path;
+} lpMadePart;
+
+static void lpFreeMadeParts( lpMadePart* made, int count )
+{
+	for ( int i = 0; i < count; ++i )
+	{
+		if ( made[i].hull != NULL )
+		{
+			lpPhys_DestroyHull( made[i].hull );
+		}
+		if ( made[i].shape != NULL )
+		{
+			lpShape_Destroy( made[i].shape );
+		}
+	}
+	lpFree( made );
 }
 
-bool lpBuildTemplateShapes( lpTemplate* t )
+// Every part's shape and physics hull (a spawn's: its template's shapes, copied), or NULL, with a line on stderr naming
+// the part and what is wrong with it, when one cannot be made: the object is refused whole, before it touches the world
+static lpMadePart* lpMakeParts( const lpObjectDef* def, const lpTemplate* from, const char* who, uint64_t* hullTicks )
 {
-	int count = t->def.partCount > 0 ? t->def.partCount : 1;
-	t->shapes = lpAlloc( sizeof( lpShape* ) * (size_t)count );
-	t->extents = lpAlloc( sizeof( lpVec3 ) * (size_t)count );
-	lpXPoly* exact = lpAlloc( sizeof( lpXPoly ) + sizeof( lpXWork ) );
-	t->shapes[0] = NULL;
+	lpMadePart* made = lpAlloc( sizeof( lpMadePart ) * (size_t)( def->partCount > 0 ? def->partCount : 1 ) );
+	lpXPoly* exact = NULL; // and the room to build it in
 	const char* wrong = NULL;
-	int made = 0;
-	while ( made < t->def.partCount && wrong == NULL )
+	int count = 0;
+	while ( count < def->partCount && wrong == NULL )
 	{
-		t->extents[made] = (lpVec3){ 0.5f, 0.5f, 0.5f };
-		wrong = lpMakePartShape( t->def.parts + made, exact, t->extents + made, t->shapes + made );
+		lpMadePart* m = made + count;
+		*m = (lpMadePart){ NULL, NULL, { 0.5f, 0.5f, 0.5f }, lp_hullPathNone };
+		if ( from != NULL )
+		{
+			m->shape = lpShape_Clone( from->shapes[count] );
+			m->extents = from->extents[count];
+		}
+		else
+		{
+			if ( exact == NULL )
+			{
+				exact = lpAlloc( sizeof( lpXPoly ) + sizeof( lpXWork ) );
+			}
+			wrong = lpMakePartShape( def->parts + count, exact, &m->extents, &m->shape );
+		}
 		if ( wrong == NULL )
 		{
-			// The hull a spawn will build from this shape, once here: a spawn (a command, in the step) never fails
-			lpHullPath path;
-			lpPhysHull* hull = lpMakePartHull( t->shapes[made], &path, &wrong );
-			if ( hull != NULL )
-			{
-				lpPhys_DestroyHull( hull );
-			}
+			uint64_t t0 = lpGetTicks();
+			m->hull = lpMakePartHull( m->shape, &m->path, &wrong );
+			*hullTicks += lpGetTicks() - t0;
 		}
-		made += t->shapes[made] != NULL ? 1 : 0;
+		if ( wrong != NULL )
+		{
+			fprintf( stderr, "%s: refused, parts[%d] (of %d) cannot be made: %s\n", who, count, def->partCount, wrong );
+		}
+		count += 1;
 	}
 	lpFree( exact );
 	if ( wrong != NULL )
 	{
-		lpRefuseObject( "lpWorld_AddTemplate", made, t->def.partCount, wrong );
-		for ( int i = 0; i < made; ++i )
-		{
-			lpShape_Destroy( t->shapes[i] );
-		}
-		lpFree( t->shapes );
-		lpFree( t->extents );
-		t->shapes = NULL;
-		t->extents = NULL;
+		lpFreeMadeParts( made, count );
+		return NULL;
+	}
+	return made;
+}
+
+bool lpBuildTemplateShapes( lpTemplate* t )
+{
+	uint64_t hullTicks = 0;
+	lpMadePart* made = lpMakeParts( &t->def, NULL, "lpWorld_AddTemplate", &hullTicks );
+	if ( made == NULL )
+	{
 		return false;
 	}
+	int count = t->def.partCount > 0 ? t->def.partCount : 1;
+	t->shapes = lpAlloc( sizeof( lpShape* ) * (size_t)count );
+	t->extents = lpAlloc( sizeof( lpVec3 ) * (size_t)count );
+	for ( int i = 0; i < t->def.partCount; ++i )
+	{
+		t->shapes[i] = made[i].shape; // the hull a spawn builds from it is made, so a spawn (in the step) never fails
+		t->extents[i] = made[i].extents;
+		made[i].shape = NULL;
+	}
+	lpFreeMadeParts( made, t->def.partCount );
 	return true;
 }
 
@@ -1041,69 +1078,10 @@ int lpCreateObject( lpWorld* w, const lpObjectDef* def )
 int lpCreateObjectFrom( lpWorld* w, const lpObjectDef* def, const lpTemplate* from )
 {
 	lpGuardFp( w ); // computes in float between steps, on the caller's thread
-
-	// Every part's shape and physics hull first: an object with a part that cannot be made is refused whole, before it
-	// has touched the world. (A spawn's template was checked when it was made, so a command never fails here.)
-	typedef struct lpMadePart
-	{
-		lpShape* shape;
-		lpPhysHull* hull;
-		lpVec3 extents;
-		lpHullPath path;
-	} lpMadePart;
-	lpMadePart* made = lpAlloc( sizeof( lpMadePart ) * (size_t)( def->partCount > 0 ? def->partCount : 1 ) );
-	lpXPoly* exact = NULL; // and the room to build it in
-	const char* wrong = NULL;
-	int madeCount = 0;
 	uint64_t hullTicks = 0;
-	while ( madeCount < def->partCount && wrong == NULL )
+	lpMadePart* made = lpMakeParts( def, from, "lpCreateObject", &hullTicks );
+	if ( made == NULL )
 	{
-		lpMadePart* m = made + madeCount;
-		*m = (lpMadePart){ NULL, NULL, { 0.5f, 0.5f, 0.5f }, lp_hullPathNone };
-		if ( from != NULL )
-		{
-			// A spawn (a command, applied in the step): the shapes its template made once, copied
-			m->shape = lpShape_Clone( from->shapes[madeCount] );
-			m->extents = from->extents[madeCount];
-		}
-		else
-		{
-			if ( exact == NULL )
-			{
-				exact = lpAlloc( sizeof( lpXPoly ) + sizeof( lpXWork ) );
-			}
-			wrong = lpMakePartShape( def->parts + madeCount, exact, &m->extents, &m->shape );
-		}
-		if ( wrong == NULL )
-		{
-			uint64_t t0 = lpGetTicks();
-			m->hull = lpMakePartHull( m->shape, &m->path, &wrong );
-			hullTicks += lpGetTicks() - t0;
-		}
-		if ( wrong != NULL )
-		{
-			lpRefuseObject( "lpCreateObject", madeCount, def->partCount, wrong );
-		}
-		madeCount += 1;
-	}
-	if ( exact != NULL )
-	{
-		lpFree( exact );
-	}
-	if ( wrong != NULL )
-	{
-		for ( int i = 0; i < madeCount; ++i )
-		{
-			if ( made[i].hull != NULL )
-			{
-				lpPhys_DestroyHull( made[i].hull );
-			}
-			if ( made[i].shape != NULL )
-			{
-				lpShape_Destroy( made[i].shape );
-			}
-		}
-		lpFree( made );
 		return -1;
 	}
 	w->stats.hullMs += lpTicksToMilliseconds( hullTicks );
