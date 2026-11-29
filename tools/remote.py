@@ -258,17 +258,20 @@ def host_of(name):
 SSH = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=30']
 
 
-def ps(host, script, capture=False, check=True, timeout=None, kill_on_timeout=False):
-    """Run a PowerShell script on the host (Windows PowerShell 5.1 via ssh), encoded so no quoting survives the trip.
-    Errors come back as plain text on stderr and the script's exit code as ours. kill_on_timeout: when the timeout
-    passes, our programs still running on the host are ended before we give up (kill_ours)."""
-    body = ("$ProgressPreference = 'SilentlyContinue'\n"
-            f"try {{\n{script}\n}} catch {{ [Console]::Error.WriteLine(($_ | Out-String)); exit 1 }}\n"
-            "exit $LASTEXITCODE")
+def ssh_ps(host, body):
+    """The ssh command line running a PowerShell script on the host, encoded so no quoting survives the trip."""
+    body = "$ProgressPreference = 'SilentlyContinue'\n" + body
     enc = base64.b64encode(body.encode('utf-16-le')).decode()
-    cmd = SSH + [host['ssh'], f'powershell -NoProfile -NonInteractive -EncodedCommand {enc}; exit $LASTEXITCODE']
+    return SSH + [host['ssh'], f'powershell -NoProfile -NonInteractive -EncodedCommand {enc}; exit $LASTEXITCODE']
+
+
+def ps(host, script, capture=False, check=True, timeout=None, kill_on_timeout=False):
+    """Run a PowerShell script on the host (Windows PowerShell 5.1 via ssh). Errors come back as plain text on stderr
+    and the script's exit code as ours. kill_on_timeout: our programs still running there are ended (kill_ours)."""
+    body = (f"try {{\n{script}\n}} catch {{ [Console]::Error.WriteLine(($_ | Out-String)); exit 1 }}\n"
+            "exit $LASTEXITCODE")
     try:
-        r = subprocess.run(cmd, capture_output=capture, text=True, timeout=timeout)
+        r = subprocess.run(ssh_ps(host, body), capture_output=capture, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         if kill_on_timeout:
             kill_ours(host)
@@ -379,14 +382,11 @@ def cmd_fetch(args):
 def run_logged(host, rdir, command, logpath, timeout=None):
     """Run a PowerShell command in the commit's directory; its output streams here and into logpath. After timeout
     seconds the run is cut off, our programs on the host are ended (kill_ours) and the exit code is 124."""
-    body = ("$ProgressPreference = 'SilentlyContinue'\n"
-            f"Set-Location {psq(rdir)}\n"
-            # objects formatted as text before the exit, which would otherwise drop them
+    # objects formatted as text before the exit, which would otherwise drop them
+    body = (f"Set-Location {psq(rdir)}\n"
             f"& {{\n{command}\n}} | Out-String -Stream -Width 240\nexit $LASTEXITCODE")
-    enc = base64.b64encode(body.encode('utf-16-le')).decode()
-    cmd = SSH + [host['ssh'], f'powershell -NoProfile -NonInteractive -EncodedCommand {enc}; exit $LASTEXITCODE']
     with open(logpath, 'w') as log:
-        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        p = subprocess.Popen(ssh_ps(host, body), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         assert p.stdout is not None
         cut = threading.Event()
 

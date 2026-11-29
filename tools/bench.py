@@ -1,36 +1,29 @@
 #!/usr/bin/env python3
-"""Benchmark ladder: runs lpf_bench on a fixed set of scenes and compares with the committed baseline.
+"""Benchmark ladder: runs lpf_bench on a fixed set of rungs and compares with the committed baseline.
 
   python3 tools/bench.py                    # compare with the baseline; exit 3 if a simulation hash changed
   python3 tools/bench.py --accept-hashes    # compare timings only (after an intended behaviour change)
   python3 tools/bench.py --update           # record this machine's timings (and new or accepted hashes)
-  python3 tools/bench.py --repeat 3         # best of 3 runs per scene (timings are noisy, about +-10% run to run)
+  python3 tools/bench.py --repeat 3         # best of 3 runs per rung (timings are noisy, about +-10% run to run)
   python3 tools/bench.py --strict-solver    # also exit 3 if a stress solver hash changed (for refactors of the solver)
   python3 tools/bench.py --results DIR --machine potato-pc --commit REV   # lpf_bench --json files run elsewhere
   python3 tools/bench.py --results DIR --hashes-only --strict-solver      # their hashes only (tools/check.py)
   python3 tools/bench.py --print-commands   # the lpf_bench command line of each rung (to run them elsewhere)
 
-Running the ladder is a timing run: it holds the machine's timing lock exclusive (lpftools.timing_lock: tools/check.py
-and other timing runs wait for it, and it for them) and is pinned to the big cores (lpftools.big_cores; on the Spark the
-ten Cortex-X925), recorded with the timings as their 'host' setup. --results runs nothing and takes no lock.
+Running the ladder is a timing run (lpftools.timed: the timing lock exclusive, pinned to the big cores, recorded with
+the timings as their 'host' setup); --results runs nothing and takes no lock.
 
-The baseline is two things. Hashes are the same on every machine (determinism), so bench/hashes.json holds one set: a
-scene's state and stress solver hashes and its other counts (pieces, contacts, impacts, ...). Timings belong to a
-machine: bench/timings/<machine>.json, the machine named by --machine (default: this host's name). Exit codes: 1 a run
-failed, 2 a scene's hashes differ across worker counts, 3 a hash differs from the baseline (without --accept-hashes);
---update writes nothing when it exits 3.
+Hashes are the same on every machine, so bench/hashes.json holds one set: each rung's state and solver hashes and its
+other counts. Timings are a machine's: bench/timings/<machine>.json (--machine, default this host). Exit codes: 1 a run
+failed, 2 a rung's hashes differ across worker counts, 3 a hash differs from the baseline (without --accept-hashes;
+--update then writes nothing).
 
-A rung is a scene under the standard bombardment, or 'barrage': town with a blast every 3 ticks, many structures
-breaking and re-solving at once (the stress solve's parallel case). 'keep' is one 2000-piece structure under fire (the
-stress solve at scale), and 'siege' the keep with a blast every 4 ticks. 'track' is three cars driving laps of a ring
-road (scripted drivers, lpSceneDrive) while a blast every 30 ticks hunts them. 'mech' is the hexapod on patrol round its
-yard while a shot every 30 ticks goes at its legs in turn.
-After a behaviour change, a rung's timings can move because a different amount comes down (destruction is chaotic):
-compare its pieces and contacts, or try other --period values with lpf_bench, before calling it a regression.
+A rung is a scene under the standard bombardment (a blast every 12 ticks), or one of RUNGS: barrage (town every 3:
+many structures re-solving at once), siege (the 2000-piece keep every 4), track (three scripted cars on a ring road,
+a blast every 30), mech (the hexapod on patrol, a shot at its legs every 30). After a behaviour change a rung's times
+can move because a different amount comes down: compare its pieces and contacts before calling it a regression.
 
-As a module (tools/remote.py runs the ladder on other machines): commands() gives each rung's lpf_bench arguments,
-load_results() reads a directory of their --json files, compare() prints the table and returns the exit code, and
-update() records a machine's timings.
+As a module (tools/remote.py, tools/check.py): rungs(), commands(), load_results(), compare(), update().
 """
 import argparse
 import datetime
@@ -169,10 +162,8 @@ def delta(now, was):
 
 
 def compare(current, machine, ticks, period, strict_solver=False, accept_hashes=False, host=None, hashes_only=False):
-    """Prints the table against bench/hashes.json and bench/timings/<machine>.json; returns 0, or 3 when a hash
-    changed (and not accept_hashes). host: what the run's machine was set up as (tools/remote.py: the OS build and
-    whether test-box mode was on), said when it differs from what the recorded timings were taken with. hashes_only:
-    no times at all (runs that shared the machine, tools/check.py's)."""
+    """Prints the table against the baseline; returns 0, or 3 when a hash changed (and not accept_hashes). host: the
+    run's machine setup (tools/remote.py), noted when the recorded timings had another. hashes_only: no times."""
     hashes = read_json(HASHES) or {'scenes': {}}
     timings = {'scenes': {}} if hashes_only else read_json(timings_path(machine))
     if host and timings:
@@ -239,19 +230,16 @@ def cpu_name():
     return platform.processor() or platform.machine()
 
 
-# What a build is made from, for update's '+' (bench/'s JSON files are its output, docs/ and tools/ do not build).
+# What a build is made from, for update's '+'
 BUILD_INPUTS = ('src', 'include', 'extern', 'scenes', 'app', 'test', 'bench/*.c', 'bench/*.h', 'cmake',
                 'CMakeLists.txt', 'CMakePresets.json')
 
 
 def update(current, machine, ticks, period, repeat, cpu=None, commit='HEAD', host=None):
-    """Records the runs' timings as <machine>'s (merged by rung and worker count) and their outcomes as the hashes of
-    their rungs, both stamped with commit (any revision; default HEAD): the commit the measured binaries were built
-    from, which for results from another machine need not be the local HEAD. host (a dict: the OS build, test-box
-    mode on or off) is recorded beside them; when it differs from what is recorded, the old timings are dropped
-    rather than merged, as times taken under another setup are not comparable. Binaries built here from a work tree
-    whose code differs from HEAD are stamped '<HEAD>+': the usual case is a commit that carries its own new hashes,
-    and the plain HEAD would name the commit before it."""
+    """Records the runs' timings as <machine>'s (merged by rung and worker count) and their outcomes as their rungs'
+    hashes, both stamped with commit: what the measured binaries were built from ('<HEAD>+' for a work tree whose build
+    inputs differ from HEAD: usually a commit that carries its own new hashes). host (the OS build, test-box mode): when
+    it differs from what is recorded, the old timings are dropped rather than merged."""
     dirty = commit == 'HEAD' and lpftools.git('status', '--porcelain', '--', *BUILD_INPUTS).strip()
     commit = lpftools.git('rev-parse', '--short', commit).strip() + ('+' if dirty else '')
     today = datetime.date.today().isoformat()

@@ -7,34 +7,21 @@
   python3 tools/check.py --full --potato       # and tools/remote.py test potato-pc at the same commit, alongside
   python3 tools/check.py --stats               # each stage's median seconds over the recent runs
 
-fast: gcc-release built; every test ctest knows (each lpf_test suite and the catalogue check, test/CMakeLists.txt) run
-as jobs of the pool; the twelve rungs of the ladder (tools/bench.py) at workers 1 and 8 with --check-fractures
---strict (tools/check-fractures.py: every fracture job validated, the two worker counts the same), and their 24 state
-and stress solver hashes against bench/hashes.json from those same runs (bench.py --results --hashes-only
---strict-solver: the fracture hook cannot change the simulation, so no second run); CI's ladder.sh has the same rungs.
---full adds clang-release, gcc-portable, gcc-asan and gcc-assert (lpf asserts on in the optimized build), every test
-on each; milestone 11a's exit check on gcc and on clang (the rungs above, S5's script, the twelve --growth cases),
-clang's 24 hashes; the fracture jobs gcc recorded on the rungs replayed on clang and on the portable int128
-(lpf_bench --replay-fractures: the same cells, bit for bit); check-determinism.py's three scripted scenes at 1, 4 and
-8 workers (clang); the assert build's --growth on stone.
-A --growth case runs its two worker counts as two processes, and this compares their digests of every job and their
-'checked:' lines (a mismatch fails, naming the case, as lpf_bench's own exit 6 would). lpf_bench's own in-process
-comparison of worker counts stays covered: here by the assert build's --growth (--workers 1,8 in one process), and
-the rungs' by every rung here and by CI's "Fractures exactly" step (four rungs, --workers 1,8, no --growth).
+fast: gcc-release built; every test ctest knows run as jobs of the pool; the ladder's twelve rungs (tools/bench.py) at
+workers 1 and 8 with --check-fractures --strict (tools/check-fractures.py), and their 24 state and solver hashes
+against bench/hashes.json from those same runs (the fracture hook cannot change the simulation).
+--full adds clang-release, gcc-portable, gcc-asan and gcc-assert, every test on each; the fracture check on gcc and
+clang (the rungs, S5's script and the twelve --growth cases, each worker count a process of its own, their digests
+compared here); clang's 24 hashes; gcc's recorded fracture jobs replayed on clang and on the portable int128 (the same
+cells, bit for bit); check-determinism.py's three scripted scenes (clang); the assert build's --growth on stone at
+--workers 1,8 in one process (lpf_bench's own comparison of worker counts).
 
-How it runs: the builds at once, then one pool of correctness jobs (--pool, default 16: there the full tier is bound
-by the Spark's 20 cores), the longest first by the recorded history; each job writes its own log, and its own output
-directory where it has one, under build/check/<run>/<preset>/ (nothing shared: two compilers' runs never clash).
-No early stop: every job runs, its exit code is its verdict with what its output must show (a missing result is a
-failure), and a job whose input failed is reported as not run. One line a stage (ok or FAILED, its jobs' longest and
-their sum in seconds, with the failed jobs and their logs), exit 1 on any failure, and a last line to paste. The check
-holds the machine's timing lock shared (lpftools.timing_lock): timing runs (tools/bench.py's ladder, tools/timed.py)
-wait for it, and it for them. Not here: timings (bench.py, alone), the
-potato ladder, the sandbox (CI builds it).
-
-Records: one JSON line a job in build/metrics/check.jsonl (commit, dirty, tier, stage, seconds, exit, load, pool),
-also appended to $LPF_METRICS_DIR/check.jsonl when that is set. --fail-stage TEXT makes every job whose name holds
-TEXT fail (the check's own test: it must say FAILED, run the rest, and exit 1).
+The builds run at once, then one pool of jobs (--pool), the longest first by the recorded history; each writes its
+own log and output under build/check/<run>/<preset>/. No early stop: a job's exit code and what its output must show
+are its verdict, and a job whose input failed is reported as not run. One line a stage, exit 1 on any failure. The
+check holds the machine's timing lock shared (lpftools.timing_lock). Records: a JSON line a job in
+build/metrics/check.jsonl (and $LPF_METRICS_DIR/check.jsonl when set). --fail-stage TEXT fails every job whose name
+holds TEXT (the check's own test).
 """
 import argparse
 import datetime

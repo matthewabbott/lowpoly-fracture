@@ -1,22 +1,16 @@
 #!/usr/bin/env python3
-"""Milestone 11a's fracture check: lpf_bench --check-fractures on four rungs at 1 and 8 workers (check/fcheck.h).
+"""The fracture check: lpf_bench --check-fractures on rungs of the ladder at 1 and 8 workers (check/fcheck.h).
 
-  python3 tools/check-fractures.py               # keep, barrage, siege, town: two tables; JSON in build/fractures/
+  python3 tools/check-fractures.py               # keep, barrage, siege, town: three tables; JSON in build/fractures/
   python3 tools/check-fractures.py --record      # also each rung's recording, build/fractures/<rung>.lpfr
   python3 tools/check-fractures.py --rungs siege --growth 3 --out DIR   # some rungs and growth cases, output in DIR
-  python3 tools/check-fractures.py --strict      # fail on any exactness violation (from C5)
-  python3 tools/check-fractures.py --all --strict   # milestone 11a's exit check: the twelve rungs of the ladder, S5's
-                                                 # script, and blocks broken generation after generation (--growth)
+  python3 tools/check-fractures.py --strict      # fail on any exactness violation
+  python3 tools/check-fractures.py --all --strict   # every rung of the ladder, S5's script (scripts/tower_topple.txt)
+                                                 # and the twelve --growth cases (GROWTH: 200 lineages of 10 generations)
 
-Rungs from tools/bench.py (the one list): keep (the keep, a blast every 12 ticks), barrage (town every 3), siege (keep
-every 4), town (every 12). Fails on a crash, on worker counts whose hashes differ (exit 2) or whose fracture counts
-differ (exit 6), on a cell that needs a physics hull and gets none or an invalid one from its own faces (C6,
-src/whull.h), and, with --strict, on an exactness violation (exit 5) or a hull that had to be reduced.
---all adds the other rungs of the ladder, the tower felled by its script (s5: scripts/tower_topple.txt, nothing else
-fired) and lpf_bench --growth --check-fractures on stone, plaster, brick, wood, concrete and glass at both hits (200
-lineages of 10 generations each: every job validated, every hull from its cell's faces, the same jobs at each worker
-count; glass since the review of 11a: the radial pattern once lost slivers there).
-Every failure is reported and the tool exits 1. A recording replays alone:
+Fails on a crash, on worker counts whose hashes differ (exit 2) or whose fracture counts differ (exit 6), on a cell that
+needs a physics hull and gets none or an invalid one (src/whull.h), and with --strict on an exactness violation (exit
+5) or a reduced hull; every failure is reported and the tool exits 1. A recording replays alone:
 lpf_bench --replay-fractures build/fractures/barrage.lpfr [--job k] --repeat 3
 """
 import argparse
@@ -41,11 +35,6 @@ GROWTH = [('stone:6,3,3', '0.6,14000'), ('stone:6,3,3', '1.3,70000'), ('plaster:
           ('wood:7,0.2,0.8', '0.6,14000'), ('wood:7,0.2,0.8', '1.3,70000'), ('concrete:7,0.2,6', '0.6,14000'),
           ('concrete:7,0.2,6', '1.3,70000'), ('glass:3,2.8,0.3', '0.6,14000'), ('glass:3,2.8,0.3', '1.3,70000')]
 TIMES = ('jobCpuMs', 'validateMs')  # differ between worker counts; everything else in 'fractures' must not
-
-
-def g(x, digits):
-    """PowerShell's {0:G2}-like: digits significant figures."""
-    return f'{x:.{digits}g}'
 
 
 def run_rung(exe, rung, workers, ticks, record, strict, out):
@@ -127,7 +116,6 @@ def run_growth(exe, workers, out, cases):
         if code == 0 and (len(digests) != 1 or len(set(checked)) != 1):
             verdict = 'NONDETERMINISTIC'
         failed = failed or verdict != 'ok'
-        # The exact forms past the merge's bound (counted, no fault) and the largest hull, which is what is bounded
         forms = re.search(r'(\d+) of more than (\d+) edges in their exact form.*the largest physics hull (\d+) edges',
                           '\n'.join(lines))
         edges = (f'{forms.group(1)} exact forms of more than {forms.group(2)} edges, the largest hull '
@@ -203,15 +191,15 @@ def main():
             f = run['fractures']
             c = f['census']
             print(row.format(rung, run['workers'], f['violations'],
-                             f"{f['tilingViolations']} {g(f['tilingMaxError'], 2)}",
-                             f"{f['overlapViolations']} {g(f['overlapMax'], 2)}",
+                             f"{f['tilingViolations']} {f['tilingMaxError']:.2g}",
+                             f"{f['overlapViolations']} {f['overlapMax']:.2g}",
                              f"{f['siblingExact']}/{f['siblingCovered']}/{f['siblingNear']}/{f['siblingUnmatched']}",
-                             f"{f['invalidCells']} {g(f['maxConvexExcess'], 2)}",
-                             f"{f['containViolations']} {g(f['maxContainExcess'], 2)}",
+                             f"{f['invalidCells']} {f['maxConvexExcess']:.2g}",
+                             f"{f['containViolations']} {f['maxContainExcess']:.2g}",
                              f"{f['chipViolations']}/{f['chipSets']}", f"{c['maxCoordinate']:.2f}",
-                             g(c['minEdge'], 3), c['closePairs']))
+                             f"{c['minEdge']:.3g}", c['closePairs']))
     print()
-    print("the jobs' physics hulls (C6; cells that need one: from their faces/of them welded/reduced/none/invalid;")
+    print("the jobs' physics hulls (cells that need one: from their faces/of them welded/reduced/none/invalid;")
     print(' red. m^3: what the reduced hulls leave out (expected 0, --strict fails on one); mm: a face\'s vertex off '
           'its plane, a hull')
     print(' vertex outside a plane, a cell vertex outside the hull; the hull\'s volume against the cell\'s)')
@@ -225,9 +213,9 @@ def main():
                 continue
             print(row.format(rung, run['workers'], h['cells'],
                              f"{h['faces']}/{h['welded']}/{h['reduced']}/{h['none']}/{h['invalid']}",
-                             g(h.get('reducedLoss', 0.0), 3), h['maxEdges'],
+                             f"{h.get('reducedLoss', 0.0):.3g}", h['maxEdges'],
                              f"{1000.0 * h['maxOffPlane']:.4f}", f"{1000.0 * h['maxOutside']:.4f}",
-                             f"{1000.0 * h['maxCut']:.4f}", g(h['maxVolumeOff'], 2)))
+                             f"{1000.0 * h['maxCut']:.4f}", f"{h['maxVolumeOff']:.2g}"))
     if growth:
         failed = run_growth(exe, a.workers, out, growth) or failed
     print()
