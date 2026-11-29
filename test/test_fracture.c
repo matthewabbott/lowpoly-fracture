@@ -58,24 +58,16 @@ static lpFractureInput SlabInput( lpPoly* slab, int pattern )
 	return input;
 }
 
-static int TestImpactPattern( void )
+// Fragments near the impact (centroid within 0.4 m) are smaller, on average, than far ones (beyond 1.2 m), and the
+// smallest of all is near it
+static int FinestAtImpact( lpShape* const* cells, int count, lpVec3 impact )
 {
-	lpPoly slab;
-	lpFractureInput input = SlabInput( &slab, lp_breakImpact );
-	lpShape* cells[LP_MAX_SITES];
-	lpFractureStats stats = { 0 };
-	lpPoly made;
-	int count = PatternCells( &input, cells, NULL, &stats, &made );
-	ENSURE( count >= 8 );
-	ENSURE( stats.failureCount == 0 );
-	ENSURE( CheckTiling( &made, cells, count, 1e-5f ) == 0 );
-
-	// Fragments near the impact are smaller than far ones
 	float nearVolume = 0.0f, farVolume = 0.0f;
-	int nearCount = 0, farCount = 0;
+	int nearCount = 0, farCount = 0, smallest = 0;
 	for ( int i = 0; i < count; ++i )
 	{
-		float d = lpDistance( cells[i]->centroid, input.impact );
+		smallest = cells[i]->volume < cells[smallest]->volume ? i : smallest;
+		float d = lpDistance( cells[i]->centroid, impact );
 		if ( d < 0.4f )
 		{
 			nearVolume += cells[i]->volume;
@@ -89,6 +81,22 @@ static int TestImpactPattern( void )
 	}
 	ENSURE( nearCount > 0 && farCount > 0 );
 	ENSURE( nearVolume / (float)nearCount < farVolume / (float)farCount );
+	ENSURE( lpDistance( cells[smallest]->centroid, impact ) < 0.4f );
+	return 0;
+}
+
+static int TestImpactPattern( void )
+{
+	lpPoly slab;
+	lpFractureInput input = SlabInput( &slab, lp_breakImpact );
+	lpShape* cells[LP_MAX_SITES];
+	lpFractureStats stats = { 0 };
+	lpPoly made;
+	int count = PatternCells( &input, cells, NULL, &stats, &made );
+	ENSURE( count >= 8 );
+	ENSURE( stats.failureCount == 0 );
+	ENSURE( CheckTiling( &made, cells, count, 1e-5f ) == 0 );
+	ENSURE( FinestAtImpact( cells, count, input.impact ) == 0 );
 	FreeCells( cells, count );
 
 	// At most the material's maxCells cells (lpMaterialDef.maxCells: cells per fracture), its sites too (they fill an
@@ -116,6 +124,27 @@ static int TestImpactPattern( void )
 	return 0;
 }
 
+// The cells' extents along dir, summed: each cell's vertices projected on dir, highest less lowest
+static float SpanAlong( lpShape* const* cells, int count, lpVec3 dir )
+{
+	float sum = 0.0f;
+	for ( int i = 0; i < count; ++i )
+	{
+		float lo = FLT_MAX, hi = -FLT_MAX;
+		for ( int v = 0; v < cells[i]->vertexCount; ++v )
+		{
+			float s = lpDot( cells[i]->vertices[v], dir );
+			lo = s < lo ? s : lo;
+			hi = s > hi ? s : hi;
+		}
+		sum += hi - lo;
+	}
+	return sum;
+}
+
+// Splinters along the slab's axis and grains at an angle to it: they tile the slab, are longer along the grain than
+// across it in the slab's plane, and are smaller near the impact (some other angles draw too few sites, a known
+// defect, queued)
 static int TestGrainPattern( void )
 {
 	lpPoly slab;
@@ -123,29 +152,17 @@ static int TestGrainPattern( void )
 	lpShape* cells[LP_MAX_SITES];
 	lpFractureStats stats = { 0 };
 	lpPoly made;
-	int count = PatternCells( &input, cells, NULL, &stats, &made );
-	ENSURE( count >= 4 );
-	ENSURE( CheckTiling( &made, cells, count, 1e-5f ) == 0 );
-
-	// Splinters: cells are longer along the grain (x) than across it (y)
-	float along = 0.0f, across = 0.0f;
-	for ( int i = 0; i < count; ++i )
+	const lpVec3 grains[4] = { { 1.0f, 0.0f, 0.0f }, { 1.0f, 0.3f, 0.0f }, { 0.4f, 1.0f, 0.0f }, { 1.0f, 0.0f, 0.2f } };
+	for ( int k = 0; k < 4; ++k )
 	{
-		lpAABB b = cells[i]->bounds;
-		along += b.upperBound.x - b.lowerBound.x;
-		across += b.upperBound.y - b.lowerBound.y;
-	}
-	ENSURE( along > 1.5f * across );
-	FreeCells( cells, count );
-
-	// A grain at an angle to the slab's axes: the splinters tile it all the same (some other angles draw too few
-	// sites, a known defect, queued)
-	const lpVec3 grains[3] = { { 1.0f, 0.3f, 0.0f }, { 0.4f, 1.0f, 0.0f }, { 1.0f, 0.0f, 0.2f } };
-	for ( int k = 0; k < 3; ++k )
-	{
-		input.axis = lpNormalize( grains[k] );
-		count = PatternCells( &input, cells, NULL, &stats, &made );
+		lpVec3 a = lpNormalize( grains[k] );
+		input.axis = a;
+		int count = PatternCells( &input, cells, NULL, &stats, &made );
 		ENSURE( count >= 4 && CheckTiling( &made, cells, count, 1e-5f ) == 0 );
+		float along = SpanAlong( cells, count, a );
+		float across = SpanAlong( cells, count, lpNormalize( (lpVec3){ a.y, -a.x, 0.0f } ) );
+		ENSURE( along > 1.5f * across );
+		ENSURE( FinestAtImpact( cells, count, input.impact ) == 0 );
 		FreeCells( cells, count );
 	}
 	return 0;
