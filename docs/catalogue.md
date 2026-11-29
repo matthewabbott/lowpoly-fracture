@@ -207,7 +207,7 @@ Serves: "Scale. Big maps, big events, and things left running far away that stil
 
 | id | outcome | pinned by | tolerance |
 |---|---|---|---|
-| E1 | A contraption left running goes off on time: the `contraption` scene, a spiral of giant dominoes set teetering, each frozen as it waits and woken as the run strikes it, ends in dominoes growing to 2.8 m whose tallest comes down on a volatile vial by a brick wall | `TestContraptionOnTime`; sheet [E1](catalogue/E1.png) | the vial goes off on the same tick at 1, 4 and 8 workers, within 10% of today's 49.8 s; every domino falls (none stalls asleep). The window is what physics left running far away, simplified or not, must meet (milestone 18). Today each frozen domino is pushed over from rest, so the run is slower than real dominoes |
+| E1 | A contraption left running goes off on time: the `contraption` scene, a spiral of giant dominoes set teetering, each frozen as it waits and woken as the run strikes it, ends in dominoes growing to 2.8 m whose tallest comes down on a volatile vial by a brick wall | `TestContraptionOnTime`; sheet [E1](catalogue/E1.png) | the vial goes off on the same tick at 1, 4 and 8 workers, within 10% of its reference tick (a golden until milestone 18: a change that moves it is reviewed, never met by resetting it); every domino falls (none stalls asleep). The window is what physics left running far away, simplified or not, must meet (milestone 18). Each frozen domino is pushed over from rest, so the run is slower than real dominoes: left awake (`freezeRubble` off) the vial goes off in about half the time, a gap milestone 18 must close |
 
 ## Determinism
 

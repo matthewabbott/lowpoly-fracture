@@ -15,9 +15,9 @@
 // lpDeterminismSelfTest's hash on every platform (set from the reference build; CI checks every leg against it)
 #define LP_SELF_TEST_HASH 0x60bc710134f7dbabull
 
-// The tick the contraption's vial goes off today (TestContraptionOnTime allows 10% either way). A deliberate reference
-// (catalogue E1): the window that physics left running far away, simplified or not (milestone 18), must still meet. It
-// is the scene's as much as the engine's: a change to the contraption scene re-sets it, with E1's 49.8 s.
+// The tick the contraption's vial goes off (TestContraptionOnTime allows 10% either way): a golden until milestone 18
+// (catalogue E1), the window that physics left running far away, simplified or not, must still meet. A change to the
+// engine or to the contraption scene that moves the vial past it is reviewed against E1, never met by resetting it.
 #define LP_CONTRAPTION_TICK 2986
 
 // Rifle shots walking across the brick wall, then a grenade and a cannon-sized blast
@@ -1600,9 +1600,12 @@ static int TestWorldTables( void )
 
 // Runs the contraption scene until its vial goes off (or a minute passes): the tick it went off (-1: it did not), the
 // dominoes left standing, and the world's hash then
-static int RunContraption( int workers, int* standing, uint64_t* hash )
+static int RunContraption( int workers, bool freeze, int* standing, uint64_t* hash )
 {
-	Sim s = CreateSimWorkers( lp_sceneContraption, workers );
+	lpWorldDef def = lpDefaultWorldDef();
+	def.workerCount = workers;
+	def.freezeRubble = freeze;
+	Sim s = CreateSimDef( def, lp_sceneContraption );
 	int detonator = -1;
 	for ( int i = 0; i < s.world->pieces.count; ++i )
 	{
@@ -1639,10 +1642,17 @@ static int TestContraptionOnTime( void )
 	const int expected = LP_CONTRAPTION_TICK;
 	int standing[3];
 	uint64_t hash[3];
-	int fired[3] = { RunContraption( 1, standing + 0, hash + 0 ), RunContraption( 4, standing + 1, hash + 1 ),
-					 RunContraption( 8, standing + 2, hash + 2 ) };
+	int fired[3] = { RunContraption( 1, true, standing + 0, hash + 0 ),
+					 RunContraption( 4, true, standing + 1, hash + 1 ),
+					 RunContraption( 8, true, standing + 2, hash + 2 ) };
+	int awakeStanding = 0;
+	uint64_t awakeHash = 0;
+	int awake = RunContraption( 1, false, &awakeStanding, &awakeHash );
 	printf( "  the vial went off at %.2f s (tick %d; %d expected), %d dominoes left standing\n", (double)fired[0] / 60.0, fired[0],
 			expected, standing[0] );
+	// What milestone 18 must close: frozen as they wait, the dominoes are each pushed over from rest
+	printf( "  left awake (freezeRubble off): at %.2f s (tick %d), %d left standing\n", (double)awake / 60.0, awake,
+			awakeStanding );
 	ENSURE( fired[0] >= 0 && standing[0] == 0 );
 	ENSURE( fired[1] == fired[0] && fired[2] == fired[0] && hash[1] == hash[0] && hash[2] == hash[0] );
 	ENSURE( 10 * abs( fired[0] - expected ) <= expected );
