@@ -95,6 +95,8 @@ static int TestGravityScale( void )
 
 	// Promoted back to full physics, it still floats
 	lpWorld_PromoteBody( s.world, floating );
+	lpBodyInfo promoted = lpWorld_GetBodyInfo( s.world, floating );
+	ENSURE( promoted.kind == lp_kindDebris && promoted.tier == lp_tierFull );
 	Run( &s, 30 );
 	ENSURE_NEAR( BodyY( &s, floating ), 5.0f, 1e-2f );
 
