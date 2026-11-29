@@ -151,12 +151,11 @@ typedef struct lpWorldDef
 	float debrisScale;	 // multiplies every material's tier volumes (larger = cheaper debris)
 	bool freezeRubble;	 // debris that Box3D puts to sleep becomes static rubble (costs nothing to simulate)
 	int maxFractureJobsPerStep; // pieces refractured per step; the rest wait for the next step (spike guard)
-	// Fracture under load (milestone 11a, C5): a step's first fullFractureJobsPerStep jobs break their pieces in full,
-	// shared out between the step's impacts by distance rank. Past them a step is under load, and a blast leaves whole
-	// the pieces it would eject nothing from (they would only crack into plates that stay), each marked as weakened
-	// (lpPieceInfo.weakened); what a blast throws out is the same either way. 0: always under load. At
-	// maxFractureJobsPerStep or more: never. A count, fixed for each job from the ordered list of an impact's pieces
-	// before any job runs, so every machine takes the same rung; machines that play together must agree on it.
+	// Fracture under load: a step's first fullFractureJobsPerStep jobs break their pieces in full, shared out between
+	// the step's impacts by distance rank. Past them a blast leaves whole the pieces it would eject nothing from (they
+	// would only crack into plates that stay), each marked as weakened (lpPieceInfo.weakened); what a blast throws out
+	// is the same either way. 0: always under load; maxFractureJobsPerStep or more: never. Machines that play together
+	// must agree on it.
 	int fullFractureJobsPerStep;
 	int maxFreezesPerStep;		// debris frozen into rubble per step (body type changes are costly)
 	int maxGhostCastsPerStep;	// landing ray casts per step
@@ -960,11 +959,10 @@ bool lpWorld_CheckHash( const lpWorld* world, char* message, int size );
 // Causal units and the two-world lab (repair, cones): include/lpf/lplab.h, for experiments only.
 
 // Runs the determinism self-test: arithmetic with known answers (no fused multiply-add, ties to even, no
-// flush-to-zero, correctly rounded sqrt and division, the min and max conventions), the engine's own trig and cube
-// root, floats printed as %.9g and read back (the text format of commands and sessions), and 128-bit integer products
-// and an exact vertex classified at the edge of its bit budget (exact geometry, src/geom.h). Returns a hash that must
-// be equal on every machine that plays together (a session handshake compares it), and counts the known answers that
-// came out wrong in *failures (may be NULL).
+// flush-to-zero, correctly rounded sqrt and division, min and max), the engine's own trig and cube root, floats
+// printed as %.9g and read back, 128-bit integer products and an exact vertex at the edge of its bit budget. Returns
+// a hash that must be equal on every machine that plays together (a session handshake compares it), and counts the
+// known answers that came out wrong in *failures (may be NULL).
 uint64_t lpDeterminismSelfTest( int* failures );
 
 // ---- sessions ----
@@ -1177,8 +1175,7 @@ typedef struct lpPieceInfo
 	uint8_t material;	 // lpMaterialId
 	uint8_t joint;		 // lpJointId where it meets other parts
 	// How many times a blast under load left it whole where it would have cracked (lpWorldDef.fullFractureJobsPerStep),
-	// its fragments inherit it, and it stops at 255. Part of the state (hashed); nothing in the engine reads it. For a
-	// game to show (cracks in the texture: the impact the game saw says where) or to act on.
+	// up to 255; its fragments inherit it. Hashed, never read by the engine: for a game to show (cracks) or act on.
 	uint8_t weakened;
 	lpVec3 centroid;	 // body frame
 } lpPieceInfo;

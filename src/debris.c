@@ -558,7 +558,7 @@ void lpApplyLooseForce( lpWorld* w, const lpForce* force )
 // - rubble of half the mover's mass or more leaves no faster than the mover (LP_SHOVE_HEAVY); lighter rubble at 1.1
 //   times its speed, the little a light thing gains off a heavy one.
 // - it leaves tumbling: about the axis its push would roll it on, slower the larger it is, never over
-//   LP_SHOVE_TUMBLE. (It used to slide away without turning.)
+//   LP_SHOVE_TUMBLE.
 #define LP_SHOVE_LIGHT 1.1f
 #define LP_SHOVE_HEAVY 1.0f
 #define LP_SHOVE_TUMBLE 12.0f // rad/s

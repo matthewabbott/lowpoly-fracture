@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: MIT
 // The physics interface: every rigid-body operation the core uses, on opaque handles. src/phys_box3d.c implements it
-// on Box3D and is the only file that includes Box3D; the integer core (roadmap milestone 12) will be a second backend.
+// on Box3D and is the only file that includes Box3D; the integer core will be a second backend.
 //
 // Shapes carry a piece index and bodies a body index (-1 for none), and everything the backend reports (contacts,
 // hits, moves, query and cast results) comes back in those terms and in a total order of our own, never the engine's
 // traversal or report order (determinism rule 12).
 //
-// Threads: the hull operations (create, destroy, read) are the only ones called from parallel jobs (fracture
-// jobs build hulls); everything else is called on the stepping thread, between steps. Report and query results live
-// in the backend's buffers until the next call of the same kind. Handles carry a generation: a handle to something
-// destroyed never matches a later one, so they may be kept and compared across steps.
+// Threads: only the hull operations (create, destroy, read) are called from parallel jobs; everything else on the
+// stepping thread, between steps. Report and query results live in the backend's buffers until the next call of the
+// same kind. Handles carry a generation, so a handle to something destroyed never matches a later one.
 
 #pragma once
 
@@ -59,7 +58,7 @@ static const lpPhysFilter lp_physQueryAll = { 0xFFFFFFFFFFFFFFFFull, 0xFFFFFFFFF
 // ---- the world ----
 
 // Called on the engine's worker threads when two shapes' bounds first overlap: false and the pair never collides.
-// A GPU backend cannot call back: milestone 12 turns the rule into data (collision classes), as for cast filters.
+// (A GPU backend cannot call back: the rule will become data, collision classes, as for cast filters.)
 typedef bool lpPhysPairFcn( int pieceA, int pieceB, void* context );
 
 typedef struct lpPhysDef
@@ -177,10 +176,10 @@ lpVec3 lpPhys_GetMaxExtent( const lpPhys* p, lpPhysBody body ); // from the cent
 
 // A hull from known topology: the engine's only way to a hull (the backend's quickhull is an extra, phys_extra.h).
 // Points, and per face its plane (outward unit normal) and its loop of point indices, counter clockwise seen from
-// outside, the loops back to back in indices (faceSizes[i] of them for face i). Hull vertex i is point i, hull face i is face i, and its loop starts where given. The faces must close up round
-// a convex polyhedron using every point; NULL if they do not (a surface that is open, not manifold or not consistently
-// oriented, an index out of range or a point on no face, no volume, the centroid not behind every plane) or if a limit
-// is exceeded. Convexity itself is the caller's. Thread-safe.
+// outside, the loops back to back in indices (faceSizes[i] of them for face i). Hull vertex i is point i, hull face i
+// is face i, and its loop starts where given. The faces must close up round a convex polyhedron using every point;
+// NULL if they do not (open, not manifold or not consistently oriented, an index out of range or a point on no face,
+// no volume, the centroid not behind every plane) or past a limit. Convexity itself is the caller's. Thread-safe.
 lpPhysHull* lpPhys_CreateHullFromFaces( const lpVec3* points, int pointCount, const lpPlane* planes,
 										const uint8_t* faceSizes, int faceCount, const uint8_t* indices );
 void lpPhys_DestroyHull( lpPhysHull* hull );
@@ -321,8 +320,8 @@ typedef struct lpPhysCastHit
 	int material;
 } lpPhysCastHit;
 
-// Whether a cast hit counts (false: the cast passes through that shape). Called back from the cast, so on the CPU:
-// for a GPU backend these become data too (bodies to skip, start-inside hits ignored), milestone 12.
+// Whether a cast hit counts (false: the cast passes through that shape). Called back from the cast, so on the CPU
+// (a GPU backend will take it as data: bodies to skip, start-inside hits ignored).
 typedef bool lpPhysCastAcceptFcn( int piece, float fraction, void* context );
 
 // The closest accepted hit; at equal fractions the lower piece wins, not the engine's traversal order. A NULL accept

@@ -1,32 +1,27 @@
 // SPDX-License-Identifier: MIT
 // Stress: a quasi-static solve on each structure's bond graph, so buildings fall where they are weak.
 //
-// Pieces are rigid nodes with a small translation and rotation; anchored pieces are fixed to the world. A bond is a
-// short beam through its contact patch with axial, shear, bending and twisting stiffness from the patch's area and
-// extents (the parallel-bond model of rock and masonry simulation). Solving K x = gravity gives every bond's force
-// and moment, hence the tension, compression and shear at its most loaded fibre. Mortar and dry joints carry almost
-// no tension, so an overhang's moment opens the tension side first: the part above hinges off, loses its anchor and
-// the physics topples it.
+// Pieces are rigid nodes with a small translation and rotation; anchored pieces are fixed. A bond is a short beam
+// through its contact patch, stiff from the patch's area and extents (the parallel-bond model of rock and masonry).
+// Solving K x = gravity gives every bond's force and moment, hence the stress at its most loaded fibre. Mortar and dry
+// joints carry almost no tension, so an overhang's moment opens the tension side first and the part above hinges off.
 //
-// Stiffness is normalized (only ratios decide how load is shared), so forces come out in newtons and displacements
-// are unitless. The solve is block-Jacobi-preconditioned conjugate gradient, warm-started from each piece's last
-// solution and cut off by a per-step work budget: a structure that needs longer keeps "creaking" for a few steps. A
-// bond over its limit accumulates strain on each converged check and breaks when strain reaches 1, the worst few per
-// check, so failure cascades as the structure re-solves.
+// Stiffness is normalized (only ratios share the load), so forces are in newtons and displacements unitless. The
+// solve is block-Jacobi-preconditioned conjugate gradient, warm-started from each piece's last solution and cut off by
+// a per-step work budget: a structure that needs longer creaks for a few steps. A bond over its limit strains on each
+// converged check and breaks at strain 1, the worst few per check, so failure cascades as the structure re-solves.
 //
 // Every structure updated in a step is checked together, in three phases (like fracture jobs, impact.c):
 // 1. in queue order: the shortcuts that need no solve, and each structure's share of the step's budget
-// 2. in parallel: build (unless continuing on the body's system) and solve each structure, and from a converged
-//    solution every joint's utilization and the slender pieces' worst sections (a pure function of its own pieces and
-//    bonds; solve.c has the math)
+// 2. in parallel: build and solve each structure and, converged, every joint's utilization and the slender pieces'
+//    worst sections (a pure function of its own pieces and bonds; solve.c has the math)
 // 3. in queue order: judge each solution, strain and break joints
-// Results do not depend on the worker count. Settling (lpWorld_SettleStructures, at load) runs the same check with no
-// budget, so new structures start converged.
+// Results do not depend on the worker count. Settling (lpWorld_SettleStructures) runs the same check with no budget.
 //
-// Big structures (past stressLargeNodes) solve changes on their load-bearing skeleton: after an exact solve their
-// lightly loaded parts form rigid clusters, and a change is solved on the reduced system for the correction to the
-// last solution, with the pieces near the change resolved finely and a residual meter dissolving clusters that would
-// bias it (architecture.md, "Rigid clusters and the delta form").
+// Big structures (past stressLargeNodes) solve changes on their load-bearing skeleton: lightly loaded parts move as
+// rigid clusters, and a change is solved on the reduced system for the correction to the last solution, finely near
+// the change, with a residual meter dissolving clusters that would bias it (architecture.md, "Rigid clusters and the
+// delta form").
 
 #include "tasks.h"
 #include "world.h"
@@ -613,8 +608,7 @@ static void lpStressDust( lpWorld* w, lpWorldTransform xf, const lpBond* bond, i
 }
 
 // What a joint or a slender piece over its limit strains by at least, each check (times the strain rate): one a hair
-// over gives within 300 checks, 5 s, instead of creaking for minutes (at 1.00024 of its limit, 69 s: a house once
-// stood unsettled so, dropping dust, for the rest of its test)
+// over gives within 300 checks, 5 s, instead of creaking for minutes
 #define LP_STRAIN_FLOOR ( 1.0f / 300.0f )
 
 // A joint over its limit strains a little more every check and creaks; at strain 1 it is queued to break
@@ -959,13 +953,12 @@ static int lpStressSnap( lpWorld* w, const lpStressJob* job, bool jointsHold, in
 }
 
 // The residual meter (phase 2, a converged correction). Each cluster member's residual changes by the load the
-// correction brings it through its bonds, K (x - xOld): nodes of their own are solved for theirs, and over a cluster it
-// balances out, but a rigid cluster cannot share it among its members the way their bonds would. The joints inside a
-// cluster were all under stressGlue at its exact solve; if a member's load changed enough to carry one of its joints
-// past LP_METER_DISSOLVE (its utilization grown with the change, relative to the forces through the member), the
-// cluster dissolves and the solve runs again with its pieces resolved finely. Checked against an exact solve (lpStressOracle),
-// the rigid clusters' error lies near the change, where the seeds keep pieces fine, and is small elsewhere. (The
-// residual the last solution was accepted with is not the clusters' doing.) Returns the number of clusters dissolved.
+// correction brings it through its bonds, K (x - xOld): over a cluster it balances out, but a rigid cluster cannot
+// share it among its members the way their bonds would. The joints inside a cluster were all under stressGlue at its
+// exact solve; if a member's load changed enough to carry one of its joints past LP_METER_DISSOLVE (its utilization
+// grown with the change, relative to the forces through the member), the cluster dissolves and the solve runs again
+// with its pieces resolved finely. (The residual the last solution was accepted with is not the clusters' doing.)
+// Returns the number of clusters dissolved.
 static int lpStressMeter( lpWorld* w, lpStressJob* job, const lpVec6* x )
 {
 	lpBody* body = w->bodies.data + job->body;

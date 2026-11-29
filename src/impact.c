@@ -181,9 +181,8 @@ static void lpIntegrateFractureJob( lpWorld* w, lpFractureJob* job, uint32_t ser
 		int bondIndex = piece->bonds.data[piece->bonds.count - 1];
 		lpBond* bond = w->bonds.data + bondIndex;
 		int other = bond->a == pieceIndex ? bond->b : bond->a;
-		// Each neighbour once: every cell is tried against it once, for the one contact they can have. (A piece has
-		// one bond with a neighbour, lpWorld_ValidateBondGeometry; were there two, the cells would otherwise be bonded
-		// to it twice over the same patch: the review of 11a.)
+		// Each neighbour once: every cell is tried against it once, for the one contact they can have (were it tried
+		// twice, a cell would be bonded to it twice over the same patch)
 		bool seen = false;
 		for ( int k = 0; k < neighborCount && seen == false; ++k )
 		{
@@ -565,26 +564,21 @@ static bool lpFractureQualifies( const lpWorld* w, const lpImpactDef* impact, in
 	return lpImpactDensity( impact, *distance ) >= m->fractureEnergy;
 }
 
-// ---- fracture under load (milestone 11a, C5: lpWorldDef.fullFractureJobsPerStep) ----
+// ---- fracture under load (lpWorldDef.fullFractureJobsPerStep: N) ----
 //
-// A step's first N jobs fracture in full. Past them the step is under load, and two rules leave a piece whole that a
-// blast would throw nothing out of, where in full it cracks into plates that stay (or into cells the merge puts back
-// together): such a job is most of what a blast costs and the least of what it shows.
-// - Out of reach (before any job): the whole piece lies beyond the break radius, by the distance the candidates are
-//   sorted by, so none of its cells could be thrown out. No job.
-// - Nothing thrown out (in the job, lpFractureJob.underLoad): the pattern runs, and stops when no cell's centroid is
-//   inside the break radius. The first rule is this one decided early.
-// Either way the piece is marked as weakened (lpLeaveWhole). What a blast does throw out is the same under load as in
-// full: a job with ejecta runs to its end. Only the impact and grain patterns have these rules; a snap, a pane and
-// masonry always cut in full.
+// Past a step's first N jobs, a piece a blast would throw nothing out of is left whole and marked weakened
+// (lpLeaveWhole), where in full it cracks into plates that stay: most of what a blast costs and the least it shows.
+// - Out of reach (before any job): the whole piece lies beyond the break radius, so none of its cells could fly.
+// - Nothing thrown out (in the job, lpFractureJob.underLoad): the pattern stops when no cell's centroid is inside the
+//   break radius. The first rule is this one decided early.
+// A job with ejecta runs to its end, so what a blast throws out is the same either way. Only the impact and grain
+// patterns have these rules; a snap, a pane and masonry always cut in full.
 //
-// The rung is fixed job by job, serially, from the ordered list of an impact's pieces and before any job runs, from
-// counts every machine has: for lockstep that is the same as fixing it when the tick starts (goals.md), and it lets
-// the nearest pieces go first. What counts toward N is every job launched in full, whatever its pattern (a snap or a
-// masonry job is load too); a job under load does not. The step's impacts share N by distance rank (lpPlanImpacts).
-// Work deferred from an earlier step by maxFractureJobsPerStep was past N when its impact happened, so it stays under
-// load and takes nothing from this step's N; a snap the stress check deferred is a job in full like any other. With N
-// at maxFractureJobsPerStep or more nothing is ever under load.
+// The rung is fixed job by job, serially, before any job runs, from counts every machine has (for lockstep, the same
+// as fixing it when the tick starts), nearest pieces first. Every job launched in full counts toward N, whatever its
+// pattern; the step's impacts share N by distance rank (lpPlanImpacts). Work deferred by maxFractureJobsPerStep was
+// past N when its impact happened, so it stays under load and takes nothing from this step's N; a snap the stress
+// check deferred is a job in full like any other.
 
 int lpShareFullJobs( const int* counts, int impactCount, int budget, int* shares )
 {
