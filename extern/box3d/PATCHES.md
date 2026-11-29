@@ -134,11 +134,12 @@
   | 2 mm | 4000 | 0 -> 0 | 0 -> 0 | 0 -> 0 | 0 -> 0 | 1.0%, 24% -> 0.2%, 1.3% |
 
   With the patch nothing built from faces is refused at any ratio the grid holds: none on rows up to 512,000 to 1
-  (0.15 mm by 77 m), and of 4.5 million solids in `lpf_test --fuzz 12000000 poly TestWeldedHullThin` (needles up to
+  (0.15 mm by 77 m), and of 4.5 million solids in `TestWeldedHullThin` with more seeds (`--fuzz 12000000`; needles up to
   32 m long, judged up to 256,000 to 1, half of what was found clean; 1665 past that, all with a hull). The volume
   that is left "off" is the needle's own: a section 0.15 mm across, 100 m out, has 5% of its area in the steps of
   its float vertices. Quickhull gains little (the last column but one): it refuses most needles in its builder,
-  before it gets here.
+  before it gets here. `TestWeldedHullThin` went in the density pass (2026-11-28), so this is the record of what it
+  found; `TestWeldedHull`'s clouds and two plates keep its cases.
   Determinism: only `+ - * /` and `sqrt` on doubles, which IEEE 754 rounds the same everywhere; Box3D is compiled
   with the core's flags (`-ffp-contract=off` on gcc and clang, also set by Box3D's own CMakeLists; `/fp:precise` on
   MSVC, from the root's `add_compile_options`, which comes before `add_subdirectory(extern/box3d)`), and the object

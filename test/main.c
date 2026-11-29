@@ -125,7 +125,8 @@ static int Usage( void )
 {
 	printf( "usage: lpf_test [--kind outcome|determinism|mechanism] [--contract] [suite [TestName]]\n"
 			"       lpf_test --list | --check-catalogue docs/catalogue.md\n"
-			"       lpf_test --fuzz n geom TestWeldCheck  (n cases in place of the test's slice)\n"
+			"       lpf_test --fuzz n geom TestWeldCheck  (n pairs in place of its 250000; n at least that, so every "
+			"case is met)\n"
 			"suites: poly fracture world debris stress links vehicles systems rigs\n" );
 	return 2;
 }
