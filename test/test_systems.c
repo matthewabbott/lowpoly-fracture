@@ -494,8 +494,8 @@ static int TestSupplyDeterminism( void )
 	return 0;
 }
 
-// What a recompute costs: 1000 carriers of all 8 channels in one object, sources in a corner
-static int TestSupplyCost( void )
+// 1000 carriers of all 8 channels in one object, sources in a corner: every channel reaches the far corner
+static int TestSupplyAllChannels( void )
 {
 	Sim s = CreateSim( -1 );
 	static lpPartDef parts[1000];
@@ -515,15 +515,10 @@ static int TestSupplyCost( void )
 	def.partCount = 1000;
 	lpCreateObject( s.world, &def );
 	Run( &s, 1 );
-	uint64_t ticks = lpGetTicks();
-	for ( int r = 0; r < 20; ++r )
+	for ( int c = 0; c < 8; ++c )
 	{
-		s.world->supplyDirty = true;
-		lpUpdateSupply( s.world );
+		ENSURE( lpWorld_GetPieceSupply( s.world, s.world->bodies.data[1].pieces.data[999], c ) == 1.0f );
 	}
-	float us = 1000.0f * lpGetMilliseconds( ticks ) / 20.0f;
-	printf( "  1000 carriers, 8 channels: %.1f us per recompute (%d bonds)\n", us, s.world->bondCount );
-	ENSURE( lpWorld_GetPieceSupply( s.world, s.world->bodies.data[1].pieces.data[999], 7 ) == 1.0f );
 	DestroySim( &s );
 	return 0;
 }
@@ -753,7 +748,7 @@ int SystemsTest( void )
 	RUN_TEST( TestSupplyOverLink, OUTCOME );
 	RUN_TEST( TestCutPowerCoasts, OUTCOME );
 	RUN_TEST( TestSupplyDeterminism, DETERMINISM );
-	RUN_TEST( TestSupplyCost, TIMING );
+	RUN_TEST( TestSupplyAllChannels, MECHANISM );
 	RUN_TEST( TestPoolLeaksWhenCut, OUTCOME );
 	RUN_TEST( TestPoolRingDoesNotLeak, OUTCOME );
 	RUN_TEST( TestPoolChippedLineLeaksALittle, OUTCOME );

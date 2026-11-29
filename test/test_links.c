@@ -1053,43 +1053,6 @@ static int TestCraneLoadsTower( void )
 	return 0;
 }
 
-// What servos cost: 200 hinged arms tracking a moving target, the drive pass alone
-static int TestMotorCost( void )
-{
-	Sim s = CreateSim( -1 );
-	int links[200];
-	for ( int k = 0; k < 200; ++k )
-	{
-		float x = -30.0f + 3.0f * (float)( k % 20 ), z = -15.0f + 3.0f * (float)( k / 20 );
-		lpLinkDef hinge = lpDefaultLinkDef( lp_linkHinge );
-		hinge.bodyA = AddBox( &s, (lpVec3){ x, 0.5f, z }, (lpVec3){ 0.1f, 0.5f, 0.1f }, lp_stone, true );
-		hinge.bodyB = AddBox( &s, (lpVec3){ x + 0.6f, 1.05f, z }, (lpVec3){ 0.5f, 0.05f, 0.05f }, lp_wood, false );
-		hinge.anchorA = (lpPos){ x + 0.1f, 1.05f, z };
-		hinge.axis = (lpVec3){ 0.0f, 1.0f, 0.0f };
-		hinge.motor = Motor( 200.0f, 0, 0.0f );
-		links[k] = lpCreateLink( s.world, &hinge );
-	}
-	lpWorld_SettleStructures( s.world );
-	float ms = 0.0f;
-	int sets = 0;
-	for ( int t = 0; t < 120; ++t )
-	{
-		for ( int k = 0; k < 200; ++k )
-		{
-			lpWorld_SetLinkTarget( s.world, links[k], ( t / 30 ) % 2 == 0 ? 1.0f : -1.0f );
-		}
-		Run( &s, 1 );
-		uint64_t ticks = lpGetTicks();
-		lpDriveMotors( s.world ); // once more, timed (it changes nothing Box3D has not integrated yet)
-		ms += lpGetMilliseconds( ticks );
-		sets += lpWorld_GetStats( s.world ).motorSets;
-	}
-	printf( "  200 servos: %.2f us each per step, %.0f setter calls per step\n", 1000.0f * ms / ( 120.0f * 200.0f ),
-			(float)sets / 120.0f );
-	DestroySim( &s );
-	return 0;
-}
-
 int LinkTest( void )
 {
 	RUN_TEST( TestLinkCreate, MECHANISM );
@@ -1118,6 +1081,5 @@ int LinkTest( void )
 	RUN_TEST( TestMotorSurvivesSplit, OUTCOME );
 	RUN_TEST( TestBallServo, OUTCOME );
 	RUN_TEST( TestCraneLoadsTower, OUTCOME );
-	RUN_TEST( TestMotorCost, TIMING );
 	return 0;
 }

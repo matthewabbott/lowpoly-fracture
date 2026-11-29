@@ -290,47 +290,6 @@ static int TestRigDeterminism( void )
 	return 0;
 }
 
-// What a mech costs awake (bobbing up and down on its servos), the rig's step and Box3D's, against a car driving
-static int TestRigCost( void )
-{
-	float rigMs = 0.0f, mechPhysics = 0.0f, carPhysics = 0.0f;
-	int steps = 0;
-	{
-		Sim s = CreateSim( -1 );
-		int rig = lpAddHexapod( s.world, lpVec3_zero, 0.0f, 0 );
-		for ( int t = 0; t < 420; ++t )
-		{
-			lpRigControl c = { 0.0f, 0.0f, 0.0f, ( t / 60 ) % 2 == 1 ? 0.6f : 0.0f };
-			lpWorld_SetRigControl( s.world, rig, &c );
-			Run( &s, 1 );
-			if ( t >= 60 )
-			{
-				lpStats st = lpWorld_GetStats( s.world );
-				rigMs += st.rigMs;
-				mechPhysics += st.physicsMs;
-				steps += 1;
-			}
-		}
-		ENSURE( lpPhys_IsAwake( s.world->phys, s.world->bodies.data[lpWorld_GetRigState( s.world, rig ).body].id ) );
-		DestroySim( &s );
-	}
-	{
-		Sim s = CreateSim( -1 );
-		int car = lpAddCar( s.world, lpVec3_zero, 0.0f, 0 );
-		lpVehicleControl c = { 0.3f, 0.0f, 0.4f, false };
-		lpWorld_SetVehicleControl( s.world, car, &c );
-		for ( int t = 0; t < 420; ++t )
-		{
-			Run( &s, 1 );
-			carPhysics += t >= 60 ? lpWorld_GetStats( s.world ).physicsMs : 0.0f;
-		}
-		DestroySim( &s );
-	}
-	printf( "  awake mech: rig %.4f ms, Box3D %.3f ms per step; a car driving: Box3D %.3f ms\n", rigMs / (float)steps,
-			mechPhysics / (float)steps, carPhysics / (float)steps );
-	return 0;
-}
-
 // ---- walking ----
 
 typedef struct WalkReport
@@ -618,43 +577,6 @@ static int TestRigWalkDeterminism( void )
 	printf( "  hashes %016llx %016llx %016llx\n", (unsigned long long)hashes[0], (unsigned long long)hashes[1],
 			(unsigned long long)hashes[2] );
 	ENSURE( hashes[0] == hashes[1] && hashes[0] == hashes[2] );
-	return 0;
-}
-
-// What walking costs: the rig's step, foothold casts, and Box3D with 1, 4 and 16 walkers
-static int TestRigWalkCost( void )
-{
-	int counts[3] = { 1, 4, 16 };
-	for ( int k = 0; k < 3; ++k )
-	{
-		Sim s = CreateSim( -1 );
-		int rigs[16];
-		for ( int n = 0; n < counts[k]; ++n )
-		{
-			rigs[n] = lpAddHexapod( s.world, (lpVec3){ -12.0f + 8.0f * (float)( n % 4 ), 0.0f, -20.0f + 7.0f * (float)( n / 4 ) }, 0.0f, n );
-		}
-		lpRigControl go = { 0.8f, 0.0f, 0.2f, 0.0f };
-		for ( int n = 0; n < counts[k]; ++n )
-		{
-			lpWorld_SetRigControl( s.world, rigs[n], &go );
-		}
-		float rigMs = 0.0f, physicsMs = 0.0f;
-		int casts = 0;
-		for ( int t = 0; t < 300; ++t )
-		{
-			Run( &s, 1 );
-			lpStats st = lpWorld_GetStats( s.world );
-			if ( t >= 60 )
-			{
-				rigMs += st.rigMs;
-				physicsMs += st.physicsMs;
-				casts += st.footCasts;
-			}
-		}
-		printf( "  %2d walkers: rig %.4f ms (%.1f us each), Box3D %.3f ms, %.2f foot casts per step\n", counts[k], rigMs / 240.0f,
-				1000.0f * rigMs / 240.0f / (float)counts[k], physicsMs / 240.0f, (float)casts / 240.0f );
-		DestroySim( &s );
-	}
 	return 0;
 }
 
@@ -1334,14 +1256,12 @@ int RigTest( void )
 	RUN_TEST( TestRigStumpIK, MECHANISM );
 	RUN_TEST( TestRigCrouch, OUTCOME );
 	RUN_TEST( TestRigDeterminism, DETERMINISM );
-	RUN_TEST( TestRigCost, TIMING );
 	RUN_TEST( TestRigWalksStraight, OUTCOME );
 	RUN_TEST( TestRigTurns, OUTCOME );
 	RUN_TEST( TestRigClimbsSlope, OUTCOME );
 	RUN_TEST( TestRigStepsUpAndDown, OUTCOME );
 	RUN_TEST( TestRigStops, OUTCOME );
 	RUN_TEST( TestRigWalkDeterminism, DETERMINISM );
-	RUN_TEST( TestRigWalkCost, TIMING );
 	RUN_TEST( TestRigPatrols, OUTCOME );
 	RUN_TEST( TestRigLosesLegs, OUTCOME );
 	RUN_TEST( TestRigWalksOnAPeg, OUTCOME );

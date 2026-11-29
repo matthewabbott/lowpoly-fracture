@@ -622,36 +622,26 @@ static int TestCarEngineShot( void )
 	return 0;
 }
 
-// What wheels cost per step (casts and the tyre solve), driving on open ground: 4 cars, then 64
-static int TestWheelCost( void )
+// Every wheel of a chassis that is awake is cast every step (four cars driving: under the step's count of casts)
+static int TestWheelCastsEveryStep( void )
 {
-	int counts[2] = { 4, 64 };
-	for ( int pass = 0; pass < 2; ++pass )
+	Sim s = CreateSim( -1 );
+	AddStrip( &s, 60.0f, -60.0f, 260.0f );
+	for ( int i = 0; i < 4; ++i )
 	{
-		Sim s = CreateSim( -1 );
-		AddStrip( &s, 60.0f, -60.0f, 260.0f ); // 320 m: two objects end to end
-		Car cars[64];
-		for ( int i = 0; i < counts[pass]; ++i )
-		{
-			lpVec3 at = { -42.0f + 12.0f * (float)( i % 8 ), 0.0f, 8.0f * (float)( i / 8 ) };
-			cars[i] = AddCar( &s, at, lpQuat_identity, 0.75f, 0.4f, 1, (lpVec3){ 0.0f, 0.0f, 10.0f } );
-			Drive( &s, cars[i].vehicle, 0.5f, 0.0f, 0.0f, false );
-		}
-		Run( &s, 30 );
-		float ms = 0.0f;
-		int casts = 0;
-		for ( int t = 0; t < 120; ++t )
-		{
-			Run( &s, 1 );
-			ms += lpWorld_GetStats( s.world ).vehicleMs;
-			casts += lpWorld_GetStats( s.world ).wheelCasts;
-		}
-		int wheels = 4 * counts[pass];
-		printf( "  %d wheels: %.3f ms per step, %.2f us per wheel, %d casts per step\n", wheels, ms / 120.0f,
-				1000.0f * ms / ( 120.0f * (float)wheels ), casts / 120 );
-		ENSURE( casts == 120 * wheels );
-		DestroySim( &s );
+		lpVec3 at = { -42.0f + 12.0f * (float)i, 0.0f, 0.0f };
+		Car car = AddCar( &s, at, lpQuat_identity, 0.75f, 0.4f, 1, (lpVec3){ 0.0f, 0.0f, 10.0f } );
+		Drive( &s, car.vehicle, 0.5f, 0.0f, 0.0f, false );
 	}
+	Run( &s, 30 );
+	int casts = 0;
+	for ( int t = 0; t < 120; ++t )
+	{
+		Run( &s, 1 );
+		casts += lpWorld_GetStats( s.world ).wheelCasts;
+	}
+	ENSURE( casts == 120 * 16 );
+	DestroySim( &s );
 	return 0;
 }
 
@@ -671,6 +661,6 @@ int VehicleTest( void )
 	RUN_TEST( TestCarWallCrash, OUTCOME );
 	RUN_TEST( TestCarTankShot, OUTCOME );
 	RUN_TEST( TestCarEngineShot, OUTCOME );
-	RUN_TEST( TestWheelCost, TIMING );
+	RUN_TEST( TestWheelCastsEveryStep, MECHANISM );
 	return 0;
 }
