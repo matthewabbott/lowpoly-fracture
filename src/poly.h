@@ -61,10 +61,7 @@ void lpPoly_ComputeMass( const lpPoly* poly, float* volume, lpVec3* centroid );
 lpAABB lpPoly_ComputeBounds( const lpPoly* poly );
 float lpPoly_MaxDistanceSquared( const lpPoly* poly, lpVec3 point );
 
-// The largest signed face-plane distance: exact inside and outside faces, a lower bound near edges and corners
-float lpPoly_SignedDistance( const lpPoly* poly, lpVec3 point );
-
-// lpPoly_SignedDistance( poly, point ) > -margin, decided at the first face that says so
+// lpShape_SignedDistance > -margin on a polyhedron, decided at the first face that says so
 bool lpPoly_OutsideMargin( const lpPoly* poly, lpVec3 point, float margin );
 
 // For tests: a closed, consistently oriented 2-manifold of planar faces, convex, Euler characteristic 2
@@ -104,6 +101,7 @@ void lpShape_ToPoly( const lpShape* shape, lpPoly* poly );
 
 // True if the shape has a face on exactly this plane (the same integer plane, facing the same way)
 bool lpShape_HasFaceOn( const lpShape* shape, const lpIPlane* plane );
+// The largest signed face-plane distance: exact inside and outside faces, a lower bound near edges and corners
 float lpShape_SignedDistance( const lpShape* shape, lpVec3 point );
 float lpShape_FaceArea( const lpShape* shape, int faceIndex, lpVec3* centroid );
 

@@ -70,7 +70,7 @@ static void lpGrowthHook( void* context, const lpFractureJob* job )
 	}
 }
 
-// The largest piece of the block centroid this depth that still has its body, or -1
+// The largest piece of the block at this depth that still has its body, or -1
 static int lpGrowthLargest( const lpWorld* world, int depth )
 {
 	int best = -1;
@@ -101,21 +101,21 @@ static bool lpGrowthHit( lpGrowth* growth, lpWorld* world, lpRandom* rng, const 
 		{
 			break;
 		}
-		// A face chosen by area, hit centroid its centroid from outside
+		// A face chosen by area, hit at its centroid from outside
 		const lpPiece* piece = world->pieces.data + growth->target;
 		const lpShape* shape = piece->shape;
 		float total = 0.0f;
-		for ( int f = 0; f < shape->faceCount; ++f )
+		for ( int index = 0; index < shape->faceCount; ++index )
 		{
-			total += lpShape_FaceArea( shape, f, NULL );
+			total += lpShape_FaceArea( shape, index, NULL );
 		}
 		float pick = lpRandom_Range( rng, 0.0f, total );
 		int face = 0;
 		lpVec3 centroid = lpVec3_zero;
-		for ( int f = 0; f < shape->faceCount; ++f )
+		for ( int index = 0; index < shape->faceCount; ++index )
 		{
-			float area = lpShape_FaceArea( shape, f, &centroid );
-			face = f;
+			float area = lpShape_FaceArea( shape, index, &centroid );
+			face = index;
 			if ( pick < area )
 			{
 				break;

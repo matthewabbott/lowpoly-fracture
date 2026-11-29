@@ -152,22 +152,6 @@ float lpPoly_MaxDistanceSquared( const lpPoly* poly, lpVec3 point )
 	return m;
 }
 
-static float lpPlanesDistance( const lpFace* faces, int faceCount, lpVec3 point )
-{
-	float m = -FLT_MAX;
-	for ( int f = 0; f < faceCount; ++f )
-	{
-		float d = lpDot( faces[f].plane.normal, point ) - faces[f].plane.offset;
-		m = d > m ? d : m;
-	}
-	return m;
-}
-
-float lpPoly_SignedDistance( const lpPoly* poly, lpVec3 point )
-{
-	return lpPlanesDistance( poly->faces, poly->faceCount, point );
-}
-
 bool lpPoly_OutsideMargin( const lpPoly* poly, lpVec3 point, float margin )
 {
 	// The largest of the face distances exceeds -margin exactly when one of them does (a maximum rounds nothing)
@@ -424,7 +408,13 @@ bool lpShape_HasFaceOn( const lpShape* shape, const lpIPlane* plane )
 
 float lpShape_SignedDistance( const lpShape* shape, lpVec3 point )
 {
-	return lpPlanesDistance( shape->faces, shape->faceCount, point );
+	float m = -FLT_MAX;
+	for ( int f = 0; f < shape->faceCount; ++f )
+	{
+		float d = lpDot( shape->faces[f].plane.normal, point ) - shape->faces[f].plane.offset;
+		m = d > m ? d : m;
+	}
+	return m;
 }
 
 float lpShape_FaceArea( const lpShape* shape, int faceIndex, lpVec3* centroid )
