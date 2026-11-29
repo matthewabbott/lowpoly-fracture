@@ -93,6 +93,20 @@ def check(condition, message):
         raise AssertionError(message)
 
 
+def until(probe, done, message, seconds=30.0):
+    """Waits for what the other windows learn over the network (a stop, a refusal, ticks run): polls probe() until
+    done(its value), and returns that value; fails the scenario with message and the last value if that takes longer
+    than `seconds`. A bound on waiting, not on speed: a loaded machine takes longer, never fails sooner."""
+    end = time.time() + seconds
+    while True:
+        value = probe()
+        if done(value):
+            return value
+        if time.time() > end:
+            raise AssertionError('%s (still %s after %.0f s)' % (message, value, seconds))
+        time.sleep(0.05)
+
+
 # ---- one sandbox ----
 
 class Player:

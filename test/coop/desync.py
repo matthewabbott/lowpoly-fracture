@@ -10,8 +10,11 @@ def run(coop):
     injected = p1.ask('inject')
     reply = p0.ask('step 60', ok=False)
     coop.check(reply.get('error') == 'stopped', 'the step should stop on the desync: %s' % reply)
-    a, b = p0.state()['session'], p1.state()['session']
-    coop.check(a['state'] == 'desync' and b['state'] == 'desync', 'both should be stopped by a desync: %s / %s' % (a, b))
+    a = p0.state()['session']
+    coop.check(a['state'] == 'desync', 'the host should be stopped by a desync: %s' % a)
+    # p1 learns of it from the host's message, a moment later
+    b = coop.until(lambda: p1.state()['session'], lambda b: b['state'] != 'running', 'p1 should be told of the desync')
+    coop.check(b['state'] == 'desync', 'p1 should be stopped by a desync: %s' % b)
     coop.check(a['report'] == b['report'], 'both should report the same: "%s" / "%s"' % (a['report'], b['report']))
     coop.check('first at tick %d' % injected['tick'] in a['report'] and 'bodies element' in a['report'],
                'the report should name the tick of the nudge (%d) and a body: %s' % (injected['tick'], a['report']))

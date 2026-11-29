@@ -2,9 +2,6 @@
 """p1's link is slow (100 ms and up to 40 more, each way): both players drive, held and then running at 60 Hz, and
 the session stays in sync."""
 
-import time
-
-
 def run(coop):
     s = coop.Session.launch(name='latency', scene='track', players=2)
     p0, p1 = s.players
@@ -18,13 +15,16 @@ def run(coop):
     s.step(60)
     s.expect_sync()
 
-    # Running: the host's clock at 60 Hz, as fast as the slow link lets it
+    # Running: the host's clock at 60 Hz, as fast as the slow link lets it. It must make progress (a second's worth of
+    # ticks), however long a loaded machine takes; how fast is not this scenario's to say
+    start = p0.state()['tick']
     p0.ask('run')
-    time.sleep(2.0)
+    coop.until(lambda: p0.state()['tick'], lambda tick: tick >= start + 60, 'the session should run on past tick %d' % start,
+               seconds=60.0)
     p0.ask('pause')
     closed = p0.state()['session']['closed']
     for p in s.players:
         p.ask('wait %d' % closed, timeout=30.0)
     tick = s.expect_sync()
-    coop.check(tick > 90, 'the session should have run on (tick %d)' % tick)
+    coop.check(tick >= start + 60, 'the session should have run on past tick %d (tick %d)' % (start, tick))
     coop.check(s.vehicle(0)['controller'] == 0 and s.vehicle(1)['controller'] == 1, 'each should drive its car')
