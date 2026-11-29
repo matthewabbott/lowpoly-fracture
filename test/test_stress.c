@@ -310,11 +310,10 @@ static int TestBeamMidspan( void )
 }
 
 // A grenade into the brick wall: the wall breaks along its mortar, so every bond left between brick pieces is mortar
-static int TestMasonryWallHole( void )
+static int WallHole( Sim s, lpPos point, lpVec3 direction, int* pieces )
 {
-	Sim s = CreateSim( lp_sceneWall );
-	lpImpactDef im = { .point = { 0.0f, 1.4f, -3.85f }, .direction = { 0.0f, 0.0f, -1.0f }, .radius = 1.4f,
-			.energy = 80000.0f, .impulse = 12.0f, .explosion = true };
+	lpImpactDef im = { .point = point, .direction = direction, .radius = 1.4f, .energy = 80000.0f, .impulse = 12.0f,
+			.explosion = true };
 	lpWorld_AddImpact( s.world, &im );
 	Run( &s, 60 );
 	int brickBonds = 0, mortar = 0, brickPieces = 0;
@@ -335,7 +334,31 @@ static int TestMasonryWallHole( void )
 	printf( "  %d brick pieces, %d brick bonds, %d of them mortar\n", brickPieces, brickBonds, mortar );
 	ENSURE( brickPieces > 10 );
 	ENSURE( brickBonds > 0 && mortar == brickBonds );
+	*pieces = brickPieces;
 	DestroySim( &s );
+	return 0;
+}
+
+static int TestMasonryWallHole( void )
+{
+	int alongX = 0, alongZ = 0;
+	Sim scene = CreateSim( lp_sceneWall );
+	ENSURE( WallHole( scene, (lpPos){ 0.0f, 1.4f, -3.85f }, (lpVec3){ 0.0f, 0.0f, -1.0f }, &alongX ) == 0 );
+	// And a wall that runs along z breaks as that one does, within twice its pieces: its bricks run along it too
+	Sim s = CreateSim( -1 );
+	lpPartDef part = lpDefaultPartDef();
+	part.halfExtents = (lpVec3){ 0.15f, 1.5f, 6.0f };
+	part.transform.p = (lpVec3){ 0.0f, 1.5f, 0.0f };
+	part.material = lp_brick;
+	part.anchored = true;
+	lpObjectDef def = lpDefaultObjectDef();
+	def.isStatic = true;
+	def.parts = &part;
+	def.partCount = 1;
+	lpCreateObject( s.world, &def );
+	lpWorld_SettleStructures( s.world );
+	ENSURE( WallHole( s, (lpPos){ 0.15f, 1.4f, 0.0f }, (lpVec3){ -1.0f, 0.0f, 0.0f }, &alongZ ) == 0 );
+	ENSURE( 2 * alongZ > alongX && 2 * alongX > alongZ );
 	return 0;
 }
 
