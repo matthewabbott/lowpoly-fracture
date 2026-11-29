@@ -410,7 +410,7 @@ static int TestHullFromFaces( void )
 	return 0;
 }
 
-// 10^x for x in [-7.2, -2.8], by repeated multiplication (no libm: the same shapes everywhere)
+// 10^x for x <= 0 (1 for x > 0), by repeated multiplication (no libm: the same shapes everywhere)
 static float ThinPow10( float x )
 {
 	float r = 1.0f;
@@ -421,39 +421,6 @@ static float ThinPow10( float x )
 		r *= 0.93057204f;
 	}
 	return r;
-}
-
-// the least reach behind any face (the shape's width)
-static float ThinWidthOf( const lpPoly* poly )
-{
-	float width = 1e30f;
-	for ( int f = 0; f < poly->faceCount; ++f )
-	{
-		float reach = 0.0f;
-		for ( int v = 0; v < poly->vertexCount; ++v )
-		{
-			float d = poly->faces[f].plane.offset - lpDot( poly->faces[f].plane.normal, poly->vertices[v] );
-			reach = d > reach ? d : reach;
-		}
-		width = reach < width ? reach : width;
-	}
-	return width;
-}
-
-// a shape's longest span over its width
-static float SlendernessOf( const lpShape* shape )
-{
-	lpPoly poly;
-	lpShape_ToPoly( shape, &poly );
-	float width = ThinWidthOf( &poly ), span = 0.0f;
-	for ( int v = 0; v < shape->vertexCount; ++v )
-	{
-		for ( int u = 0; u < v; ++u )
-		{
-			span = lpMaxFloat( span, lpDistance( shape->vertices[u], shape->vertices[v] ) );
-		}
-	}
-	return width > 0.0f ? span / width : 1e30f;
 }
 
 static lpQuat ThinRandomQuat( lpRandom* rng )
@@ -468,108 +435,6 @@ static lpQuat ThinRandomQuat( lpRandom* rng )
 		axis = (lpVec3){ 0.0f, 1.0f, 0.0f };
 	}
 	return lpMakeQuatFromAxisAngle( lpNormalize( axis ), a );
-}
-
-// A thin solid from a seed: its points (the count is returned, 0 for none). Plates (30%), plates cut by up to five
-// planes (30%) and wedges (10%), each a given thickness through; the other 30% of seeds give none (they were point
-// clouds for Box3D's quickhull, which the engine no longer runs). A quarter are axis-aligned, half lie out to 120 m.
-static int ThinShape( uint64_t seed, lpVec3* points )
-{
-	lpRandom rng;
-	lpRandom_Seed( &rng, seed, 77 );
-	float t = ThinPow10( lpRandom_Range( &rng, -7.2f, -2.8f ) );
-	float hx = lpRandom_Range( &rng, 0.02f, 2.0f );
-	float hy = lpRandom_Range( &rng, 0.02f, 2.0f );
-	float aligned = lpRandom_Float( &rng );
-	lpQuat q = ThinRandomQuat( &rng );
-	if ( aligned < 0.25f )
-	{
-		q = lpQuat_identity;
-	}
-	float range = lpRandom_Float( &rng ) < 0.5f ? 4.0f : 120.0f;
-	float px = lpRandom_Range( &rng, -range, range );
-	float py = lpRandom_Range( &rng, 0.0f, 0.25f * range );
-	float pz = lpRandom_Range( &rng, -range, range );
-	lpVec3 p = { px, py, pz };
-	int kind = (int)( lpRandom_Float( &rng ) * 10.0f );
-	kind = kind < 3 ? 0 : kind < 6 ? 1 : kind < 7 ? 2 : kind - 4; // plates, cut plates, wedges; 3 and over: none
-
-	int count = 0;
-	if ( kind <= 2 )
-	{
-		// The plate is cut by the engine's own exact clip, in its own frame with its thickness scaled up by a power of
-		// two to a quarter of a metre or more (the grid is 15 um and a plate is down to 60 nm through), then scaled
-		// back, turned and placed in floats
-		static lpXPoly* room = NULL; // two polyhedra and the clip's work, made once
-		if ( room == NULL )
-		{
-			room = malloc( 2 * sizeof( lpXPoly ) + sizeof( lpXWork ) );
-		}
-		lpXPoly* plate = room;
-		lpXPoly* next = room + 1;
-		float scale = 1.0f;
-		while ( t * scale < 0.25f )
-		{
-			scale *= 2.0f;
-		}
-		if ( lpXPoly_MakeBox( (lpVec3){ hx, hy, 0.5f * t * scale }, lpTransform_identity, 0, plate, (lpXWork*)( room + 2 ) ) !=
-			 lp_xBuilt )
-		{
-			return 0;
-		}
-		int cuts = kind == 0 ? 0 : 1 + (int)( lpRandom_Float( &rng ) * 5.0f );
-		for ( int c = 0; c < cuts; ++c )
-		{
-			float nx = lpRandom_Range( &rng, -1.0f, 1.0f );
-			float ny = lpRandom_Range( &rng, -1.0f, 1.0f );
-			float nz = lpRandom_Range( &rng, -1.0f, 1.0f );
-			float tilt = lpRandom_Float( &rng );
-			float depth = lpRandom_Range( &rng, 0.0f, 0.6f );
-			lpVec3 local;
-			float off;
-			if ( kind == 2 )
-			{
-				// a wedge: a plane almost along the plate, through it, so the thickness tapers to nothing
-				float slope = t / ( hx + hy ) * lpRandom_Range( &rng, 0.2f, 3.0f );
-				local = lpNormalize( (lpVec3){ nx * slope, ny * slope, 1.0f } );
-				off = lpRandom_Range( &rng, -0.5f, 0.5f ) * t;
-			}
-			else
-			{
-				nz *= tilt < 0.4f ? 0.0f : tilt < 0.7f ? 1e-3f : 1.0f;
-				local = (lpVec3){ nx, ny, nz };
-				local = lpLength( local ) < 1e-3f ? (lpVec3){ 1.0f, 0.0f, 0.0f } : lpNormalize( local );
-				off = depth * ( hx < hy ? hx : hy );
-			}
-			// The plane local . x <= off in the scaled frame, through the grid point nearest its own nearest point
-			lpVec3 n = { local.x, local.y, local.z / scale };
-			float along = off / lpDot( n, n );
-			int32_t g[3];
-			lpIPlane plane;
-			if ( lpGeom_GridPoint( along * n.x, along * n.y, along * n.z, g ) &&
-				 lpIPlane_MakeSnapped( n, LP_XPOLY_SNAP_BITS, g, &plane, NULL ) &&
-				 lpXPoly_Clip( plate, &plane, 0, LP_TAG_CUT, next ) == lp_clipCut )
-			{
-				lpXPoly* swap = plate;
-				plate = next;
-				next = swap;
-			}
-		}
-		if ( plate->vertexCount > LP_PHYS_MAX_POINTS )
-		{
-			return 0;
-		}
-		lpPoly poly;
-		lpXPoly_Round( plate, poly.vertices );
-		lpXPoly_ToPoly( plate, poly.vertices, &poly );
-		count = poly.vertexCount;
-		for ( int i = 0; i < count; ++i )
-		{
-			poly.vertices[i].z /= scale;
-			points[i] = lpAdd( p, lpRotateVector( q, poly.vertices[i] ) );
-		}
-	}
-	return count;
 }
 
 // ---- a piece's physics hull from its own faces (whull.h) ----
@@ -816,93 +681,6 @@ static int TestWeldedHull( void )
 	return 0;
 }
 
-// Any solid that is not thin gets a hull, by the whole of lpShape_CreateHullWelded and by its reduced step alone (as
-// if the first had refused): ThinShape's plates, cut plates and wedges and needles (prisms of 3 to 12 sides, 40
-// um to 1 cm across, up to 32 m long), made exact. A thin one gets none, by rule. Shapes a tenth of a millimetre thick
-// are where a weld of that width could take a real edge for a cluster: only vertices within LP_HULL_WELD_PLANE of each
-// other's planes are joined, so none of these loses its thickness. Needles are judged up to LP_NEEDLE_JUDGED times as
-// long as wide (Box3D weighs a hull in double since extern/box3d/PATCHES.md; none up to twice that was refused).
-// The first 1600 seeds; lpf_test --fuzz n poly TestWeldedHullThin runs more.
-#define LP_NEEDLE_JUDGED 256000.0f
-
-static int TestWeldedHullThin( void )
-{
-	int seeds = lp_testFuzz > 0 ? lp_testFuzz : 1600;
-	int solids = 0, thin = 0;
-	for ( int seed = 0; seed < 2 * seeds; ++seed )
-	{
-		lpVec3 points[LP_PHYS_MAX_POINTS];
-		int count = 0;
-		if ( seed < seeds )
-		{
-			count = ThinShape( (uint64_t)seed, points );
-		}
-		else if ( seed % 4 == 0 )
-		{
-			lpRandom rng;
-			lpRandom_Seed( &rng, (uint64_t)seed, 78 );
-			int sides = 3 + (int)( lpRandom_Float( &rng ) * 9.99f );
-			float radius = ThinPow10( lpRandom_Range( &rng, -4.7f, -2.3f ) );
-			float half = 16.0f * ThinPow10( lpRandom_Range( &rng, -2.9f, 0.0f ) ); // 2 cm to 16 m
-			lpQuat q = ThinRandomQuat( &rng );
-			float range = lpRandom_Float( &rng ) < 0.5f ? 4.0f : 100.0f;
-			float px = lpRandom_Range( &rng, -range, range );
-			float py = lpRandom_Range( &rng, 0.0f, 0.25f * range );
-			float pz = lpRandom_Range( &rng, -range, range );
-			for ( int i = 0; i < sides; ++i )
-			{
-				lpCosSin cs = lpComputeCosSin( 2.0f * LP_PI * (float)i / (float)sides );
-				lpVec3 a = { radius * cs.cosine, -half, radius * cs.sine }, b = { radius * cs.cosine, half, radius * cs.sine };
-				points[count++] = lpAdd( (lpVec3){ px, py, pz }, lpRotateVector( q, a ) );
-				points[count++] = lpAdd( (lpVec3){ px, py, pz }, lpRotateVector( q, b ) );
-			}
-		}
-		lpShape* shape = count > 0 ? ExactShape( points, count, 0 ) : NULL;
-		if ( shape == NULL )
-		{
-			continue;
-		}
-		lpHullReport r;
-		lpPhysHull* hull = lpShape_CreateHullWelded( shape, &r );
-		bool judged = lpShape_IsThin( shape ) == false && ( seed < seeds || SlendernessOf( shape ) <= LP_NEEDLE_JUDGED );
-		if ( lpShape_IsThin( shape ) )
-		{
-			thin += 1;
-			ENSURE( hull == NULL && r.path == lp_hullPathNone );
-		}
-		if ( judged )
-		{
-			solids += 1;
-			// From its faces, and the weld took no real edge for a cluster: no plane farther from its vertices than the
-			// weld allows (with room for floats 120 m out), nothing of the shape outside the hull, and the volume Box3D
-			// has for the faces as they are or the shape's own (on a needle either can be a percent out)
-			ENSURE( hull != NULL && lpPhys_IsValidHull( hull ) );
-			ENSURE( r.edgeCount <= LP_PHYS_MAX_HULL_EDGES && r.path == lp_hullPathFaces );
-			ENSURE( r.offPlane <= LP_HULL_WELD_PLANE + 4e-5f && r.cut <= LP_HULL_WELD_PLANE + 4e-5f );
-			lpPhysHull* plain = lpShape_CreateHullFaces( shape, 0.0f, NULL );
-			ENSURE( plain != NULL );
-			float plainVolume = lpPhys_GetHullVolume( plain, NULL );
-			ENSURE( fabsf( r.volume - plainVolume ) <= 0.01f * plainVolume ||
-					fabsf( r.volume - shape->volume ) <= 0.01f * shape->volume );
-			lpPhys_DestroyHull( plain );
-			lpPhys_DestroyHull( hull );
-			// The reduced step alone: these have few vertices, so it takes every one outside the rest by the weld's
-			// width and leaves out nothing farther than that (and the slab its faces are joined in)
-			hull = lpShape_CreateHullReduced( shape, LP_HULL_MAX_POINTS );
-			ENSURE( hull != NULL && lpPhys_IsValidHull( hull ) );
-			lpPhysHull_Measure( hull, shape, &r );
-			ENSURE( r.edgeCount <= LP_PHYS_MAX_HULL_EDGES && r.cut <= 2.0f * LP_HULL_WELD );
-		}
-		if ( hull != NULL )
-		{
-			lpPhys_DestroyHull( hull );
-		}
-		lpShape_Destroy( shape );
-	}
-	ENSURE( solids > 300 && thin > 100 );
-	return 0;
-}
-
 // Box3D's GJK on two solids 0.75 m apart whose Minkowski difference has a flat face (a parallelogram): it returned 0
 // in one order (a flat tetrahedron taken as holding the origin) and 0.748 in the other (extern/box3d/PATCHES.md).
 // Found by the weld test's fuzz, one pair in four million; both orders and both moved to the origin give the gap.
@@ -938,7 +716,6 @@ int PolyTest( void )
 	RUN_TEST( TestContactAtOverlap, MECHANISM );
 	RUN_TEST( TestHullFromFaces, MECHANISM );
 	RUN_TEST( TestWeldedHull, MECHANISM );
-	RUN_TEST( TestWeldedHullThin, MECHANISM );
 	RUN_TEST( TestGjkFlatTetrahedron, MECHANISM );
 	return 0;
 }
