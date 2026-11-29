@@ -289,7 +289,6 @@ static int TestFractureFuzz( void )
 	return 0;
 }
 
-// Chips tile the cell they came from, and with a grain axis every chip cut contains the axis (splinters stay long)
 // Masonry cuts lie on the course grid: every cut face of a run or plate is a bed joint (horizontal, at a course line)
 // or a head joint (across the run, at a brick line of that course). Volume is conserved.
 static int TestMasonryGrid( void )
@@ -353,6 +352,7 @@ static int TestMasonryGrid( void )
 	return 0;
 }
 
+// Chips tile the cell they came from, and with a grain axis every chip cut contains the axis (splinters stay long)
 static int TestChipCell( void )
 {
 	lpPoly box;
@@ -1614,9 +1614,6 @@ static int MissingFarWall( const lpWorld* w )
 	return missing;
 }
 
-// A blast's effects stay local. A grenade at the far end of a long brick wall leaves everything near one at the near
-// end bit for bit (pieces and bonds) half a second on; two seconds on, every cut face lies within 4 m of a blast along
-// the wall, which stands whole beyond. Nothing is promised about the load the wall carries.
 // Two Voronoi sites more than 128 m apart on an axis can have a bisector past a plane's range: the later site goes
 // before any cell is made, so on a box 254 m long the cells tile it and share no volume; one site left, it stays whole.
 static int TestLongPieceSites( void )
@@ -1907,6 +1904,9 @@ static int TestMasonryFarJoint( void )
 	return 0;
 }
 
+// A blast's effects stay local. A grenade at the far end of a long brick wall leaves everything near one at the near
+// end bit for bit (pieces and bonds) half a second on; two seconds on, every cut face lies within 4 m of a blast along
+// the wall, which stands whole beyond. Nothing is promised about the load the wall carries.
 static int TestBlastStaysLocal( void )
 {
 	Sim control = LongWall();
