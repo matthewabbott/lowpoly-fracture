@@ -521,7 +521,8 @@ static DeferredRun GrenadeByARope( int jobs, bool* valid )
 {
 	lpWorldDef ld = lpDefaultWorldDef();
 	ld.maxFractureJobsPerStep = jobs;
-	ld.fullFractureJobsPerStep = jobs; // never under load: the outer blocks wait for their jobs (under load they would be left whole)
+	// Never under load: the outer blocks wait for their jobs (under load they would be left whole)
+	ld.fullFractureJobsPerStep = jobs;
 	Sim s = CreateSimDef( ld, -1 );
 	for ( int k = 0; k < 4; ++k )
 	{
@@ -557,8 +558,8 @@ static int TestDeferredNoDoubleDamage( void )
 	bool validFree, validThrottled;
 	DeferredRun all = GrenadeByARope( 64, &validFree );
 	DeferredRun one = GrenadeByARope( 1, &validThrottled );
-	printf( "  rope health %.1f of %.0f with all jobs in the step; %.1f with %d job-steps deferred\n", (double)all.rope.health,
-			(double)all.def.strength, (double)one.rope.health, one.deferred );
+	printf( "  rope health %.1f of %.0f with all jobs in the step; %.1f with %d job-steps deferred\n",
+			(double)all.rope.health, (double)all.def.strength, (double)one.rope.health, one.deferred );
 	ENSURE( validFree && validThrottled );
 	ENSURE( all.deferred == 0 && one.deferred > 0 ); // the case: only the throttled world defers
 	ENSURE( all.rope.alive && all.rope.health < all.def.strength ); // the case: the blast reached the rope, and it held
@@ -680,7 +681,8 @@ static int TestYardCart( void )
 	for ( int i = 0; i < lpWorld_GetBodyCapacity( s.world ) && armed < 4; ++i )
 	{
 		lpBodyInfo b = lpWorld_GetBodyInfo( s.world, i );
-		if ( b.alive && BodyArmed( s.world, i, NULL ) && lpLength( lpSubPos( b.transform.p, start.transform.p ) ) < 1.5f )
+		float away = lpLength( lpSubPos( b.transform.p, start.transform.p ) );
+		if ( b.alive && BodyArmed( s.world, i, NULL ) && away < 1.5f )
 		{
 			crates[armed++] = i;
 		}
@@ -715,8 +717,8 @@ static int TestYardCart( void )
 		ropes += st.alive && st.type == lp_linkRope ? 1 : 0;
 		hinges += st.alive && st.type == lp_linkHinge ? 1 : 0;
 	}
-	printf( "  the cart rolled %.1f m; %d of %d crates went off; left: %d ropes, %d hinges\n", (double)farthest, wentOff, armed,
-			ropes, hinges );
+	printf( "  the cart rolled %.1f m; %d of %d crates went off; left: %d ropes, %d hinges\n", (double)farthest,
+			wentOff, armed, ropes, hinges );
 	ENSURE( valid );
 	ENSURE( farthest > 3.0f );
 	ENSURE( wentOff >= 1 );

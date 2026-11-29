@@ -58,8 +58,9 @@ static StandReport Stand( int subSteps, int ticks, float drop, float yaw )
 			// lpRigState's up and forward are the torso's world directions (lpf.h): its body's +y and +z
 			lpRigState rs = lpWorld_GetRigState( s.world, rig );
 			lpVec3 forward = lpRotateVector( q, (lpVec3){ 0.0f, 0.0f, 1.0f } );
-			r.frameError = fmaxf( r.frameError, lpAtan2( lpLength( lpCross( rs.up, up ) ), lpDot( rs.up, up ) ) );
-			r.frameError = fmaxf( r.frameError, lpAtan2( lpLength( lpCross( rs.forward, forward ) ), lpDot( rs.forward, forward ) ) );
+			float upAngle = lpAtan2( lpLength( lpCross( rs.up, up ) ), lpDot( rs.up, up ) );
+			float forwardAngle = lpAtan2( lpLength( lpCross( rs.forward, forward ) ), lpDot( rs.forward, forward ) );
+			r.frameError = fmaxf( r.frameError, fmaxf( upAngle, forwardAngle ) );
 		}
 		for ( int i = 0; i < lpWorld_GetLinkCapacity( s.world ); ++i )
 		{
@@ -88,11 +89,10 @@ static StandReport Stand( int subSteps, int ticks, float drop, float yaw )
 	return r;
 }
 
-// Box3D holds a 3.6 t mech on 18 servos at 4 substeps: built resting on the ground (facing +z or turned) or dropped 5 cm,
-// it settles within
-// 3 cm, level, its servos under 70%, no joint gaping over 1 cm, and falls asleep (R1's words). And the state it reports is
-// the torso's: lpRigState's up and forward within a degree of its body's (a rig's model turned from its body shows here,
-// while the body itself stands level)
+// Box3D holds a 3.6 t mech on 18 servos at 4 substeps: built resting on the ground (facing +z or turned) or dropped
+// 5 cm, it settles within 3 cm, level, its servos under 70%, no joint gaping over 1 cm, and falls asleep (R1's words).
+// And the state it reports is the torso's: lpRigState's up and forward within a degree of its body's (a rig's model
+// turned from its body shows here, while the body itself stands level)
 static int TestKitStands( void )
 {
 	int subSteps[4] = { 4, 4, 8, 4 };
@@ -101,10 +101,11 @@ static int TestKitStands( void )
 	for ( int k = 0; k < 4; ++k )
 	{
 		StandReport r = Stand( subSteps[k], 600, drops[k], yaws[k] );
-		printf( "  %d substeps, dropped %.2f m, turned %.1f rad: sag %.3f m, tilt %.2f deg, torque/cap %.2f (joint %d), worst gap %.4f m after 1 s, "
-				"asleep at tick %d; reported up and forward off the torso's by %.3f deg at worst\n",
-				subSteps[k], drops[k], yaws[k], r.sink - drops[k], r.tilt * 57.29578f, r.torqueShare, r.worstJoint, r.gap, r.asleepTick,
-				r.frameError * 57.29578f );
+		printf( "  %d substeps, dropped %.2f m, turned %.1f rad: sag %.3f m, tilt %.2f deg, torque/cap %.2f "
+				"(joint %d), worst gap %.4f m after 1 s, asleep at tick %d; reported up and forward off the "
+				"torso's by %.3f deg at worst\n",
+				subSteps[k], drops[k], yaws[k], r.sink - drops[k], r.tilt * 57.29578f, r.torqueShare,
+				r.worstJoint, r.gap, r.asleepTick, r.frameError * 57.29578f );
 		ENSURE( r.valid );
 		ENSURE( r.sink - drops[k] < 0.03f && r.tilt < 0.0175f && r.speed < 0.001f );
 		ENSURE( r.asleepTick >= 0 && r.asleepTick < 240 );
@@ -336,8 +337,8 @@ static WalkReport Walk( Sim* s, int rig, lpRigControl control, int ticks )
 		}
 		for ( int i = 0; i < st.limbCount; ++i )
 		{
-			// Slip: how far a planted foot moves once it has settled, planted 0.3 s (a foot that lands late finishes its
-			// landing first)
+			// Slip: how far a planted foot moves once it has settled, planted 0.3 s (a foot that lands late
+			// finishes its landing first)
 			lpLimbState ls = lpWorld_GetLimbState( s->world, rig, i );
 			plantedFor[i] = ls.planted ? plantedFor[i] + 1 : 0;
 			bool settled = plantedFor[i] >= 18;
@@ -403,11 +404,13 @@ static StraightWalk WalkStraight( float z, float yaw, int settle )
 static int TestRigWalksStraight( void )
 {
 	StraightWalk r = WalkStraight( -18.0f, 0.0f, 30 );
-	printf( "  %.2f m/s of %.2f, %.2f m off its heading over %.1f m, tilt rms %.2f deg (worst %.2f), slip %.3f m, %d strides\n",
-			r.speed, r.top, r.lateral, r.distance, r.walk.tiltRms * 57.29578f, r.walk.worstTilt * 57.29578f, r.walk.slip,
-			r.walk.strides );
+	printf( "  %.2f m/s of %.2f, %.2f m off its heading over %.1f m, tilt rms %.2f deg (worst %.2f), slip %.3f m, "
+			"%d strides\n",
+			r.speed, r.top, r.lateral, r.distance, r.walk.tiltRms * 57.29578f, r.walk.worstTilt * 57.29578f,
+			r.walk.slip, r.walk.strides );
 	ENSURE( r.walk.valid && r.able == 6 );
-	// Straight: under 0.4 m off over its 22 m (nine neighbours, the start moved and turned up to 1.3 rad: 0.10 to 0.18 m)
+	// Straight: under 0.4 m off over its 22 m (nine neighbours, the start moved and turned up to 1.3 rad: 0.10 to
+	// 0.18 m)
 	ENSURE( r.speed >= 0.85f * r.top && r.lateral < 0.4f );
 	// A toe drags a little as its load goes (the worst of 84 strides a little more)
 	ENSURE( r.walk.tiltRms < 0.035f && r.walk.slip < 0.12f );
@@ -471,11 +474,13 @@ static int TestFootCastsCapped( void )
 	int cap = lpDefaultWorldDef().maxFootCastsPerStep;
 	FootCastRun uncapped = WalkTwo( cap );
 	FootCastRun capped = WalkTwo( 1 );
-	printf( "  default cap: up to %d casts a step, slowest mech %.1f m; 1 a step: up to %d, slowest %.1f m, tilt %.1f deg, %d legs able\n",
+	printf( "  default cap: up to %d casts a step, slowest mech %.1f m; 1 a step: up to %d, slowest %.1f m, "
+			"tilt %.1f deg, %d legs able\n",
 			uncapped.mostCasts, (double)uncapped.slowest, capped.mostCasts, (double)capped.slowest,
 			(double)( capped.worstTilt * 57.29578f ), capped.able );
 	ENSURE( uncapped.valid && capped.valid );
-	ENSURE( uncapped.mostCasts > 1 && uncapped.mostCasts <= cap ); // the case: uncapped, they cast more than once a step
+	// The case: uncapped, they cast more than once a step
+	ENSURE( uncapped.mostCasts > 1 && uncapped.mostCasts <= cap );
 	ENSURE( capped.mostCasts <= 1 );
 	ENSURE( capped.able == 12 && capped.worstTilt < 0.1f );
 	ENSURE( capped.slowest > 0.8f * uncapped.slowest );
@@ -1149,8 +1154,8 @@ static float WeakestBond( const Sim* s, int body )
 	return worst;
 }
 
-// A blow on a femur's weld, too weak to break the sheet metal, cracks it: standing, it holds the mech up; dropped 1.5 m,
-// it snaps on landing, and only that one. The same rig dropped the same 1.5 m whole breaks nothing (R17,
+// A blow on a femur's weld, too weak to break the sheet metal, cracks it: standing, it holds the mech up; dropped
+// 1.5 m, it snaps on landing, and only that one. The same rig dropped the same 1.5 m whole breaks nothing (R17,
 // TestRigLandsWhole): the crack is what fails.
 static int TestRigCrackedFemurSnaps( void )
 {
@@ -1267,8 +1272,8 @@ static int TestLoadRecheckThrottle( void )
 		landed = landed < 0 && lpWorld_GetBodyInfo( s.world, block ).linearVelocity.y > -4.0f ? t : landed;
 		checked = landed >= 0 && SolveStarted( &s, torso ) ? t : checked;
 	}
-	printf( "  walking 10 s: %d torso solves, at least %d steps apart; a block dropped on it landed %d steps after a solve, "
-			"the torso solved again %d steps later\n",
+	printf( "  walking 10 s: %d torso solves, at least %d steps apart; a block dropped on it landed %d steps after "
+			"a solve, the torso solved again %d steps later\n",
 			solves, closest, landed, checked - landed );
 	ENSURE( solves >= 600 / ( 2 * LP_LOAD_RECHECK_STEPS ) ); // swinging loads are checked again, not never
 	ENSURE( closest >= LP_LOAD_RECHECK_STEPS );

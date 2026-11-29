@@ -448,8 +448,8 @@ typedef struct lpBody
 	uint64_t loadCheckTick; // moving, solving its stress: tick + 1 a link's load last asked for a check (links ask one at
 							// most every LP_LOAD_RECHECK_STEPS: a walker's legs swing their loads every stride)
 	uint64_t joltTick;		// moving, solving its stress: tick + 1 it or a body linked to it was hit hard; for
-							// LP_JOLT_STEPS its links' loads are checked as they come (a landing's peak comes a step or two
-							// after it)
+							// LP_JOLT_STEPS its links' loads are checked as they come (a landing's peak comes a
+							// step or two after it)
 	// A moving body whose stress is solved (lpObjectDef.solveStress): on request only, exactly, pinned at one piece
 	// (stressPin, the nearest its centre of mass) with its loads balanced by its own acceleration (inertia relief: a,
 	// alpha and omega in its frame, about reliefCenter), sampled with its loads

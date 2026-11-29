@@ -128,8 +128,8 @@ static int TestPartIdentitySurvivesFracture( void )
 		}
 	}
 	// The shares need not sum to 1: a merged cell is the hull of two, up to the merge's slack more than both (xmerge.h)
-	printf( "  %d pieces of the object after the blasts (%d of the frame, %d of the tank); the tank's cells hold shares up to "
-			"%.3f, %.3f in all (each off its volume's by %.1e)\n",
+	printf( "  %d pieces of the object after the blasts (%d of the frame, %d of the tank); the tank's cells hold "
+			"shares up to %.3f, %.3f in all (each off its volume's by %.1e)\n",
 			all, frame, tank, largest, share, worst );
 	ENSURE( frame > 2 && tank > 1 ); // the case: the blasts broke the frame and the tank
 	ENSURE( worst < 1e-4f && largest < 1.0f );

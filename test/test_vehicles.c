@@ -661,11 +661,13 @@ static int TestWheelCastsCapped( void )
 	int cap = lpDefaultWorldDef().maxWheelCastsPerStep;
 	CastRun uncapped = DriveFourCars( cap );
 	CastRun capped = DriveFourCars( 6 );
-	printf( "  default cap: up to %d casts a step, slowest car %.1f m; 6 a step: up to %d, slowest %.1f m, tilt %.3f, %d wheels on\n",
-			uncapped.mostCasts, (double)uncapped.slowest, capped.mostCasts, (double)capped.slowest, (double)capped.worstTilt,
-			capped.attached );
+	printf( "  default cap: up to %d casts a step, slowest car %.1f m; 6 a step: up to %d, slowest %.1f m, "
+			"tilt %.3f, %d wheels on\n",
+			uncapped.mostCasts, (double)uncapped.slowest, capped.mostCasts, (double)capped.slowest,
+			(double)capped.worstTilt, capped.attached );
 	ENSURE( uncapped.valid && capped.valid );
-	ENSURE( uncapped.mostCasts > 6 && uncapped.mostCasts <= cap ); // the case: uncapped, the cars cast more than 6 a step
+	// The case: uncapped, the cars cast more than 6 a step
+	ENSURE( uncapped.mostCasts > 6 && uncapped.mostCasts <= cap );
 	ENSURE( capped.mostCasts <= 6 );
 	ENSURE( capped.attached == 16 && capped.worstTilt < 0.05f );
 	ENSURE( capped.slowest > 0.8f * uncapped.slowest );
