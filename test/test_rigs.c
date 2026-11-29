@@ -402,6 +402,74 @@ static int TestRigWalksStraight( void )
 	return 0;
 }
 
+typedef struct FootCastRun
+{
+	int mostCasts;	  // in one step
+	float slowest;	  // the least distance a mech went, m
+	float worstTilt;
+	int able;		  // legs able, of 12
+	bool valid;
+} FootCastRun;
+
+// Two mechs side by side walking at full speed on flat ground, `cap` foot casts a step
+static FootCastRun WalkTwo( int cap )
+{
+	lpWorldDef ld = lpDefaultWorldDef();
+	ld.maxFootCastsPerStep = cap;
+	Sim s = CreateSimDef( ld, -1 );
+	int rigs[2];
+	lpPos start[2];
+	lpRigControl go = { 1.0f, 0.0f, 0.0f, 0.0f };
+	for ( int k = 0; k < 2; ++k )
+	{
+		rigs[k] = lpAddHexapod( s.world, (lpVec3){ k == 0 ? -4.0f : 4.0f, 0.0f, -12.0f }, 0.0f, 0 );
+	}
+	Run( &s, 30 );
+	FootCastRun r = { 0 };
+	for ( int k = 0; k < 2; ++k )
+	{
+		lpWorld_SetRigControl( s.world, rigs[k], &go );
+		start[k] = lpWorld_GetRigState( s.world, rigs[k] ).position;
+	}
+	for ( int t = 0; t < 480; ++t )
+	{
+		Run( &s, 1 );
+		r.mostCasts = lpMaxInt( r.mostCasts, lpWorld_GetStats( s.world ).footCasts );
+		for ( int k = 0; k < 2; ++k )
+		{
+			r.worstTilt = fmaxf( r.worstTilt, Tilt( lpWorld_GetRigState( s.world, rigs[k] ).up ) );
+		}
+	}
+	r.slowest = 1e9f;
+	for ( int k = 0; k < 2; ++k )
+	{
+		lpRigState st = lpWorld_GetRigState( s.world, rigs[k] );
+		r.slowest = fminf( r.slowest, (float)( st.position.z - start[k].z ) );
+		r.able += st.able;
+	}
+	r.valid = lpWorld_Validate( s.world );
+	DestroySim( &s );
+	return r;
+}
+
+// maxFootCastsPerStep caps a step's foothold casts; a foot not cast lands where it was planned (lpf.h): on flat
+// ground two mechs on one cast a step never cast more, and walk about as far as on the default cap, level and whole
+static int TestFootCastsCapped( void )
+{
+	int cap = lpDefaultWorldDef().maxFootCastsPerStep;
+	FootCastRun uncapped = WalkTwo( cap );
+	FootCastRun capped = WalkTwo( 1 );
+	printf( "  default cap: up to %d casts a step, slowest mech %.1f m; 1 a step: up to %d, slowest %.1f m, tilt %.1f deg, %d legs able\n",
+			uncapped.mostCasts, (double)uncapped.slowest, capped.mostCasts, (double)capped.slowest,
+			(double)( capped.worstTilt * 57.29578f ), capped.able );
+	ENSURE( uncapped.valid && capped.valid );
+	ENSURE( uncapped.mostCasts > 1 && uncapped.mostCasts <= cap ); // the case: uncapped, they cast more than once a step
+	ENSURE( capped.mostCasts <= 1 );
+	ENSURE( capped.able == 12 && capped.worstTilt < 0.1f );
+	ENSURE( capped.slowest > 0.8f * uncapped.slowest );
+	return 0;
+}
+
 // Turning in place at full rate
 static int TestRigTurns( void )
 {
@@ -1212,6 +1280,7 @@ int RigTest( void )
 	RUN_TEST( TestRigClimbsSlope, OUTCOME );
 	RUN_TEST( TestRigStepsUpAndDown, OUTCOME );
 	RUN_TEST( TestRigStops, OUTCOME );
+	RUN_TEST( TestFootCastsCapped, MECHANISM );
 	RUN_TEST( TestRigWalkDeterminism, DETERMINISM );
 	RUN_TEST( TestRigPatrols, OUTCOME );
 	RUN_TEST( TestRigLosesLegs, OUTCOME );
