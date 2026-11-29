@@ -8,25 +8,11 @@
 // (where it rests under the torso) by most of its half-step, the most urgent first, if its nearest able neighbours around
 // the body are down and the centre of mass stays inside the other planted feet by the margin, now and at the end of the
 // swing. Feet that swing together are every other able leg around the body: on six legs the two tripods, and after
-// damage whatever pattern the able legs allow, with nothing to replan. A foot that waits for balance leans the body
-// toward the feet that hold it; a foot stretched past its stride slows the torso to a stop, so a mech that cannot step
-// does not walk off its feet. Standing still, feet step back to their neutral points one at a time.
-//
-// A step's half-length is half the ground the torso covers in a swing (up to most of the stride), so the tripods take
-// turns of the same length, and the controls are capped at the speed that cadence keeps up. A swing lands that far
-// ahead of neutral, re-aimed across the ground every step from how the torso actually moves; the ground's height comes
-// from a cast at liftoff and another two thirds through (a sole-sized sphere down from above the foothold, through the
-// rig's own bodies, against static and full pieces). The foot lifts, crosses and comes down on a polynomial arc, and
-// plants when its time is up.
-//
-// A planted foot is held where the model has it once it gets there (the model's feet, from the measured angles: a
-// loaded joint gives a centimetre, and aiming at the bodies' feet would push them about), fixed in the world so the legs
-// push the torso along, and easing over 0.3 s toward the legs' geometry so feet held a little apart from it do not push
-// against each other through the ground. The torso is pushed toward a desired pose: moved and turned by the controls a
-// step at a time, a little ahead of the torso at most (further behind, so a torso that runs on is held back), level, at
-// its height over the feet. Each limb's targets are the IK of its foot (planted: its hold; swinging: on its arc) from
-// that pose; its feedforward is the joint speeds the commanded motion and the arc ask for. Everything is in limb order
-// with fixed counts.
+// damage whatever pattern the able legs allow, with nothing to replan. A swing lands ahead of neutral, re-aimed every
+// step from how the torso actually moves, on ground found by casts. A planted foot is held fixed in the world, so the
+// legs push the torso along toward a desired pose (moved by the controls, kept near the torso, level, at its height over
+// the feet); each limb's targets are the IK of its foot from that pose, fed the joint speeds the motion asks for.
+// Everything is in limb order with fixed counts.
 
 #include "world.h"
 

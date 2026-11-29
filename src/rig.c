@@ -6,16 +6,11 @@
 // changes, so the chain's kinematics (the end frames, composed with the measured angles) hold through splits and joint
 // rebuilds.
 //
-// Each step, after the supply update and before the servos are driven (lpStepRigs):
-// - capability: which links of each limb are still on in a chain from the torso, the weakest servo's share of its
-//   torque (damage and supply), and the foot: as created while it is still on a piece, else the far end of the last
-//   segment left along its axis (a stump stands on its end, as a peg);
-// - the torso is the body holding most limbs' first links (a rig never names a body);
-// - the gait (gait.c): which feet step and where, the torso's desired pose, and each limb's targets, the IK solution
-//   that puts its foot where the gait wants it from that pose (damped least squares, a fixed number of iterations
-//   warm-started from the measured angles, inside the hinges' limits), with feedforward speeds for the joint motion the
-//   pose and the swing ask for, so servos with different gains or speed caps still move together.
-// Everything is in index order with a fixed iteration count: it depends on nothing but the simulation state.
+// Each step, after the supply update and before the servos are driven (lpStepRigs): each limb's capability (lpf.h), the
+// torso, then the walker: the gait (gait.c) or the game's foot targets. A foot is driven by IK from the desired pose
+// (damped least squares, a fixed number of iterations warm-started from the measured angles, inside the hinges' limits),
+// with feedforward speeds so servos with different gains or speed caps still move together. Everything is in index
+// order with a fixed iteration count.
 
 #include "world.h"
 

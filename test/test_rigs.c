@@ -7,6 +7,14 @@
 #include <math.h>
 #include <stdio.h>
 
+// The hexapod kit at z on flat ground, facing +z, left to settle for some steps
+static int Mech( Sim* s, float z, int settle )
+{
+	int rig = lpAddHexapod( s->world, (lpVec3){ 0.0f, 0.0f, z }, 0.0f, 0 );
+	Run( s, settle );
+	return rig;
+}
+
 static int TorsoOf( const Sim* s, int rig )
 {
 	return lpWorld_GetRigState( s->world, rig ).body;
@@ -225,8 +233,7 @@ static int TestRigStumpIK( void )
 static int TestRigCrouch( void )
 {
 	Sim s = CreateSim( -1 );
-	int rig = lpAddHexapod( s.world, lpVec3_zero, 0.0f, 0 );
-	Run( &s, 120 );
+	int rig = Mech( &s, 0.0f, 120 );
 	lpRigState before = lpWorld_GetRigState( s.world, rig );
 	lpPos feet[6];
 	for ( int i = 0; i < 6; ++i )
@@ -390,8 +397,7 @@ static WalkReport Walk( Sim* s, int rig, lpRigControl control, int ticks )
 static int TestRigWalksStraight( void )
 {
 	Sim s = CreateSim( -1 );
-	int rig = lpAddHexapod( s.world, (lpVec3){ 0.0f, 0.0f, -18.0f }, 0.0f, 0 );
-	Run( &s, 30 );
+	int rig = Mech( &s, -18.0f, 30 );
 	lpRigControl go = { 1.0f, 0.0f, 0.0f, 0.0f };
 	Walk( &s, rig, go, 120 ); // up to speed
 	WalkReport r = Walk( &s, rig, go, 600 );
@@ -416,8 +422,7 @@ static int TestRigWalksStraight( void )
 static int TestRigTurns( void )
 {
 	Sim s = CreateSim( -1 );
-	int rig = lpAddHexapod( s.world, lpVec3_zero, 0.0f, 0 );
-	Run( &s, 30 );
+	int rig = Mech( &s, 0.0f, 30 );
 	lpRigControl turn = { 0.0f, 0.0f, -1.0f, 0.0f }; // left
 	Walk( &s, rig, turn, 60 );
 	WalkReport r = Walk( &s, rig, turn, 240 );
@@ -450,8 +455,7 @@ static int TestRigClimbsSlope( void )
 {
 	Sim s = CreateSim( -1 );
 	AddRamp( &s, 0.0f, 12.0f, 20.0f, 12.0f * 0.2679f );
-	int rig = lpAddHexapod( s.world, (lpVec3){ 0.0f, 0.0f, -10.0f }, 0.0f, 0 );
-	Run( &s, 30 );
+	int rig = Mech( &s, -10.0f, 30 );
 	lpRigControl go = { 1.0f, 0.0f, 0.0f, 0.0f };
 	float flatRun = 0.0f, slopeRun = 0.0f, worstTilt = 0.0f;
 	int flatTicks = 0, slopeTicks = 0;
@@ -493,8 +497,7 @@ static int TestRigStepsUpAndDown( void )
 	lpObjectDef def = ObjectAt( (lpPos){ 0 }, &part, 1, true );
 	lpCreateObject( s.world, &def );
 	lpWorld_SettleStructures( s.world );
-	int rig = lpAddHexapod( s.world, (lpVec3){ 0.0f, 0.0f, -6.0f }, 0.0f, 0 );
-	Run( &s, 30 );
+	int rig = Mech( &s, -6.0f, 30 );
 	lpRigControl go = { 0.6f, 0.0f, 0.0f, 0.0f };
 	float topHeight = 0.0f, worstTilt = 0.0f;
 	for ( int t = 0; t < 1200; ++t )
@@ -521,8 +524,7 @@ static int TestRigStepsUpAndDown( void )
 static int TestRigStops( void )
 {
 	Sim s = CreateSim( -1 );
-	int rig = lpAddHexapod( s.world, (lpVec3){ 0.0f, 0.0f, -10.0f }, 0.0f, 0 );
-	Run( &s, 30 );
+	int rig = Mech( &s, -10.0f, 30 );
 	lpRigControl go = { 1.0f, 0.0f, 0.0f, 0.0f }, stop = { 0 };
 	Walk( &s, rig, go, 240 );
 	WalkReport r = Walk( &s, rig, stop, 60 );
@@ -650,8 +652,7 @@ typedef struct Hobble
 static Hobble WalkDamagedAfter( void ( *harm )( Sim*, int ), int wait, int ticks )
 {
 	Sim s = CreateSim( -1 );
-	int rig = lpAddHexapod( s.world, (lpVec3){ 0.0f, 0.0f, -15.0f }, 0.0f, 0 );
-	Run( &s, 30 );
+	int rig = Mech( &s, -15.0f, 30 );
 	harm( &s, rig );
 	Run( &s, wait );
 	lpRigState st = lpWorld_GetRigState( s.world, rig );
@@ -851,8 +852,7 @@ static lpPos Offset( lpPos p, float x, float y, float z )
 static int TestRigReaches( void )
 {
 	Sim s = CreateSim( -1 );
-	int rig = lpAddHexapod( s.world, lpVec3_zero, 0.0f, 0 );
-	Run( &s, 60 );
+	int rig = Mech( &s, 0.0f, 60 );
 	lpPos target = Offset( lpWorld_GetLimbState( s.world, rig, 0 ).foot, -0.4f, 0.8f, 0.5f );
 	lpWorld_SetLimbTarget( s.world, rig, 0, true, target );
 	int reachingAt = -1;
@@ -879,8 +879,7 @@ static int TestRigReaches( void )
 static int TestRigStrikeWaitsForBalance( void )
 {
 	Sim s = CreateSim( -1 );
-	int rig = lpAddHexapod( s.world, lpVec3_zero, 0.0f, 0 );
-	Run( &s, 30 );
+	int rig = Mech( &s, 0.0f, 30 );
 	LoseLeg( &s, rig, 1 );
 	LoseLeg( &s, rig, 2 );
 	Run( &s, 120 );
@@ -904,8 +903,7 @@ static int TestRigStrikeWaitsForBalance( void )
 static int Stomp( float health )
 {
 	Sim s = CreateSim( -1 );
-	int rig = lpAddHexapod( s.world, lpVec3_zero, 0.0f, 0 );
-	Run( &s, 30 );
+	int rig = Mech( &s, 0.0f, 30 );
 	lpPos foot = lpWorld_GetLimbState( s.world, rig, 0 ).foot;
 	lpVec3 at = { (float)foot.x - 0.3f, 0.3f, (float)foot.z + 1.0f };
 	AddBox( &s, at, (lpVec3){ 0.6f, 0.03f, 0.6f }, lp_glass, true );
@@ -941,8 +939,7 @@ static int TestRigStompsHarderWhole( void )
 static int TestRigGrabs( void )
 {
 	Sim s = CreateSim( -1 );
-	int rig = lpAddHexapod( s.world, lpVec3_zero, 0.0f, 0 );
-	Run( &s, 30 );
+	int rig = Mech( &s, 0.0f, 30 );
 	lpPos foot = lpWorld_GetLimbState( s.world, rig, 0 ).foot;
 	float half = 0.5f * lpCbrt( 200.0f / lpWorld_GetMaterial( s.world, lp_metal )->density );
 	lpPartDef box = BoxPart( lpVec3_zero, (lpVec3){ half, half, half }, lp_metal );
@@ -1119,8 +1116,7 @@ static int TestRigCrackedFemurSnaps( void )
 static int TestRigWalkingBones( void )
 {
 	Sim s = CreateSim( -1 );
-	int rig = lpAddHexapod( s.world, (lpVec3){ 0.0f, 0.0f, -18.0f }, 0.0f, 0 );
-	Run( &s, 30 );
+	int rig = Mech( &s, -18.0f, 30 );
 	lpRigControl go = { 1.0f, 0.0f, 0.0f, 0.0f };
 	lpWorld_SetRigControl( s.world, rig, &go );
 	Run( &s, 120 );
