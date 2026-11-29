@@ -35,12 +35,12 @@ What a change cost, before and after. The current numbers are not here: they are
 
 ## 2026-11-28 milestone 11a's review: one bond for a pair of pieces (ten hashes change)
 
-B2 (`docs/research/m11a-exact-fracture.md`, "The review") makes structures weaker by the copied bonds it removes, and
-its times show it. The Spark, 90d0080 / e79ea03, interleaved, medians of seven fragment scales, step avg ms at one
-worker: tower 1.60 / 2.02 (+26%; worst tick 7.5 / 9.2), pile 1.24 / 1.32, keep 3.23 / 2.95; walls, town, barrage,
-siege and lumber inside the noise. The tower had the most copies (609 of its 1,983 live bonds), and without them it
-breaks into more (fractures 292-375 to 342-425 over the scales); the time is in the physics of those pieces. It is
-the fix's price, not a regression to chase. B1, R1 to R4 and the simplifications moved no time.
+B2 (one bond for a pair of pieces, `docs/research/m11a-exact-fracture.md`) makes structures weaker by the copied bonds
+it removes, and its times show it. The Spark, 90d0080 / e79ea03, interleaved, medians of seven fragment scales, step avg
+ms at one worker: tower 1.60 / 2.02 (+26%; worst tick 7.5 / 9.2), pile 1.24 / 1.32, keep 3.23 / 2.95; walls, town,
+barrage, siege and lumber inside the noise. The tower had the most copies (609 of its 1,983 live bonds), and without
+them it breaks into more (fractures 292-375 to 342-425 over the scales); the time is in the physics of those pieces. It
+is the fix's price, not a regression to chase. B1, R1 to R4 and the simplifications moved no time.
 
 ## 2026-11-28 `tools/check.py --full` replaces milestone 11a's hand-made gate (no hash changes)
 
