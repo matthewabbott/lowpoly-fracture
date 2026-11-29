@@ -7,7 +7,6 @@
 //   lpf_bench --scene town --ticks 300 --host 7777   and   lpf_bench --scene town --ticks 300 --join 127.0.0.1:7777   (pair.c)
 //   lpf_bench --scene town --period 3 --workers 1,8 --check-fractures --record-fractures build/fractures/barrage.lpfr
 //   lpf_bench --replay-fractures build/fractures/barrage.lpfr --repeat 3 [--job 42] [--check-fractures]   (fractures.c)
-//   lpf_bench --replay-fractures build/fractures/keep.lpfr --whole-jobs --repeat 3   (the jobs that split nothing: C2b)
 //   lpf_bench --growth stone:6,3,3 --lineages 200 --generations 10   (a block broken generation after generation: growth.c)
 //   lpf_bench --scene keep --period 4 --workers 1 --check-welds   (every weld by its true distance: welds.c)
 //
@@ -359,7 +358,6 @@ int main( int argc, char** argv )
 	const char* replayPath = NULL; // --replay-fractures path [--job k] [--repeat n]
 	int replayJob = -1;
 	int replayRepeat = 1;
-	bool wholeJobs = false;	   // --replay-fractures path --whole-jobs (milestone 11a, C2b)
 	const char* growth = NULL; // --growth material:x,y,z [--hit radius,energy] [--lineages n] [--generations n]
 	float growthRadius = 0.6f, growthEnergy = 14000.0f;
 	int growthLineages = 200, growthGenerations = 10;
@@ -468,11 +466,6 @@ int main( int argc, char** argv )
 		{
 			growthGenerations = atoi( v );
 			++i;
-		}
-		else if ( strcmp( a, "--whole-jobs" ) == 0 )
-		{
-			wholeJobs = true;
-			continue;
 		}
 		else if ( strcmp( a, "--job" ) == 0 )
 		{
@@ -596,7 +589,7 @@ int main( int argc, char** argv )
 					"                 [--host [127.0.0.1:]port [--peers N] | --join host:port] [--input-delay N] [--inject-desync tick]\n"
 					"                 [--net-delay ms[,jitter]] [--net-stall tick,ms] [--leave-at tick]\n"
 					"                 [--check-fractures] [--record-fractures path.lpfr] [--check-welds]\n"
-					"       lpf_bench --replay-fractures path.lpfr [--job k] [--repeat n] [--check-fractures | --whole-jobs]\n"
+					"       lpf_bench --replay-fractures path.lpfr [--job k] [--repeat n] [--check-fractures]\n"
 					"       lpf_bench --growth material:x,y,z [--hit radius,energy] [--lineages n] [--generations n] [--workers 1,8] "
 					"[--check-fractures]\n" );
 			return 1;
@@ -627,10 +620,6 @@ int main( int argc, char** argv )
 			}
 		}
 		return code;
-	}
-	if ( replayPath != NULL && wholeJobs )
-	{
-		return lpBenchWholeJobs( replayPath, replayJob, replayRepeat );
 	}
 	if ( replayPath != NULL )
 	{

@@ -46,8 +46,3 @@ int lpBenchFractures_Counts( const lpBenchFractures* bf, char* text, int size );
 // --replay-fractures: 0 when every job replayed the same (and with check, no violation); 2 when one differs, 5 on a
 // violation, 1 when the file cannot be read or is truncated or corrupt
 int lpBenchReplay( const char* path, int onlyJob, int repeat, bool check );
-
-// --replay-fractures path --whole-jobs (milestone 11a, C2b): the jobs whose pattern gives fewer than two cells, why
-// (by pattern, and for the Voronoi pattern where the focus lies against the piece), and what they cost against the
-// jobs that split, each job's best of n summed. 0, or 1 when the file cannot be read.
-int lpBenchWholeJobs( const char* path, int onlyJob, int repeat );
