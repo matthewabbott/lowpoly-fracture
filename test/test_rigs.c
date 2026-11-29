@@ -451,9 +451,7 @@ static void AddRamp( Sim* s, float z0, float z1, float z2, float rise )
 	part.pointCount = 8;
 	part.material = lp_concrete;
 	part.anchored = true;
-	lpObjectDef def = lpDefaultObjectDef();
-	def.parts = &part;
-	def.partCount = 1;
+	lpObjectDef def = ObjectAt( (lpPos){ 0 }, &part, 1, true );
 	lpCreateObject( s->world, &def );
 	lpWorld_SettleStructures( s->world );
 }
@@ -501,14 +499,9 @@ static int TestRigClimbsSlope( void )
 static int TestRigStepsUpAndDown( void )
 {
 	Sim s = CreateSim( -1 );
-	lpPartDef part = lpDefaultPartDef();
-	part.halfExtents = (lpVec3){ 5.0f, 0.2f, 4.0f };
-	part.transform.p = (lpVec3){ 0.0f, 0.2f, 4.0f };
-	part.material = lp_concrete;
+	lpPartDef part = BoxPart( (lpVec3){ 0.0f, 0.2f, 4.0f }, (lpVec3){ 5.0f, 0.2f, 4.0f }, lp_concrete );
 	part.anchored = true;
-	lpObjectDef def = lpDefaultObjectDef();
-	def.parts = &part;
-	def.partCount = 1;
+	lpObjectDef def = ObjectAt( (lpPos){ 0 }, &part, 1, true );
 	lpCreateObject( s.world, &def );
 	lpWorld_SettleStructures( s.world );
 	int rig = lpAddHexapod( s.world, (lpVec3){ 0.0f, 0.0f, -6.0f }, 0.0f, 0 );
@@ -967,14 +960,8 @@ static int TestRigGrabs( void )
 	Run( &s, 30 );
 	lpPos foot = lpWorld_GetLimbState( s.world, rig, 0 ).foot;
 	float half = 0.5f * lpCbrt( 200.0f / lpWorld_GetMaterial( s.world, lp_metal )->density );
-	lpPartDef box = lpDefaultPartDef();
-	box.halfExtents = (lpVec3){ half, half, half };
-	box.material = lp_metal;
-	lpObjectDef def = lpDefaultObjectDef();
-	def.isStatic = false;
-	def.transform.p = Offset( foot, 0.0f, half, 0.8f );
-	def.parts = &box;
-	def.partCount = 1;
+	lpPartDef box = BoxPart( lpVec3_zero, (lpVec3){ half, half, half }, lp_metal );
+	lpObjectDef def = ObjectAt( Offset( foot, 0.0f, half, 0.8f ), &box, 1, false );
 	int crate = lpCreateObject( s.world, &def );
 	Run( &s, 30 );
 	// Reach at the crate's near face, low: the claw comes to rest against it

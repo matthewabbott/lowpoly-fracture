@@ -4,19 +4,44 @@
 
 #include "test_sim.h"
 
-// A one-part box object; returns its body index. A static one is anchored: a fixed support.
-static inline int AddBox( Sim* s, lpVec3 position, lpVec3 half, int material, bool isStatic )
+// An object of parts at a point: dynamic, or static (the default object's)
+static inline lpObjectDef ObjectAt( lpPos at, const lpPartDef* parts, int count, bool isStatic )
+{
+	lpObjectDef def = lpDefaultObjectDef();
+	def.isStatic = isStatic;
+	def.transform.p = at;
+	def.parts = parts;
+	def.partCount = count;
+	return def;
+}
+
+// A box part of a material
+static inline lpPartDef BoxPart( lpVec3 center, lpVec3 half, int material )
 {
 	lpPartDef part = lpDefaultPartDef();
 	part.halfExtents = half;
+	part.transform.p = center;
 	part.material = (uint8_t)material;
+	return part;
+}
+
+// A one-part box object; returns its body index. A static one is anchored: a fixed support.
+static inline int AddBox( Sim* s, lpVec3 position, lpVec3 half, int material, bool isStatic )
+{
+	lpPartDef part = BoxPart( lpVec3_zero, half, material );
 	part.anchored = isStatic;
-	lpObjectDef def = lpDefaultObjectDef();
-	def.isStatic = isStatic;
-	def.transform.p = (lpPos){ position.x, position.y, position.z };
-	def.parts = &part;
-	def.partCount = 1;
+	lpObjectDef def = ObjectAt( lpToPos( position ), &part, 1, isStatic );
 	return lpCreateObject( s->world, &def );
+}
+
+// A link of a type between two bodies (-1: the world) at a world point
+static inline lpLinkDef LinkAt( int type, int bodyA, int bodyB, lpPos anchor )
+{
+	lpLinkDef def = lpDefaultLinkDef( type );
+	def.bodyA = bodyA;
+	def.bodyB = bodyB;
+	def.anchorA = anchor;
+	return def;
 }
 
 // Breaks every bond of a piece, so it splits off its body at the next step; returns how many it broke

@@ -14,10 +14,7 @@ static float PieceY( const Sim* s, int piece )
 
 static int Rope( Sim* s, int bodyA, lpVec3 a, int bodyB, lpVec3 b, float maxForce )
 {
-	lpLinkDef def = lpDefaultLinkDef( lp_linkRope );
-	def.bodyA = bodyA;
-	def.bodyB = bodyB;
-	def.anchorA = (lpPos){ a.x, a.y, a.z };
+	lpLinkDef def = LinkAt( lp_linkRope, bodyA, bodyB, (lpPos){ a.x, a.y, a.z } );
 	def.anchorB = (lpPos){ b.x, b.y, b.z };
 	def.maxForce = maxForce;
 	return lpCreateLink( s->world, &def );
@@ -127,10 +124,7 @@ static int WeldBreakStep( float overload, int ticks )
 	Sim s = CreateSim( -1 );
 	int block = AddBox( &s, (lpVec3){ 0.0f, 3.0f, 0.0f }, (lpVec3){ 0.2f, 0.2f, 0.2f }, lp_stone, false );
 	float weight = 10.0f * lpPhys_GetMass( s.world->phys, s.world->bodies.data[block].id );
-	lpLinkDef def = lpDefaultLinkDef( lp_linkWeld );
-	def.bodyA = -1;
-	def.bodyB = block;
-	def.anchorA = (lpPos){ 0.0f, 3.2f, 0.0f };
+	lpLinkDef def = LinkAt( lp_linkWeld, -1, block, (lpPos){ 0.0f, 3.2f, 0.0f } );
 	def.maxForce = weight / overload;
 	def.maxTorque = 0.0f;
 	int link = lpCreateLink( s.world, &def );
@@ -171,10 +165,7 @@ static int TestHingeDoorSwings( void )
 	Sim s = CreateSim( -1 );
 	int post = AddBox( &s, (lpVec3){ 0.0f, 1.1f, 0.0f }, (lpVec3){ 0.1f, 1.1f, 0.1f }, lp_wood, true );
 	int door = AddBox( &s, (lpVec3){ 0.65f, 1.1f, 0.0f }, (lpVec3){ 0.5f, 1.0f, 0.025f }, lp_wood, false );
-	lpLinkDef def = lpDefaultLinkDef( lp_linkHinge );
-	def.bodyA = post;
-	def.bodyB = door;
-	def.anchorA = (lpPos){ 0.125f, 1.1f, 0.0f };
+	lpLinkDef def = LinkAt( lp_linkHinge, post, door, (lpPos){ 0.125f, 1.1f, 0.0f } );
 	def.axis = (lpVec3){ 0.0f, 1.0f, 0.0f };
 	def.lowerAngle = -1.2f;
 	def.upperAngle = 1.2f;
@@ -235,10 +226,7 @@ static int TestKillBreaksLink( void )
 	Sim s = CreateSimDef( ld, -1 );
 	int beam = AddBox( &s, (lpVec3){ 0.0f, 6.0f, 0.0f }, (lpVec3){ 0.5f, 0.1f, 0.1f }, lp_wood, true );
 	int block = AddBox( &s, (lpVec3){ 0.0f, 5.0f, 0.0f }, (lpVec3){ 0.2f, 0.2f, 0.2f }, lp_stone, false );
-	lpLinkDef def = lpDefaultLinkDef( lp_linkRope );
-	def.bodyA = beam;
-	def.bodyB = block;
-	def.anchorA = (lpPos){ 0.0f, 5.9f, 0.0f };
+	lpLinkDef def = LinkAt( lp_linkRope, beam, block, (lpPos){ 0.0f, 5.9f, 0.0f } );
 	def.anchorB = (lpPos){ 0.0f, 5.2f, 0.0f };
 	def.length = 10.0f; // slack all the way to the ground
 	int rope = lpCreateLink( s.world, &def );
@@ -257,16 +245,9 @@ static int TestKillBreaksLink( void )
 static int AddPair( Sim* s, lpVec3 centerA, float halfA, lpVec3 centerB, float halfB )
 {
 	lpPartDef parts[2];
-	parts[0] = lpDefaultPartDef();
-	parts[0].halfExtents = (lpVec3){ halfA, halfA, halfA };
-	parts[0].transform.p = centerA;
-	parts[1] = lpDefaultPartDef();
-	parts[1].halfExtents = (lpVec3){ halfB, halfB, halfB };
-	parts[1].transform.p = centerB;
-	lpObjectDef def = lpDefaultObjectDef();
-	def.isStatic = false;
-	def.parts = parts;
-	def.partCount = 2;
+	parts[0] = BoxPart( centerA, (lpVec3){ halfA, halfA, halfA }, lp_stone );
+	parts[1] = BoxPart( centerB, (lpVec3){ halfB, halfB, halfB }, lp_stone );
+	lpObjectDef def = ObjectAt( (lpPos){ 0 }, parts, 2, false );
 	return lpCreateObject( s->world, &def );
 }
 
@@ -328,10 +309,7 @@ static int HungPlank( Sim* s, int* left, int* right )
 	for ( int k = 0; k < 2; ++k )
 	{
 		float x = k == 0 ? -1.1f : 1.1f;
-		lpLinkDef def = lpDefaultLinkDef( lp_linkRope );
-		def.bodyA = beam;
-		def.bodyB = plank;
-		def.anchorA = (lpPos){ x, 4.9f, 0.0f };
+		lpLinkDef def = LinkAt( lp_linkRope, beam, plank, (lpPos){ x, 4.9f, 0.0f } );
 		def.anchorB = (lpPos){ x, 3.3f, 0.0f };
 		def.strength = 0.0f;
 		def.maxForce = 0.0f; // two tonnes of stone
@@ -430,10 +408,7 @@ static int TestTinyEndTears( void )
 	Sim s = CreateSim( -1 );
 	int heavy = AddBox( &s, (lpVec3){ 0.0f, 0.4f, 0.0f }, (lpVec3){ 0.4f, 0.4f, 0.4f }, lp_stone, false );
 	int pair = AddPair( &s, (lpVec3){ 0.5f, 0.4f, 0.0f }, 0.1f, (lpVec3){ 0.8f, 0.4f, 0.0f }, 0.2f );
-	lpLinkDef def = lpDefaultLinkDef( lp_linkWeld );
-	def.bodyA = heavy;
-	def.bodyB = pair;
-	def.anchorA = (lpPos){ 0.4f, 0.4f, 0.0f };
+	lpLinkDef def = LinkAt( lp_linkWeld, heavy, pair, (lpPos){ 0.4f, 0.4f, 0.0f } );
 	int weld = lpCreateLink( s.world, &def );
 	ENSURE( weld >= 0 );
 	bool valid;
@@ -505,10 +480,7 @@ static int TestBlastBreaksHinge( void )
 	Sim s = CreateSim( -1 );
 	int post = AddBox( &s, (lpVec3){ 0.0f, 1.1f, 0.0f }, (lpVec3){ 0.1f, 1.1f, 0.1f }, lp_metal, true );
 	int door = AddBox( &s, (lpVec3){ 0.65f, 1.1f, 0.0f }, (lpVec3){ 0.5f, 1.0f, 0.025f }, lp_metal, false );
-	lpLinkDef def = lpDefaultLinkDef( lp_linkHinge );
-	def.bodyA = post;
-	def.bodyB = door;
-	def.anchorA = (lpPos){ 0.125f, 1.1f, 0.0f };
+	lpLinkDef def = LinkAt( lp_linkHinge, post, door, (lpPos){ 0.125f, 1.1f, 0.0f } );
 	def.axis = (lpVec3){ 0.0f, 1.0f, 0.0f };
 	def.maxForce = 0.0f; // no load limit: only damage breaks it here
 	def.maxTorque = 0.0f;
@@ -547,10 +519,7 @@ static int TestDeferredNoDoubleDamage( void )
 	}
 	int postA = AddBox( &s, (lpVec3){ -2.0f, 0.5f, 0.4f }, (lpVec3){ 0.1f, 0.5f, 0.1f }, lp_wood, true );
 	int postB = AddBox( &s, (lpVec3){ 2.0f, 0.5f, 0.4f }, (lpVec3){ 0.1f, 0.5f, 0.1f }, lp_wood, true );
-	lpLinkDef def = lpDefaultLinkDef( lp_linkRope );
-	def.bodyA = postA;
-	def.bodyB = postB;
-	def.anchorA = (lpPos){ -2.0f, 1.0f, 0.4f };
+	lpLinkDef def = LinkAt( lp_linkRope, postA, postB, (lpPos){ -2.0f, 1.0f, 0.4f } );
 	def.anchorB = (lpPos){ 2.0f, 1.0f, 0.4f };
 	lpImpactDef im = Blast( (lpPos){ 0.0f, 0.3f, 0.0f }, 1.4f, 80000.0f, 12.0f );
 	float d = sqrtf( 0.7f * 0.7f + 0.4f * 0.4f ); // from the blast to the rope
@@ -604,18 +573,12 @@ static bool CantileverWithLoadFalls( bool hang )
 {
 	Sim s = CreateSim( -1 );
 	lpPartDef parts[2];
-	parts[0] = lpDefaultPartDef();
-	parts[0].halfExtents = (lpVec3){ 0.5f, 0.5f, 0.5f };
-	parts[0].transform.p = (lpVec3){ 0.0f, 1.5f, 0.0f };
+	parts[0] = BoxPart( (lpVec3){ 0.0f, 1.5f, 0.0f }, (lpVec3){ 0.5f, 0.5f, 0.5f }, lp_stone );
 	parts[0].anchored = true;
 	parts[0].joint = lp_jointMortar;
-	parts[1] = lpDefaultPartDef();
-	parts[1].halfExtents = (lpVec3){ 0.6f, 0.3f, 0.2f };
-	parts[1].transform.p = (lpVec3){ 1.1f, 1.6f, 0.0f };
+	parts[1] = BoxPart( (lpVec3){ 1.1f, 1.6f, 0.0f }, (lpVec3){ 0.6f, 0.3f, 0.2f }, lp_stone );
 	parts[1].joint = lp_jointMortar;
-	lpObjectDef def = lpDefaultObjectDef();
-	def.parts = parts;
-	def.partCount = 2;
+	lpObjectDef def = ObjectAt( (lpPos){ 0 }, parts, 2, true );
 	int cantilever = lpCreateObject( s.world, &def );
 	if ( hang )
 	{
@@ -738,10 +701,7 @@ static void BuildAssembly( Sim* s )
 	{
 		float y = 3.65f - 0.5f * (float)i;
 		int block = AddBox( s, (lpVec3){ 1.2f, y, -3.0f }, (lpVec3){ 0.2f, 0.2f, 0.2f }, lp_stone, false );
-		lpLinkDef def = lpDefaultLinkDef( i == 0 ? lp_linkBall : lp_linkWeld );
-		def.bodyA = above;
-		def.bodyB = block;
-		def.anchorA = (lpPos){ 1.2f, y + 0.25f, -3.0f };
+		lpLinkDef def = LinkAt( i == 0 ? lp_linkBall : lp_linkWeld, above, block, (lpPos){ 1.2f, y + 0.25f, -3.0f } );
 		def.hertz = 5.0f;
 		def.dampingRatio = 0.7f;
 		lpCreateLink( s->world, &def );
@@ -803,18 +763,12 @@ static Arm AddArm( Sim* s, lpMotorDef motor, float lower, float upper, bool batt
 {
 	Arm r;
 	lpPartDef posts[2];
-	posts[0] = lpDefaultPartDef();
-	posts[0].halfExtents = (lpVec3){ 0.2f, 1.0f, 0.2f };
-	posts[0].transform.p = (lpVec3){ 0.0f, 1.0f, 0.0f };
+	posts[0] = BoxPart( (lpVec3){ 0.0f, 1.0f, 0.0f }, (lpVec3){ 0.2f, 1.0f, 0.2f }, lp_stone );
 	posts[0].anchored = true;
 	posts[0].system.carries = 0x2;
-	posts[1] = lpDefaultPartDef();
-	posts[1].halfExtents = (lpVec3){ 0.2f, 0.2f, 0.2f };
-	posts[1].transform.p = (lpVec3){ -0.4f, 1.0f, 0.0f };
+	posts[1] = BoxPart( (lpVec3){ -0.4f, 1.0f, 0.0f }, (lpVec3){ 0.2f, 0.2f, 0.2f }, lp_stone );
 	posts[1].system.sources = 0x2;
-	lpObjectDef pd = lpDefaultObjectDef();
-	pd.parts = posts;
-	pd.partCount = battery ? 2 : 1;
+	lpObjectDef pd = ObjectAt( (lpPos){ 0 }, posts, battery ? 2 : 1, true );
 	r.post = lpCreateObject( s->world, &pd );
 
 	// The arm: one timber, or an inner 0.6 m and an outer 1.4 m (the outer, bigger, keeps the body when they part)
@@ -829,17 +783,10 @@ static Arm AddArm( Sim* s, lpMotorDef motor, float lower, float upper, bool batt
 	arms[0].transform.p = split ? (lpVec3){ -0.7f, 0.0f, 0.0f } : lpVec3_zero;
 	arms[1].halfExtents = (lpVec3){ 0.7f, 0.1f, 0.1f };
 	arms[1].transform.p = (lpVec3){ 0.3f, 0.0f, 0.0f };
-	lpObjectDef ad = lpDefaultObjectDef();
-	ad.isStatic = false;
-	ad.transform.p = (lpPos){ 1.2f, 2.1f, 0.0f };
-	ad.parts = arms;
-	ad.partCount = split ? 2 : 1;
+	lpObjectDef ad = ObjectAt( (lpPos){ 1.2f, 2.1f, 0.0f }, arms, split ? 2 : 1, false );
 	r.arm = lpCreateObject( s->world, &ad );
 
-	lpLinkDef hinge = lpDefaultLinkDef( lp_linkHinge );
-	hinge.bodyA = r.post;
-	hinge.bodyB = r.arm;
-	hinge.anchorA = (lpPos){ 0.2f, 2.1f, 0.0f };
+	lpLinkDef hinge = LinkAt( lp_linkHinge, r.post, r.arm, (lpPos){ 0.2f, 2.1f, 0.0f } );
 	hinge.axis = (lpVec3){ 0.0f, 0.0f, 1.0f };
 	hinge.lowerAngle = lower;
 	hinge.upperAngle = upper;
@@ -993,10 +940,7 @@ static int TestBallServo( void )
 	Sim s = CreateSim( -1 );
 	Arm a = AddArm( &s, Motor( 0.0f, 0, 0.0f ), 0.0f, 0.0f, false, false );
 	lpDestroyLink( s.world, a.link );
-	lpLinkDef ball = lpDefaultLinkDef( lp_linkBall );
-	ball.bodyA = a.post;
-	ball.bodyB = a.arm;
-	ball.anchorA = (lpPos){ 0.2f, 2.1f, 0.0f };
+	lpLinkDef ball = LinkAt( lp_linkBall, a.post, a.arm, (lpPos){ 0.2f, 2.1f, 0.0f } );
 	ball.motor = Motor( 2000.0f, 0, 0.0f );
 	int link = lpCreateLink( s.world, &ball );
 	ENSURE( link >= 0 );

@@ -19,14 +19,9 @@ static void AddStrip( Sim* s, float halfWidth, float z0, float z1 )
 	{
 		float a = k == 0 ? z0 : z0 + (float)k * length;
 		float b = k == count - 1 ? z1 : z0 + (float)( k + 1 ) * length;
-		lpPartDef part = lpDefaultPartDef();
-		part.halfExtents = (lpVec3){ halfWidth, 0.5f, 0.5f * ( b - a ) };
-		part.material = lp_ground;
+		lpPartDef part = BoxPart( lpVec3_zero, (lpVec3){ halfWidth, 0.5f, 0.5f * ( b - a ) }, lp_ground );
 		part.anchored = true;
-		lpObjectDef def = lpDefaultObjectDef();
-		def.transform.p = (lpPos){ 0.0f, -0.5f, 0.5f * ( a + b ) };
-		def.parts = &part;
-		def.partCount = 1;
+		lpObjectDef def = ObjectAt( (lpPos){ 0.0f, -0.5f, 0.5f * ( a + b ) }, &part, 1, true );
 		int body = lpCreateObject( s->world, &def );
 		LP_ASSERT( body >= 0 );
 		(void)body;
@@ -35,15 +30,10 @@ static void AddStrip( Sim* s, float halfWidth, float z0, float z1 )
 
 static int AddStatic( Sim* s, lpVec3 center, lpVec3 half, lpQuat q, int material )
 {
-	lpPartDef part = lpDefaultPartDef();
-	part.halfExtents = half;
-	part.material = (uint8_t)material;
+	lpPartDef part = BoxPart( lpVec3_zero, half, material );
 	part.anchored = true;
-	lpObjectDef def = lpDefaultObjectDef();
-	def.transform.p = (lpPos){ center.x, center.y, center.z };
+	lpObjectDef def = ObjectAt( lpToPos( center ), &part, 1, true );
 	def.transform.q = q;
-	def.parts = &part;
-	def.partCount = 1;
 	return lpCreateObject( s->world, &def );
 }
 
@@ -62,19 +52,13 @@ static Car AddCar( Sim* s, lpVec3 at, lpQuat q, float bottom, float height, int 
 	float length = 4.0f / (float)parts;
 	for ( int i = 0; i < parts; ++i )
 	{
-		slabs[i] = lpDefaultPartDef();
-		slabs[i].halfExtents = (lpVec3){ 0.9f, 0.5f * height, 0.5f * length };
-		slabs[i].transform.p = (lpVec3){ 0.0f, 0.5f * height, -2.0f + ( (float)i + 0.5f ) * length };
-		slabs[i].material = lp_wood;
+		slabs[i] = BoxPart( (lpVec3){ 0.0f, 0.5f * height, -2.0f + ( (float)i + 0.5f ) * length },
+							(lpVec3){ 0.9f, 0.5f * height, 0.5f * length }, lp_wood );
 		slabs[i].color = 0x3060A0u;
 		slabs[i].grainAxis = (lpVec3){ 0.0f, 0.0f, 1.0f };
 	}
-	lpObjectDef def = lpDefaultObjectDef();
-	def.isStatic = false;
-	def.transform.p = (lpPos){ at.x, at.y + bottom, at.z };
+	lpObjectDef def = ObjectAt( (lpPos){ at.x, at.y + bottom, at.z }, slabs, parts, false );
 	def.transform.q = q;
-	def.parts = slabs;
-	def.partCount = parts;
 	def.linearVelocity = velocity;
 	Car car;
 	car.body = lpCreateObject( s->world, &def );
@@ -361,24 +345,19 @@ static int TestWheelLoadsBridge( void )
 		int count = 0;
 		for ( int k = 0; k < 2; ++k )
 		{
-			parts[count] = lpDefaultPartDef();
-			parts[count].halfExtents = (lpVec3){ 3.0f, 0.5f, 0.5f };
-			parts[count].transform.p = (lpVec3){ 0.0f, -0.5f, k == 0 ? -0.5f : 8.5f };
+			parts[count] = BoxPart( (lpVec3){ 0.0f, -0.5f, k == 0 ? -0.5f : 8.5f }, (lpVec3){ 3.0f, 0.5f, 0.5f },
+									lp_stone );
 			parts[count].anchored = true;
 			count += 1;
 		}
 		for ( int k = 0; k < 4; ++k )
 		{
-			parts[count] = lpDefaultPartDef();
-			parts[count].halfExtents = (lpVec3){ 0.35f, 0.03f, 5.0f };
-			parts[count].transform.p = (lpVec3){ -1.05f + 0.7f * (float)k, 0.03f, 4.0f };
-			parts[count].material = lp_wood;
+			parts[count] = BoxPart( (lpVec3){ -1.05f + 0.7f * (float)k, 0.03f, 4.0f }, (lpVec3){ 0.35f, 0.03f, 5.0f },
+									lp_wood );
 			parts[count].grainAxis = (lpVec3){ 0.0f, 0.0f, 1.0f };
 			count += 1;
 		}
-		lpObjectDef def = lpDefaultObjectDef();
-		def.parts = parts;
-		def.partCount = count;
+		lpObjectDef def = ObjectAt( (lpPos){ 0 }, parts, count, true );
 		lpCreateObject( s.world, &def );
 		lpWorld_SettleStructures( s.world );
 

@@ -20,17 +20,11 @@ static int AddRig( Sim* s, lpVec3 at, uint32_t userId, bool volatileTank )
 	lpPartDef parts[3];
 	for ( int k = 0; k < 2; ++k )
 	{
-		parts[k] = lpDefaultPartDef();
-		parts[k].halfExtents = (lpVec3){ 0.8f, 0.1f, 0.5f };
-		parts[k].transform.p = (lpVec3){ 0.0f, 0.0f, k == 0 ? -0.5f : 0.5f };
-		parts[k].material = lp_wood;
+		parts[k] = BoxPart( (lpVec3){ 0.0f, 0.0f, k == 0 ? -0.5f : 0.5f }, (lpVec3){ 0.8f, 0.1f, 0.5f }, lp_wood );
 		parts[k].system.tag = TagFrame;
 		parts[k].system.carries = 0x3;
 	}
-	parts[2] = lpDefaultPartDef();
-	parts[2].halfExtents = (lpVec3){ 0.25f, 0.15f, 0.25f };
-	parts[2].transform.p = (lpVec3){ 0.0f, -0.25f, 0.0f };
-	parts[2].material = lp_metal;
+	parts[2] = BoxPart( (lpVec3){ 0.0f, -0.25f, 0.0f }, (lpVec3){ 0.25f, 0.15f, 0.25f }, lp_metal );
 	parts[2].system.tag = TagTank;
 	parts[2].system.sources = 0x1;
 	parts[2].system.needs = 0x3; // needs above its lowest source are dropped
@@ -38,11 +32,7 @@ static int AddRig( Sim* s, lpVec3 at, uint32_t userId, bool volatileTank )
 	{
 		parts[2].detonator = (lpDetonatorDef){ 12.0f, 1.5f, 60000.0f, 8.0f };
 	}
-	lpObjectDef def = lpDefaultObjectDef();
-	def.isStatic = false;
-	def.transform.p = (lpPos){ at.x, at.y, at.z };
-	def.parts = parts;
-	def.partCount = 3;
+	lpObjectDef def = ObjectAt( lpToPos( at ), parts, 3, false );
 	def.userId = userId;
 	return lpCreateObject( s->world, &def );
 }
@@ -141,16 +131,10 @@ static int TestPartDetonatorBlowsOnlyItsPart( void )
 static int TestObjectDetonatorUnchanged( void )
 {
 	Sim s = CreateSim( -1 );
-	lpPartDef part = lpDefaultPartDef();
-	part.halfExtents = (lpVec3){ 0.2f, 0.2f, 0.2f };
-	part.material = lp_metal;
+	lpPartDef part = BoxPart( lpVec3_zero, (lpVec3){ 0.2f, 0.2f, 0.2f }, lp_metal );
 	lpPartDef parts[2] = { part, part };
 	parts[1].transform.p = (lpVec3){ 0.4f, 0.0f, 0.0f };
-	lpObjectDef def = lpDefaultObjectDef();
-	def.isStatic = false;
-	def.transform.p = (lpPos){ 0.0f, 0.2f, 0.0f };
-	def.parts = parts;
-	def.partCount = 2;
+	lpObjectDef def = ObjectAt( (lpPos){ 0.0f, 0.2f, 0.0f }, parts, 2, false );
 	def.detonator = (lpDetonatorDef){ 4.5f, 1.8f, 120000.0f, 12.0f };
 	int body = lpCreateObject( s.world, &def );
 	lpPos center = lpPhys_GetWorldCenter( s.world->phys, s.world->bodies.data[body].id );
@@ -213,17 +197,10 @@ static int AddRow( Sim* s, lpVec3 at, const lpPartSystem* systems, int count, ui
 	lpPartDef parts[16];
 	for ( int k = 0; k < count; ++k )
 	{
-		parts[k] = lpDefaultPartDef();
-		parts[k].halfExtents = (lpVec3){ 0.2f, 0.2f, 0.2f };
-		parts[k].transform.p = (lpVec3){ 0.4f * (float)k, 0.0f, 0.0f };
-		parts[k].material = lp_metal;
+		parts[k] = BoxPart( (lpVec3){ 0.4f * (float)k, 0.0f, 0.0f }, (lpVec3){ 0.2f, 0.2f, 0.2f }, lp_metal );
 		parts[k].system = systems[k];
 	}
-	lpObjectDef def = lpDefaultObjectDef();
-	def.isStatic = false;
-	def.transform.p = (lpPos){ at.x, at.y, at.z };
-	def.parts = parts;
-	def.partCount = count;
+	lpObjectDef def = ObjectAt( lpToPos( at ), parts, count, false );
 	def.userId = userId;
 	return lpCreateObject( s->world, &def );
 }
@@ -282,17 +259,12 @@ static int AddLine( Sim* s, int count, uint32_t userId )
 	lpPartDef* parts = malloc( sizeof( lpPartDef ) * (size_t)count );
 	for ( int k = 0; k < count; ++k )
 	{
-		parts[k] = lpDefaultPartDef();
-		parts[k].halfExtents = (lpVec3){ 0.2f, 0.2f, 0.2f };
-		parts[k].transform.p = (lpVec3){ 0.4f * (float)k - 0.2f * (float)count, 0.2f, 0.0f };
-		parts[k].material = lp_metal;
+		parts[k] = BoxPart( (lpVec3){ 0.4f * (float)k - 0.2f * (float)count, 0.2f, 0.0f }, (lpVec3){ 0.2f, 0.2f, 0.2f },
+							lp_metal );
 		parts[k].anchored = true;
 		parts[k].system = (lpPartSystem){ 0, Fuel, k == 0 ? Fuel : 0, 0 };
 	}
-	lpObjectDef def = lpDefaultObjectDef();
-	def.isStatic = true;
-	def.parts = parts;
-	def.partCount = count;
+	lpObjectDef def = ObjectAt( (lpPos){ 0 }, parts, count, true );
 	def.userId = userId;
 	int body = lpCreateObject( s->world, &def );
 	free( parts );
@@ -383,10 +355,7 @@ static int TestSupplyOverLink( void )
 	lpPartSystem drum = { 0, Fuel, 0, 0 };
 	int a = AddRow( &s, (lpVec3){ 0.0f, 0.2f, 0.0f }, &tank, 1, 4u );
 	int b = AddRow( &s, (lpVec3){ 2.0f, 0.2f, 0.0f }, &drum, 1, 5u );
-	lpLinkDef hose = lpDefaultLinkDef( lp_linkRope );
-	hose.bodyA = a;
-	hose.bodyB = b;
-	hose.anchorA = (lpPos){ 0.2f, 0.2f, 0.0f };
+	lpLinkDef hose = LinkAt( lp_linkRope, a, b, (lpPos){ 0.2f, 0.2f, 0.0f } );
 	hose.anchorB = (lpPos){ 1.8f, 0.2f, 0.0f };
 	hose.carries = Fuel;
 	int link = lpCreateLink( s.world, &hose );
@@ -404,20 +373,11 @@ static int TestSupplyOverLink( void )
 static int AddPoweredCar( Sim* s, lpVec3 at, uint32_t userId, int* vehicle )
 {
 	lpPartDef parts[2];
-	parts[0] = lpDefaultPartDef();
-	parts[0].halfExtents = (lpVec3){ 0.9f, 0.15f, 2.0f };
-	parts[0].material = lp_wood;
+	parts[0] = BoxPart( lpVec3_zero, (lpVec3){ 0.9f, 0.15f, 2.0f }, lp_wood );
 	parts[0].system.carries = Power;
-	parts[1] = lpDefaultPartDef();
-	parts[1].halfExtents = (lpVec3){ 0.4f, 0.25f, 0.4f };
-	parts[1].transform.p = (lpVec3){ 0.0f, 0.4f, 1.2f };
-	parts[1].material = lp_metal;
+	parts[1] = BoxPart( (lpVec3){ 0.0f, 0.4f, 1.2f }, (lpVec3){ 0.4f, 0.25f, 0.4f }, lp_metal );
 	parts[1].system.sources = Power;
-	lpObjectDef def = lpDefaultObjectDef();
-	def.isStatic = false;
-	def.transform.p = (lpPos){ at.x, at.y + 0.9f, at.z };
-	def.parts = parts;
-	def.partCount = 2;
+	lpObjectDef def = ObjectAt( (lpPos){ at.x, at.y + 0.9f, at.z }, parts, 2, false );
 	def.userId = userId;
 	int body = lpCreateObject( s->world, &def );
 	lpWheelDef wheels[4];
@@ -501,18 +461,12 @@ static int TestSupplyAllChannels( void )
 	static lpPartDef parts[1000];
 	for ( int k = 0; k < 1000; ++k )
 	{
-		parts[k] = lpDefaultPartDef();
-		parts[k].halfExtents = (lpVec3){ 0.1f, 0.1f, 0.1f };
-		parts[k].transform.p = (lpVec3){ 0.2f * (float)( k % 10 ), 0.2f * (float)( ( k / 10 ) % 10 ), 0.2f * (float)( k / 100 ) };
-		parts[k].material = lp_metal;
+		parts[k] = BoxPart( (lpVec3){ 0.2f * (float)( k % 10 ), 0.2f * (float)( ( k / 10 ) % 10 ), 0.2f * (float)( k / 100 ) },
+							(lpVec3){ 0.1f, 0.1f, 0.1f }, lp_metal );
 		parts[k].system.carries = 0xFF;
 		parts[k].system.sources = k == 0 ? 0xFF : 0;
 	}
-	lpObjectDef def = lpDefaultObjectDef();
-	def.isStatic = false;
-	def.transform.p = (lpPos){ 0.0f, 0.1f, 0.0f };
-	def.parts = parts;
-	def.partCount = 1000;
+	lpObjectDef def = ObjectAt( (lpPos){ 0.0f, 0.1f, 0.0f }, parts, 1000, false );
 	lpCreateObject( s.world, &def );
 	Run( &s, 1 );
 	for ( int c = 0; c < 8; ++c )
@@ -578,18 +532,12 @@ static int TestPoolRingDoesNotLeak( void )
 	lpPartDef parts[4];
 	for ( int k = 0; k < 4; ++k )
 	{
-		parts[k] = lpDefaultPartDef();
-		parts[k].halfExtents = (lpVec3){ 0.2f, 0.2f, 0.2f };
-		parts[k].transform.p = (lpVec3){ 0.4f * (float)( k % 2 ), 0.0f, 0.4f * (float)( k / 2 ) };
-		parts[k].material = lp_metal;
+		parts[k] = BoxPart( (lpVec3){ 0.4f * (float)( k % 2 ), 0.0f, 0.4f * (float)( k / 2 ) },
+							(lpVec3){ 0.2f, 0.2f, 0.2f }, lp_metal );
 		parts[k].system = (lpPartSystem){ 0, Fuel, 0, 0 };
 	}
 	parts[0].system = (lpPartSystem){ 0, 0, Fuel, 0, 100.0f, 0.0f };
-	lpObjectDef def = lpDefaultObjectDef();
-	def.isStatic = false;
-	def.transform.p = (lpPos){ 0.0f, 0.2f, 0.0f };
-	def.parts = parts;
-	def.partCount = 4;
+	lpObjectDef def = ObjectAt( (lpPos){ 0.0f, 0.2f, 0.0f }, parts, 4, false );
 	def.userId = 9u;
 	lpCreateObject( s.world, &def );
 	Run( &s, 2 );
@@ -610,17 +558,11 @@ static int TestPoolChippedLineLeaksALittle( void )
 	lpPartDef parts[6];
 	for ( int k = 0; k < 6; ++k )
 	{
-		parts[k] = lpDefaultPartDef();
-		parts[k].halfExtents = (lpVec3){ 0.5f, 0.3f, 0.3f };
-		parts[k].transform.p = (lpVec3){ 1.0f * (float)k, 0.0f, 0.0f };
-		parts[k].material = lp_stone;
+		parts[k] = BoxPart( (lpVec3){ 1.0f * (float)k, 0.0f, 0.0f }, (lpVec3){ 0.5f, 0.3f, 0.3f }, lp_stone );
 		parts[k].system = (lpPartSystem){ 0, Fuel, 0, 0 };
 	}
 	parts[0].system = (lpPartSystem){ 0, 0, Fuel, 0, 100.0f, 1.0f };
-	lpObjectDef def = lpDefaultObjectDef();
-	def.transform.p = (lpPos){ 0.0f, 0.3f, 0.0f };
-	def.parts = parts;
-	def.partCount = 6;
+	lpObjectDef def = ObjectAt( (lpPos){ 0.0f, 0.3f, 0.0f }, parts, 6, true );
 	def.userId = 10u;
 	lpCreateObject( s.world, &def );
 	lpWorld_SettleStructures( s.world );
@@ -678,24 +620,16 @@ static FuseRun Fuse( int workers )
 {
 	FuseRun r = { -1, -1, 0.0f, 0 };
 	Sim s = CreateSimWorkers( -1, workers );
-	lpPartDef crate = lpDefaultPartDef();
-	crate.halfExtents = (lpVec3){ 0.3f, 0.3f, 0.3f };
-	crate.material = lp_wood;
+	lpPartDef crate = BoxPart( lpVec3_zero, (lpVec3){ 0.3f, 0.3f, 0.3f }, lp_wood );
 	crate.detonator.triggerSpeed = 4.0f;
 	crate.detonator.radius = 1.5f;
 	crate.detonator.energy = 50000.0f;
 	crate.detonator.speed = 10.0f;
 	crate.detonator.delay = 1.0f;
-	lpObjectDef def = lpDefaultObjectDef();
-	def.isStatic = false;
-	def.transform.p = (lpPos){ 0.0f, 0.3f, 0.0f };
-	def.parts = &crate;
-	def.partCount = 1;
+	lpObjectDef def = ObjectAt( (lpPos){ 0.0f, 0.3f, 0.0f }, &crate, 1, false );
 	int body = lpCreateObject( s.world, &def );
 	int detonator = s.world->pieces.data[s.world->bodies.data[body].pieces.data[0]].detonator - 1;
-	lpPartDef ball = lpDefaultPartDef();
-	ball.halfExtents = (lpVec3){ 0.15f, 0.15f, 0.15f };
-	ball.material = lp_metal;
+	lpPartDef ball = BoxPart( lpVec3_zero, (lpVec3){ 0.15f, 0.15f, 0.15f }, lp_metal );
 	def.transform.p = (lpPos){ -2.0f, 0.3f, 0.0f };
 	def.parts = &ball;
 	def.linearVelocity = (lpVec3){ 12.0f, 0.0f, 0.0f };
