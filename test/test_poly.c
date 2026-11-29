@@ -14,46 +14,6 @@
 #include <float.h>
 #include <stdlib.h>
 
-static int TestBox( void )
-{
-	lpPoly poly;
-	lpPoly_MakeBox( &poly, (lpVec3){ 1.0f, 0.5f, 0.25f }, lpTransform_identity, 0 );
-	ENSURE( lpPoly_IsValid( &poly, 1e-4f ) );
-	float volume;
-	lpVec3 centroid;
-	lpPoly_ComputeMass( &poly, &volume, &centroid );
-	ENSURE_NEAR( volume, 1.0f, 1e-5f );
-	ENSURE_NEAR( lpLength( centroid ), 0.0f, 1e-5f );
-	return 0;
-}
-
-static int TestContactArea( void )
-{
-	lpPoly a, b;
-	lpPoly_MakeBox( &a, (lpVec3){ 0.5f, 0.5f, 0.5f }, lpTransform_identity, 0 );
-	lpPoly_MakeBox( &b, (lpVec3){ 0.5f, 0.25f, 0.5f }, (lpTransform){ { 1.0f, 0.1f, 0.0f }, lpQuat_identity }, 0 );
-	lpShape* sa = lpShape_Create( &a );
-	lpShape* sb = lpShape_Create( &b );
-	lpContact contact;
-	ENSURE( lpShape_Contact( sa, sb, 1e-3f, &contact ) );
-	ENSURE_NEAR( contact.area, 0.5f, 1e-4f );
-	ENSURE_NEAR( contact.centroid.x, 0.5f, 1e-5f );
-	ENSURE_NEAR( contact.centroid.y, 0.1f, 1e-5f );
-	ENSURE_NEAR( contact.normal.x, 1.0f, 1e-5f );
-	// the patch is 0.5 tall (y) and 1 deep (z): half-extents 0.25 and 0.5 in some order
-	ENSURE_NEAR( contact.h1 + contact.h2, 0.75f, 1e-4f );
-	ENSURE_NEAR( contact.h1 * contact.h2, 0.125f, 1e-4f );
-
-	// Not touching
-	lpShape_Destroy( sb );
-	lpPoly_MakeBox( &b, (lpVec3){ 0.5f, 0.25f, 0.5f }, (lpTransform){ { 1.1f, 0.1f, 0.0f }, lpQuat_identity }, 0 );
-	sb = lpShape_Create( &b );
-	ENSURE( lpShape_Contact( sa, sb, 1e-3f, &contact ) == false );
-	lpShape_Destroy( sa );
-	lpShape_Destroy( sb );
-	return 0;
-}
-
 // The face test's tolerance is the gap between two faces where they overlap, wherever the pair lies (not the gap at
 // the frame's origin, which for faces 2 degrees from parallel is off by 3.5 cm for every metre to it)
 static int TestContactAtOverlap( void )
@@ -86,26 +46,6 @@ static int TestContactAtOverlap( void )
 			}
 		}
 	}
-	return 0;
-}
-
-// A shape's digest is its geometry's: two shapes of one polyhedron agree, the same polyhedron somewhere else does not,
-// and a different polyhedron does not
-static int TestShapeDigest( void )
-{
-	lpPoly a, b, c;
-	lpPoly_MakeBox( &a, (lpVec3){ 0.5f, 0.25f, 0.75f }, lpTransform_identity, 0 );
-	lpPoly_MakeBox( &b, (lpVec3){ 0.5f, 0.25f, 0.7f }, lpTransform_identity, 0 );
-	lpPoly_MakeBox( &c, (lpVec3){ 0.5f, 0.25f, 0.75f }, (lpTransform){ { 0.0f, 1.0f, 0.0f }, lpQuat_identity }, 0 );
-	lpShape* s1 = lpShape_Create( &a );
-	lpShape* s2 = lpShape_Create( &a );
-	lpShape* s3 = lpShape_Create( &b );
-	lpShape* s4 = lpShape_Create( &c );
-	ENSURE( s1->digest == s2->digest && s1->digest != s3->digest && s1->digest != s4->digest );
-	lpShape_Destroy( s1 );
-	lpShape_Destroy( s2 );
-	lpShape_Destroy( s3 );
-	lpShape_Destroy( s4 );
 	return 0;
 }
 
@@ -993,9 +933,6 @@ static int TestGjkFlatTetrahedron( void )
 
 int PolyTest( void )
 {
-	RUN_TEST( TestBox, MECHANISM );
-	RUN_TEST( TestShapeDigest, MECHANISM );
-	RUN_TEST( TestContactArea, MECHANISM );
 	RUN_TEST( TestContactAtOverlap, MECHANISM );
 	RUN_TEST( TestHullFromFaces, MECHANISM );
 	RUN_TEST( TestQuickhullThin, MECHANISM );

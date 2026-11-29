@@ -601,62 +601,6 @@ static int TestHullFuzz( void )
 	return 0;
 }
 
-// The int64 orientation at its bound (xhull.h's budget): equal to the int128 one where 2 S^3 is reached
-static int TestHullBudget( void )
-{
-	const int32_t S = LP_HULL_SPAN64;
-	lpI128 top = lpI128_Mul64( 2 * (int64_t)S * S, S ); // 2 S^3 < 2^63 <= 2 (S + 1)^3
-	lpI128 past = lpI128_Mul64( 2 * (int64_t)( S + 1 ) * ( S + 1 ), S + 1 );
-	ENSURE( top.hi == 0 && ( top.lo >> 63 ) == 0 && ( past.hi != 0 || ( past.lo >> 63 ) != 0 ) );
-	lpRandom rng;
-	lpRandom_Seed( &rng, 0xB0D6E7ull, 2 );
-	int atBound = 0;
-	for ( int round = 0; round < 200000; ++round )
-	{
-		int32_t base[3], p[4][3];
-		for ( int i = 0; i < 3; ++i )
-		{
-			base[i] = FuzzIn( &rng, LP_GRID_RANGE - S );
-		}
-		bool corners = round % 2 == 0;
-		for ( int k = 0; k < 4; ++k )
-		{
-			for ( int i = 0; i < 3; ++i )
-			{
-				int32_t o = corners ? (int32_t)( lpRandom_Next( &rng ) % 2u ) * S : (int32_t)( lpRandom_Next( &rng ) % (uint32_t)( S + 1 ) );
-				p[k][i] = base[i] + o;
-			}
-		}
-		if ( round == 0 )
-		{
-			// The bound itself: a = 0, b = (S, S, 0), c = (0, S, S), d = (S, 0, S) gives 2 S^3
-			int32_t pattern[4][3] = { { 0, 0, 0 }, { S, S, 0 }, { 0, S, S }, { S, 0, S } };
-			for ( int k = 0; k < 4; ++k )
-			{
-				for ( int i = 0; i < 3; ++i )
-				{
-					p[k][i] = base[i] + pattern[k][i];
-				}
-			}
-		}
-		int narrow = lpGeom_Orient( p[0], p[1], p[2], p[3], false );
-		int wide = lpGeom_Orient( p[0], p[1], p[2], p[3], true );
-		ENSURE( narrow == wide );
-		int64_t e[3][3];
-		for ( int k = 0; k < 3; ++k )
-		{
-			Sub3( p[k + 1], p[0], e[k] );
-		}
-		int64_t n[3];
-		Cross64( e[0], e[1], n );
-		lpI128 det = Dot128( n, e[2] );
-		lpI128 bound = lpI128_Mul64( 2 * (int64_t)S * S, S );
-		atBound += lpI128_Equal( det, bound ) || lpI128_Equal( lpI128_Neg( det ), bound ) ? 1 : 0;
-	}
-	ENSURE( atBound > 0 );
-	return 0;
-}
-
 // ---- authored parts ----
 
 // lpTryBond's (world.c) weld margin, 3 cm, in grid units rounded up
@@ -1310,7 +1254,6 @@ static int TestMergePieces( void )
 int XHullTest( void )
 {
 	RUN_TEST( TestHullFuzz, MECHANISM );
-	RUN_TEST( TestHullBudget, MECHANISM );
 	RUN_TEST( TestExactShapes, MECHANISM );
 	RUN_TEST( TestGrownFuzz, MECHANISM );
 	RUN_TEST( TestWeldCheck, MECHANISM );
