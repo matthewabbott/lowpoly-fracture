@@ -129,7 +129,8 @@ multiplayer and golden-hash tests possible. Box3D guarantees it for the physics;
 - Cross-platform determinism holds across Windows, Linux and macOS, x64 and ARM64, MSVC, clang-cl, clang, gcc and
   AppleClang (versions not pinned), and x64 under Rosetta 2, Prism and box64 (with `BOX64_DYNAREC_FASTNAN=0` and
   `BOX64_DYNAREC_FASTROUND=0`; its defaults differed on one transient line), as measured in milestone 7
-  ([research/m7-experiments.md](research/m7-experiments.md)) and checked by CI since. Untested: FEX, WebAssembly.
+  (experiment E5; [multiplayer-research.md](multiplayer-research.md) lists the archived report) and checked by CI
+  since. Untested: FEX, WebAssembly.
 - A desync check must hash the stress solver's state too (`lpWorld_HashStress`): flush-to-zero changed it while the
   world hash stayed equal for 600 ticks.
 - `lpWorld_Hash` covers the whole simulation state in eleven categories (`lpHashCategory`): the world's counters and

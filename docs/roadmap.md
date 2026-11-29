@@ -382,7 +382,7 @@ Candidates logged so far:
   core (pieces whose mesh changed, bodies that moved) would make it O(changes), and static scrap could be merged into
   render chunks per grid cell;
 - memory on the floor machine: 432-byte bodies and 296-byte pieces carrying stress and ghost fields everywhere, hulls
-  held twice, the fracture scratch (T0 #22); vehicles and rigs that never die (T0 #23);
+  held twice, the fracture scratch; vehicles and rigs that never die;
 - fracture's fidelity under load, past what milestone 11a built (`fullFractureJobsPerStep`). The owner accepts a
   break that looks different when the engine is busy, as long as it stays plausible; a shortcut is chosen from counts
   (fracture jobs this tick, cells, pieces), never from time, so every machine takes the same one. Knobs: fewer sites

@@ -1,10 +1,10 @@
 # Milestone 11: the GPU lab's results (float dialect or block-scaled integers)
 
-Written 2026-10-04 (overnight), and kept current through milestone 11. Question (docs/roadmap.md §11): can a rigid-body core on
-the GPU be bit-identical on every GPU and CPU twin, and in which arithmetic: the float dialect F or block-scaled int32
-(V4)? The code is `lab/gpu` (its README says how to run it); raw logs and a summary per machine are in
-`lab/gpu/results/<machine>/`. Milestone 7's E11 (`m7-gpu-experiments.md`) is the starting point and is not repeated
-here.
+Written 2026-10-04 (overnight), and kept current through milestone 11. Question (docs/roadmap.md §11): can a rigid-body
+core on the GPU be bit-identical on every GPU and CPU twin, and in which arithmetic: the float dialect F or block-scaled
+int32 (V4)? The code is `lab/gpu` (its README says how to run it); raw logs and a summary per machine are in
+`lab/gpu/results/<machine>/`. Milestone 7's E11 (archived; multiplayer-research.md lists it) is the starting point and
+is not repeated here.
 
 ## Summary so far
 
