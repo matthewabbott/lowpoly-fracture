@@ -575,15 +575,29 @@ static int TestKeepHole( void )
 {
 	const int steps = 600;
 	lpImpactDef impact = KeepCannon();
-	KeepRun r = KeepDamageDef( lpDefaultWorldDef(), lpVec3_zero, lpVec3_zero, &impact, steps, EnableOracle );
+	KeepRun r = KeepDamageDef( lpDefaultWorldDef(), lpVec3_zero, lpVec3_zero, &impact, steps, NULL );
 	PrintKeepRun( "cannon hole", r, steps );
-	printf( "  reduced solves %d: worst joint off by %.3f against exact ones, %d of %d joints flipped\n", r.oracleSolves,
-			(double)r.oracleWorst, r.oracleFlips, r.oracleJoints );
 	ENSURE( r.valid );
+	ENSURE( r.breaks > 0 ); // the cells round the hole crumble
 	ENSURE( r.after > 0.95f * r.before );
 	ENSURE( r.decided > 0 && r.decided < 60 ); // exact solves only: about 100
 	ENSURE( r.settled > 0 );				   // exact solves only: not within 600 steps
-	ENSURE( 100 * r.oracleFlips < r.oracleJoints );
+	return 0;
+}
+
+// The cannon hole again, every reduced judgement (clustered or a region's) checked against an exact solve of the same
+// change: under one joint in 2000 of those compared strains on one side and not on the other. Nine neighbours (the
+// shot moved 5 to 13 cm, its energy 10% either way) flip 4 to 25 of 110k to 390k (at most one in 15000); halving
+// what the clusters' solution adds to the fine one (lpPartitionProlong) flips 123 of 162k, one in 1300
+static int TestKeepHoleOracle( void )
+{
+	const int steps = 600;
+	lpImpactDef impact = KeepCannon();
+	KeepRun r = KeepDamageDef( lpDefaultWorldDef(), lpVec3_zero, lpVec3_zero, &impact, steps, EnableOracle );
+	printf( "  reduced solves %d: worst joint off by %.3f against exact ones, %d of %d joints flipped\n", r.oracleSolves,
+			(double)r.oracleWorst, r.oracleFlips, r.oracleJoints );
+	ENSURE( r.oracleSolves > 0 && r.oracleJoints > 0 ); // reduced judgements were made, and compared
+	ENSURE( 2000 * r.oracleFlips < r.oracleJoints );
 	return 0;
 }
 
@@ -1645,6 +1659,7 @@ int StressTest( void )
 	RUN_TEST( TestKeepHole, OUTCOME );
 	RUN_TEST( TestKeepDeterminism, DETERMINISM );
 	RUN_TEST( TestKeepLocalHit, MECHANISM );
+	RUN_TEST( TestKeepHoleOracle, MECHANISM );
 	RUN_TEST( TestDriftSmallStructures, MECHANISM );
 	RUN_TEST( TestKeepUnderFire, OUTCOME );
 	RUN_TEST( TestKeepAudit, MECHANISM );
