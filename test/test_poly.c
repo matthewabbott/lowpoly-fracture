@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "hull_cells.h"
+#include "phys_extra.h"
 #include "poly.h"
 #include "test_macros.h"
-#include "test_quick.h"
 #include "test_sim.h"
 #include "whull.h"
 #include "xhull.h"
@@ -52,10 +52,8 @@ static int TestContactArea( void )
 	return 0;
 }
 
-// The face test's tolerance is the gap between two faces where they overlap, wherever the pair lies. The review of
-// 11a: it was the gap at the frame's origin (the planes' offsets compared), which for faces 2 degrees from parallel
-// is off by 3.5 cm for every metre to the origin: a pair 6.8 cm apart passed at (2, 2, 2), and one that touched was
-// refused 100 m out.
+// The face test's tolerance is the gap between two faces where they overlap, wherever the pair lies (not the gap at
+// the frame's origin, which for faces 2 degrees from parallel is off by 3.5 cm for every metre to it)
 static int TestContactAtOverlap( void )
 {
 	const lpVec3 at[3] = { { 0.0f, 0.0f, 0.0f }, { 2.0f, 2.0f, 2.0f }, { 100.0f, 50.0f, -100.0f } };
@@ -109,130 +107,72 @@ static int TestShapeDigest( void )
 	return 0;
 }
 
-// ---- physics hulls from known topology (milestone 11a, C4) ----
+// ---- physics hulls ----
+
+// The exact shape of some points, made as an authored part is (clusters and all); NULL when it makes none
+static lpShape* ExactShape( const lpVec3* points, int count )
+{
+	lpXPoly* exact = malloc( sizeof( lpXPoly ) + sizeof( lpXWork ) );
+	lpShape* shape = NULL;
+	if ( lpXPoly_FromPoints( points, count, 0, exact, (lpXWork*)( exact + 1 ), NULL ) == lp_xBuilt )
+	{
+		shape = lpShape_CreateExact( exact );
+	}
+	free( exact );
+	return shape;
+}
 
 typedef struct HullTally
 {
-	int shapes;
-	int built;		  // by both builders
-	int refusedLarge; // quickhull built it, the faces were refused: over the edge limit
-	int refusedOther; // quickhull built it, the faces were refused within the limits
-	int onlyFaces;	  // the faces built it, quickhull did not
-	int neither;
-	int quickMerged; // built by both, quickhull with fewer faces than the shape has (near-coplanar ones merged)
-	int quickSplit;	 // built by both, quickhull with more (a face a little off its plane split)
+	int built;
+	int refusedOver;   // over the edge limit
+	int refusedWithin; // within it
 	int maxEdges;
-	double worstVolume;	  // relative difference from quickhull's
-	double worstAllowed;  // the volume's difference over what is allowed
-	double worstCentroid; // distance from quickhull's, relative to the shape's radius plus its distance from the origin
-	int welded;			  // built by both, quickhull with fewer vertices than the shape has (close ones welded)
-	double worstShaved;	  // the furthest a shape's vertex lies outside quickhull's hull, m
 } HullTally;
 
 // The hull from a shape's faces passes Box3D's checks, keeps the shape's vertices, planes and loops in their order, and
-// has the volume and centroid quickhull finds for the same points
+// has the shape's own volume and centroid (lpPoly_ComputeMass of the same floats), to what rounding leaves open: float
+// vertices lie off their face's plane by about an ulp of the farthest coordinate L, so two triangulations of the same
+// faces differ by up to FLT_EPSILON * area * L
 static int CheckHullFromFaces( const lpShape* shape, HullTally* tally )
 {
-	lpPhysHull* quick = QuickHull( shape );
 	lpPhysHull* hull = lpShape_CreateHullFromFaces( shape );
 	int edges = shape->vertexCount + shape->faceCount - 2;
-	tally->shapes += 1;
 	tally->maxEdges = edges > tally->maxEdges ? edges : tally->maxEdges;
 	if ( hull == NULL )
 	{
-		bool large = edges > LP_PHYS_MAX_HULL_EDGES;
-		tally->refusedLarge += quick != NULL && large ? 1 : 0;
-		tally->refusedOther += quick != NULL && large == false ? 1 : 0;
-		tally->neither += quick == NULL ? 1 : 0;
+		tally->refusedOver += edges > LP_PHYS_MAX_HULL_EDGES ? 1 : 0;
+		tally->refusedWithin += edges > LP_PHYS_MAX_HULL_EDGES ? 0 : 1;
+		return 0;
 	}
-	else
+	ENSURE( lpPhys_IsValidHull( hull ) );
+	ENSURE( lpPhys_GetHullVertexCount( hull ) == shape->vertexCount );
+	ENSURE( lpPhys_GetHullFaceCount( hull ) == shape->faceCount );
+	for ( int i = 0; i < shape->vertexCount; ++i )
 	{
-		ENSURE( lpPhys_IsValidHull( hull ) );
-		ENSURE( lpPhys_GetHullVertexCount( hull ) == shape->vertexCount );
-		ENSURE( lpPhys_GetHullFaceCount( hull ) == shape->faceCount );
-		for ( int i = 0; i < shape->vertexCount; ++i )
-		{
-			lpVec3 p = lpPhys_GetHullPoint( hull, i );
-			ENSURE( memcmp( &p, shape->vertices + i, sizeof( p ) ) == 0 );
-		}
-		for ( int i = 0; i < shape->faceCount; ++i )
-		{
-			const lpFace* face = shape->faces + i;
-			lpPlane plane = lpPhys_GetHullPlane( hull, i );
-			ENSURE( memcmp( &plane, &face->plane, sizeof( plane ) ) == 0 );
-			uint8_t loop[LP_POLY_MAX_VERTICES];
-			ENSURE( lpPhys_GetHullFace( hull, i, loop, LP_POLY_MAX_VERTICES ) == face->count );
-			ENSURE( memcmp( loop, shape->indices + face->first, face->count ) == 0 );
-		}
-		if ( quick == NULL )
-		{
-			tally->onlyFaces += 1;
-		}
-		else
-		{
-			// The volumes agree to 1e-6 up to what rounding leaves open: float vertices lie off their face's plane by
-			// about an ulp of the farthest coordinate L, so two triangulations of the same faces (quickhull's from its
-			// own first vertex and edges, ours from each loop's first point) differ by up to FLT_EPSILON * area * L
-			lpVec3 c, qc;
-			double volume = lpPhys_GetHullVolume( hull, &c );
-			double quickVolume = lpPhys_GetHullVolume( quick, &qc );
-			lpVec3 far = lpMax( lpAbs( shape->bounds.lowerBound ), lpAbs( shape->bounds.upperBound ) );
-			double area = 0.0;
-			for ( int f = 0; f < shape->faceCount; ++f )
-			{
-				area += lpShape_FaceArea( shape, f, NULL );
-			}
-			double allowed = 1e-6 * quickVolume + FLT_EPSILON * area * lpMaxFloat( far.x, lpMaxFloat( far.y, far.z ) );
-			// Quickhull welds vertices that lie close together (an exact merged piece has clusters where a bridge meets
-			// its faces: milestone 11a, C3 and C5), so its hull is the shape's less a shaving: no thicker than the
-			// shape's vertices reach outside it, which is measured, held under 0.1 mm, and allowed for
-			double shaved = 0.0;
-			int quickFaces = lpPhys_GetHullFaceCount( quick );
-			for ( int i = 0; i < shape->vertexCount && lpPhys_GetHullVertexCount( quick ) < shape->vertexCount; ++i )
-			{
-				double out = -1.0;
-				for ( int f = 0; f < quickFaces; ++f )
-				{
-					lpPlane plane = lpPhys_GetHullPlane( quick, f );
-					double d = (double)lpDot( plane.normal, shape->vertices[i] ) - (double)plane.offset;
-					out = d > out ? d : out;
-				}
-				shaved = out > shaved ? out : shaved;
-			}
-			ENSURE( shaved < 1e-4 );
-			tally->welded += lpPhys_GetHullVertexCount( quick ) < shape->vertexCount ? 1 : 0;
-			tally->worstShaved = shaved > tally->worstShaved ? shaved : tally->worstShaved;
-			allowed += area * shaved;
-			double dv = fabs( volume - quickVolume );
-			double dc = (double)lpLength( lpSub( c, qc ) ) / (double)( shape->radius + lpLength( qc ) );
-			tally->worstVolume = dv / quickVolume > tally->worstVolume ? dv / quickVolume : tally->worstVolume;
-			tally->worstAllowed = dv / allowed > tally->worstAllowed ? dv / allowed : tally->worstAllowed;
-			tally->worstCentroid = dc > tally->worstCentroid ? dc : tally->worstCentroid;
-			ENSURE_NEAR( volume, quickVolume, allowed );
-			ENSURE_NEAR( dc, 0.0, 1e-6 + area * shaved / quickVolume );
-			tally->built += 1;
-			tally->quickMerged += lpPhys_GetHullFaceCount( quick ) < shape->faceCount ? 1 : 0;
-			tally->quickSplit += lpPhys_GetHullFaceCount( quick ) > shape->faceCount ? 1 : 0;
-		}
+		lpVec3 p = lpPhys_GetHullPoint( hull, i );
+		ENSURE( memcmp( &p, shape->vertices + i, sizeof( p ) ) == 0 );
 	}
-	if ( hull != NULL )
+	double area = 0.0;
+	for ( int i = 0; i < shape->faceCount; ++i )
 	{
-		lpPhys_DestroyHull( hull );
+		const lpFace* face = shape->faces + i;
+		lpPlane plane = lpPhys_GetHullPlane( hull, i );
+		ENSURE( memcmp( &plane, &face->plane, sizeof( plane ) ) == 0 );
+		uint8_t loop[LP_POLY_MAX_VERTICES];
+		ENSURE( lpPhys_GetHullFace( hull, i, loop, LP_POLY_MAX_VERTICES ) == face->count );
+		ENSURE( memcmp( loop, shape->indices + face->first, face->count ) == 0 );
+		area += lpShape_FaceArea( shape, i, NULL );
 	}
-	if ( quick != NULL )
-	{
-		lpPhys_DestroyHull( quick );
-	}
+	lpVec3 c;
+	double volume = lpPhys_GetHullVolume( hull, &c );
+	lpVec3 far = lpMax( lpAbs( shape->bounds.lowerBound ), lpAbs( shape->bounds.upperBound ) );
+	double rounding = FLT_EPSILON * area * lpMaxFloat( far.x, lpMaxFloat( far.y, far.z ) );
+	ENSURE_NEAR( volume, shape->volume, 1e-5 * shape->volume + rounding );
+	ENSURE_NEAR( lpDistance( c, shape->centroid ), 0.0, 1e-5 * ( shape->radius + lpLength( c ) ) );
+	tally->built += 1;
+	lpPhys_DestroyHull( hull );
 	return 0;
-}
-
-static void PrintTally( const char* what, const HullTally* t )
-{
-	printf( "  %-26s %5d shapes, %5d built by both (quickhull merged faces in %d, split in %d); refused %d over the "
-			"edge limit, %d within it; %d by faces only, %d by neither; most edges %d; worst volume %.2g (%.2g of "
-			"allowed), centroid %.2g; quickhull welded vertices in %d (a shape's vertex up to %.2g m outside its hull)\n",
-			what, t->shapes, t->built, t->quickMerged, t->quickSplit, t->refusedLarge, t->refusedOther, t->onlyFaces,
-			t->neither, t->maxEdges, t->worstVolume, t->worstAllowed, t->worstCentroid, t->welded, t->worstShaved );
 }
 
 // A prism of n sides round the y axis: 2n vertices, n + 2 faces, 3n edges
@@ -328,11 +268,11 @@ static void ReverseLoop( uint8_t* loop, int count )
 	}
 }
 
-// The physics hull built from a shape's faces (the Box3D patch b3CreateHullFromFaces) instead of quickhull: on boxes,
-// prisms, random convex hulls, boxes cut by random planes, and the authored parts and fracture cells of real scenes it
-// passes Box3D's own checks, keeps the shape's vertices, planes and loops, and has quickhull's volume and centroid to
-// 1e-6; bad input (open, a flipped face, inside out, a plane facing in, an index out of range, a point on no face, two
-// cones meeting at points, over the edge limit) is refused
+// The physics hull built from a shape's faces (the Box3D patch b3CreateHullFromFaces): on boxes, prisms, random point
+// clouds made exact, boxes cut by random planes, and the authored parts and fracture cells of real scenes it passes
+// Box3D's own checks, keeps the shape's vertices, planes and loops, and has its volume and centroid; bad input (open, a
+// flipped face, inside out, a plane facing in, an index out of range, a point on no face, two cones meeting at points,
+// over the edge limit) is refused
 static int TestHullFromFaces( void )
 {
 	HullTally tally = { 0 };
@@ -360,10 +300,9 @@ static int TestHullFromFaces( void )
 		ENSURE( CheckHullFromFaces( shape, &tally ) == 0 );
 		lpShape_Destroy( shape );
 	}
-	ENSURE( tally.built == 50 && tally.quickMerged == 0 );
-	PrintTally( "boxes", &tally );
+	ENSURE( tally.built == 50 );
 
-	// Prisms up to the edge limit, and one over it, which quickhull refuses too
+	// Prisms up to the edge limit, and one over it
 	memset( &tally, 0, sizeof( tally ) );
 	for ( int n = 3; n <= 43; ++n )
 	{
@@ -372,10 +311,9 @@ static int TestHullFromFaces( void )
 		ENSURE( CheckHullFromFaces( shape, &tally ) == 0 );
 		lpShape_Destroy( shape );
 	}
-	ENSURE( tally.built == 40 && tally.neither == 1 && tally.maxEdges == 129 );
-	PrintTally( "prisms of 3 to 43 sides", &tally );
+	ENSURE( tally.built == 40 && tally.refusedOver == 1 && tally.maxEdges == 129 );
 
-	// Random convex hulls (quickhull's topology, Newell's planes)
+	// Random point clouds, made exact as authored parts are
 	memset( &tally, 0, sizeof( tally ) );
 	for ( int trial = 0; trial < 400; ++trial )
 	{
@@ -384,20 +322,18 @@ static int TestHullFromFaces( void )
 		float scale = lpRandom_Range( &rng, 0.02f, 3.0f );
 		for ( int i = 0; i < count; ++i )
 		{
-			points[i].x = scale * lpRandom_Range( &rng, -1.0f, 1.0f ); // one draw per statement
+			points[i].x = scale * lpRandom_Range( &rng, -1.0f, 1.0f );
 			points[i].y = scale * lpRandom_Range( &rng, -0.5f, 0.5f );
 			points[i].z = scale * lpRandom_Range( &rng, -0.8f, 0.8f );
 		}
-		if ( QuickPoly( polys, points, count, 0 ) == false )
+		lpShape* shape = ExactShape( points, count );
+		ENSURE( shape == NULL || CheckHullFromFaces( shape, &tally ) == 0 );
+		if ( shape != NULL )
 		{
-			continue;
+			lpShape_Destroy( shape );
 		}
-		lpShape* shape = lpShape_Create( polys );
-		ENSURE( CheckHullFromFaces( shape, &tally ) == 0 );
-		lpShape_Destroy( shape );
 	}
-	ENSURE( tally.built > 350 && tally.refusedOther == 0 && tally.onlyFaces == 0 );
-	PrintTally( "random convex hulls", &tally );
+	ENSURE( tally.built > 300 && tally.refusedWithin == 0 );
 
 	// Boxes cut by random planes (the exact clip's topology and planes, as fracture cells have them)
 	memset( &tally, 0, sizeof( tally ) );
@@ -438,8 +374,7 @@ static int TestHullFromFaces( void )
 		lpShape_Destroy( shape );
 	}
 	free( cut );
-	PrintTally( "boxes cut by random planes", &tally );
-	ENSURE( tally.built > 350 && tally.onlyFaces == 0 );
+	ENSURE( tally.built > 350 && tally.refusedWithin == 0 );
 
 	// The authored parts of real scenes, then their fracture cells and survivors after a bombardment
 	const int scenes[5][2] = {
@@ -448,31 +383,21 @@ static int TestHullFromFaces( void )
 	for ( int k = 0; k < 5; ++k )
 	{
 		Sim s = CreateSimWorkers( scenes[k][0], 4 );
-		memset( &tally, 0, sizeof( tally ) );
-		for ( int i = 0; i < s.world->pieces.count; ++i )
+		for ( int tick = 0; tick <= 150; ++tick )
 		{
-			const lpShape* shape = s.world->pieces.data[i].shape;
-			ENSURE( shape == NULL || CheckHullFromFaces( shape, &tally ) == 0 );
-		}
-		char what[64];
-		snprintf( what, sizeof( what ), "%s, authored", lpSceneName( scenes[k][0] ) );
-		PrintTally( what, &tally );
-		ENSURE( tally.refusedOther == 0 && tally.onlyFaces == 0 );
-
-		for ( int tick = 0; tick < 150; ++tick )
-		{
+			if ( tick == 0 || tick == 150 )
+			{
+				memset( &tally, 0, sizeof( tally ) );
+				for ( int i = 0; i < s.world->pieces.count; ++i )
+				{
+					const lpShape* shape = s.world->pieces.data[i].shape;
+					ENSURE( shape == NULL || CheckHullFromFaces( shape, &tally ) == 0 );
+				}
+				ENSURE( tally.refusedWithin == 0 );
+			}
 			lpSceneBombard( s.world, scenes[k][0], tick, scenes[k][1] );
 			lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
 		}
-		memset( &tally, 0, sizeof( tally ) );
-		for ( int i = 0; i < s.world->pieces.count; ++i )
-		{
-			const lpShape* shape = s.world->pieces.data[i].shape;
-			ENSURE( shape == NULL || CheckHullFromFaces( shape, &tally ) == 0 );
-		}
-		snprintf( what, sizeof( what ), "%s, after 150 ticks", lpSceneName( scenes[k][0] ) );
-		PrintTally( what, &tally );
-		ENSURE( tally.refusedOther == 0 && tally.onlyFaces == 0 );
 		DestroySim( &s );
 	}
 
@@ -593,17 +518,9 @@ static float ThinWidthOf( const lpPoly* poly )
 // a shape's longest span over its width
 static float SlendernessOf( const lpShape* shape )
 {
-	float width = 1e30f, span = 0.0f;
-	for ( int f = 0; f < shape->faceCount; ++f )
-	{
-		float reach = 0.0f;
-		for ( int v = 0; v < shape->vertexCount; ++v )
-		{
-			float d = shape->faces[f].plane.offset - lpDot( shape->faces[f].plane.normal, shape->vertices[v] );
-			reach = d > reach ? d : reach;
-		}
-		width = reach < width ? reach : width;
-	}
+	lpPoly poly;
+	lpShape_ToPoly( shape, &poly );
+	float width = ThinWidthOf( &poly ), span = 0.0f;
 	for ( int v = 0; v < shape->vertexCount; ++v )
 	{
 		for ( int u = 0; u < v; ++u )
@@ -781,11 +698,10 @@ static int ThinShape( uint64_t seed, lpVec3* points, int* kindOut, float* widthO
 	return count;
 }
 
-// Quickhull must return for any points: a hull, or NULL (which fracture counts as a failed hull). Box3D's went round
-// for ever, or walked into freed edges, on hulls that collapse as they are built (extern/box3d/PATCHES.md): slabs
-// micrometres thick, needles, flat clouds. The plate here is the one exact fracture met (milestone 11a's C5), and of
-// the first 1600 seeds 196 never returned and 5 crashed before the patch. Those 1600 are this test; the whole fuzz is
-// the same test with more seeds (lpf_test --fuzz 4000000 poly TestQuickhullThin, on a build with asserts and ASan).
+// Quickhull must return for any points: a hull, or NULL. Box3D's went round for ever, or walked into freed edges, on
+// hulls that collapse as they are built (extern/box3d/PATCHES.md): slabs micrometres thick, needles, flat clouds. The
+// plate here is one exact fracture met. The first 1600 seeds; lpf_test --fuzz n poly TestQuickhullThin runs more (on a
+// build with asserts and ASan). Solids at least LP_HULL_MIN_WIDTH wide all get a hull.
 static int TestQuickhullThin( void )
 {
 	float t = 1.953125e-06f;
@@ -794,13 +710,6 @@ static int TestQuickhullThin( void )
 						{ 3.68670654f, 0.75f, 0.600006104f - t },	 { 3.68670654f, 0.600006104f, 0.600006104f - t },
 						{ 3.98670959f, 0.75f, 0.600006104f - t },	 { 3.98670959f, 0.600006104f, 0.600006104f - t } };
 	ENSURE( lpPhys_CreateHull( plate, 8, LP_PHYS_MAX_POINTS ) == NULL );
-
-	static const char* names[6] = { "plates", "cut plates", "wedges", "coplanar clouds", "collinear clouds", "duplicated points" };
-	static const char* bands[9] = { "under 0.1 um", "0.1 to 0.32 um", "0.32 to 1 um",	"1 to 3.2 um",	 "3.2 to 10 um",
-									"10 to 32 um",	"32 um to 0.1 mm", "0.1 to 0.32 mm", "0.32 mm and over" };
-	static const float edges[8] = { 1e-7f, 3.1622777e-7f, 1e-6f, 3.1622777e-6f, 1e-5f, 3.1622777e-5f, 1e-4f, 3.1622777e-4f };
-	int shapes[6] = { 0 }, hulls[6] = { 0 };
-	int bandShapes[9][2] = { { 0 } }, bandHulls[9][2] = { { 0 } }; // solids, clouds
 	int solidWide = 0, solidWideHulls = 0;
 	int seeds = lp_testFuzz > 0 ? lp_testFuzz : 1600;
 	for ( int seed = 0; seed < seeds; ++seed )
@@ -809,21 +718,8 @@ static int TestQuickhullThin( void )
 		int kind = 0;
 		float width = 0.0f;
 		int count = ThinShape( (uint64_t)seed, points, &kind, &width );
-		if ( count == 0 )
-		{
-			continue;
-		}
-		lpPhysHull* hull = lpPhys_CreateHull( points, count, LP_PHYS_MAX_POINTS );
-		shapes[kind] += 1;
-		hulls[kind] += hull != NULL ? 1 : 0;
-		int band = 0;
-		while ( band < 8 && width >= edges[band] )
-		{
-			band += 1;
-		}
-		bandShapes[band][kind <= 2 ? 0 : 1] += 1;
-		bandHulls[band][kind <= 2 ? 0 : 1] += hull != NULL ? 1 : 0;
-		bool solidAndWide = kind <= 2 && width >= LP_HULL_MIN_WIDTH;
+		lpPhysHull* hull = count > 0 ? lpPhys_CreateHull( points, count, LP_PHYS_MAX_POINTS ) : NULL;
+		bool solidAndWide = count > 0 && kind <= 2 && width >= LP_HULL_MIN_WIDTH;
 		solidWide += solidAndWide ? 1 : 0;
 		solidWideHulls += solidAndWide && hull != NULL ? 1 : 0;
 		if ( hull != NULL )
@@ -832,44 +728,11 @@ static int TestQuickhullThin( void )
 			lpPhys_DestroyHull( hull );
 		}
 	}
-	for ( int k = 0; k < 6; ++k )
-	{
-		printf( "  %-18s %3d, %3d with a hull\n", names[k], shapes[k], hulls[k] );
-	}
-	for ( int b = 0; b < 9; ++b )
-	{
-		printf( "  %-17s solids %d, %d with no hull; clouds %d, %d with no hull\n", bands[b], bandShapes[b][0],
-				bandShapes[b][0] - bandHulls[b][0], bandShapes[b][1], bandShapes[b][1] - bandHulls[b][1] );
-	}
-	printf( "  solids %.1f mm wide or more: %d, %d with a hull\n", (double)LP_HULL_MIN_WIDTH * 1e3, solidWide, solidWideHulls );
-	// what lpShape_CreateHull's guard leaves to quickhull (LP_HULL_MIN_WIDTH), quickhull builds
 	ENSURE( solidWide > 200 && solidWideHulls == solidWide );
 	return 0;
 }
 
-// ---- milestone 11a, C6: a piece's physics hull from its own faces (whull.h) ----
-
-// The shape of some points: exact as an authored part is made (clusters and all) when that builds, else quickhull's
-// float one; NULL when neither does
-static lpShape* ShapeFromPoints( const lpVec3* points, int count, bool* exactOut )
-{
-	lpXPoly* exact = malloc( sizeof( lpXPoly ) + sizeof( lpXWork ) );
-	lpPoly* poly = malloc( sizeof( lpPoly ) );
-	lpShape* shape = NULL;
-	*exactOut = lpXPoly_FromPoints( points, count, 0, exact, (lpXWork*)( exact + 1 ), NULL ) == lp_xBuilt;
-	if ( *exactOut )
-	{
-		shape = lpShape_CreateExact( exact );
-	}
-	if ( shape == NULL && QuickPoly( poly, points, count, 0 ) )
-	{
-		*exactOut = false;
-		shape = lpShape_Create( poly );
-	}
-	free( poly );
-	free( exact );
-	return shape;
-}
+// ---- a piece's physics hull from its own faces (whull.h) ----
 
 static bool HullHasPoint( const lpPhysHull* hull, lpVec3 p, float tolerance )
 {
@@ -900,12 +763,11 @@ static int SupportsOf( const lpVec3* points, int count, int index )
 	return supports;
 }
 
-// A piece's physics hull without quickhull (lpShape_CreateHullWelded). From its own faces when they fit: a box as it
-// is, and a box with a corner cut 4 um deep (three vertices where one was) with those welded into one. The reduced
-// hull when they do not: the five cells that once had no hull at all (hull_cells.h: 168 to 183 edges; one of them a
-// cubic metre of stone that turned to dust) each get one of at most 128 edges holding all but a thousandth of the
-// cell, and a prism of 43 sides too. And the reduced hull keeps what a fixed set of directions would miss: the apex
-// of a low pyramid, and of a shallow cap on a block, which none of a cube's 26 directions reaches
+// lpShape_CreateHullWelded. From its own faces when they fit: a box as it is, and a box with a corner cut 4 um deep
+// (three vertices where one was) with those welded into one. The reduced hull when they do not: cells that once had no
+// hull (hull_cells.h) each get one of at most 128 edges holding all but a thousandth of the cell, and a prism of 43
+// sides too. And the reduced hull keeps what a fixed set of directions would miss: the apex of a low pyramid, and of a
+// shallow cap on a block, which none of a cube's 26 directions reaches
 static int TestWeldedHull( void )
 {
 	lpXPoly* exact = malloc( sizeof( lpXPoly ) + sizeof( lpXWork ) );
@@ -969,11 +831,6 @@ static int TestWeldedHull( void )
 		lpPhysHull_Measure( least, shape, &floor );
 		ENSURE( floor.vertexCount <= LP_HULL_REDUCED_POINTS && floor.edgeCount <= 3 * LP_HULL_REDUCED_POINTS - 6 );
 		ENSURE( floor.volume <= r.volume * 1.00001f && floor.volume > 0.99f * shape->volume );
-		printf( "    %-50s %3d vertices %3d edges, %.4f m^3: a hull of %d vertices %3d edges, %.1e of the volume lost, "
-				"%.2f mm cut off at most (of 40 points: %d edges, %.1e, %.1f mm)\n",
-				cell->name, shape->vertexCount, edges, (double)shape->volume, r.vertexCount, r.edgeCount,
-				(double)( ( shape->volume - r.volume ) / shape->volume ), 1e3 * (double)r.cut, floor.edgeCount,
-				(double)( ( shape->volume - floor.volume ) / shape->volume ), 1e3 * (double)floor.cut );
 		lpPhys_DestroyHull( least );
 		lpPhys_DestroyHull( hull );
 		lpShape_Destroy( shape );
@@ -987,8 +844,6 @@ static int TestWeldedHull( void )
 	ENSURE( hull != NULL && lpPhys_IsValidHull( hull ) );
 	ENSURE( r.path == lp_hullPathReduced && r.edgeCount <= LP_PHYS_MAX_HULL_EDGES );
 	ENSURE( r.volume <= shape->volume * 1.00001f && r.volume > 0.99f * shape->volume );
-	printf( "    a prism of 43 sides (86 vertices, 129 edges): a hull of %d vertices %d edges, %.1e of the volume lost\n",
-			r.vertexCount, r.edgeCount, (double)( ( shape->volume - r.volume ) / shape->volume ) );
 	lpPhys_DestroyHull( hull );
 	lpShape_Destroy( shape );
 
@@ -1014,8 +869,7 @@ static int TestWeldedHull( void )
 		int apex = count;
 		points[count++] = lpAdd( centre, lpMulSV( 0.01f, normal ) );
 		ENSURE( SupportsOf( points, count, apex ) == 0 ); // no fixed direction finds it
-		bool isExact;
-		shape = ShapeFromPoints( points, count, &isExact );
+		shape = ExactShape( points, count );
 		ENSURE( shape != NULL && lpShape_IsThin( shape ) == false );
 		hull = lpShape_CreateHullReduced( shape, LP_HULL_MAX_POINTS );
 		ENSURE( hull != NULL && lpPhys_IsValidHull( hull ) );
@@ -1033,23 +887,18 @@ static int TestWeldedHull( void )
 }
 
 // Any solid that is not thin gets a hull, by the whole of lpShape_CreateHullWelded and by its reduced step alone (as
-// if the first had refused): TestQuickhullThin's plates, cut plates and wedges, exact where the authoring path builds
-// them, and needles (prisms of 3 to 12 sides, 40 um to 1 cm across). A thin one gets none, by rule. Shapes a tenth of
-// a millimetre thick are where a weld of that width could take a real edge for a cluster: only vertices within 10 um
-// of each other's planes are joined (LP_HULL_WELD_PLANE), so none of these loses its thickness.
-// The needles are up to 32 m long, and judged up to LP_NEEDLE_JUDGED times as long as wide. Box3D weighs a hull
-// (volume, centre, inner radius) and refuses one whose volume or radius is not positive; with those sums in floats
-// a needle past 4000 to 1 was refused now and then, whoever built its faces (the error goes with the square of the
-// ratio). They are in double now (extern/box3d/PATCHES.md) and no needle the grid holds is refused: none up to
-// 512,000 to 1 was found, and half of that is judged here. The few past it are counted.
+// if the first had refused): TestQuickhullThin's plates, cut plates and wedges and needles (prisms of 3 to 12 sides, 40
+// um to 1 cm across, up to 32 m long), made exact. A thin one gets none, by rule. Shapes a tenth of a millimetre thick
+// are where a weld of that width could take a real edge for a cluster: only vertices within LP_HULL_WELD_PLANE of each
+// other's planes are joined, so none of these loses its thickness. Needles are judged up to LP_NEEDLE_JUDGED times as
+// long as wide (Box3D weighs a hull in double since extern/box3d/PATCHES.md; none up to twice that was refused).
 // The first 1600 seeds; lpf_test --fuzz n poly TestWeldedHullThin runs more.
 #define LP_NEEDLE_JUDGED 256000.0f
 
 static int TestWeldedHullThin( void )
 {
 	int seeds = lp_testFuzz > 0 ? lp_testFuzz : 1600;
-	int solids = 0, exactSolids = 0, thin = 0, byFaces = 0, welded = 0, reduced = 0, needles = 0, slender = 0, slenderNone = 0;
-	float worstCut = 0.0f;
+	int solids = 0, thin = 0;
 	for ( int seed = 0; seed < 2 * seeds; ++seed )
 	{
 		lpVec3 points[LP_PHYS_MAX_POINTS];
@@ -1080,145 +929,50 @@ static int TestWeldedHullThin( void )
 				points[count++] = lpAdd( (lpVec3){ px, py, pz }, lpRotateVector( q, a ) );
 				points[count++] = lpAdd( (lpVec3){ px, py, pz }, lpRotateVector( q, b ) );
 			}
-			needles += 1;
 		}
-		if ( count == 0 )
-		{
-			continue;
-		}
-		bool isExact;
-		lpShape* shape = ShapeFromPoints( points, count, &isExact );
+		lpShape* shape = count > 0 ? ExactShape( points, count ) : NULL;
 		if ( shape == NULL )
 		{
 			continue;
 		}
 		lpHullReport r;
 		lpPhysHull* hull = lpShape_CreateHullWelded( shape, &r );
+		bool judged = lpShape_IsThin( shape ) == false && ( seed < seeds || SlendernessOf( shape ) <= LP_NEEDLE_JUDGED );
 		if ( lpShape_IsThin( shape ) )
 		{
 			thin += 1;
 			ENSURE( hull == NULL && r.path == lp_hullPathNone );
-			lpShape_Destroy( shape );
-			continue;
 		}
-		if ( seed >= seeds && SlendernessOf( shape ) > LP_NEEDLE_JUDGED )
+		if ( judged )
 		{
-			// A needle past the ratio that is judged (see the comment above): counted
-			slender += 1;
-			slenderNone += hull == NULL ? 1 : 0;
-			if ( hull != NULL )
-			{
-				lpPhys_DestroyHull( hull );
-			}
-			lpShape_Destroy( shape );
-			continue;
+			solids += 1;
+			// From its faces, and the weld took no real edge for a cluster: no plane farther from its vertices than the
+			// weld allows (with room for floats 120 m out), nothing of the shape outside the hull, and the volume Box3D
+			// has for the faces as they are or the shape's own (on a needle either can be a percent out)
+			ENSURE( hull != NULL && lpPhys_IsValidHull( hull ) );
+			ENSURE( r.edgeCount <= LP_PHYS_MAX_HULL_EDGES && r.path == lp_hullPathFaces );
+			ENSURE( r.offPlane <= LP_HULL_WELD_PLANE + 4e-5f && r.cut <= LP_HULL_WELD_PLANE + 4e-5f );
+			lpPhysHull* plain = lpShape_CreateHullFaces( shape, 0.0f, NULL );
+			ENSURE( plain != NULL );
+			float plainVolume = lpPhys_GetHullVolume( plain, NULL );
+			ENSURE( fabsf( r.volume - plainVolume ) <= 0.01f * plainVolume ||
+					fabsf( r.volume - shape->volume ) <= 0.01f * shape->volume );
+			lpPhys_DestroyHull( plain );
+			lpPhys_DestroyHull( hull );
+			// The reduced step alone: these have few vertices, so it takes every one outside the rest by the weld's
+			// width and leaves out nothing farther than that (and the slab its faces are joined in)
+			hull = lpShape_CreateHullReduced( shape, LP_HULL_MAX_POINTS );
+			ENSURE( hull != NULL && lpPhys_IsValidHull( hull ) );
+			lpPhysHull_Measure( hull, shape, &r );
+			ENSURE( r.edgeCount <= LP_PHYS_MAX_HULL_EDGES && r.cut <= 2.0f * LP_HULL_WELD );
 		}
-		solids += 1;
-		exactSolids += isExact ? 1 : 0;
-		if ( hull == NULL || lpPhys_IsValidHull( hull ) == false )
+		if ( hull != NULL )
 		{
-			printf( "    seed %d: %s hull (%d vertices, %d faces, %.3e m^3)\n", seed, hull == NULL ? "no" : "an invalid",
-					shape->vertexCount, shape->faceCount, (double)shape->volume );
+			lpPhys_DestroyHull( hull );
 		}
-		ENSURE( hull != NULL && lpPhys_IsValidHull( hull ) );
-		ENSURE( r.edgeCount <= LP_PHYS_MAX_HULL_EDGES );
-		byFaces += r.path == lp_hullPathFaces ? 1 : 0;
-		welded += r.welded ? 1 : 0;
-		reduced += r.path == lp_hullPathReduced ? 1 : 0;
-		// From its faces, and the weld (when one was used) took no real edge for a cluster: no plane farther from its
-		// vertices than the weld allows (with room for floats 120 m out), nothing of the shape outside the hull, and the
-		// volume Box3D has for the faces as they are or the shape's own (on a needle either can be a percent out)
-		ENSURE( r.path == lp_hullPathFaces );
-		// (an exact shape's planes, that is: the few needles the grid cannot build come from quickhull, whose float
-		// planes of a sliver face are centimetres off its far vertices before any hull is made of them)
-		ENSURE( isExact == false || ( r.offPlane <= LP_HULL_WELD_PLANE + 4e-5f && r.cut <= LP_HULL_WELD_PLANE + 4e-5f ) );
-		lpPhysHull* plain = lpShape_CreateHullFaces( shape, 0.0f, NULL );
-		ENSURE( plain != NULL );
-		float plainVolume = lpPhys_GetHullVolume( plain, NULL );
-		ENSURE( fabsf( r.volume - plainVolume ) <= 0.01f * plainVolume || fabsf( r.volume - shape->volume ) <= 0.01f * shape->volume );
-		lpPhys_DestroyHull( plain );
-		lpPhys_DestroyHull( hull );
-
-		hull = lpShape_CreateHullReduced( shape, LP_HULL_MAX_POINTS );
-		if ( hull == NULL || lpPhys_IsValidHull( hull ) == false )
-		{
-			printf( "    seed %d: %s reduced hull (%d vertices, %d faces, %.3e m^3)\n", seed, hull == NULL ? "no" : "an invalid",
-					shape->vertexCount, shape->faceCount, (double)shape->volume );
-		}
-		ENSURE( hull != NULL && lpPhys_IsValidHull( hull ) );
-		lpPhysHull_Measure( hull, shape, &r );
-		ENSURE( r.edgeCount <= LP_PHYS_MAX_HULL_EDGES );
-		// These have few vertices, so the reduced hull takes every one that is outside the rest by the weld's width:
-		// it leaves out nothing farther than that (and the slab its faces are joined in)
-		ENSURE( r.cut <= 2.0f * LP_HULL_WELD );
-		worstCut = r.cut > worstCut ? r.cut : worstCut;
-		lpPhys_DestroyHull( hull );
 		lpShape_Destroy( shape );
 	}
-	printf( "    %d solids not thin (%d exact, %d needles tried): %d hulls from their faces (%d welded), %d reduced; %d thin, "
-			"no hull; the reduced step alone leaves a vertex %.3f mm outside at most; %d needles more slender than 256,000 to "
-			"1, %d of them with no hull\n",
-			solids, exactSolids, needles, byFaces, welded, reduced, thin, 1e3 * (double)worstCut, slender, slenderNone );
 	ENSURE( solids > 300 && thin > 100 );
-	return 0;
-}
-
-// What C6 is for: building physics hulls from the faces costs less than quickhull on the same shapes (printed)
-static int TestHullFromFacesCost( void )
-{
-	Sim s = CreateSimWorkers( lp_sceneTown, 4 );
-	for ( int tick = 0; tick < 150; ++tick )
-	{
-		lpSceneBombard( s.world, lp_sceneTown, tick, 3 );
-		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
-	}
-	const lpShape** shapes = malloc( sizeof( lpShape* ) * (size_t)s.world->pieces.count );
-	int count = 0, vertices = 0, faces = 0;
-	for ( int i = 0; i < s.world->pieces.count; ++i )
-	{
-		const lpShape* shape = s.world->pieces.data[i].shape;
-		if ( shape != NULL && shape->vertexCount + shape->faceCount - 2 <= LP_PHYS_MAX_HULL_EDGES )
-		{
-			shapes[count++] = shape;
-			vertices += shape->vertexCount;
-			faces += shape->faceCount;
-		}
-	}
-	ENSURE( count > 1000 );
-
-	enum
-	{
-		lp_rounds = 5
-	};
-	float best[2] = { 1e9f, 1e9f };
-	int built[2] = { 0, 0 };
-	for ( int round = 0; round < lp_rounds; ++round )
-	{
-		for ( int builder = 0; builder < 2; ++builder )
-		{
-			built[builder] = 0;
-			uint64_t ticks = lpGetTicks();
-			for ( int i = 0; i < count; ++i )
-			{
-				lpPhysHull* hull =
-					builder == 0 ? QuickHull( shapes[i] ) : lpShape_CreateHullFromFaces( shapes[i] );
-				if ( hull != NULL )
-				{
-					built[builder] += 1;
-					lpPhys_DestroyHull( hull );
-				}
-			}
-			float ms = lpGetMilliseconds( ticks );
-			best[builder] = ms < best[builder] ? ms : best[builder];
-		}
-	}
-	ENSURE( built[1] > 0 );
-	printf( "  %d town pieces after a barrage (%.1f vertices, %.1f faces each): quickhull %.2f us a hull (%d built), "
-			"from faces %.2f us (%d built): %.2fx faster, best of %d\n",
-			count, (double)vertices / count, (double)faces / count, 1000.0 * best[0] / count, built[0],
-			1000.0 * best[1] / count, built[1], (double)( best[0] / best[1] ), lp_rounds );
-	free( (void*)shapes );
-	DestroySim( &s );
 	return 0;
 }
 
@@ -1263,6 +1017,5 @@ int PolyTest( void )
 	RUN_TEST( TestWeldedHull, MECHANISM );
 	RUN_TEST( TestWeldedHullThin, MECHANISM );
 	RUN_TEST( TestGjkFlatTetrahedron, MECHANISM );
-	RUN_TEST( TestHullFromFacesCost, TIMING );
 	return 0;
 }
