@@ -509,20 +509,16 @@ hold:
   channels) with `lpWorld_GetPieceSupply` and `lpPieceInfo.supplied`; part detonators; `lpObjectDef.userId` and
   `solveStress`.
 
-## Borrowed from Nebenan
+## Lineage
 
-[Holz231/Nebenan](https://github.com/Holz231/Nebenan) (MIT) is an independent project with the same basic idea on
-Box3D. It was read for ideas; no files were copied. Ideas taken from it, credited in code where they appear:
-
-- pushing a clip plane outward to eliminate degenerate cases (the float clip, until milestone 11a made the clip
-  exact and there were none left)
-- visiting Voronoi neighbours nearest first with the "twice the cell radius" stop
-- making every cell a pure function of the job so fracture can run on any thread count deterministically
-- freezing settled debris into static rubble that wakes on nearby events
-- the three-part site distribution (dense near the hit, a ring at the rim, far plates)
-
-Not taken: its renderer, stress solver, scheduler, hull builder (a piece's hull is built from its own faces and
-cached per piece, `src/whull.h`; since milestone 11a's C8 the engine calls no quickhull and no GJK of its own).
+Box3D was chosen over Jolt (mature, with vehicles, but larger and harder to change) for its hackability and its
+determinism. The polygon approach follows Müller et al. 2013 (convex pieces intersected with an impact-centred Voronoi
+pattern), Gustafsson's *Smash Hit* (runtime convex fracture) and NVIDIA Blast (a bond graph and a stress solver).
+[Holz231/Nebenan](https://github.com/Holz231/Nebenan) (MIT), the same basic idea on Box3D, was read for ideas, and no
+files were copied; credited in code where they appear: visiting Voronoi neighbours nearest first with the "twice the
+cell radius" stop, every cell a pure function of the job (so fracture runs on any thread count deterministically),
+freezing settled debris into static rubble that wakes on nearby events, and the three-part site distribution (dense
+near the hit, a ring at the rim, far plates).
 
 ## Where to go next
 

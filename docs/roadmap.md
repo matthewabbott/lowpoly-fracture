@@ -189,7 +189,7 @@ Open:
 Done 2026-11-28; the record is [research/m11a-exact-fracture.md](research/m11a-exact-fracture.md). Every piece
 carries its exact form on a 2^-16 m grid (an object spans ±128 m in its own frame), every cut is an exact clip, a
 piece's physics hull is its own faces, and which pieces weld and which cells stay anchored are decided on integers;
-the engine asks neither quickhull nor GJK. The exit check is `tools/check-fractures.py --all --strict`. Left: the
+the engine asks neither quickhull nor GJK. The exit check is `tools/check.py --fractures --all --strict`. Left: the
 float face test in `lpTryBond`, with the merge's overlap (open questions above); mass from the exact cells, and the
 ghost edge at a seam between static pieces (milestone 12).
 
@@ -218,7 +218,7 @@ split by connectivity; supply is recomputed when carriers go, pools leak, links 
 to a lost limb; slender pieces snap under load. Ropes are hit by rays already.
 
 **What is missing:**
-- **A blade:** `lpWorld_Slice` with the edge as a segment swept along a direction, so the cut is a bounded patch of a
+- **A blade:** a slice call with the edge as a segment swept along a direction, so the cut is a bounded patch of a
   plane, not an infinite plane; an edge (sharpness: cut energy per area it can spend) and a hardness.
 - **Resistance:** a cut resistance (J/m^2) and a hardness per material. The pieces the patch crosses are cut in the
   order the edge reaches them, each costing its section's area times its resistance; the cut stops at the first piece
@@ -445,6 +445,12 @@ Effects and mess, noted while tuning debris:
 - **Dust:** soft, fading dust clouds instead of solid motes once a transparent particle pass exists.
 - **Toaster profile:** one switch that lowers caps (debris, ghosts, scrap), raises the fragment scale and render
   scale, and turns off shadows, so low-end machines still get the destruction.
+- **Seen at the first push** (2026-09-27): glass cracks are invisible until pieces fall (plane-keyed colours hide
+  them), and foliage blasts into many small chunks.
+
+The content pipeline: destructible art is authored as convex parts (boxes, prisms, hulls), which low-poly art is
+naturally built of; an arbitrary imported mesh needs an offline convex decomposition (CoACD, V-HACD) or stays
+non-destructible (characters, props). No tooling to author or decompose it is built yet.
 
 ## Research queue
 

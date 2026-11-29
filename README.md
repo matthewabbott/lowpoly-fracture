@@ -6,12 +6,13 @@ jagged low-poly shards (stone, brick, plaster), long splinters (wood) or radial 
 debris bodies.
 
 - `src/`, `include/lpf/lpf.h`: the destruction core (C17), engine-agnostic
-- `scenes/`: procedural low-poly test scenes (walls, house, town, tower, pile, lumber, ruins, yard, keep, track, mech, contraption)
+- `scenes/`: procedural low-poly test scenes (walls, house, town, tower, pile, lumber, ruins, yard, keep, track, mech,
+  contraption)
 - `app/sandbox/`: playable sandbox (sokol: GL 4.3 core on X11 on Linux, D3D11 on Windows; Dear ImGui)
 - `test/`, `bench/`: unit, fuzz and determinism tests; headless benchmark
-- `docs/`: [goals](docs/goals.md) (the games, the feel), [feasibility report](docs/feasibility.md), [roadmap](docs/roadmap.md), [architecture](docs/architecture.md),
-  [determinism rules](docs/determinism-rules.md), [materials](docs/materials.md), [perf log](docs/perf-log.md),
-  [outcome catalogue](docs/catalogue.md) (the contract a redesign must meet), [references](docs/references.md)
+- `docs/`: [goals](docs/goals.md) (the games, the feel), [outcome catalogue](docs/catalogue.md) (the contract a
+  redesign must meet), [roadmap](docs/roadmap.md), [architecture](docs/architecture.md),
+  [determinism rules](docs/determinism-rules.md); `CLAUDE.md` maps the code and says where to find the rest
 
 ## Build (Linux)
 
@@ -44,20 +45,14 @@ car (WASD drives, S brakes then reverses, space is the handbrake, the camera cha
 Q/E step sideways, C crouches, F held strikes at the crosshair with the nearest leg, G grabs and lifts what its claw
 touches, G again lets go), and V again gets out.
 
-Automation (used by agents and CI): `--script file` replays a script of commands (`scenes/script.h`; see `scripts/`:
-walls, house flasks, tower collapse, tower topple, lumber, ruins, yard, keep, track, mech, mech arms, mech crawl): the
-tools by name (`tick rifle ox oy oz dx dy dz`), `tick drive vehicle throttle brake steer handbrake` sets a car's controls
-until the next such line, `tick walk rig forward strafe turn crouch` a mech's, `tick reach rig limb active x y z` sends a
-leg at a point or back into its gait, `tick grab rig limb` grabs or lets go, `tick impact ox oy oz dx dy dz radius energy
-[impulse]` is an impact of your own where the ray hits; `--record file` writes the commands each step applied,
-`--frames N` runs exactly N ticks and quits, `--screenshot out.png` saves the last frame (with `--screenshot-at f1,f2`,
-those frames, numbered), `--dump tick:out.json` writes the state after that tick as JSON, `--hash-log file` writes the
-per-tick state hash, `--camera x,y,z,yawDeg,pitchDeg`, `--follow` (the camera chases the car or mech the commands drive), `--hide-ui`,
-`--vsync 0`, `--workers N`, `--input-delay N` (every command of the player applies N ticks late: a feel test of lockstep),
-`--render-scale 0.5` (chunky retro pixels). Set `LPF_DEBUG=1` to log impacts and stress solves. Headless,
-`lpf_bench --scene walls --script scripts/walls_demo.txt --period 0 --ticks 240 --hash-log out` replays the same commands
-with the same hashes (the script player is `scenes/script.c`). Two players: `sandbox --host 7777` and
-`sandbox --join <host>:7777` (lockstep through `app/net`; V takes a free car or mech).
+Automation (used by agents and CI): `--script file` replays a script of commands (`scenes/script.h` lists them; see
+`scripts/`), `--record file` writes the commands each step applied, `--frames N` runs exactly N ticks and quits,
+`--screenshot out.png` saves the last frame, `--hide-ui`, `--camera x,y,z,yawDeg,pitchDeg`, `--workers N`,
+`--input-delay N` (every command of the player applies N ticks late: a feel test of lockstep), `--dump tick:out.json`;
+the rest are read at the end of `app/sandbox/main.cpp`. Headless, `lpf_bench --scene walls --script
+scripts/walls_demo.txt --period 0 --ticks 240 --hash-log out` replays the same commands with the same hashes. Two
+players: `sandbox --host 7777` and `sandbox --join <host>:7777` (lockstep through `app/net`; V takes a free car or
+mech).
 
 ## License
 
@@ -67,4 +62,4 @@ MIT (see [LICENSE](LICENSE)).
 
 Box3D (MIT, vendored at a pinned commit, `extern/box3d/PATCHES.md`), sokol (zlib/libpng), Dear ImGui (MIT); each keeps
 its own licence file in `extern/`. Design ideas credited to [Nebenan](https://github.com/Holz231/Nebenan) (MIT) in
-`docs/architecture.md`.
+`docs/architecture.md` ("Lineage").

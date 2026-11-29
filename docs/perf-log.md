@@ -10,7 +10,7 @@ What a change cost, before and after. The current numbers are not here: they are
   Hz, headless `lpf_bench`); `--repeat 3` takes the best of three, `--workers` the worker counts (the Spark's file has
   1, 2 and 8; potato-pc's 1, 2 and 4). Step times in ms: avg, p95, max.
 - **Never on a loaded machine.** Every timing run holds the timing lock exclusive (`lpftools.timing_lock`, an flock on
-  the main tree's `build/locks/timing.lock`) and every check holds it shared, so the two wait for each other:
+  a file in the main tree's build directory) and every check holds it shared, so the two wait for each other:
   `tools/bench.py` for the ladder, `tools/timed.py -- <command>` for anything else timed (a replay, an A/B), and
   `tools/remote.py` per host.
 - **Pinned to the fast cores.** A timing run is pinned (`sched_setaffinity`, inherited by `lpf_bench`) to the cores
