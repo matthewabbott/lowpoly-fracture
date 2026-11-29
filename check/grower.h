@@ -29,7 +29,7 @@ typedef struct lpGrowthRow
 	int cellVMax, cellFMax, cellEMax;
 	long keptV, keptF; // the largest piece left, which the next generation hits
 	int keptVMax, keptEMax;
-	double ms, msMax; // the job's CPU time
+	double jobMs, jobMsMax; // the job's CPU time
 	int over;		  // cells of more edges than the merge's bound, in their exact form
 	// Every job made while this generation was (the neighbours' too): the most edges of a cell's exact form, and the
 	// cells past the merge's bound

@@ -668,6 +668,20 @@ static int TestPlaneCanonical( void )
 	return 0;
 }
 
+// One range edge of a constructor: 'b' a bisector of sites a and b; 'm' a metric of axis `direction`, stretch x and
+// extent a[0]; 's' a plane snapped to `direction` at k = x bits through a; 'x' a plane about axis a through b toward
+// `direction`, at k = x. Made exactly when why is lp_geomOk (normal0, when not 0: the plane's first component), else
+// refused for why.
+typedef struct EdgeCase
+{
+	char kind;
+	int32_t a[3], b[3];
+	lpVec3 direction;
+	float x;
+	lpGeomReject why;
+	int32_t normal0;
+} EdgeCase;
+
 // The bit budget (geom.h) at its bounds: every int128 vertex and classification equals a 256-bit reference, the
 // bounds are reached exactly and never passed; and each constructor rejects one step beyond each of its ranges
 static int TestPredicateBudget( void )
@@ -750,37 +764,65 @@ static int TestPredicateBudget( void )
 		ENSURE( CheckAgainstWide( planes, planes + 1, planes + 2, planes + 3, mag ) == 0 );
 	}
 
-	// Each constructor rejects one step beyond each of its ranges, and takes the step before
+	// Each constructor rejects one step beyond each of its ranges, and takes the step before (EdgeCase): a. sites in
+	// range, the reduced normal within A (even and odd offsets), equal sites; b. the metric's stretch (up to 22.6, c =
+	// 63/64 the largest), extent and axis; c. k up to 23 (a component of 2^23 is within A), p in range, a direction;
+	// d. |n_i| = 2 2^23 - 1 = A taken and 2^24 refused, |g_i| up to A, s along g
+	const float tiny = 1.0f / 8388608.0f; // 2^-23: snaps to 1 against 2^23
+	const EdgeCase edges[] = {
+		{ 'b', { P_MAX, 0, 0 }, { 0, 0, 0 }, { 0 }, 0, lp_geomOk, 0 },
+		{ 'b', { P_MAX + 1, 0, 0 }, { 0, 0, 0 }, { 0 }, 0, lp_geomOffGrid, 0 },
+		{ 'b', { -P_MAX, 0, 0 }, { P_MAX - 1, 1, 0 }, { 0 }, 0, lp_geomOk, A_MAX },
+		{ 'b', { -P_MAX, 0, 0 }, { P_MAX, 1, 0 }, { 0 }, 0, lp_geomNormalRange, 0 },
+		{ 'b', { 0, 0, 0 }, { P_MAX - 1, 2, 0 }, { 0 }, 0, lp_geomOk, A_MAX - 1 },
+		{ 'b', { 0, 0, 0 }, { P_MAX, 1, 0 }, { 0 }, 0, lp_geomNormalRange, 0 },
+		{ 'b', { 5, 5, 5 }, { 5, 5, 5 }, { 0 }, 0, lp_geomDegenerate, 0 },
+		{ 'm', { 1000 }, { 0 }, { 1.0f, 1.0f, 1.0f }, 11.32f, lp_geomParamRange, 0 },
+		{ 'm', { 1000 }, { 0 }, { 1.0f, 1.0f, 1.0f }, 0.99f, lp_geomParamRange, 0 },
+		{ 'm', { 2 * P_MAX }, { 0 }, { 1.0f, 0.0f, 0.0f }, 3.5f, lp_geomOk, 0 },
+		{ 'm', { 2 * P_MAX + 1 }, { 0 }, { 1.0f, 0.0f, 0.0f }, 3.5f, lp_geomParamRange, 0 },
+		{ 'm', { 1000 }, { 0 }, { 0.0f, 0.0f, 0.0f }, 3.5f, lp_geomDegenerate, 0 },
+		{ 's', { 0, 0, 0 }, { 0 }, { 1.0f, 0.3f, 0.1f }, 23, lp_geomOk, 1 << 23 },
+		{ 's', { 0, 0, 0 }, { 0 }, { 1.0f, 0.3f, 0.1f }, 24, lp_geomParamRange, 0 },
+		{ 's', { 0, -P_MAX, 0 }, { 0 }, { 1.0f, 0.3f, 0.1f }, 5, lp_geomOk, 0 },
+		{ 's', { 0, -P_MAX - 1, 0 }, { 0 }, { 1.0f, 0.3f, 0.1f }, 5, lp_geomOffGrid, 0 },
+		{ 's', { 0, 0, 0 }, { 0 }, { 0.0f, 0.0f, 0.0f }, 5, lp_geomDegenerate, 0 },
+		{ 'x', { 2, 1, 0 }, { 0, 0, 0 }, { 0.0f, 1.0f, tiny }, 23, lp_geomNormalRange, 0 },
+		{ 'x', { A_MAX, 0, 0 }, { 0, 0, 0 }, { 0.0f, 1.0f, 0.0f }, 3, lp_geomOk, 0 },
+		{ 'x', { A_MAX + 1, 0, 0 }, { 0, 0, 0 }, { 0.0f, 1.0f, 0.0f }, 3, lp_geomParamRange, 0 },
+		{ 'x', { 1, 0, 0 }, { 0, 0, 0 }, { 2.0f, 0.0f, 0.0f }, 3, lp_geomDegenerate, 0 },
+		{ 'x', { 1, 0, 0 }, { P_MAX + 1, 0, 0 }, { 0.0f, 1.0f, 0.0f }, 3, lp_geomOffGrid, 0 },
+	};
 	lpIPlane plane;
 	lpGeomReject why = lp_geomOk;
-	// a. sites in range; the reduced normal within A (even and odd offsets); equal sites
-	ENSURE( lpIPlane_MakeBisector( (int32_t[3]){ P_MAX, 0, 0 }, (int32_t[3]){ 0, 0, 0 }, &plane, &why ) );
-	ENSURE( lpIPlane_MakeBisector( (int32_t[3]){ P_MAX + 1, 0, 0 }, (int32_t[3]){ 0, 0, 0 }, &plane, &why ) == false &&
-			why == lp_geomOffGrid );
-	ENSURE( lpIPlane_MakeBisector( (int32_t[3]){ -P_MAX, 0, 0 }, (int32_t[3]){ P_MAX - 1, 1, 0 }, &plane, &why ) &&
-			plane.n[0] == A_MAX );
-	ENSURE( lpIPlane_MakeBisector( (int32_t[3]){ -P_MAX, 0, 0 }, (int32_t[3]){ P_MAX, 1, 0 }, &plane, &why ) == false &&
-			why == lp_geomNormalRange );
-	ENSURE( lpIPlane_MakeBisector( (int32_t[3]){ 0, 0, 0 }, (int32_t[3]){ P_MAX - 1, 2, 0 }, &plane, &why ) &&
-			plane.n[0] == A_MAX - 1 );
-	ENSURE( lpIPlane_MakeBisector( (int32_t[3]){ 0, 0, 0 }, (int32_t[3]){ P_MAX, 1, 0 }, &plane, &why ) == false &&
-			why == lp_geomNormalRange );
-	ENSURE( lpIPlane_MakeBisector( (int32_t[3]){ 5, 5, 5 }, (int32_t[3]){ 5, 5, 5 }, &plane, &why ) == false &&
-			why == lp_geomDegenerate );
-
-	// b. the metric's stretch (up to 22.6), extent and axis; sites on the lattice; sites a step past the span
 	lpIMetric metric;
+	for ( int i = 0; i < (int)( sizeof( edges ) / sizeof( edges[0] ) ); ++i )
+	{
+		const EdgeCase* edge = edges + i;
+		bool made = false;
+		switch ( edge->kind )
+		{
+			case 'b':
+				made = lpIPlane_MakeBisector( edge->a, edge->b, &plane, &why );
+				break;
+			case 'm':
+				made = MetricMake( edge->direction, edge->x, edge->a[0], &metric, &why );
+				break;
+			case 's':
+				made = lpIPlane_MakeSnapped( edge->direction, (int)edge->x, edge->a, &plane, &why );
+				break;
+			default:
+				made = lpIPlane_MakeAxial( edge->a, edge->b, edge->direction, (int)edge->x, &plane, &why );
+				break;
+		}
+		ENSURE( made == ( edge->why == lp_geomOk ) && ( made || why == edge->why ) );
+		ENSURE( edge->normal0 == 0 || plane.n[0] == edge->normal0 );
+	}
+	lpVec3 nearY = { tiny, 1.0f, tiny };
+	ENSURE( lpIPlane_MakeAxial( (int32_t[3]){ 2, 1, 0 }, (int32_t[3]){ 0, 0, 0 }, nearY, 23, &plane, &why ) &&
+			plane.n[0] == 1 && plane.n[1] == -2 && plane.n[2] == A_MAX );
 	ENSURE( MetricMake( (lpVec3){ 1.0f, 1.0f, 1.0f }, 11.31f, 1000, &metric, &why ) &&
-			(int64_t)metric.t * 3 * LP_GRAIN_Q == 63ll * metric.s ); // c = 63/64, the largest
-	ENSURE( MetricMake( (lpVec3){ 1.0f, 1.0f, 1.0f }, 11.32f, 1000, &metric, &why ) == false &&
-			why == lp_geomParamRange );
-	ENSURE( MetricMake( (lpVec3){ 1.0f, 1.0f, 1.0f }, 0.99f, 1000, &metric, &why ) == false &&
-			why == lp_geomParamRange );
-	ENSURE( MetricMake( (lpVec3){ 1.0f, 0.0f, 0.0f }, 3.5f, 2 * P_MAX, &metric, &why ) );
-	ENSURE( MetricMake( (lpVec3){ 1.0f, 0.0f, 0.0f }, 3.5f, 2 * P_MAX + 1, &metric, &why ) == false &&
-			why == lp_geomParamRange );
-	ENSURE( MetricMake( (lpVec3){ 0.0f, 0.0f, 0.0f }, 3.5f, 1000, &metric, &why ) == false &&
-			why == lp_geomDegenerate );
+			(int64_t)metric.t * 3 * LP_GRAIN_Q == 63ll * metric.s );
 	ENSURE( MetricMake( (lpVec3){ 1.0f, 1.0f, 1.0f }, 3.5f, 33420, &metric, &why ) );
 	ENSURE( metric.s == 192 && metric.t == 59 && metric.span == 33420 && metric.lattice == 1 );
 	{
@@ -813,38 +855,6 @@ static int TestPredicateBudget( void )
 			ENSURE( lpIPlane_MakeMetricBisector( &metric, s0, s1, &plane, &why ) || why == lp_geomDegenerate );
 		}
 	}
-
-	// c. k up to 23 (a component of 2^23 is within A); p in range; a direction
-	ENSURE( lpIPlane_MakeSnapped( (lpVec3){ 1.0f, 0.3f, 0.1f }, 23, (int32_t[3]){ 0, 0, 0 }, &plane, &why ) &&
-			plane.n[0] == ( 1 << 23 ) );
-	ENSURE( lpIPlane_MakeSnapped( (lpVec3){ 1.0f, 0.3f, 0.1f }, 24, (int32_t[3]){ 0, 0, 0 }, &plane, &why ) == false &&
-			why == lp_geomParamRange );
-	ENSURE( lpIPlane_MakeSnapped( (lpVec3){ 1.0f, 0.3f, 0.1f }, 5, (int32_t[3]){ 0, -P_MAX, 0 }, &plane, &why ) );
-	ENSURE( lpIPlane_MakeSnapped( (lpVec3){ 1.0f, 0.3f, 0.1f }, 5, (int32_t[3]){ 0, -P_MAX - 1, 0 }, &plane, &why ) ==
-				false &&
-			why == lp_geomOffGrid );
-	ENSURE( lpIPlane_MakeSnapped( (lpVec3){ 0.0f, 0.0f, 0.0f }, 5, (int32_t[3]){ 0, 0, 0 }, &plane, &why ) == false &&
-			why == lp_geomDegenerate );
-
-	// d. |n_i| = 2 2^23 - 1 = A taken, 2^24 refused; |g_i| up to A; s along g
-	const float e = 1.0f / 8388608.0f; // 2^-23: snaps to 1 against 2^23
-	ENSURE( lpIPlane_MakeAxial( (int32_t[3]){ 2, 1, 0 }, (int32_t[3]){ 0, 0, 0 }, (lpVec3){ e, 1.0f, e }, 23, &plane,
-								&why ) &&
-			plane.n[0] == 1 && plane.n[1] == -2 && plane.n[2] == A_MAX );
-	ENSURE( lpIPlane_MakeAxial( (int32_t[3]){ 2, 1, 0 }, (int32_t[3]){ 0, 0, 0 }, (lpVec3){ 0.0f, 1.0f, e }, 23, &plane,
-								&why ) == false &&
-			why == lp_geomNormalRange );
-	ENSURE( lpIPlane_MakeAxial( (int32_t[3]){ A_MAX, 0, 0 }, (int32_t[3]){ 0, 0, 0 }, (lpVec3){ 0.0f, 1.0f, 0.0f }, 3,
-								&plane, &why ) );
-	ENSURE( lpIPlane_MakeAxial( (int32_t[3]){ A_MAX + 1, 0, 0 }, (int32_t[3]){ 0, 0, 0 }, (lpVec3){ 0.0f, 1.0f, 0.0f },
-								3, &plane, &why ) == false &&
-			why == lp_geomParamRange );
-	ENSURE( lpIPlane_MakeAxial( (int32_t[3]){ 1, 0, 0 }, (int32_t[3]){ 0, 0, 0 }, (lpVec3){ 2.0f, 0.0f, 0.0f }, 3,
-								&plane, &why ) == false &&
-			why == lp_geomDegenerate );
-	ENSURE( lpIPlane_MakeAxial( (int32_t[3]){ 1, 0, 0 }, (int32_t[3]){ P_MAX + 1, 0, 0 }, (lpVec3){ 0.0f, 1.0f, 0.0f },
-								3, &plane, &why ) == false &&
-			why == lp_geomOffGrid );
 	return 0;
 }
 

@@ -56,7 +56,7 @@ int lpBenchGrowth( const char* spec, float radius, float energy, int lineages, i
 				"%6.3f\n",
 				generation, row->jobs, (double)row->hitV / n, (double)row->hitF / n, c / n, (double)row->cellV / c, row->cellVMax,
 				(double)row->cellF / c, row->cellFMax, row->cellEMax, row->over, (double)row->keptV / n, row->keptVMax,
-				row->keptEMax, row->ms / n, row->msMax );
+				row->keptEMax, row->jobMs / n, row->jobMsMax );
 	}
 	printf( "  lineages by the last generation they reached:" );
 	for ( int generation = 0; generation <= generations; ++generation )

@@ -72,6 +72,62 @@ static uint64_t lpChecksum( const uint8_t* data, int size )
 	return lpMix64( lpHashBytes( LP_HASH_INIT, data, (size_t)size ) );
 }
 
+// The job's fields a snapshot holds before its polyhedron, in their order, and what a read takes: an int in [lo, hi], a
+// float or each of a vector's within +-hi (m for coordinates and lengths)
+typedef enum lpSnapKind
+{
+	lp_snapInt,
+	lp_snapByte,
+	lp_snapBool,
+	lp_snapU64,
+	lp_snapF32,
+	lp_snapVec3,
+} lpSnapKind;
+
+typedef struct lpSnapField
+{
+	int offset;
+	lpSnapKind kind;
+	double lo, hi;
+} lpSnapField;
+
+#define LP_SNAP_FAR 1e4
+
+static const lpSnapField lp_snapFields[] = {
+	{ (int)offsetof( lpFractureJob, piece ), lp_snapInt, -1, INT32_MAX },
+	{ (int)offsetof( lpFractureJob, localImpact ), lp_snapVec3, 0, LP_SNAP_FAR },
+	{ (int)offsetof( lpFractureJob, center ), lp_snapVec3, 0, LP_SNAP_FAR },
+	{ (int)offsetof( lpFractureJob, impact.point ), lp_snapVec3, 0, 1e7 },
+	{ (int)offsetof( lpFractureJob, impact.direction ), lp_snapVec3, 0, 1e3 },
+	{ (int)offsetof( lpFractureJob, impact.radius ), lp_snapF32, 0, 1e7 },
+	{ (int)offsetof( lpFractureJob, impact.energy ), lp_snapF32, 0, 1e30 },
+	{ (int)offsetof( lpFractureJob, impact.impulse ), lp_snapF32, 0, 1e30 },
+	{ (int)offsetof( lpFractureJob, impact.explosion ), lp_snapBool, 0, 1 },
+	{ (int)offsetof( lpFractureJob, particleVolume ), lp_snapF32, 0, 1e9 },
+	{ (int)offsetof( lpFractureJob, ghostVolume ), lp_snapF32, 0, 1e9 },
+	{ (int)offsetof( lpFractureJob, lightVolume ), lp_snapF32, 0, 1e9 },
+	{ (int)offsetof( lpFractureJob, mergeSlack ), lp_snapF32, 0, 100 },
+	{ (int)offsetof( lpFractureJob, chipSplits ), lp_snapInt, 0, 64 },
+	{ (int)offsetof( lpFractureJob, input.impact ), lp_snapVec3, 0, LP_SNAP_FAR },
+	{ (int)offsetof( lpFractureJob, input.radius ), lp_snapF32, 0, LP_SNAP_FAR },
+	{ (int)offsetof( lpFractureJob, input.fragmentSize ), lp_snapF32, 0, LP_SNAP_FAR },
+	{ (int)offsetof( lpFractureJob, input.plateSize ), lp_snapF32, 0, LP_SNAP_FAR },
+	{ (int)offsetof( lpFractureJob, input.maxCells ), lp_snapInt, 0, 1 << 20 },
+	{ (int)offsetof( lpFractureJob, input.absorbVolume ), lp_snapF32, 0, 1e9 },
+	{ (int)offsetof( lpFractureJob, input.pattern ), lp_snapInt, lp_breakImpact, lp_breakMasonry },
+	{ (int)offsetof( lpFractureJob, input.axis ), lp_snapVec3, 0, 2 },
+	{ (int)offsetof( lpFractureJob, input.stretch ), lp_snapF32, 0, 1e3 },
+	{ (int)offsetof( lpFractureJob, input.interiorMaterial ), lp_snapByte, 0, lp_materialCount - 1 },
+	{ (int)offsetof( lpFractureJob, input.seed ), lp_snapU64, 0, 0 },
+	{ (int)offsetof( lpFractureJob, input.snap ), lp_snapBool, 0, 1 },
+	{ (int)offsetof( lpFractureJob, input.courseHeight ), lp_snapF32, 0, LP_SNAP_FAR },
+	{ (int)offsetof( lpFractureJob, input.brickLength ), lp_snapF32, 0, LP_SNAP_FAR },
+	{ (int)offsetof( lpFractureJob, input.gridOrigin ), lp_snapVec3, 0, LP_SNAP_FAR },
+	{ (int)offsetof( lpFractureJob, input.gridImpact ), lp_snapVec3, 0, LP_SNAP_FAR },
+	{ (int)offsetof( lpFractureJob, input.outerRadius ), lp_snapF32, 0, LP_SNAP_FAR },
+	{ (int)offsetof( lpFractureJob, input.planSeed ), lp_snapU64, 0, 0 },
+};
+
 int lpFractureJob_Write( const lpFractureJob* job, uint8_t* bytes, int capacity )
 {
 	lpWriter* w = lpAlloc( sizeof( lpWriter ) );
@@ -81,42 +137,31 @@ int lpFractureJob_Write( const lpFractureJob* job, uint8_t* bytes, int capacity 
 	lpPutU8( w, 'F' );
 	lpPutU8( w, 'J' );
 	lpPutU32( w, LP_JOB_SNAPSHOT_VERSION );
-	lpPutU32( w, (uint32_t)job->piece );
-	lpPutVec3( w, job->localImpact );
-	lpPutVec3( w, job->center );
-
-	lpPutVec3( w, job->impact.point );
-	lpPutVec3( w, job->impact.direction );
-	lpPutF32( w, job->impact.radius );
-	lpPutF32( w, job->impact.energy );
-	lpPutF32( w, job->impact.impulse );
-	lpPutU8( w, job->impact.explosion ? 1u : 0u );
-
-	lpPutF32( w, job->particleVolume );
-	lpPutF32( w, job->ghostVolume );
-	lpPutF32( w, job->lightVolume );
-	lpPutF32( w, job->mergeSlack );
-	lpPutU32( w, (uint32_t)job->chipSplits );
-
-	const lpFractureInput* in = &job->input;
-	lpPutVec3( w, in->impact );
-	lpPutF32( w, in->radius );
-	lpPutF32( w, in->fragmentSize );
-	lpPutF32( w, in->plateSize );
-	lpPutU32( w, (uint32_t)in->maxCells );
-	lpPutF32( w, in->absorbVolume );
-	lpPutU32( w, (uint32_t)in->pattern );
-	lpPutVec3( w, in->axis );
-	lpPutF32( w, in->stretch );
-	lpPutU8( w, in->interiorMaterial );
-	lpPutU64( w, in->seed );
-	lpPutU8( w, in->snap ? 1u : 0u );
-	lpPutF32( w, in->courseHeight );
-	lpPutF32( w, in->brickLength );
-	lpPutVec3( w, in->gridOrigin );
-	lpPutVec3( w, in->gridImpact );
-	lpPutF32( w, in->outerRadius );
-	lpPutU64( w, in->planSeed );
+	for ( int k = 0; k < (int)( sizeof( lp_snapFields ) / sizeof( lp_snapFields[0] ) ); ++k )
+	{
+		const char* place = (const char*)job + lp_snapFields[k].offset;
+		switch ( lp_snapFields[k].kind )
+		{
+			case lp_snapInt:
+				lpPutU32( w, (uint32_t)*(const int*)place );
+				break;
+			case lp_snapByte:
+				lpPutU8( w, *(const uint8_t*)place );
+				break;
+			case lp_snapBool:
+				lpPutU8( w, *(const bool*)place ? 1u : 0u );
+				break;
+			case lp_snapU64:
+				lpPutU64( w, *(const uint64_t*)place );
+				break;
+			case lp_snapF32:
+				lpPutF32( w, *(const float*)place );
+				break;
+			case lp_snapVec3:
+				lpPutVec3( w, *(const lpVec3*)place );
+				break;
+		}
+	}
 
 	const lpPoly* poly = &job->poly;
 	lpPutU32( w, (uint32_t)poly->vertexCount );
@@ -276,7 +321,7 @@ bool lpFractureJob_Read( lpFractureJob* job, const uint8_t* bytes, int size )
 
 	lpReader reader = { bytes, size - 8, 0, false };
 	lpReader* r = &reader;
-	const float far = 1e4f; // m: coordinates and lengths
+	const float far = (float)LP_SNAP_FAR;
 	uint32_t magic = lpGetU32( r );
 	uint32_t version = lpGetU32( r );
 	if ( magic != ( 'L' | ( 'P' << 8 ) | ( 'F' << 16 ) | ( (uint32_t)'J' << 24 ) ) ||
@@ -284,46 +329,41 @@ bool lpFractureJob_Read( lpFractureJob* job, const uint8_t* bytes, int size )
 	{
 		return false;
 	}
-	job->piece = lpGetInt( r, -1, INT32_MAX );
-	job->localImpact = lpGetVec3( r, far );
-	job->center = lpGetVec3( r, far );
-
-	job->impact.point = lpGetVec3( r, 1e7f );
-	job->impact.direction = lpGetVec3( r, 1e3f );
-	job->impact.radius = lpGetF32( r, 1e7f );
-	job->impact.energy = lpGetF32( r, 1e30f );
-	job->impact.impulse = lpGetF32( r, 1e30f );
-	uint32_t explosion = lpGetU8( r );
-	r->bad = r->bad || explosion > 1u;
-	job->impact.explosion = explosion == 1u;
-
-	job->particleVolume = lpGetF32( r, 1e9f );
-	job->ghostVolume = lpGetF32( r, 1e9f );
-	job->lightVolume = lpGetF32( r, 1e9f );
-	job->mergeSlack = lpGetF32( r, 100.0f );
-	job->chipSplits = lpGetInt( r, 0, 64 );
-
+	for ( int k = 0; k < (int)( sizeof( lp_snapFields ) / sizeof( lp_snapFields[0] ) ); ++k )
+	{
+		const lpSnapField* field = lp_snapFields + k;
+		char* place = (char*)job + field->offset;
+		uint32_t byte;
+		switch ( field->kind )
+		{
+			case lp_snapInt:
+				*(int*)place = lpGetInt( r, (int)field->lo, (int)field->hi );
+				break;
+			case lp_snapByte:
+			case lp_snapBool:
+				byte = lpGetU8( r );
+				r->bad = r->bad || byte > (uint32_t)field->hi;
+				if ( field->kind == lp_snapBool )
+				{
+					*(bool*)place = byte == 1u;
+				}
+				else
+				{
+					*(uint8_t*)place = (uint8_t)byte;
+				}
+				break;
+			case lp_snapU64:
+				*(uint64_t*)place = lpGetU64( r );
+				break;
+			case lp_snapF32:
+				*(float*)place = lpGetF32( r, (float)field->hi );
+				break;
+			case lp_snapVec3:
+				*(lpVec3*)place = lpGetVec3( r, (float)field->hi );
+				break;
+		}
+	}
 	lpFractureInput* in = &job->input;
-	in->impact = lpGetVec3( r, far );
-	in->radius = lpGetF32( r, far );
-	in->fragmentSize = lpGetF32( r, far );
-	in->plateSize = lpGetF32( r, far );
-	in->maxCells = lpGetInt( r, 0, 1 << 20 );
-	in->absorbVolume = lpGetF32( r, 1e9f );
-	in->pattern = (lpPatternId)lpGetInt( r, lp_breakImpact, lp_breakMasonry );
-	in->axis = lpGetVec3( r, 2.0f );
-	in->stretch = lpGetF32( r, 1e3f );
-	in->interiorMaterial = (uint8_t)lpGetU8( r );
-	in->seed = lpGetU64( r );
-	uint32_t snap = lpGetU8( r );
-	r->bad = r->bad || snap > 1u;
-	in->snap = snap == 1u;
-	in->courseHeight = lpGetF32( r, far );
-	in->brickLength = lpGetF32( r, far );
-	in->gridOrigin = lpGetVec3( r, far );
-	in->gridImpact = lpGetVec3( r, far );
-	in->outerRadius = lpGetF32( r, far );
-	in->planSeed = lpGetU64( r );
 	// What the patterns divide by or count with must be sane: a masonry grid finer than a millimetre would overflow the
 	// course arithmetic, a fragment size of zero would ask for unbounded sites
 	lpCheckRange( r, in->fragmentSize, 1e-4f, far );
@@ -331,7 +371,6 @@ bool lpFractureJob_Read( lpFractureJob* job, const uint8_t* bytes, int size )
 	lpCheckRange( r, in->outerRadius, 0.0f, far );
 	r->bad = r->bad || ( in->courseHeight != 0.0f && ( in->courseHeight >= 1e-3f ) == false );
 	r->bad = r->bad || ( in->brickLength != 0.0f && ( in->brickLength >= 1e-3f ) == false );
-	r->bad = r->bad || in->interiorMaterial >= lp_materialCount;
 
 	lpPoly* poly = &job->poly;
 	poly->vertexCount = lpGetInt( r, 4, LP_POLY_MAX_VERTICES );
@@ -424,131 +463,127 @@ void lpFractureJob_Destroy( lpFractureJob* job )
 }
 
 // The fields, in the struct's order; a key is the field's name unless given
-#define LP_COUNT( type, key, field, kind ) { key, (int)offsetof( type, field ), kind }
-#define LP_STATS( field, kind ) LP_COUNT( lpFractureStats, #field, field, kind )
-#define LP_CHECK( field, kind ) LP_COUNT( lpFractureCheck, #field, field, kind )
-#define LP_CENSUS( field, kind ) LP_COUNT( lpShapeCensus, #field, field, kind )
 
 const lpCountField lp_fractureStatsFields[] = {
-	LP_STATS( failureCount, lp_countInt ),
-	LP_STATS( sitesDrawn, lp_countInt ),
-	LP_STATS( siteDraws, lp_countInt ),
-	LP_STATS( siteGiveUps, lp_countInt ),
-	LP_STATS( leftWhole, lp_countInt ),
-	LP_STATS( leftWholeCells, lp_countInt ),
-	LP_STATS( sliversAbsorbed, lp_countInt ),
-	LP_STATS( cellsDropped, lp_countInt ),
-	LP_STATS( cutsRefused, lp_countInt ),
-	LP_STATS( radialTrees, lp_countInt ),
-	LP_STATS( patternCells, lp_countInt ),
-	LP_STATS( cellsRefractured, lp_countInt ),
-	LP_STATS( dustVolume, lp_countFloat ),
-	LP_STATS( sliverVolume, lp_countFloat ),
-	LP_STATS( noHullVolume, lp_countFloat ),
-	LP_STATS( hullFailVolume, lp_countFloat ),
-	LP_STATS( droppedVolume, lp_countFloat ),
-	LP_STATS( mergeTried, lp_countInt ),
-	LP_STATS( mergeTooBig, lp_countInt ),
-	LP_STATS( mergeTooManyEdges, lp_countInt ),
-	LP_STATS( mergePrerejected, lp_countInt ),
-	LP_STATS( mergeHulls, lp_countInt ),
-	LP_STATS( mergeAccepted, lp_countInt ),
-	LP_STATS( mergeRetagged, lp_countInt ),
-	LP_STATS( mergeBridges, lp_countInt ),
-	LP_STATS( bondsByTag, lp_countInt ),
-	LP_STATS( bondFacetsJoined, lp_countInt ),
-	LP_STATS( bondsByContact, lp_countInt ),
-	LP_STATS( hullsBuilt, lp_countInt ),
-	LP_STATS( hullsFaces, lp_countInt ),
-	LP_STATS( hullsWelded, lp_countInt ),
-	LP_STATS( hullsReduced, lp_countInt ),
-	LP_STATS( reducedVolume, lp_countFloat ),
-	LP_STATS( hullFailsOther, lp_countInt ),
-	LP_STATS( hullFailsThin, lp_countInt ),
-	LP_STATS( thinVolume, lp_countFloat ),
-	LP_STATS( ghostsChipped, lp_countInt ),
-	LP_STATS( chipsMade, lp_countInt ),
-	LP_STATS( exactClips, lp_countInt ),
-	LP_STATS( clipOverflows, lp_countInt ),
-	LP_STATS( siteDuplicates, lp_countInt ),
-	LP_STATS( sitesOutside, lp_countInt ),
-	LP_STATS( sitesUnbisected, lp_countInt ),
-	LP_STATS( planeRejects, lp_countInt ),
-	LP_STATS( partitionsDiscarded, lp_countInt ),
-	LP_STATS( outputCells, lp_countInt ),
-	LP_STATS( maxFaces, lp_countIntMax ),
-	LP_STATS( maxVertices, lp_countIntMax ),
-	LP_STATS( faceBins, lp_countBins ),
-	LP_STATS( vertexBins, lp_countBins ),
-	LP_STATS( voronoiMs, lp_countMs ),
-	LP_STATS( mergeMs, lp_countMs ),
-	LP_STATS( hullMs, lp_countMs ),
-	LP_STATS( bondMs, lp_countMs ),
-	LP_STATS( chipMs, lp_countMs ),
+	{ "failureCount", (int)offsetof( lpFractureStats, failureCount ), lp_countInt },
+	{ "sitesDrawn", (int)offsetof( lpFractureStats, sitesDrawn ), lp_countInt },
+	{ "siteDraws", (int)offsetof( lpFractureStats, siteDraws ), lp_countInt },
+	{ "siteGiveUps", (int)offsetof( lpFractureStats, siteGiveUps ), lp_countInt },
+	{ "leftWhole", (int)offsetof( lpFractureStats, leftWhole ), lp_countInt },
+	{ "leftWholeCells", (int)offsetof( lpFractureStats, leftWholeCells ), lp_countInt },
+	{ "sliversAbsorbed", (int)offsetof( lpFractureStats, sliversAbsorbed ), lp_countInt },
+	{ "cellsDropped", (int)offsetof( lpFractureStats, cellsDropped ), lp_countInt },
+	{ "cutsRefused", (int)offsetof( lpFractureStats, cutsRefused ), lp_countInt },
+	{ "radialTrees", (int)offsetof( lpFractureStats, radialTrees ), lp_countInt },
+	{ "patternCells", (int)offsetof( lpFractureStats, patternCells ), lp_countInt },
+	{ "cellsRefractured", (int)offsetof( lpFractureStats, cellsRefractured ), lp_countInt },
+	{ "dustVolume", (int)offsetof( lpFractureStats, dustVolume ), lp_countFloat },
+	{ "sliverVolume", (int)offsetof( lpFractureStats, sliverVolume ), lp_countFloat },
+	{ "noHullVolume", (int)offsetof( lpFractureStats, noHullVolume ), lp_countFloat },
+	{ "hullFailVolume", (int)offsetof( lpFractureStats, hullFailVolume ), lp_countFloat },
+	{ "droppedVolume", (int)offsetof( lpFractureStats, droppedVolume ), lp_countFloat },
+	{ "mergeTried", (int)offsetof( lpFractureStats, mergeTried ), lp_countInt },
+	{ "mergeTooBig", (int)offsetof( lpFractureStats, mergeTooBig ), lp_countInt },
+	{ "mergeTooManyEdges", (int)offsetof( lpFractureStats, mergeTooManyEdges ), lp_countInt },
+	{ "mergePrerejected", (int)offsetof( lpFractureStats, mergePrerejected ), lp_countInt },
+	{ "mergeHulls", (int)offsetof( lpFractureStats, mergeHulls ), lp_countInt },
+	{ "mergeAccepted", (int)offsetof( lpFractureStats, mergeAccepted ), lp_countInt },
+	{ "mergeRetagged", (int)offsetof( lpFractureStats, mergeRetagged ), lp_countInt },
+	{ "mergeBridges", (int)offsetof( lpFractureStats, mergeBridges ), lp_countInt },
+	{ "bondsByTag", (int)offsetof( lpFractureStats, bondsByTag ), lp_countInt },
+	{ "bondFacetsJoined", (int)offsetof( lpFractureStats, bondFacetsJoined ), lp_countInt },
+	{ "bondsByContact", (int)offsetof( lpFractureStats, bondsByContact ), lp_countInt },
+	{ "hullsBuilt", (int)offsetof( lpFractureStats, hullsBuilt ), lp_countInt },
+	{ "hullsFaces", (int)offsetof( lpFractureStats, hullsFaces ), lp_countInt },
+	{ "hullsWelded", (int)offsetof( lpFractureStats, hullsWelded ), lp_countInt },
+	{ "hullsReduced", (int)offsetof( lpFractureStats, hullsReduced ), lp_countInt },
+	{ "reducedVolume", (int)offsetof( lpFractureStats, reducedVolume ), lp_countFloat },
+	{ "hullFailsOther", (int)offsetof( lpFractureStats, hullFailsOther ), lp_countInt },
+	{ "hullFailsThin", (int)offsetof( lpFractureStats, hullFailsThin ), lp_countInt },
+	{ "thinVolume", (int)offsetof( lpFractureStats, thinVolume ), lp_countFloat },
+	{ "ghostsChipped", (int)offsetof( lpFractureStats, ghostsChipped ), lp_countInt },
+	{ "chipsMade", (int)offsetof( lpFractureStats, chipsMade ), lp_countInt },
+	{ "exactClips", (int)offsetof( lpFractureStats, exactClips ), lp_countInt },
+	{ "clipOverflows", (int)offsetof( lpFractureStats, clipOverflows ), lp_countInt },
+	{ "siteDuplicates", (int)offsetof( lpFractureStats, siteDuplicates ), lp_countInt },
+	{ "sitesOutside", (int)offsetof( lpFractureStats, sitesOutside ), lp_countInt },
+	{ "sitesUnbisected", (int)offsetof( lpFractureStats, sitesUnbisected ), lp_countInt },
+	{ "planeRejects", (int)offsetof( lpFractureStats, planeRejects ), lp_countInt },
+	{ "partitionsDiscarded", (int)offsetof( lpFractureStats, partitionsDiscarded ), lp_countInt },
+	{ "outputCells", (int)offsetof( lpFractureStats, outputCells ), lp_countInt },
+	{ "maxFaces", (int)offsetof( lpFractureStats, maxFaces ), lp_countIntMax },
+	{ "maxVertices", (int)offsetof( lpFractureStats, maxVertices ), lp_countIntMax },
+	{ "faceBins", (int)offsetof( lpFractureStats, faceBins ), lp_countBins },
+	{ "vertexBins", (int)offsetof( lpFractureStats, vertexBins ), lp_countBins },
+	{ "voronoiMs", (int)offsetof( lpFractureStats, voronoiMs ), lp_countMs },
+	{ "mergeMs", (int)offsetof( lpFractureStats, mergeMs ), lp_countMs },
+	{ "hullMs", (int)offsetof( lpFractureStats, hullMs ), lp_countMs },
+	{ "bondMs", (int)offsetof( lpFractureStats, bondMs ), lp_countMs },
+	{ "chipMs", (int)offsetof( lpFractureStats, chipMs ), lp_countMs },
 };
 const int lp_fractureStatsFieldCount = (int)( sizeof( lp_fractureStatsFields ) / sizeof( lp_fractureStatsFields[0] ) );
 
 const lpCountField lp_fractureCheckFields[] = {
-	LP_COUNT( lpFractureCheck, "checkedJobs", jobs, lp_countInt ),
-	LP_COUNT( lpFractureCheck, "checkedPatternCells", patternCells, lp_countInt ),
-	LP_COUNT( lpFractureCheck, "checkedOutputCells", outputCells, lp_countInt ),
-	LP_CHECK( tilingViolations, lp_countInt ),
-	LP_CHECK( tilingGaps, lp_countInt ),
-	LP_CHECK( tilingMaxError, lp_countDoubleMax ),
-	LP_CHECK( overlapPairs, lp_countInt ),
-	LP_CHECK( overlapViolations, lp_countInt ),
-	LP_CHECK( overlapMax, lp_countDoubleMax ),
-	LP_CHECK( overlapMaxRelative, lp_countDoubleMax ),
-	LP_CHECK( overlapTotal, lp_countDouble ),
-	LP_CHECK( siblingFaces, lp_countInt ),
-	LP_CHECK( siblingExact, lp_countInt ),
-	LP_CHECK( siblingCovered, lp_countInt ),
-	LP_CHECK( siblingNear, lp_countInt ),
-	LP_CHECK( siblingUnmatched, lp_countInt ),
-	LP_CHECK( siblingMaxDistance, lp_countDoubleMax ),
-	LP_CHECK( siblingUnmatchedArea, lp_countDouble ),
-	LP_CHECK( siblingMaxUnmatchedArea, lp_countDoubleMax ),
-	LP_CHECK( invalidCells, lp_countInt ),
-	LP_CHECK( exactCells, lp_countInt ),
-	LP_CHECK( floatDegenerateFaces, lp_countInt ),
-	LP_CHECK( floatSameVertices, lp_countInt ),
-	LP_CHECK( maxConvexExcess, lp_countDoubleMax ),
-	LP_CHECK( maxPlanarity, lp_countDoubleMax ),
-	LP_CHECK( keepersChecked, lp_countInt ),
-	LP_CHECK( containViolations, lp_countInt ),
-	LP_CHECK( maxContainExcess, lp_countDoubleMax ),
-	LP_CHECK( chipSets, lp_countInt ),
-	LP_CHECK( chipViolations, lp_countInt ),
-	LP_CHECK( chipMaxTilingError, lp_countDoubleMax ),
-	LP_CHECK( chipMaxOverlap, lp_countDoubleMax ),
-	LP_CHECK( chipMismatches, lp_countInt ),
-	LP_COUNT( lpFractureCheck, "hulls.cells", hullCells, lp_countInt ),
-	LP_COUNT( lpFractureCheck, "hulls.faces", hullsFaces, lp_countInt ),
-	LP_COUNT( lpFractureCheck, "hulls.welded", hullsWelded, lp_countInt ),
-	LP_COUNT( lpFractureCheck, "hulls.reduced", hullsReduced, lp_countInt ),
-	LP_COUNT( lpFractureCheck, "hulls.none", hullsNone, lp_countInt ),
-	LP_COUNT( lpFractureCheck, "hulls.invalid", hullsInvalid, lp_countInt ),
-	LP_COUNT( lpFractureCheck, "hulls.maxEdges", hullMaxEdges, lp_countIntMax ),
-	LP_COUNT( lpFractureCheck, "hulls.reducedLoss", hullReducedLoss, lp_countDouble ),
-	LP_COUNT( lpFractureCheck, "hulls.maxOffPlane", hullMaxOffPlane, lp_countDoubleMax ),
-	LP_COUNT( lpFractureCheck, "hulls.maxOutside", hullMaxOutside, lp_countDoubleMax ),
-	LP_COUNT( lpFractureCheck, "hulls.maxCut", hullMaxCut, lp_countDoubleMax ),
-	LP_COUNT( lpFractureCheck, "hulls.maxVolumeOff", hullMaxVolumeOff, lp_countDoubleMax ),
-	LP_CHECK( validatorOverflows, lp_countInt ),
-	LP_CHECK( measuresHalved, lp_countInt ),
+	{ "checkedJobs", (int)offsetof( lpFractureCheck, jobs ), lp_countInt },
+	{ "checkedPatternCells", (int)offsetof( lpFractureCheck, patternCells ), lp_countInt },
+	{ "checkedOutputCells", (int)offsetof( lpFractureCheck, outputCells ), lp_countInt },
+	{ "tilingViolations", (int)offsetof( lpFractureCheck, tilingViolations ), lp_countInt },
+	{ "tilingGaps", (int)offsetof( lpFractureCheck, tilingGaps ), lp_countInt },
+	{ "tilingMaxError", (int)offsetof( lpFractureCheck, tilingMaxError ), lp_countDoubleMax },
+	{ "overlapPairs", (int)offsetof( lpFractureCheck, overlapPairs ), lp_countInt },
+	{ "overlapViolations", (int)offsetof( lpFractureCheck, overlapViolations ), lp_countInt },
+	{ "overlapMax", (int)offsetof( lpFractureCheck, overlapMax ), lp_countDoubleMax },
+	{ "overlapMaxRelative", (int)offsetof( lpFractureCheck, overlapMaxRelative ), lp_countDoubleMax },
+	{ "overlapTotal", (int)offsetof( lpFractureCheck, overlapTotal ), lp_countDouble },
+	{ "siblingFaces", (int)offsetof( lpFractureCheck, siblingFaces ), lp_countInt },
+	{ "siblingExact", (int)offsetof( lpFractureCheck, siblingExact ), lp_countInt },
+	{ "siblingCovered", (int)offsetof( lpFractureCheck, siblingCovered ), lp_countInt },
+	{ "siblingNear", (int)offsetof( lpFractureCheck, siblingNear ), lp_countInt },
+	{ "siblingUnmatched", (int)offsetof( lpFractureCheck, siblingUnmatched ), lp_countInt },
+	{ "siblingMaxDistance", (int)offsetof( lpFractureCheck, siblingMaxDistance ), lp_countDoubleMax },
+	{ "siblingUnmatchedArea", (int)offsetof( lpFractureCheck, siblingUnmatchedArea ), lp_countDouble },
+	{ "siblingMaxUnmatchedArea", (int)offsetof( lpFractureCheck, siblingMaxUnmatchedArea ), lp_countDoubleMax },
+	{ "invalidCells", (int)offsetof( lpFractureCheck, invalidCells ), lp_countInt },
+	{ "exactCells", (int)offsetof( lpFractureCheck, exactCells ), lp_countInt },
+	{ "floatDegenerateFaces", (int)offsetof( lpFractureCheck, floatDegenerateFaces ), lp_countInt },
+	{ "floatSameVertices", (int)offsetof( lpFractureCheck, floatSameVertices ), lp_countInt },
+	{ "maxConvexExcess", (int)offsetof( lpFractureCheck, maxConvexExcess ), lp_countDoubleMax },
+	{ "maxPlanarity", (int)offsetof( lpFractureCheck, maxPlanarity ), lp_countDoubleMax },
+	{ "keepersChecked", (int)offsetof( lpFractureCheck, keepersChecked ), lp_countInt },
+	{ "containViolations", (int)offsetof( lpFractureCheck, containViolations ), lp_countInt },
+	{ "maxContainExcess", (int)offsetof( lpFractureCheck, maxContainExcess ), lp_countDoubleMax },
+	{ "chipSets", (int)offsetof( lpFractureCheck, chipSets ), lp_countInt },
+	{ "chipViolations", (int)offsetof( lpFractureCheck, chipViolations ), lp_countInt },
+	{ "chipMaxTilingError", (int)offsetof( lpFractureCheck, chipMaxTilingError ), lp_countDoubleMax },
+	{ "chipMaxOverlap", (int)offsetof( lpFractureCheck, chipMaxOverlap ), lp_countDoubleMax },
+	{ "chipMismatches", (int)offsetof( lpFractureCheck, chipMismatches ), lp_countInt },
+	{ "hulls.cells", (int)offsetof( lpFractureCheck, hullCells ), lp_countInt },
+	{ "hulls.faces", (int)offsetof( lpFractureCheck, hullsFaces ), lp_countInt },
+	{ "hulls.welded", (int)offsetof( lpFractureCheck, hullsWelded ), lp_countInt },
+	{ "hulls.reduced", (int)offsetof( lpFractureCheck, hullsReduced ), lp_countInt },
+	{ "hulls.none", (int)offsetof( lpFractureCheck, hullsNone ), lp_countInt },
+	{ "hulls.invalid", (int)offsetof( lpFractureCheck, hullsInvalid ), lp_countInt },
+	{ "hulls.maxEdges", (int)offsetof( lpFractureCheck, hullMaxEdges ), lp_countIntMax },
+	{ "hulls.reducedLoss", (int)offsetof( lpFractureCheck, hullReducedLoss ), lp_countDouble },
+	{ "hulls.maxOffPlane", (int)offsetof( lpFractureCheck, hullMaxOffPlane ), lp_countDoubleMax },
+	{ "hulls.maxOutside", (int)offsetof( lpFractureCheck, hullMaxOutside ), lp_countDoubleMax },
+	{ "hulls.maxCut", (int)offsetof( lpFractureCheck, hullMaxCut ), lp_countDoubleMax },
+	{ "hulls.maxVolumeOff", (int)offsetof( lpFractureCheck, hullMaxVolumeOff ), lp_countDoubleMax },
+	{ "validatorOverflows", (int)offsetof( lpFractureCheck, validatorOverflows ), lp_countInt },
+	{ "measuresHalved", (int)offsetof( lpFractureCheck, measuresHalved ), lp_countInt },
 };
 const int lp_fractureCheckFieldCount = (int)( sizeof( lp_fractureCheckFields ) / sizeof( lp_fractureCheckFields[0] ) );
 
 const lpCountField lp_shapeCensusFields[] = {
-	LP_CENSUS( shapes, lp_countInt ),
-	LP_CENSUS( maxCoordinate, lp_countDoubleMax ),
-	LP_CENSUS( beyondRange, lp_countInt ),
-	LP_CENSUS( minEdge, lp_countDoubleMin ),
-	LP_CENSUS( minFaceArea, lp_countDoubleMin ),
-	LP_CENSUS( closePairs, lp_countInt ),
-	LP_CENSUS( gridCollisions, lp_countInt ),
-	LP_CENSUS( maxFaces, lp_countIntMax ),
-	LP_CENSUS( maxVertices, lp_countIntMax ),
+	{ "shapes", (int)offsetof( lpShapeCensus, shapes ), lp_countInt },
+	{ "maxCoordinate", (int)offsetof( lpShapeCensus, maxCoordinate ), lp_countDoubleMax },
+	{ "beyondRange", (int)offsetof( lpShapeCensus, beyondRange ), lp_countInt },
+	{ "minEdge", (int)offsetof( lpShapeCensus, minEdge ), lp_countDoubleMin },
+	{ "minFaceArea", (int)offsetof( lpShapeCensus, minFaceArea ), lp_countDoubleMin },
+	{ "closePairs", (int)offsetof( lpShapeCensus, closePairs ), lp_countInt },
+	{ "gridCollisions", (int)offsetof( lpShapeCensus, gridCollisions ), lp_countInt },
+	{ "maxFaces", (int)offsetof( lpShapeCensus, maxFaces ), lp_countIntMax },
+	{ "maxVertices", (int)offsetof( lpShapeCensus, maxVertices ), lp_countIntMax },
 };
 const int lp_shapeCensusFieldCount = (int)( sizeof( lp_shapeCensusFields ) / sizeof( lp_shapeCensusFields[0] ) );
 
@@ -556,34 +591,34 @@ void lpCountFields_Add( const lpCountField* fields, int count, void* total, cons
 {
 	for ( int k = 0; k < count; ++k )
 	{
-		char* t = (char*)total + fields[k].offset;
-		const char* o = (const char*)one + fields[k].offset;
+		char* sum = (char*)total + fields[k].offset;
+		const char* add = (const char*)one + fields[k].offset;
 		switch ( fields[k].kind )
 		{
 			case lp_countInt:
-				*(int*)t += *(const int*)o;
+				*(int*)sum += *(const int*)add;
 				break;
 			case lp_countIntMax:
-				*(int*)t = *(const int*)o > *(int*)t ? *(const int*)o : *(int*)t;
+				*(int*)sum = *(const int*)add > *(int*)sum ? *(const int*)add : *(int*)sum;
 				break;
 			case lp_countBins:
-				for ( int b = 0; b < LP_CELL_BINS; ++b )
+				for ( int bin = 0; bin < LP_CELL_BINS; ++bin )
 				{
-					( (int*)t )[b] += ( (const int*)o )[b];
+					( (int*)sum )[bin] += ( (const int*)add )[bin];
 				}
 				break;
 			case lp_countFloat:
 			case lp_countMs:
-				*(float*)t += *(const float*)o;
+				*(float*)sum += *(const float*)add;
 				break;
 			case lp_countDouble:
-				*(double*)t += *(const double*)o;
+				*(double*)sum += *(const double*)add;
 				break;
 			case lp_countDoubleMax:
-				*(double*)t = *(const double*)o > *(double*)t ? *(const double*)o : *(double*)t;
+				*(double*)sum = *(const double*)add > *(double*)sum ? *(const double*)add : *(double*)sum;
 				break;
 			case lp_countDoubleMin:
-				*(double*)t = *(const double*)o < *(double*)t ? *(const double*)o : *(double*)t;
+				*(double*)sum = *(const double*)add < *(double*)sum ? *(const double*)add : *(double*)sum;
 				break;
 		}
 	}

@@ -8,25 +8,25 @@
 
 static inline uint64_t FuzzNext64( lpRandom* rng )
 {
-	uint64_t hi = lpRandom_Next( rng );
-	uint64_t lo = lpRandom_Next( rng );
-	return hi << 32 | lo;
+	uint64_t high = lpRandom_Next( rng );
+	uint64_t low = lpRandom_Next( rng );
+	return high << 32 | low;
 }
 
-// An integer in [-m, m] (0 when m <= 0)
-static inline int32_t FuzzIn( lpRandom* rng, int32_t m )
+// An integer in [-limit, limit] (0 when limit <= 0)
+static inline int32_t FuzzIn( lpRandom* rng, int32_t limit )
 {
-	return m <= 0 ? 0 : (int32_t)( FuzzNext64( rng ) % (uint64_t)( 2 * (int64_t)m + 1 ) ) - m;
+	return limit <= 0 ? 0 : (int32_t)( FuzzNext64( rng ) % (uint64_t)( 2 * (int64_t)limit + 1 ) ) - limit;
 }
 
 // A vector in [-1, 1]^3
 static inline lpVec3 FuzzBox( lpRandom* rng )
 {
-	lpVec3 v;
-	v.x = lpRandom_Range( rng, -1.0f, 1.0f );
-	v.y = lpRandom_Range( rng, -1.0f, 1.0f );
-	v.z = lpRandom_Range( rng, -1.0f, 1.0f );
-	return v;
+	lpVec3 vector;
+	vector.x = lpRandom_Range( rng, -1.0f, 1.0f );
+	vector.y = lpRandom_Range( rng, -1.0f, 1.0f );
+	vector.z = lpRandom_Range( rng, -1.0f, 1.0f );
+	return vector;
 }
 
 // A unit vector, uniform over directions
@@ -34,27 +34,27 @@ static inline lpVec3 FuzzDirection( lpRandom* rng )
 {
 	for ( ;; )
 	{
-		lpVec3 v = FuzzBox( rng );
-		float l2 = lpLengthSquared( v );
-		if ( l2 > 0.01f && l2 <= 1.0f )
+		lpVec3 vector = FuzzBox( rng );
+		float lengthSquared = lpLengthSquared( vector );
+		if ( lengthSquared > 0.01f && lengthSquared <= 1.0f )
 		{
-			return lpMulSV( 1.0f / sqrtf( l2 ), v );
+			return lpMulSV( 1.0f / sqrtf( lengthSquared ), vector );
 		}
 	}
 }
 
 // An axis-aligned box of integer bounds
-static inline bool FuzzIntBox( const int64_t lo[3], const int64_t hi[3], lpXPoly* out, lpXWork* work )
+static inline bool FuzzIntBox( const int64_t low[3], const int64_t high[3], lpXPoly* out, lpXWork* work )
 {
 	lpIPlane planes[6];
 	for ( int i = 0; i < 3; ++i )
 	{
-		lpIPlane up = { { 0, 0, 0 }, hi[i] };
-		lpIPlane down = { { 0, 0, 0 }, -lo[i] };
-		up.n[i] = 1;
-		down.n[i] = -1;
-		planes[2 * i] = up;
-		planes[2 * i + 1] = down;
+		lpIPlane above = { { 0, 0, 0 }, high[i] };
+		lpIPlane below = { { 0, 0, 0 }, -low[i] };
+		above.n[i] = 1;
+		below.n[i] = -1;
+		planes[2 * i] = above;
+		planes[2 * i + 1] = below;
 	}
 	return lpXPoly_FromPlanes( planes, NULL, NULL, 6, out, work ) == lp_xBuilt;
 }
