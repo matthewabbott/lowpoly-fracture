@@ -61,5 +61,6 @@ result: the GB10's did on `RoundingModeRTE`). `E11_VALIDATION=1` turns on the va
 
 The laptop (RTX 3060 and Intel UHD 630, Windows, MSVC and clang-cl), the DGX Spark (GB10 and llvmpipe, aarch64 Linux,
 gcc and clang; `ssh consulear@spark-d683`, work in `~/lpf-m11`), and later a MacBook (Apple GPU through MoltenVK) and
-the floor machine `potato-pc` (GTX 780 Ti, Kepler: the gate before milestone 12) and an AMD GPU. On macOS, MoltenVK is
+the floor machine `potato-pc` (GTX 780 Ti, Kepler: the gate before milestone 12), then a Pascal-class card and an AMD
+GPU (the gate for deleting Box3D). On macOS, MoltenVK is
 found through `VK_KHR_portability_enumeration`; run with `MVK_CONFIG_FAST_MATH_ENABLED=0`.

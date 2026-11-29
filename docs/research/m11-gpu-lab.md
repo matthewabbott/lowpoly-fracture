@@ -9,7 +9,7 @@ is not repeated here.
 ## Summary so far
 
 **The verdict (the owner, 2026-10-04): block-scaled integers (V4)**, provisional on the gate before milestone 12
-(multiplayer-research.md §10; since 2026-11-28 the floor's GTX 780 Ti and AMD, roadmap §11). The tree before the
+(multiplayer-research.md §10; since 2026-11-28 the floor's GTX 780 Ti, roadmap §11). The tree before the
 verdict, both dialects side by side, is tagged `m11-dual-dialect`.
 
 - **E11 holds on two more GPUs, a second CPU architecture and two more compilers.** E11's unchanged kernels were
@@ -40,8 +40,8 @@ verdict, both dialects side by side, is tagged `m11-dual-dialect`.
 | spark-gb10 | NVIDIA GB10 (580.82.09), llvmpipe (Mesa, LLVM 20.1.2) | gcc 13.3, clang 18.1 (aarch64, Grace) |
 | mac-m5 | Apple M5 (MoltenVK 1.4) | Apple clang 21 (arm64; x64 under Rosetta 2) |
 
-Pending: the floor machine's GTX 780 Ti (Kepler) and an AMD GPU, the gate before milestone 12 (roadmap §11; until
-2026-11-28 a Pascal GTX 1060 was to be the floor).
+Pending: the floor machine's GTX 780 Ti (Kepler), the gate before milestone 12 (roadmap §11; until 2026-11-28 a Pascal
+GTX 1060 and an AMD GPU were), then a Pascal-class card and an AMD GPU, which gate deleting Box3D.
 
 ## Bit agreement (E11's full solve, 60 steps; mismatching words against the twin at 1k / 10k / 100k contacts)
 

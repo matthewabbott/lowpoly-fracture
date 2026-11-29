@@ -114,12 +114,12 @@ The rules that follow are [determinism-rules.md](determinism-rules.md).
 
 L0 hardening was milestone 7's close, L1a milestone 10, L2 milestone 11a; L3 is milestone 12, L4 milestone 13 and L1b
 milestone 14 (the snapshot waits for the integer core so that it is written once, on plain integers). The gates that
-stand: L3, the floor's GTX 780 Ti and AMD rows first (roadmap §11) and the outcome catalogue passing with tolerances
+stand: L3, the floor's GTX 780 Ti row first (roadmap §11) and the outcome catalogue passing with tolerances
 (the twin costs 2.5 to 3 times Box3D scalar, 1.3 to 1.6 with AVX2: L3 has no standalone performance case, it is L4's
 price); L4, 5,000 awake bodies under 16.7 ms on the floor machine and 20,000 under 8 ms of GPU time on the 3060. Since
 the 780 Ti is not strictly weaker than a GTX 1060 (goals.md), deleting Box3D at the end of L4 also waits for L4's gate
-on a Pascal-class card; until the owner has one, Box3D stays (the owner, 2026-11-28). The effort estimates are
-uncalibrated: the binding cost is verification (the catalogue, proofs, GPU machines), not typing.
+on a Pascal-class card and on an AMD GPU; until the owner has both, Box3D stays (the owner, 2026-11-28). The effort
+estimates are uncalibrated: the binding cost is verification (the catalogue, proofs, GPU machines), not typing.
 
 ## 5. Risks
 
@@ -231,11 +231,12 @@ bug is deterministic, local and loud (a startup battery catches it); a float dri
 result fails late, remotely and silently.
 
 **The verdict (the owner, 2026-10-04): block-scaled integers (V4)**, Claude's recommendation, provisional on the gate
-before milestone 12 (Pascal and AMD then; the floor's 780 Ti and AMD since 2026-11-28, roadmap §11). The tree before the
-verdict, with both dialects side by side, is tagged `m11-dual-dialect`. F is bit-exact because no subnormal ever arises
-in a step (snapped at every select and store), but nothing a driver promises keeps an intermediate inside an expression
-from going subnormal in content nobody tested, and NVIDIA flushes them by default: that failure would be silent and
-remote. V4's arithmetic is exact by the spec; its risks (saturation, formats, a joint block's condition number) are
-counted where they happen. The strongest case against: F met every bar V4 met, keeps Box3D's formulas and is cheaper on
-small scenes; if the floor GPU's rows exceed the gate, F (or a higher floor) is the answer, and milestone 12's core is
-built so the dialect is a compile-time choice for as long as that stays cheap.
+before milestone 12 (Pascal and AMD then; since 2026-11-28 the floor's 780 Ti, with Pascal and AMD gating Box3D's
+deletion; roadmap §11). The tree before the verdict, with both dialects side by side, is tagged `m11-dual-dialect`. F
+is bit-exact because no subnormal ever arises in a step (snapped at every select and store), but nothing a driver
+promises keeps an intermediate inside an expression from going subnormal in content nobody tested, and NVIDIA flushes
+them by default: that failure would be silent and remote. V4's arithmetic is exact by the spec; its risks (saturation,
+formats, a joint block's condition number) are counted where they happen. The strongest case against: F met every bar
+V4 met, keeps Box3D's formulas and is cheaper on small scenes; if the floor GPU's rows exceed the gate, F (or a higher
+floor) is the answer, and milestone 12's core is built so the dialect is a compile-time choice for as long as that
+stays cheap.
