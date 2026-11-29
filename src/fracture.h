@@ -79,6 +79,7 @@ typedef struct lpFractureStats
 	int radialTrees;	  // radial jobs whose wedges were cut as a tree of splits, to lose no sliver
 	int patternCells;	  // what the pattern returned
 	int cellsRefractured; // cells left for the same impact to refracture at once (masonry over the cell limit)
+	int cellsCrumbled;	  // keepers too small to carry load, made debris after the merge (crumbs)
 
 	// Volume that leaves the simulation, by the rule that took it (m^3); only these rules delete volume
 	float dustVolume;	  // ejecta below the particle volume

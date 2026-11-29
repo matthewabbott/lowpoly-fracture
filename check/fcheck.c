@@ -271,6 +271,7 @@ const lpCountField lp_fractureStatsFields[] = {
 	{ "radialTrees", (int)offsetof( lpFractureStats, radialTrees ), lp_countInt },
 	{ "patternCells", (int)offsetof( lpFractureStats, patternCells ), lp_countInt },
 	{ "cellsRefractured", (int)offsetof( lpFractureStats, cellsRefractured ), lp_countInt },
+	{ "cellsCrumbled", (int)offsetof( lpFractureStats, cellsCrumbled ), lp_countInt },
 	{ "dustVolume", (int)offsetof( lpFractureStats, dustVolume ), lp_countFloat },
 	{ "sliverVolume", (int)offsetof( lpFractureStats, sliverVolume ), lp_countFloat },
 	{ "noHullVolume", (int)offsetof( lpFractureStats, noHullVolume ), lp_countFloat },

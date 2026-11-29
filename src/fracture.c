@@ -970,6 +970,7 @@ void lpFracture_RunJobIn( lpFractureJob* job, lpFractureWork* work )
 		if ( job->cellClass[i] == lp_cellKeep && laid == false && volume < job->lightVolume && job->cells[i]->radius < crumbReach )
 		{
 			job->cellClass[i] = volume < job->ghostVolume ? lp_cellGhost : lp_cellLight;
+			job->stats.cellsCrumbled += 1;
 		}
 	}
 

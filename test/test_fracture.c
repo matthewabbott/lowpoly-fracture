@@ -1155,8 +1155,8 @@ typedef struct LoadJob
 {
 	int piece;
 	uint64_t digest;
-	int cells, ejecta;
-	float ejectaVolume, impactX;
+	int cells, loose, crumbled; // loose: cells it made debris (ghost, light or full); crumbled: of them, crumbs
+	float impactX;
 	bool underLoad, leftWhole;
 } LoadJob;
 
@@ -1174,15 +1174,12 @@ static void LoadHook( void* context, const lpFractureJob* job )
 		return;
 	}
 	LoadJob* out = run->jobs + run->count++;
-	*out = (LoadJob){ job->piece, lpFractureJob_Digest( job ), job->cellCount, 0, 0.0f, (float)job->impact.point.x, job->underLoad,
-					  job->leftWhole };
+	*out = (LoadJob){ job->piece, lpFractureJob_Digest( job ), job->cellCount, 0, job->stats.cellsCrumbled,
+					  (float)job->impact.point.x, job->underLoad, job->leftWhole };
 	for ( int i = 0; i < job->cellCount && job->cellCount >= 2; ++i )
 	{
-		if ( lpFracture_CellEjected( job, job->cells[i], job->cellSites[i] ) ) // thrown out
-		{
-			out->ejecta += 1;
-			out->ejectaVolume += job->cells[i]->volume;
-		}
+		uint8_t fate = job->cellClass[i];
+		out->loose += fate == lp_cellGhost || fate == lp_cellLight || fate == lp_cellFull ? 1 : 0;
 	}
 }
 
@@ -1202,11 +1199,16 @@ static const LoadJob* FindLoadJob( const LoadRun* run, int piece )
 // are marked. One blast on a stone wall, never and always under load: every job that throws anything out is the same
 // to the bit in both; the others leave their piece whole under load, counted in lpPieceInfo.weakened, a count a second
 // blast's fragments carry on.
-// The block wall never and always under load, one blast on each, one step on; the hooks see every job
-static void BlastBothWalls( Sim* full, Sim* load, LoadRun* inFull, LoadRun* underLoad )
+// The block wall never and always under load, one blast on each, one step on; the hooks see every job, and partOf
+// (may be NULL; the same in both) gets the block each piece was before it
+static void BlastBothWalls( Sim* full, Sim* load, LoadRun* inFull, LoadRun* underLoad, int* partOf )
 {
 	*full = BlockWall( 1000, 1, 0.0f );
 	*load = BlockWall( 0, 1, 0.0f );
+	for ( int i = 0; partOf != NULL && i < lpWorld_GetPieceCapacity( full->world ); ++i )
+	{
+		partOf[i] = lpWorld_GetPieceInfo( full->world, i ).part;
+	}
 	inFull->count = underLoad->count = 0;
 	lpWorld_SetFractureHook( full->world, LoadHook, inFull );
 	lpWorld_SetFractureHook( load->world, LoadHook, underLoad );
@@ -1218,68 +1220,166 @@ static void BlastBothWalls( Sim* full, Sim* load, LoadRun* inFull, LoadRun* unde
 	Run( load, 1 );
 }
 
+// A piece's geometry, in its body's frame (which motion does not change), and its volume, as one number
+static uint64_t PieceGeometry( const lpWorld* w, int piece )
+{
+	static lpVertex vertices[4096];
+	int count = lpWorld_BuildPieceMesh( w, piece, vertices, 4096 );
+	uint64_t h = 0xCBF29CE484222325ull;
+	for ( int i = 0; i < count; ++i )
+	{
+		uint32_t bits[3];
+		memcpy( bits, vertices[i].position, sizeof( bits ) );
+		h = lpMix64( h ^ bits[0] ) ^ lpMix64( (uint64_t)bits[1] << 32 | bits[2] );
+	}
+	float volume = lpWorld_GetPieceInfo( w, piece ).volume;
+	uint32_t volumeBits;
+	memcpy( &volumeBits, &volume, sizeof( volumeBits ) );
+	return lpMix64( h ^ volumeBits ^ (uint64_t)(uint32_t)count << 32 );
+}
+
+// A stone piece of the block wall, a step after the blast: its block, whether it left the wall (on a body that is no
+// longer the wall), its geometry and volume (PieceGeometry), its mark
+typedef struct BlockPiece
+{
+	int block;
+	bool thrown;
+	uint64_t geometry;
+	int weakened;
+} BlockPiece;
+
+static int BlockPieces( const lpWorld* w, BlockPiece* out, int capacity )
+{
+	int n = 0;
+	for ( int i = 0; i < lpWorld_GetPieceCapacity( w ) && n < capacity; ++i )
+	{
+		lpPieceInfo p = lpWorld_GetPieceInfo( w, i );
+		if ( p.body >= 0 && p.material == lp_stone )
+		{
+			bool thrown = lpWorld_GetBodyInfo( w, p.body ).kind != lp_kindStructure;
+			out[n++] = (BlockPiece){ p.part, thrown, PieceGeometry( w, i ), p.weakened };
+		}
+	}
+	return n;
+}
+
+// Block k's pieces, thrown or not (thrown < 0: all): their geometries, sorted, and how many
+static int BlockGeometries( const BlockPiece* pieces, int count, int k, int thrown, uint64_t* out )
+{
+	int n = 0;
+	for ( int i = 0; i < count; ++i )
+	{
+		if ( pieces[i].block == k && ( thrown < 0 || (int)pieces[i].thrown == thrown ) )
+		{
+			out[n++] = pieces[i].geometry;
+		}
+	}
+	for ( int i = 1; i < n; ++i ) // insertion sort: a block has a few dozen pieces at most
+	{
+		for ( int j = i; j > 0 && out[j - 1] > out[j]; --j )
+		{
+			uint64_t t = out[j - 1];
+			out[j - 1] = out[j];
+			out[j] = t;
+		}
+	}
+	return n;
+}
+
+// Whether every one of sub (sorted) is in within (sorted), each once
+static bool SortedSubset( const uint64_t* sub, int subCount, const uint64_t* within, int withinCount )
+{
+	int j = 0;
+	for ( int i = 0; i < subCount; ++i )
+	{
+		while ( j < withinCount && within[j] < sub[i] )
+		{
+			j += 1;
+		}
+		if ( j == withinCount || within[j] != sub[i] )
+		{
+			return false;
+		}
+		j += 1;
+	}
+	return true;
+}
+
+// F21, block by block against the world never under load, which is the reference: its jobs are seen through the hook,
+// never judged again here. A block the world under load broke was broken by the same job to the bit: its pieces are
+// the reference's (geometry and volume), what leaves the wall under load leaves it there too, and every cell the job
+// made debris leaves the wall in both. A block it left whole is one piece, and where the blast reached it (its job
+// stopped, or it had none: just beyond the break radius) marked weakened; there the reference's job threw nothing out
+// (its debris cells were all crumbs). Not compared: crumbs and neighbours' cells, which fall in full and stay on a whole
+// block under load (the gap the words name). A second blast breaks a marked block, and its fragments carry the mark.
 static int TestBlastUnderLoad( void )
 {
+	enum
+	{
+		blocks = 54,
+		most = 4096
+	};
 	Sim full, load;
 	static LoadRun inFull, underLoad;
-	BlastBothWalls( &full, &load, &inFull, &underLoad );
-	lpStats stLoad = lpWorld_GetStats( load.world );
-
-	// Job by job
-	int same = 0, differ = 0, wholeJobs = 0, wouldEject = 0, cracked = 0;
-	float thrownFull = 0.0f, thrownLoad = 0.0f;
+	static int partOf[most];
+	BlastBothWalls( &full, &load, &inFull, &underLoad, partOf );
+	static BlockPiece expect[most], got[most];
+	int expectCount = BlockPieces( full.world, expect, most );
+	int gotCount = BlockPieces( load.world, got, most );
+	int loose[blocks], ejecta[blocks];
+	memset( loose, 0, sizeof( loose ) );
+	memset( ejecta, 0, sizeof( ejecta ) );
 	for ( int i = 0; i < inFull.count; ++i )
 	{
 		const LoadJob* a = inFull.jobs + i;
-		const LoadJob* b = FindLoadJob( &underLoad, a->piece );
 		ENSURE( a->underLoad == false && a->leftWhole == false );
-		thrownFull += a->ejectaVolume;
-		if ( a->ejecta > 0 )
-		{
-			// thrown out in full: the same job under load
-			ENSURE( b != NULL );
-			same += b->digest == a->digest ? 1 : 0;
-			differ += b->digest == a->digest ? 0 : 1;
-		}
-		else if ( b != NULL )
-		{
-			// nothing thrown out: under load the job stops, or it never split anything
-			ENSURE( b->underLoad );
-			ENSURE( b->leftWhole || b->cells < 2 );
-			wholeJobs += b->leftWhole ? 1 : 0;
-			cracked += a->cells >= 2 ? 1 : 0;
-		}
+		loose[partOf[a->piece]] += a->loose;
+		ejecta[partOf[a->piece]] += a->loose - a->crumbled;
 	}
+	int threw = 0, marked = 0;
+	static uint64_t all[2][most], thrown[2][most];
+	for ( int k = 0; k < blocks; ++k )
+	{
+		int allFull = BlockGeometries( expect, expectCount, k, -1, all[0] );
+		int allLoad = BlockGeometries( got, gotCount, k, -1, all[1] );
+		int thrownFull = BlockGeometries( expect, expectCount, k, 1, thrown[0] );
+		int thrownLoad = BlockGeometries( got, gotCount, k, 1, thrown[1] );
+		bool broke = allLoad != 1; // (a block left whole may still fall, its neighbours gone)
+		if ( broke )
+		{
+			ENSURE( allLoad == allFull && memcmp( all[0], all[1], sizeof( uint64_t ) * (size_t)allLoad ) == 0 );
+			ENSURE( SortedSubset( thrown[1], thrownLoad, thrown[0], thrownFull ) );
+			ENSURE( thrownLoad >= loose[k] && thrownFull >= loose[k] );
+			threw += thrownLoad > 0 ? 1 : 0;
+			continue;
+		}
+		int weakened = 0;
+		for ( int i = 0; i < gotCount; ++i )
+		{
+			weakened = got[i].block == k ? got[i].weakened : weakened;
+		}
+		ENSURE( ejecta[k] == 0 );
+		ENSURE( weakened >= ( allFull != 1 ? 1 : 0 ) );
+		marked += weakened >= 1 ? 1 : 0;
+	}
+	// The jobs of the blocks it broke, the same to the bit
 	for ( int i = 0; i < underLoad.count; ++i )
 	{
 		const LoadJob* b = underLoad.jobs + i;
-		thrownLoad += b->ejectaVolume;
-		wouldEject += b->leftWhole && FindLoadJob( &inFull, b->piece )->ejecta > 0 ? 1 : 0;
+		const LoadJob* a = FindLoadJob( &inFull, b->piece );
+		ENSURE( a != NULL && ( b->leftWhole || b->digest == a->digest ) );
 	}
-	ENSURE( same >= 4 && differ == 0 );
-	ENSURE( wouldEject == 0 );
-	ENSURE( thrownFull == thrownLoad && thrownFull > 0.05f );
-	ENSURE( wholeJobs >= 2 && cracked >= 1 ); // blocks it would only crack, whose jobs stop
-	ENSURE( stLoad.piecesOutOfReach >= 1 );	  // and blocks just beyond the break radius, without a job
-
-	// The marks: one on each piece left whole, none in the world that is never under load
-	int marked = 0, markedFull = 0, target = -1;
-	for ( int i = 0; i < lpWorld_GetPieceCapacity( load.world ); ++i )
-	{
-		lpPieceInfo p = lpWorld_GetPieceInfo( load.world, i );
-		marked += p.body >= 0 && p.weakened == 1 ? 1 : 0;
-		ENSURE( p.body < 0 || p.weakened <= 1 );
-		target = p.body >= 0 && p.weakened == 1 && target < 0 ? i : target;
-	}
-	for ( int i = 0; i < lpWorld_GetPieceCapacity( full.world ); ++i )
-	{
-		lpPieceInfo p = lpWorld_GetPieceInfo( full.world, i );
-		markedFull += p.body >= 0 && p.weakened > 0 ? 1 : 0;
-	}
-	ENSURE( marked == stLoad.piecesLeftWhole && markedFull == 0 );
+	printf( "  under load %d blocks threw pieces out, %d were left whole and marked\n", threw, marked );
+	ENSURE( threw >= 1 && marked >= 1 ); // both cases there
 	ENSURE( lpWorld_Validate( load.world ) );
 
 	// A second blast, on a marked piece: it breaks, and its fragments carry the mark
+	int target = -1;
+	for ( int i = 0; i < lpWorld_GetPieceCapacity( load.world ) && target < 0; ++i )
+	{
+		lpPieceInfo p = lpWorld_GetPieceInfo( load.world, i );
+		target = p.body >= 0 && p.weakened == 1 ? i : -1;
+	}
 	ENSURE( target >= 0 );
 	lpPos at = lpWorld_ToWorldFrame( load.world, target, load.world->pieces.data[target].shape->centroid );
 	uint32_t userId = lpWorld_GetPieceInfo( load.world, target ).userId;
@@ -1310,7 +1410,7 @@ static int TestUnderLoadCounted( void )
 {
 	Sim full, load;
 	static LoadRun inFull, underLoad;
-	BlastBothWalls( &full, &load, &inFull, &underLoad );
+	BlastBothWalls( &full, &load, &inFull, &underLoad, NULL );
 	lpStats stFull = lpWorld_GetStats( full.world ), stLoad = lpWorld_GetStats( load.world );
 	int stopped = 0;
 	for ( int i = 0; i < underLoad.count; ++i )
