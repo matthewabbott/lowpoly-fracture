@@ -1,13 +1,7 @@
 # Architecture
 
-```
-app/sandbox  (C++20, sokol D3D11 + Dear ImGui)   tools, camera, record/replay, renderer, screenshots
-scenes/      (C17)  procedural low-poly kit: walls, houses, trees, fences, tower, pile, lumber, ruins, yard, keep, track, mech yard;
-                    the car, crane and hexapod kits; scripted bombardment and drivers
-src/         (C17)  lpf: the destruction core               include/lpf/lpf.h is the whole public API
-check/       (C17)  lpf_check: fracture jobs checked, for the tests and the bench; the engine does not link it
-extern/box3d (C17)  physics, pinned (extern/box3d/PATCHES.md)
-```
+How the engine works now, by subsystem, with each tunable's current value and where it is set. CLAUDE.md maps the
+files; the history of each design is in git.
 
 ## The core in one paragraph
 
@@ -16,12 +10,12 @@ face are joined by **bonds**. An **impact** (tool, blast, detonating flask, or a
 hit events) refractures the pieces it reaches into convex **cells** and damages bonds near it. A flood fill over
 the surviving bonds splits the body; components without an anchored piece become dynamic **debris** bodies. A
 **stress solve** finds the force in every bond under the structure's own weight and breaks the joints that cannot
-hold it, so undermined structures crack, hinge and topple where they are weak. Objects can be joined by **links**
-(Box3D welds, hinges, ball joints, ropes) that break under load or blasts and outlive the pieces they hang on. New fragments are sorted into cheap **debris tiers** by volume (below), resting debris freezes
-into static **rubble** that wakes when something knocks it, and budgets move the oldest, smallest bodies down the
-tiers instead of popping them. Every input is a tick-stamped **command** applied as its step begins, and a **state
-hash** kept per element covers everything, so machines in lockstep can check each other every tick and name what
-differs.
+hold it, so undermined structures crack, hinge and topple where they are weak. Objects can be joined by **links** (Box3D
+welds, hinges, ball joints, ropes) that break under load or blasts and outlive the pieces they hang on. New fragments
+are sorted into cheap **debris tiers** by volume (below), resting debris freezes into static **rubble** that wakes when
+something knocks it, and budgets move the oldest, smallest bodies down the tiers instead of popping them. Every input is
+a tick-stamped **command** applied as its step begins, and a **state hash** kept per element covers everything, so
+machines in lockstep can check each other every tick and name what differs.
 
 ## Debris tiers (`debris.c`)
 
@@ -56,28 +50,28 @@ differs.
 
 ## Geometry (`geom.c`, `xpoly.c`, `xpattern.c`, `xvoronoi.c`, `xmerge.c`, `fracture.c`, `poly.c`)
 
-- Every piece is exact (milestone 11a): its faces lie on integer planes of a 2^-16 m grid in its object's frame
+- Every piece is exact: its faces lie on integer planes of a 2^-16 m grid in its object's frame
   (`lpIPlane`, `geom.h`) and each vertex is the meeting point of three of them (`lpXPoly`, `xpoly.h`). `lpPoly` is
   the same polyhedron's rounded floats (planes + vertex loops, fixed capacity, no allocation), read for mass,
   bounds, render meshes and where to cut; `lpShape` is a piece's immutable copy of both. Faces carry a material and
   a tag: negative for authored surface, otherwise the id of the cut that made it. An object's parts are made exact
   when it is made, so an object spans +-128 m in its own frame, and `lpCreateObject` refuses an object with a part
-  that cannot be made exact or cannot have a physics hull (it names the part and the limit): no piece is ever left
-  to a second, float path.
+  that cannot be made exact or cannot have a physics hull (it names the part and the limit), so no piece has a float
+  path.
 - The clip (`lpXPoly_Clip`): keep one side of an integer plane. Each vertex is classified exactly (a double filter
   in front of int128), so there is no tolerance, no plane pushed outward and no degenerate case; a vertex on the
   plane is on it. A cell's siblings share the cut's plane to the bit, so cells tile their piece exactly (`lpf_bench
   --check-fractures` proves it on every job of a run).
-- Patterns: **impact Voronoi** (sites dense near the hit, a ring at the damage radius, a few far sites for big
-  plates), **grain Voronoi** (the same in space squashed along the grain, then unsquashed: long convex splinters;
-  distances to the hit are still measured in real space, and an anchor site on each side keeps a log end whole),
-  **radial** (wedges and concentric chords around the hit, for glass), **masonry** (brick: along the mortar of a
-  course grid shared by the whole wall; bricks near the hit shatter, further ones come loose, the rest is cut into a
-  plate above, a plate below and a run on each side of the hole per course, so holes are stair-stepped and the new
-  bonds are mortar), and a **snap** (one tilted cut across an overloaded beam). Every cell is convex because it is an
-  intersection of half-spaces, so it is directly a Box3D hull: no convex decomposition at runtime, and since
-  milestone 11a's C6 no quickhull either: the hull is the cell's own faces, with the vertices of one corner (closer
-  than 0.1 mm along an edge) welded (`src/whull.h`).
+- Patterns: **impact Voronoi** (sites dense near the hit, a ring at the damage radius, a few far sites for big plates),
+  **grain Voronoi** (the same in space squashed along the grain, then unsquashed: long convex splinters; distances to
+  the hit are still measured in real space, and an anchor site on each side keeps a log end whole), **radial** (wedges
+  and concentric chords around the hit, for glass), **masonry** (brick: along the mortar of a course grid shared by the
+  whole wall, in band zones from the impact alone: bricks inside a noisy inner oval come loose or shatter, bands in an
+  outer oval crack at head joints into bonded runs of three to six bricks, nothing is cut beyond, and a plan over 128
+  cells leaves whole courses for the same impact to break later; the new bonds are mortar), and a **snap** (one tilted
+  cut across an overloaded beam). Every cell is convex because it is an intersection of half-spaces, so it is directly a
+  Box3D hull: no convex decomposition at runtime and no quickhull: the hull is the cell's own faces, with the vertices
+  of one corner (closer than 0.1 mm along an edge) welded (`src/whull.h`).
 - Sliver absorption: tiny cells outside the damage radius have their sites dropped and the cells recomputed, which
   keeps the tiling exact.
 - Keeper merging (`lpXMerge_Cells`): cells that stay on the piece merge while the convex hull of the pair (exact,
@@ -105,16 +99,16 @@ differs.
   hulls + sibling bonds (parallel, `tasks.c`), integrate in job order (sequential). Output never depends on the
   thread count.
 - An anchored piece is held to the world through the downward face of its part; a cell kept on it stays anchored
-  exactly when it has a face on that plane (integer plane identity, `lpPiece.anchorPlane`; milestone 11a, C8c).
+  exactly when it has a face on that plane (integer plane identity, `lpPiece.anchorPlane`).
 - Sibling bonds of Voronoi cells come from face tags (a lookup, no polygon clipping; a pair of cells gets one bond,
   the facets a merged piece has against one neighbour joined into one patch, and two pieces never hold two bonds:
   `lpWorld_ValidateBondGeometry`); cells of the other patterns share a face where they hold one exact plane (no
-  tolerance; milestone 11a, C7). Bonds to former neighbours use 2D polygon overlap of opposing faces that are
-  coplanar in floats (within 2.6 degrees, and 2 mm where they overlap: the one tolerance milestone 11a leaves,
+  tolerance). Bonds to former neighbours use 2D polygon overlap of opposing faces that are
+  coplanar in floats (within 2.6 degrees, and 2 mm where they overlap: the one tolerance left in bonding,
   kept by the faces a keeper merge bridges; `lpf_bench --check-welds` counts the bonds it takes off one exact
   plane); parts that meet at an angle (roof on gable) are welded if they touch within 3 cm: for two exact pieces
   that is decided exactly, with no GJK (neither one's faces, pushed out 3 cm, separate the two:
-  `lpShape_NearlyOverlapExact`, milestone 11a, C7; `lpf_bench --check-welds` counts the welds by their true
+  `lpShape_NearlyOverlapExact`; `lpf_bench --check-welds` counts the welds by their true
   distance). A new object's parts are paired by a sweep along x and bonded in the order of a double loop over its
   parts, so bond indices do not depend on the sweep.
 - Damage model: an impact of energy E and radius R delivers `E (1 - d/R)^2 / (pi R^2)` J/m^2 at distance d. A piece
@@ -140,7 +134,7 @@ differs.
   pass. It is recomputed once a step, after `lpSyncLinks`, and only when a carrier's connections changed (a bond or
   link between carriers made or broken, a carrier made or freed); only carriers are walked. Wheels drive as well as
   the worst of their `driveNeeds` is fed at their mount and steer at that rate for `steerNeeds` (unfed, they hold).
-- The supply wave (`supplyHopsPerTick`, 16; milestone 10): what an update finds reaches each carrier
+- The supply wave (`supplyHopsPerTick`, 16): what an update finds reaches each carrier
   `(d + 2 r) / H` steps later, where d is its distance (over carriers sharing a channel, and links carrying one) from
   the nearest place carriers' connections changed (`lpCarriersChanged` records them) and r how far that connected
   set's other change sites lie from its first; no site is further than d + 2 r, so nothing arrives before its cause.
@@ -205,7 +199,7 @@ differs.
   structure to convergence with no per-step budget (up to `maxSettleIterations`), judges it, and repeats a few rounds
   while joints break, so a scene's first step solves nothing. Afterwards only topology changes (impacts, breaks),
   changed loads and weakened joints queue a check.
-- **Rigid clusters and the delta form** (the load-bearing skeleton, milestone 4): pieces of a structure can move as
+- **Rigid clusters and the delta form** (the load-bearing skeleton): pieces of a structure can move as
   rigid clusters (`lpPiece.cluster`). Its reduced system (`lpSystemReduce`) keeps each edge between two groups with
   its arms moved to the groups' centres of mass and drops the edges inside one: exactly `PᵀKP`, so the same kernels,
   preconditioner and conjugate gradient solve it. It is solved for the **correction** to the last solution, not the
@@ -239,7 +233,7 @@ differs.
   - *The oracle:* tests set `lpWorld.stressOracle` to check every judged correction against an exact fine solve of
     the same change, with the worst joint error and the number of strain decisions that differ.
     `TestKeepLocalHit`, `TestKeepBreach`, `TestKeepHole` and `TestDriftSmallStructures` hold these to bounds.
-- **The speed of propagation** (`stressHopsPerTick`, 16; milestone 10): past settling, a structure's solve runs on a
+- **The speed of propagation** (`stressHopsPerTick`, 16): past settling, a structure's solve runs on a
   **region**, not the whole structure, and the region grows at most that many bonds a step.
   - *The region* (`lpStressFront`, phase 1): the region of the solve in progress, then everything within H bonds of
     the pieces changed since the last judgement (at a restart), then everything within H of the region when it must
@@ -262,9 +256,8 @@ differs.
   - *The drift guard:* a load is compared both with the last sample and with the load the last judgement solved for
     (`lpPiece.acceptedLoad`), so a load that creeps by less than the threshold at each look still seeds the region
     when the structure solves again (`TestStressDriftGuard`).
-  - *Measured* (spike S1 and milestone 10's F1): the keep's breach, hole and local hit decide on the same
-    steps with the same breaks; the oracle sees no more error. A removed support needs almost the whole structure
-    before the boundary is quiet: the quasi-static answer is global, and the speed only spreads it over steps.
+  - *The limit:* a removed support needs almost the whole structure before the boundary is quiet: the quasi-static
+    answer is global, and the speed only spreads it over steps.
 - `lpWorld_HashStress` hashes the solver's state (solutions, loads, utilizations, strains, solves in progress); a
   refactor of the solver must keep it equal (`tools/bench.py --strict-solver`), not only the simulation hash.
 - Fracture keeps only chunks on a structure: kept cells smaller than light debris fall, which keeps both the physics
@@ -294,7 +287,7 @@ differs.
 - It is judged once per check: a moment's load strains and breaks joints but does not creak on. What breaks splits as
   usual, and split-off bodies keep `solveStress`.
 
-## Speeds of propagation and cones (milestone 10)
+## Speeds of propagation and cones
 
 What one input can change in a step is bounded, so repair, rollback and zones can be bounded too:
 - Between bodies, cause travels with matter: contacts, links and the ground under wheels and feet (the causal units,
@@ -387,10 +380,10 @@ What one input can change in a step is bounded, so repair, rollback and zones ca
   before `lpDriveMotors`, and costs about 12 us a rig awake, 2 asleep.
 - Kinematics: a model built from each link's end frames and its measured angle (its sign from which end is proximal),
   the foot in the last segment's body frame. A piece's body frame never changes, so the model survives splits and joint
-  rebuilds. IK is damped least squares on the chain as it is (6 iterations, damping 0.05, warm-started, limits less
-  0.05 rad, b3 trig only), so stumps and strikes need nothing special. Box3D holds a joint only as stiffly as the lighter
-  body's inertia allows: the kit's leg segments pad theirs (`lpObjectDef.inertiaRadius`), or the model is off by a
-  quarter of a metre walking.
+  rebuilds. IK is damped least squares on the chain as it is (6 iterations, damping 0.05, warm-started, limits less 0.05
+  rad, `lpmath` trig only), so stumps and strikes need nothing special. Box3D holds a joint only as stiffly as the
+  lighter body's inertia allows: the kit's leg segments pad theirs (`lpObjectDef.inertiaRadius`), or the model is off by
+  a quarter of a metre walking.
 - Capability per limb, each step: attached, the intact chain, its strength (the weakest link's cap over its maximum,
   holds excluded), its foot (the def's, or after a break the far end of the last segment left, found again only when
   that segment's pieces change: a stump walks as a peg), reach, depth, and able (it can lift its foot, strength 0.2 or
@@ -442,7 +435,7 @@ What one input can change in a step is bounded, so repair, rollback and zones ca
 
 ## Lockstep co-op (`app/net`, outside the core)
 
-- Every machine steps the same world on the same commands (milestone 7's choice: lockstep, the host keeps the clock).
+- Every machine steps the same world on the same commands (lockstep, the host keeps the clock: multiplayer-research.md).
   `lockstep.c` is the protocol over a line transport (`net.c`: TCP, or in memory for tests).
 - A peer sends its session's description (`lpSceneDescribeSession`); the host compares it with its own and refuses
   it by the key that differs.
@@ -481,34 +474,6 @@ hold:
   sends requests by player. It also takes turns and side-by-side screenshots, slows a joiner's link, and runs the
   scenarios in `test/coop` (claim, turns, desync, latency, leave, late, reproducible). These run locally, since they
   need windows. CI runs the network faults headless with `lpf_bench --net-delay`, `--net-stall` and `--leave-at`.
-- **What the scenarios found at once.**
-  - Two players pressing V on one car in one tick: the second's window believed it drove the car the first got.
-  - Getting out never released a car, so nobody else could take it.
-  - A third machine waited for ever after a peer left.
-
-  All three are fixed.
-
-## Extension points already in the API
-
-- `lpDetonatorDef` on an object: explodes when hit at `triggerSpeed` or caught in a blast (flasks, volatile cargo,
-  chain reactions).
-- `lpWorld_Pull`: spring pull on a piece with max acceleration and max liftable mass (grab tool, winch, crane hook).
-- `lpMaterialDef` and `lpJointDef` tables, one copy per world (`lpWorldDef.materials` and `.joints`; NULL for the
-  built-ins, `lpDefaultMaterials` and `lpDefaultJoints`; read back with `lpWorld_GetMaterial` and `lpWorld_GetJoint`):
-  density, strengths, fragment size, pattern, grain stretch, interior colour, tier thresholds, plate size, cells per
-  fracture, particle kind, merge slack, and each material's default joints.
-- `lpWorldDef`: fragment scale (main performance knob), debris scale (tier thresholds), per-tier caps, fracture
-  jobs per step, stress scale and budgets, worker count, debug log (`LPF_DEBUG=1` in the sandbox).
-- `lpWorld_PromoteBody` (full physics for a thrown or launched piece).
-- `lpCreateLink` (weld, hinge, ball, rope) with `lpWorld_GetLinkState` (force, utilization, strain, health) and
-  `lpWorld_SetRopeLength` (winches, cranes); `lpObjectDef.gravityScale` and `lpWorld_SetGravityScale`.
-- Motors on hinges and ball joints (`lpMotorDef`, `lpWorld_SetLinkTarget`, `lpWorld_SetLinkTargetRotation`), and rigs
-  on them (`lpCreateRig`, `lpWorld_SetRigControl`, `lpWorld_SetLimbTarget`, the rig and limb states); pools
-  (`lpPartSystem.pool`, `lpWorld_GetPiecePool`).
-- `lpCreateVehicle` with `lpWorld_SetVehicleControl` and the vehicle and wheel states; `lpPartSystem` (tags,
-  channels) with `lpWorld_GetPieceSupply` and `lpPieceInfo.supplied`; part detonators; `lpObjectDef.userId` and
-  `solveStress`.
-
 ## Lineage
 
 Box3D was chosen over Jolt (mature, with vehicles, but larger and harder to change) for its hackability and its

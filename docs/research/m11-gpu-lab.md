@@ -24,10 +24,10 @@ is not repeated here.
   `0xffc00000`, ARM `0x7fc00000`, NVIDIA's GPUs `0x7fffffff`, so its hashes hold on x64 only. A float core must make
   NaN impossible, not merely tolerate it.
 - **Q32.32 (I64) runs correctly on the GB10 and llvmpipe.** Its miscompile was the Intel Gen9.5 driver's alone.
-- **Giving up fast math on the GPU is nearly free here.** `slangc -fp-mode fast` (contraction allowed) saves 1.7% of
-  the 100k solve on the GB10 (4.73 against 4.81 ms per step), 1-3% on the RTX 3060 and the UHD (5.57 against 5.65,
-  31.7 against 32.6), and nothing measurable on the row benchmark on either NVIDIA GPU. The fast-math kernels differ from the twin in about one word in ten, as they should (the positive
-  control).
+- **Giving up fast math on the GPU is nearly free here.** `slangc -fp-mode fast` (contraction allowed) saves 1.7% of the
+  100k solve on the GB10 (4.73 against 4.81 ms per step), 1-3% on the RTX 3060 and the UHD (5.57 against 5.65, 31.7
+  against 32.6), and nothing measurable on the row benchmark on either NVIDIA GPU. The fast-math kernels differ from the
+  twin in about one word in ten, as they should (the positive control).
 - **Integers cost what E11 said.** V4 costs 1.25-1.36× F per step at 100k contacts on every GPU measured, and I32
   1.07-1.20×.
 
@@ -124,9 +124,10 @@ awake, pile200 seeds 1 to 8 for 1,200 ticks, bounce, ramp, ratio, chip, the arm 
 | twins: MSVC, clang-cl (x64); gcc, clang (aarch64); Apple clang (arm64, and x64 under Rosetta 2) | the reference files | the reference files |
 
 Every row is the final code (after the reviews), with the full-buffer traces showing no differing word on any GPU
-(`lab/gpu/toy/results/gate5-windows.txt`, `lab/gpu/results/spark-gb10/toy-gate.txt`). The helper battery (25 helpers) and the narrowphase corpus (10,000 hull
-pairs, fresh and warm-started; F and V4 choose D's axis, points and ids on every pair outside ties) are word-identical
-on all five GPUs (on the M5 up to signed zeros in F's raw helpers, which the snap absorbs). A clang UBSan build of the twins runs gates 1 to 4 clean (it found one V4 overflow, now fixed).
+(`lab/gpu/toy/results/gate5-windows.txt`, `lab/gpu/results/spark-gb10/toy-gate.txt`). The helper battery (25 helpers)
+and the narrowphase corpus (10,000 hull pairs, fresh and warm-started; F and V4 choose D's axis, points and ids on every
+pair outside ties) are word-identical on all five GPUs (on the M5 up to signed zeros in F's raw helpers, which the snap
+absorbs). A clang UBSan build of the twins runs gates 1 to 4 clean (it found one V4 overflow, now fixed).
 
 **Decision point 1, physics (`lab/gpu/toy/results/decision1.md`).** DESIGN.md's acceptance table against Box3D and D:
 

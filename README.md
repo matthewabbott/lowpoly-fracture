@@ -37,6 +37,8 @@ build/gcc-release/bin/lpf_bench --scene town --workers 1,4,8
 python3 tools/check-determinism.py --scene walls --script scripts/walls_demo.txt
 ```
 
+`LPF_DEBUG=1` makes the sandbox log impacts and stress solves.
+
 Sandbox controls: hold right mouse to look, WASD/QE to move (shift is fast), left mouse fires.
 Tools 1-7: rifle, grenade, cannon blast, sledgehammer, cannonball, volatile flask, grab/pull (hold; the mouse wheel
 sets the distance). R reloads, B toggles scripted bombardment,

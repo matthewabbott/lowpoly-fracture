@@ -1,9 +1,9 @@
 # Determinism rules
 
-Same inputs in the same order must give bit-identical simulation state, whatever the worker count, compiler,
-operating system or CPU (x64 and ARM64, and x64 under emulation on ARM64). This is what makes replays, lockstep
-multiplayer and golden-hash tests possible. Box3D guarantees it for the physics; these rules keep the destruction layer
-(`src/`), the scenes and the app from breaking it. Milestone 7 measured it ([multiplayer-research.md](multiplayer-research.md)).
+Same inputs in the same order must give bit-identical simulation state, whatever the worker count, compiler, operating
+system or CPU (x64 and ARM64, and x64 under emulation on ARM64). This is what makes replays, lockstep multiplayer and
+golden-hash tests possible. Box3D guarantees it for the physics; these rules keep the destruction layer (`src/`), the
+scenes and the app from breaking it. Milestone 7 measured it ([multiplayer-research.md](multiplayer-research.md)).
 
 ## Rules
 
@@ -12,10 +12,10 @@ multiplayer and golden-hash tests possible. Box3D guarantees it for the physics;
    Set once in the top-level `CMakeLists.txt`; never add `/fp:fast`, `-ffast-math` or `/arch:AVX2` to a target
    that touches simulation state.
 2. **No transcendental functions from the C library in simulation or scene code.** Use `lpComputeCosSin` / `lpAtan2`
-   (`lpmath.h`, from Box3D) and `lpCbrt`: built from `+ - * /`, identical everywhere. Allowed from the C library: `sqrtf`,
-   `floorf`, `ceilf`, `fabsf`, `remainderf`, `nextafterf` (exact). C libraries differ in `cbrtf`, `sinf` and `atan2f`
-   (Windows' `cbrtf` misses correct rounding on 27% of inputs), and a scene built from them differs before the first
-   step. Random unit vectors use rejection sampling, not `sin`/`cos`.
+   (`lpmath.h`, from Box3D) and `lpCbrt`: built from `+ - * /`, identical everywhere. Allowed from the C library:
+   `sqrtf`, `floorf`, `ceilf`, `fabsf`, `remainderf`, `nextafterf` (exact). C libraries differ in `cbrtf`, `sinf` and
+   `atan2f` (Windows' `cbrtf` misses correct rounding on 27% of inputs), and a scene built from them differs before the
+   first step. Random unit vectors use rejection sampling, not `sin`/`cos`.
 3. **Randomness is PCG32 seeded from simulation state**: world seed, tick, piece index and generation
    (`lpMix64`). Never time, addresses or `rand()`.
 4. **Iteration order is always an index order.** Pools are arrays with LIFO free lists; nothing iterates a hash map
@@ -105,7 +105,7 @@ multiplayer and golden-hash tests possible. Box3D guarantees it for the physics;
 - `lpf_test world`: `TestDeterminism` compares per-tick `lpWorld_Hash` across reruns and 1 vs 4 workers;
   `TestFpGuard` turns flush-to-zero on between steps and expects identical world and solver hashes and a counted
   repair; `TestDeterminismSelfTest` checks the self-test's known answers and its hash against the reference.
-- The `determinism` CI workflow (`.github/workflows/determinism.yml`), on every push to `sandbox` and `master`:
+- The `determinism` CI workflow (`.github/workflows/determinism.yml`, on a push to the branches it names):
   every bench rung at 1 and 8 workers on Windows (MSVC, clang-cl, ARM64), Linux (gcc, clang, x64 and ARM64) and
   macOS (arm64, and x86_64 under Rosetta 2), plus the x64 binaries under box64 and Prism, diffed per tick against
   Windows MSVC; `lpf_test` on every native leg; a gcc ARM64 leg with contraction on as the positive control; on one
@@ -120,8 +120,8 @@ multiplayer and golden-hash tests possible. Box3D guarantees it for the physics;
 - `lpf_bench`: final hash per worker count; the run fails (exit 2) if they differ. `--check-hash` compares the kept
   hash with a full recompute every tick and fails (exit 4) naming the element; `TestHashIncremental` does the same on
   seven scenes.
-- `tools/check-determinism.py`: runs a script headless (`lpf_bench --script`) at 1, 4 and 8 workers and diffs the per-tick
-  hash logs.
+- `tools/check-determinism.py`: runs a script headless (`lpf_bench --script`) at 1, 4 and 8 workers and diffs the
+  per-tick hash logs.
 - Release and ASan (`RelWithDebInfo`) builds produce the same test hash.
 
 ## Known limits
