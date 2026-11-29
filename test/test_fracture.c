@@ -937,8 +937,7 @@ static void LoadHook( void* context, const lpFractureJob* job )
 					  job->leftWhole };
 	for ( int i = 0; i < job->cellCount && job->cellCount >= 2; ++i )
 	{
-		// thrown out: its centroid inside the break radius (lpFracture_ClassifyCell)
-		if ( lpDistanceSquared( job->cells[i]->centroid, job->localImpact ) < job->input.radius * job->input.radius )
+		if ( lpFracture_CellEjected( job, job->cells[i], job->cellSites[i] ) ) // thrown out
 		{
 			out->ejecta += 1;
 			out->ejectaVolume += job->cells[i]->volume;
@@ -962,19 +961,28 @@ static const LoadJob* FindLoadJob( const LoadRun* run, int piece )
 // are marked. One blast on a stone wall, never and always under load: every job that throws anything out is the same
 // to the bit in both; the others leave their piece whole under load, counted in lpPieceInfo.weakened, a count a second
 // blast's fragments carry on.
+// The block wall never and always under load, one blast on each, one step on; the hooks see every job
+static void BlastBothWalls( Sim* full, Sim* load, LoadRun* inFull, LoadRun* underLoad )
+{
+	*full = BlockWall( 1000, 1, 0.0f );
+	*load = BlockWall( 0, 1, 0.0f );
+	inFull->count = underLoad->count = 0;
+	lpWorld_SetFractureHook( full->world, LoadHook, inFull );
+	lpWorld_SetFractureHook( load->world, LoadHook, underLoad );
+	// 0.9 m above the bottom course: beyond the break radius of 0.84 m, within reach of the energy that fractures stone,
+	// 0.96 m
+	BlastBlocks( full, 0.0f, 1.3f );
+	BlastBlocks( load, 0.0f, 1.3f );
+	Run( full, 1 );
+	Run( load, 1 );
+}
+
 static int TestBlastUnderLoad( void )
 {
-	Sim full = BlockWall( 1000, 1, 0.0f );
-	Sim load = BlockWall( 0, 1, 0.0f );
+	Sim full, load;
 	static LoadRun inFull, underLoad;
-	inFull.count = underLoad.count = 0;
-	lpWorld_SetFractureHook( full.world, LoadHook, &inFull );
-	lpWorld_SetFractureHook( load.world, LoadHook, &underLoad );
-	BlastBlocks( &full, 0.0f, 1.3f ); // (0.9 m above the bottom course: beyond the break radius of 0.84 m, within reach of
-	BlastBlocks( &load, 0.0f, 1.3f ); // the energy that fractures stone, 0.96 m)
-	Run( &full, 1 );
-	Run( &load, 1 );
-	lpStats stFull = lpWorld_GetStats( full.world ), stLoad = lpWorld_GetStats( load.world );
+	BlastBothWalls( &full, &load, &inFull, &underLoad );
+	lpStats stLoad = lpWorld_GetStats( load.world );
 
 	// Job by job
 	int same = 0, differ = 0, wholeJobs = 0, wouldEject = 0, cracked = 0;
@@ -1010,12 +1018,8 @@ static int TestBlastUnderLoad( void )
 	ENSURE( same >= 4 && differ == 0 );
 	ENSURE( wouldEject == 0 );
 	ENSURE( thrownFull == thrownLoad && thrownFull > 0.05f );
-	ENSURE( stFull.jobsUnderLoad == 0 && stFull.piecesLeftWhole == 0 );
-	ENSURE( stLoad.jobsUnderLoad == inFull.count );
-	ENSURE( wholeJobs >= 2 && cracked >= 1 );
-	ENSURE( stLoad.piecesOutOfReach >= 1 );
-	ENSURE( stLoad.piecesLeftWhole == wholeJobs + stLoad.piecesOutOfReach );
-	ENSURE( underLoad.count + stLoad.piecesOutOfReach == inFull.count );
+	ENSURE( wholeJobs >= 2 && cracked >= 1 ); // blocks it would only crack, whose jobs stop
+	ENSURE( stLoad.piecesOutOfReach >= 1 );	  // and blocks just beyond the break radius, without a job
 
 	// The marks: one on each piece left whole, none in the world that is never under load
 	int marked = 0, markedFull = 0, target = -1;
@@ -1053,6 +1057,30 @@ static int TestBlastUnderLoad( void )
 		}
 	}
 	ENSURE( fragments >= 3 && carried == fragments );
+	DestroySim( &full );
+	DestroySim( &load );
+	return 0;
+}
+
+// lpStats counts fracture under load as the jobs ran: in the world never under load nothing; in the world always under
+// load every piece the blast reaches is a job under load, the pieces left whole are the jobs that stopped and the pieces
+// just beyond the break radius that got no job at all, and those are what the world never under load gave a job more.
+static int TestUnderLoadCounted( void )
+{
+	Sim full, load;
+	static LoadRun inFull, underLoad;
+	BlastBothWalls( &full, &load, &inFull, &underLoad );
+	lpStats stFull = lpWorld_GetStats( full.world ), stLoad = lpWorld_GetStats( load.world );
+	int stopped = 0;
+	for ( int i = 0; i < underLoad.count; ++i )
+	{
+		stopped += underLoad.jobs[i].leftWhole ? 1 : 0;
+	}
+	ENSURE( stFull.jobsUnderLoad == 0 && stFull.piecesLeftWhole == 0 );
+	ENSURE( stLoad.jobsUnderLoad == inFull.count );
+	ENSURE( stLoad.piecesLeftWhole == stopped + stLoad.piecesOutOfReach );
+	ENSURE( underLoad.count + stLoad.piecesOutOfReach == inFull.count );
+	ENSURE( stopped >= 1 && stLoad.piecesOutOfReach >= 1 ); // both kinds counted
 	DestroySim( &full );
 	DestroySim( &load );
 	return 0;
@@ -2139,6 +2167,7 @@ int FractureTest( void )
 	RUN_TEST( TestFractureHookChangesNothing, MECHANISM );
 	RUN_TEST( TestSiteDrawsGiveUp, MECHANISM );
 	RUN_TEST( TestBlastUnderLoad, OUTCOME );
+	RUN_TEST( TestUnderLoadCounted, MECHANISM );
 	RUN_TEST( TestFullJobsShared, MECHANISM );
 	RUN_TEST( TestMergedPiecesBounded, OUTCOME );
 	RUN_TEST( TestWeldCensus, MECHANISM );
