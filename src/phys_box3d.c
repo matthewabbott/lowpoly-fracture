@@ -896,11 +896,6 @@ int lpPhys_GetJointImpulses( const lpPhys* p, lpPhysJoint joint, float* impulses
 	return b3Joint_GetImpulses( lpB3Joint( joint ), impulses, capacity );
 }
 
-float lpPhys_GetJointSeparation( const lpPhys* p, lpPhysJoint joint )
-{
-	return b3Joint_GetLinearSeparation( lpB3Joint( joint ) );
-}
-
 float lpPhys_GetHingeAngle( const lpPhys* p, lpPhysJoint joint )
 {
 	return b3RevoluteJoint_GetAngle( lpB3Joint( joint ) );

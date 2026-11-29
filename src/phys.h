@@ -250,7 +250,6 @@ void lpPhys_GetJointBodies( const lpPhys* p, lpPhysJoint joint, lpPhysBody* a, l
 void lpPhys_WakeJoint( lpPhys* p, lpPhysJoint joint );
 // The force and torque the joint applied on body B at the last step (world frame)
 void lpPhys_GetJointLoad( const lpPhys* p, lpPhysJoint joint, lpVec3* force, lpVec3* torque );
-float lpPhys_GetJointSeparation( const lpPhys* p, lpPhysJoint joint ); // linear error, m
 // The impulses its next solve starts from (the engine's hidden state, for the state hash): up to capacity, returns how
 // many there are (at most LP_JOINT_IMPULSES)
 #define LP_JOINT_IMPULSES 24
