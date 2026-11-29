@@ -562,9 +562,15 @@ static int TestCarTankShot( void )
 	Run( &s, 30 );
 	ENSURE( lpWorld_GetVehicleState( s.world, vehicle ).power == 1.0f );
 	Grenade( &s, (lpPos){ 0.0f, 1.2f, -2.4f }, 12.0f );
-	Run( &s, 1 );
-	ENSURE( s.world->pendingDestroy.count >= 1 ); // the tank went off
-	Run( &s, 60 );
+	Run( &s, 61 );
+	// The tank went off: its own blast consumed every piece of it
+	int tank = 0;
+	for ( int i = 0; i < lpWorld_GetPieceCapacity( s.world ); ++i )
+	{
+		lpPieceInfo info = lpWorld_GetPieceInfo( s.world, i );
+		tank += info.body >= 0 && info.tag == lp_tagFuelTank ? 1 : 0;
+	}
+	ENSURE( tank == 0 );
 	lpVehicleState vs = lpWorld_GetVehicleState( s.world, vehicle );
 	printf( "  after the tank went off: power %.2f, %d wheels on, %d pieces\n", vs.power, vs.attached,
 			lpWorld_GetStats( s.world ).pieceCount );

@@ -113,9 +113,7 @@ static int TestPartDetonatorBlowsOnlyItsPart( void )
 	im.radius = 0.35f;
 	im.energy = 4000.0f;
 	lpWorld_AddImpact( s.world, &im );
-	Run( &s, 1 );
-	ENSURE( s.world->pendingDestroy.count == 1 );
-	Run( &s, 1 );
+	Run( &s, 2 );
 	int tank = CountPieces( &s, 5u, 2, NULL );
 	float frameVolume = 0.0f;
 	int frame = CountPieces( &s, 5u, 0, &frameVolume );
@@ -154,7 +152,9 @@ static int TestObjectDetonatorUnchanged( void )
 // A tank torn off its frame stays volatile, and goes off once: its detonator is shared by every piece made from it
 static int TestTankTornOffStaysVolatile( void )
 {
-	Sim s = CreateSim( -1 );
+	lpWorldDef ld = lpDefaultWorldDef();
+	ld.hitEnergy = 1e12f; // no collision impacts: every impact counted below is a blast
+	Sim s = CreateSimDef( ld, -1 );
 	int body = AddRig( &s, (lpVec3){ 0.0f, 0.8f, 0.0f }, 9u, true );
 	Run( &s, 20 );
 	// Unbolt the tank: break its bonds and let the body split
@@ -176,10 +176,14 @@ static int TestTankTornOffStaysVolatile( void )
 	lpWorld_GetBodyTransform( s.world, tankBody, &xf );
 	lpImpactDef im = Blast( (lpPos){ (float)xf.p.x + 0.8f, (float)xf.p.y, (float)xf.p.z }, 1.2f, 40000.0f, 6.0f );
 	lpWorld_AddImpact( s.world, &im );
-	Run( &s, 1 );
-	ENSURE( s.world->pendingDestroy.count == 1 );
-	Run( &s, 2 );
+	int impacts = 0;
+	for ( int t = 0; t < 120; ++t )
+	{
+		Run( &s, 1 );
+		impacts += lpWorld_GetStats( s.world ).impactsThisStep;
+	}
 	ENSURE( CountPieces( &s, 9u, 2, NULL ) == 0 );
+	ENSURE( impacts == 2 ); // the test's blast, then the tank's: once
 	ENSURE( lpWorld_Validate( s.world ) );
 	DestroySim( &s );
 	return 0;
