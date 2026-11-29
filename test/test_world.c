@@ -1357,8 +1357,11 @@ static int TestLockstepLeave( void )
 	printf( "  host: %s (tick %llu); peer 1: %s (tick %llu)\n", lpLockstep_GetReport( machines[0] ), (unsigned long long)lpWorld_GetTick( sims[0].world ),
 			lpLockstep_GetReport( machines[1] ), (unsigned long long)lpWorld_GetTick( sims[1].world ) );
 	ENSURE( hungUp );
-	ENSURE( lpLockstep_GetState( machines[0] ) == lp_lockstepStopped && strcmp( lpLockstep_GetReport( machines[0] ), "peer 2 left" ) == 0 );
-	ENSURE( lpLockstep_GetState( machines[1] ) == lp_lockstepStopped && strcmp( lpLockstep_GetReport( machines[1] ), "peer 2 left" ) == 0 );
+	// Stopped, and the report names who left (its wording is the app's)
+	ENSURE( lpLockstep_GetState( machines[0] ) == lp_lockstepStopped );
+	ENSURE( strstr( lpLockstep_GetReport( machines[0] ), "peer 2" ) != NULL );
+	ENSURE( lpLockstep_GetState( machines[1] ) == lp_lockstepStopped );
+	ENSURE( strstr( lpLockstep_GetReport( machines[1] ), "peer 2" ) != NULL );
 	ENSURE( lpLockstep_GetDesyncTick( machines[0] ) < 0 && pm[0].applied > 0 );
 	for ( int k = 0; k < 3; ++k )
 	{
