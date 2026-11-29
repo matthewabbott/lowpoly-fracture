@@ -149,7 +149,7 @@ jobs:
         shell: bash
         timeout-minutes: 10
         run: |
-          python3 tools/check-fractures.py --preset default --workers 1,8 --strict | tee out/check_fractures.txt
+          python3 tools/check.py --fractures --preset default --strict | tee out/check_fractures.txt
           mkdir -p out/fractures
           cp build/fractures/*.txt build/fractures/*.json out/fractures/
 

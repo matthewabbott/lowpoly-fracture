@@ -109,7 +109,7 @@ multiplayer and golden-hash tests possible. Box3D guarantees it for the physics;
   every bench rung at 1 and 8 workers on Windows (MSVC, clang-cl, ARM64), Linux (gcc, clang, x64 and ARM64) and
   macOS (arm64, and x86_64 under Rosetta 2), plus the x64 binaries under box64 and Prism, diffed per tick against
   Windows MSVC; `lpf_test` on every native leg; a gcc ARM64 leg with contraction on as the positive control; on one
-  leg (Linux x64, clang) `tools/check-fractures.py --strict`, milestone 11a's check that the fracture jobs of four
+  leg (Linux x64, clang) `tools/check.py --fractures --strict`, milestone 11a's check that the fracture jobs of four
   rungs are exact and the same at 1 and 8 workers. The summary fails the run when a leg differs from the reference
   on any row (all but the control, which must differ on every row, and box64 with its default flags), or a leg's
   worker counts disagree: milestone 10's ARM64 split went unnoticed for a day under a summary that only reported.

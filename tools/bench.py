@@ -7,7 +7,6 @@
   python3 tools/bench.py --repeat 3         # best of 3 runs per rung (timings are noisy, about +-10% run to run)
   python3 tools/bench.py --strict-solver    # also exit 3 if a stress solver hash changed (for refactors of the solver)
   python3 tools/bench.py --results DIR --machine potato-pc --commit REV   # lpf_bench --json files run elsewhere
-  python3 tools/bench.py --results DIR --hashes-only --strict-solver      # their hashes only (tools/check.py)
   python3 tools/bench.py --print-commands   # the lpf_bench command line of each rung (to run them elsewhere)
 
 Running the ladder is a timing run (lpftools.timed: the timing lock exclusive, pinned to the big cores, recorded with
@@ -23,7 +22,8 @@ many structures re-solving at once), siege (the 2000-piece keep every 4), track 
 a blast every 30), mech (the hexapod on patrol, a shot at its legs every 30). After a behaviour change a rung's times
 can move because a different amount comes down: compare its pieces and contacts before calling it a regression.
 
-As a module (tools/remote.py, tools/check.py): rungs(), commands(), load_results(), compare(), update().
+As a module (tools/remote.py, tools/check.py): rungs(), commands(), load_results(), compare() (with hashes_only, no
+times: tools/check.py's runs share the machine), update().
 """
 import argparse
 import datetime
@@ -51,7 +51,7 @@ def is_timing(key):
 
 
 def rungs(scenes=SCENES, period=12):
-    """[(rung, scene, period)]: the ladder (tools/check-fractures.py and tools/check.py read it from here)."""
+    """[(rung, scene, period)]: the ladder (tools/check.py reads it from here)."""
     return [(rung, *RUNGS.get(rung, (rung, period))) for rung in scenes]
 
 
@@ -296,10 +296,7 @@ def main():
     p.add_argument('--update', action='store_true')
     p.add_argument('--accept-hashes', action='store_true')
     p.add_argument('--strict-solver', action='store_true')
-    p.add_argument('--hashes-only', action='store_true', help='with --results: no times (runs that shared the machine)')
     a = p.parse_args()
-    if a.hashes_only and (a.update or not a.results):
-        sys.exit('--hashes-only is for --results without --update')
     scenes = [s for s in a.scenes.split(',') if s]
     if a.print_commands:
         for rung, args in commands(scenes, a.workers, a.ticks, a.period):
@@ -316,8 +313,7 @@ def main():
             current = run_ladder(exe, scenes, a.workers, a.ticks, a.period, a.repeat,
                                  os.path.join(lpftools.ROOT, 'build', 'bench'))
         host = {'pinned': lpftools.cores_text(cores)}
-    code = compare(current, a.machine, a.ticks, a.period, a.strict_solver, a.accept_hashes, host=host,
-                   hashes_only=a.hashes_only)
+    code = compare(current, a.machine, a.ticks, a.period, a.strict_solver, a.accept_hashes, host=host)
     if a.update:
         if code:
             print('nothing written')

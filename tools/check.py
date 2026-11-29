@@ -6,9 +6,12 @@
   python3 tools/check.py --full --commit REV   # REV in the kept worktree build/check/wt: the main tree stays editable
   python3 tools/check.py --full --potato       # and tools/remote.py test potato-pc at the same commit, alongside
   python3 tools/check.py --stats               # each stage's median seconds over the recent runs
+  python3 tools/check.py --fractures [--record] [--strict]   # the fracture check alone on keep, barrage, siege and
+                                               # town (built binaries; --rungs, --growth CASES, --out DIR, --preset)
+  python3 tools/check.py --fractures --all --strict          # 11a's exit check: every rung, S5's script, --growth
 
 fast: gcc-release built; every test ctest knows run as jobs of the pool; the ladder's twelve rungs (tools/bench.py) at
-workers 1 and 8 with --check-fractures --strict (tools/check-fractures.py), and their 24 state and solver hashes
+workers 1 and 8 with --check-fractures --strict (the fracture check), and their 24 state and solver hashes
 against bench/hashes.json from those same runs (the fracture hook cannot change the simulation).
 --full adds clang-release, gcc-portable, gcc-asan and gcc-assert, every test on each; the fracture check on gcc and
 clang (the rungs, S5's script and the twelve --growth cases, each worker count a process of its own, their digests
@@ -24,7 +27,9 @@ build/metrics/check.jsonl (and $LPF_METRICS_DIR/check.jsonl when set). --fail-st
 holds TEXT (the check's own test).
 """
 import argparse
+import contextlib
 import datetime
+import io
 import json
 import os
 import re
@@ -50,15 +55,23 @@ SCRIPTED = ['walls', 'keep', 'lumber']  # check-determinism.py's scenes, each wi
 DEFAULT_SECONDS = {'growth': 13.0, 'rung': 4.0, 'test': 3.0, 'determinism': 2.0, 'replay': 0.5}
 
 bench = lpftools.tool('bench')
-cfr = lpftools.tool('check-fractures')
+
+# The fracture check's rungs: rung: (scene, a blast every so many ticks, a script or None): the ladder's, and S5's
+RUNGS: dict[str, tuple[str, int, str | None]] = {rung: (scene, period, None) for rung, scene, period in bench.rungs()}
+RUNGS['s5'] = ('tower', 0, 'scripts/tower_topple.txt')
+# lpf_bench --growth cases: material:x,y,z, hit radius,energy (bench/growth.h); glass since the radial pattern once
+# lost slivers there
+GROWTH = [(block, hit) for block in ('stone:6,3,3', 'plaster:3,2.8,0.3', 'brick:3,2.8,0.3', 'wood:7,0.2,0.8',
+                                     'concrete:7,0.2,6', 'glass:3,2.8,0.3') for hit in ('0.6,14000', '1.3,70000')]
+TIMES = ('jobCpuMs', 'validateMs')  # the fracture counts that differ between worker counts
 
 
 class Job:
     """A command (or a function run here) with its inputs, its log and what its output must show."""
 
     def __init__(self, name, group, cmd=None, fn=None, deps=(), weight=1, verdict=None, on_done=None, cwd=ROOT,
-                 log=None):
-        self.name, self.group, self.cmd, self.fn = name, group, cmd, fn
+                 log=None, codes=(0,)):
+        self.name, self.group, self.cmd, self.fn, self.codes = name, group, cmd, fn, codes
         self.deps, self.weight, self.verdict, self.on_done, self.cwd, self.log = list(deps), weight, verdict, on_done, \
             cwd, log
         self.proc = None
@@ -71,7 +84,7 @@ class Job:
 class Check:
     def __init__(self, a, run_dir, commit, dirty):
         self.a, self.run_dir, self.commit, self.dirty = a, run_dir, commit, dirty
-        self.tier = 'full' if a.full else 'fast'
+        self.tier = 'fractures' if a.fractures else 'full' if a.full else 'fast'
         self.jobs = {}  # name -> Job, in the order added
         self.groups = {}  # group -> [names]
         self.printed = set()
@@ -101,42 +114,31 @@ class Check:
         return os.path.join(d, *parts)
 
     def plan(self):
+        if self.a.fractures:
+            a = self.a
+            for rung in a.rungs:
+                with contextlib.suppress(OSError):
+                    os.remove(os.path.join(a.out, f'{rung}.json'))
+            self.add_fractures(a.preset, a.out, a.rungs, a.growth, a.workers, a.strict, a.record, [])
+            return
         presets = FULL_PRESETS if self.a.full else FAST_PRESETS
         for p in presets:
             self.add(Job(f'build {p}', 'build', [sys.executable, 'tools/build.py', '--preset', p], weight=0,
                          on_done=self.add_tests(p), log=self.path(p, 'build.log')))
         self.add(Job('rung-list', 'rung list', fn=rung_list_same))
         compilers = ['gcc-release', 'clang-release'] if self.a.full else ['gcc-release']
-        rungs = list(cfr.RUNGS) if self.a.full else list(bench.SCENES)
+        rungs = list(RUNGS) if self.a.full else list(bench.SCENES)
         for p in compilers:
-            group = f'fractures {p}'
             out = self.path(p, 'fractures')
-            record = self.a.full and p == 'gcc-release'
-            for rung in rungs:
-                cmd = [sys.executable, 'tools/check-fractures.py', '--preset', p, '--out', out, '--rungs', rung,
-                       '--strict'] + (['--record'] if record else [])
-                self.add(Job(f'rung {p} {rung}', group, cmd, deps=[f'build {p}'], log=self.path(p, f'rung-{rung}.log')))
-            ladder = [f'rung {p} {r}' for r in bench.SCENES]
-            self.add(Job(f'hashes {p}', f'hashes {p}',
-                         [sys.executable, 'tools/bench.py', '--results', out, '--hashes-only', '--strict-solver'],
-                         deps=ladder, verdict=self.hashes_verdict(p), log=self.path(p, 'hashes.log')))
-            if not self.a.full:
-                continue
-            for k in range(len(cfr.GROWTH)):
-                names = []
-                for w in (1, 8):
-                    name = f'growth {p} {k} w{w}'
-                    cmd = [sys.executable, 'tools/check-fractures.py', '--preset', p, '--out',
-                           os.path.join(out, f'w{w}'), '--rungs', '', '--growth', str(k), '--workers', str(w),
-                           '--strict']
-                    self.add(Job(name, group, cmd, deps=[f'build {p}'], log=self.path(p, f'growth-{k}-w{w}.log')))
-                    names.append(name)
-                self.add(Job(f'growth-same {p} {k}', group, fn=growth_same(out, k), deps=names))
+            growth = range(len(GROWTH)) if self.a.full else []
+            self.add_fractures(p, out, rungs, growth, '1,8', True, self.a.full and p == 'gcc-release', [f'build {p}'])
+            self.add(Job(f'hashes {p}', f'hashes {p}', fn=self.hashes(p, out),
+                         deps=[f'rung {p} {r}' for r in bench.SCENES]))
         if not self.a.full:
             return
         rec = self.path('gcc-release', 'fractures')
         for p in ('clang-release', 'gcc-portable'):
-            for rung in cfr.RUNGS:
+            for rung in RUNGS:
                 self.add(Job(f'replay {p} {rung}', f'replay {p}',
                              [lpftools.binary(p, 'lpf_bench'), '--replay-fractures', os.path.join(rec, f'{rung}.lpfr')],
                              deps=[f'build {p}', f'rung gcc-release {rung}'], verdict=replay_verdict,
@@ -177,17 +179,46 @@ class Check:
                              log=self.path(preset, f'test-{t["name"]}.log')))
         return add
 
-    def hashes_verdict(self, preset):
-        want = 2 * len(bench.SCENES)
+    def add_fractures(self, preset, out, rungs, growth, workers, strict, record, deps):
+        """The fracture check: each rung's lpf_bench --check-fractures (every job validated; exit 2 or 6 when worker
+        counts differ, 5 on an exactness violation, which only strict fails), and each --growth case at each worker
+        count in a process of its own, their jobs compared."""
+        exe = lpftools.binary(preset, 'lpf_bench')
+        group = f'fractures {preset}'
+        for rung in rungs:
+            scene, period, script = RUNGS.get(rung, (rung, 12, None))
+            cmd = [exe, '--scene', scene, '--period', str(period), '--ticks', str(self.a.ticks), '--workers', workers,
+                   '--check-fractures', '--json', os.path.join(out, f'{rung}.json')]
+            cmd += ['--script', os.path.join(ROOT, script)] if script else []
+            cmd += ['--record-fractures', os.path.join(out, f'{rung}.lpfr')] if record else []
+            self.add(Job(f'rung {preset} {rung}', group, cmd, deps=deps, verdict=rung_verdict(out, rung, strict),
+                         log=os.path.join(out, f'{rung}.txt'), codes=(0,) if strict else (0, 5)))
+        for k in growth:
+            names = []
+            for w in workers.split(','):
+                names.append(f'growth {preset} {k} w{w}')
+                cmd = [exe, '--growth', GROWTH[k][0], '--hit', GROWTH[k][1], '--workers', w, '--check-fractures']
+                self.add(Job(names[-1], group, cmd, deps=deps, verdict=growth_verdict(k),
+                             log=os.path.join(out, f'w{w}', f'growth{k}.txt')))
+            self.add(Job(f'growth-same {preset} {k}', group, fn=growth_same(out, k, workers), deps=names))
 
-        def verdict(job):
-            text = read_text(job.log)
-            if text is None:
-                return 'no log'
-            same = sum(1 for line in text.splitlines() if re.search(r' same$', line))
+    def hashes(self, preset, out):
+        """The rungs' 24 state and solver hashes against bench/hashes.json (tools/bench.py's comparison), from the
+        fracture check's own runs: its hook cannot change the simulation."""
+        def check():
+            text = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(text):
+                    bench.compare(bench.load_results(out), 'none', 600, 12, strict_solver=True, hashes_only=True)
+            except SystemExit:
+                pass
+            with open(self.path(preset, 'hashes.log'), 'w') as f:
+                f.write(text.getvalue())
+            same = sum(1 for line in text.getvalue().splitlines() if line.endswith(' same'))
             self.hash_counts[preset] = same
-            return None if same == want else f'{same} of {want} hashes same'
-        return verdict
+            want = 2 * len(bench.SCENES)
+            return None if same == want else f'{same} of {want} hashes same; log {preset}/hashes.log'
+        return check
 
     # --- running them --------------------------------------------------------------------------------------------
 
@@ -229,7 +260,7 @@ class Check:
                     running.remove(job)
                     job.log_file.close()
                     code = job.proc.returncode
-                    problem = None if code == 0 else f'exit {code}'
+                    problem = None if code in job.codes else f'exit {code}'
                     if problem is None and job.verdict is not None:
                         try:
                             problem = job.verdict(job)
@@ -323,24 +354,45 @@ def replay_verdict(job):
     return None
 
 
-def growth_same(out, k):
-    """The two worker counts' runs of --growth case k made the same jobs: the same digest of every job and the same
-    'checked:' line (lpf_bench --growth compares them itself when one process runs both)."""
+def rung_verdict(out, rung, strict):
+    """After lpf_bench's own verdict: the counts the same at every worker count, every cell that needs a physics hull
+    given a valid one, and with strict no hull reduced."""
+    def verdict(job):
+        with open(os.path.join(out, f'{rung}.json')) as f:
+            runs = json.load(f)['runs']
+        counts = {json.dumps({k: v for k, v in r['fractures'].items() if k not in TIMES}, sort_keys=True) for r in runs}
+        if len(counts) != 1:
+            return 'COUNTS DIFFER between worker counts'
+        for r in runs:
+            h = r['fractures'].get('hulls', {})
+            if h.get('none', 0) > 0 or h.get('invalid', 0) > 0:
+                return (f"HULLS at {r['workers']} workers: {h.get('none', 0)} cells without one, "
+                        f"{h.get('invalid', 0)} invalid")
+            if strict and h.get('reduced', 0) > 0:
+                return f"REDUCED HULLS at {r['workers']} workers: {h['reduced']} ({h.get('reducedLoss', 0.0):.3g} m^3)"
+        return None
+    return verdict
+
+
+def growth_lines(text):
+    """A --growth run's digest of every job and its 'checked:' line, or None."""
+    lines = (text or '').splitlines()
+    digests = [line.split()[-1] for line in lines if 'digest of every job' in line]
+    checked = [line.strip() for line in lines if line.strip().startswith('checked:')]
+    return (digests[0], checked[0]) if len(digests) == 1 and len(checked) == 1 else None
+
+
+def growth_verdict(k):
+    return lambda job: None if growth_lines(read_text(job.log)) else f'case {k}: no digest or checked line'
+
+
+def growth_same(out, k, workers):
+    """Every worker count's run of --growth case k made the same jobs: the same digest of every job and the same
+    'checked:' line (lpf_bench --growth compares them itself when one process runs them all)."""
     def check():
-        seen = []
-        for w in (1, 8):
-            text = read_text(os.path.join(out, f'w{w}', f'growth{k}.txt'))
-            if text is None:
-                return f'case {k}: no output at w{w}'
-            lines = text.splitlines()
-            digests = [line.split()[-1] for line in lines if 'digest of every job' in line]
-            checked = [line.strip() for line in lines if line.strip().startswith('checked:')]
-            if len(digests) != 1 or len(checked) != 1:
-                return f'case {k} ({cfr.GROWTH[k][0]} hit {cfr.GROWTH[k][1]}): no digest or checked line at w{w}'
-            seen.append((digests[0], checked[0]))
-        if seen[0] != seen[1]:
-            return (f'NONDETERMINISTIC: case {k} ({cfr.GROWTH[k][0]} hit {cfr.GROWTH[k][1]}): workers 1 and 8 differ: '
-                    f'digest {seen[0][0]} vs {seen[1][0]}' + ('' if seen[0][1] == seen[1][1] else ', checked differs'))
+        seen = [growth_lines(read_text(os.path.join(out, f'w{w}', f'growth{k}.txt'))) for w in workers.split(',')]
+        if len(set(seen)) != 1:
+            return f'NONDETERMINISTIC: case {k} ({GROWTH[k][0]} hit {GROWTH[k][1]}): worker counts differ: {seen}'
         return None
     return check
 
@@ -355,6 +407,78 @@ def rung_list_same():
     ladder = [tuple(s.split(':')) for s in m.group(1).replace('\\\n', ' ').split()]
     ours = [(r, s, str(p)) for r, s, p in bench.rungs()]
     return None if ladder == ours else f'ladder.sh has {ladder}, tools/bench.py {ours}'
+
+
+def fracture_tables(out, rungs, growth, workers):
+    """--fractures: what the jobs did, what the checks found and the jobs' physics hulls, a row a rung and worker
+    count, from the runs' JSON; then a line a --growth case."""
+    results = []
+    for rung in rungs:
+        with contextlib.suppress(OSError, ValueError, KeyError), open(os.path.join(out, f'{rung}.json')) as f:
+            results.append((rung, json.load(f)['runs']))
+    print()
+    print('what the jobs did (clips: every one exact; fails: clips or planes not made; merges: tried/accepted; hulls: '
+          "the merge's exact")
+    print(' hulls; bonds: by tag/by contact; hullX: cells whose hull failed and their volume in m^3, lost by no rule '
+          '(must be 0),')
+    print(' then cells under 0.1 mm, dust by rule)')
+    row = '{:<8} {:>2} | {:>6} {:>7} | {:>8} {:>5} | {:<13} {:>6} | {:<13} {:<7} {:<11} | {}'
+    print(row.format('rung', 'w', 'jobs', 'cells', 'clips', 'fails', 'merges', 'hulls', 'bonds', 'hullX', 'chips',
+                     'hash'))
+    for rung, runs in results:
+        for run in runs:
+            f = run['fractures']
+            thin = f.get('hullFailsThin', 0)
+            print(row.format(rung, run['workers'], f['jobs'], f['outputCells'], f['exactClips'], f['failureCount'],
+                             f"{f['mergeTried']}/{f['mergeAccepted']}", f['mergeHulls'],
+                             f"{f['bondsByTag']}/{f['bondsByContact']}",
+                             f"{f['hullFailsOther']} ({f.get('hullFailVolume', 0.0):.3g}) {thin}",
+                             f"{f['ghostsChipped']}->{f['chipsMade']}", run['hash']))
+    print()
+    print('what the checks found (violations; siblings: exact/covered/near/unmatched; census of the cells out)')
+    row = '{:<8} {:>2} | {:>6} | {:<16} {:<18} {:<23} {:<14} {:<14} {:<9} | {:<8} {:<9} {}'
+    print(row.format('rung', 'w', 'viol', 'tiling (n, max)', 'overlap (n, m^3)', 'siblings', 'invalid', 'contain',
+                     'chips', 'max |x|', 'min edge', 'close'))
+    for rung, runs in results:
+        for run in runs:
+            f = run['fractures']
+            c = f['census']
+            print(row.format(rung, run['workers'], f['violations'],
+                             f"{f['tilingViolations']} {f['tilingMaxError']:.2g}",
+                             f"{f['overlapViolations']} {f['overlapMax']:.2g}",
+                             f"{f['siblingExact']}/{f['siblingCovered']}/{f['siblingNear']}/{f['siblingUnmatched']}",
+                             f"{f['invalidCells']} {f['maxConvexExcess']:.2g}",
+                             f"{f['containViolations']} {f['maxContainExcess']:.2g}",
+                             f"{f['chipViolations']}/{f['chipSets']}", f"{c['maxCoordinate']:.2f}",
+                             f"{c['minEdge']:.3g}", c['closePairs']))
+    print()
+    print("the jobs' physics hulls (cells that need one: from their faces/of them welded/reduced/none/invalid;")
+    print(' red. m^3: what the reduced hulls leave out (expected 0, --strict fails on one); mm: a face\'s vertex off '
+          'its plane, a hull')
+    print(' vertex outside a plane, a cell vertex outside the hull; the hull\'s volume against the cell\'s)')
+    row = '{:<8} {:>2} | {:>6} | {:<26} {:>9} {:>9} | {:>9} {:>9} {:>9} | {}'
+    print(row.format('rung', 'w', 'cells', 'faces/weld/red/none/inv', 'red. m^3', 'max edges', 'off plane',
+                     'outside', 'cut', 'volume off'))
+    for rung, runs in results:
+        for run in runs:
+            h = run['fractures'].get('hulls')
+            if h is None:
+                continue
+            print(row.format(rung, run['workers'], h['cells'],
+                             f"{h['faces']}/{h['welded']}/{h['reduced']}/{h['none']}/{h['invalid']}",
+                             f"{h.get('reducedLoss', 0.0):.3g}", h['maxEdges'],
+                             f"{1000.0 * h['maxOffPlane']:.4f}", f"{1000.0 * h['maxOutside']:.4f}",
+                             f"{1000.0 * h['maxCut']:.4f}", f"{h['maxVolumeOff']:.2g}"))
+    for k in growth:
+        text = read_text(os.path.join(out, f'w{workers.split(",")[0]}', f'growth{k}.txt')) or ''
+        found = growth_lines(text)
+        forms = re.search(r'(\d+) of more than (\d+) edges in their exact form.*the largest physics hull (\d+) edges',
+                          text)
+        edges = (f'{forms.group(1)} exact forms of more than {forms.group(2)} edges, the largest hull '
+                 f'{forms.group(3)} edges') if forms else 'no edge counts'
+        print(f"  growth {GROWTH[k][0]} hit {GROWTH[k][1]}: {found[1] if found else 'nothing checked'}; {edges}; "
+              f"digest {found[0] if found else '-'}")
+    print(f"\nJSON and lpf_bench's own output: {out}/<rung>.json, <rung>.txt, w<workers>/growth<case>.txt")
 
 
 # --- records --------------------------------------------------------------------------------------------------------
@@ -485,6 +609,17 @@ def main():
     p.add_argument('--stats', action='store_true', help="each stage's median over the recent runs")
     p.add_argument('--runs', type=int, default=10, help='for --stats: how many recent runs')
     p.add_argument('--fail-stage', metavar='TEXT', help='make every job whose name holds TEXT fail (a test of this)')
+    f = p.add_argument_group('the fracture check alone (--fractures)')
+    f.add_argument('--fractures', action='store_true', help='lpf_bench --check-fractures on rungs, no builds')
+    f.add_argument('--rungs', default='keep,barrage,siege,town')
+    f.add_argument('--all', action='store_true', help="every rung of the ladder, S5's script and every --growth case")
+    f.add_argument('--growth', metavar='CASES', default='', help="'all', or indices into GROWTH (0-11)")
+    f.add_argument('--record', action='store_true', help='also write <out>/<rung>.lpfr')
+    f.add_argument('--strict', action='store_true', help='fail on an exactness violation or a reduced hull')
+    f.add_argument('--out', metavar='DIR', default=os.path.join(ROOT, 'build', 'fractures'))
+    f.add_argument('--workers', default='1,8')
+    f.add_argument('--ticks', type=int, default=600)
+    f.add_argument('--preset', default=lpftools.default_preset())
     a = p.parse_args()
     if a.stats:
         return stats(a.runs)
@@ -494,6 +629,17 @@ def main():
         return in_worktree(a)
     if a.pool < 1:
         sys.exit('--pool must be at least 1')
+    if a.fractures:
+        lpftools.need_binary(a.preset, 'lpf_bench')
+        a.out = os.path.abspath(a.out)
+        a.rungs = list(RUNGS) if a.all else [r for r in a.rungs.split(',') if r]
+        try:
+            all_cases = a.all or a.growth == 'all'
+            a.growth = range(len(GROWTH)) if all_cases else [int(k) for k in a.growth.split(',') if k]
+        except ValueError:
+            a.growth = [-1]
+        if any(not 0 <= k < len(GROWTH) for k in a.growth):
+            sys.exit(f"--growth: 'all' or cases 0 to {len(GROWTH) - 1}")
 
     sha = lpftools.git('rev-parse', '--short', 'HEAD').strip()
     dirty = bool(lpftools.git('status', '--porcelain', '--untracked-files=no').strip())
@@ -501,7 +647,7 @@ def main():
     prune_runs()
     run_dir = os.path.join(CHECK_DIR, datetime.datetime.now().strftime('%Y%m%d-%H%M%S') + '-' + sha)
     make_dir(run_dir)
-    tier = 'full' if a.full else 'fast'
+    tier = 'fractures' if a.fractures else 'full' if a.full else 'fast'
     print(f'check {commit} {tier}, pool {a.pool}: logs in {os.path.relpath(run_dir, MAIN)}', flush=True)
     if a.potato and dirty:
         print(f'  note: potato-pc tests the commit {sha}, not the work tree\'s changes', flush=True)
@@ -518,6 +664,10 @@ def main():
                   'commit': commit, 'dirty': dirty, 'tier': tier, 'stage': 'total', 'group': 'total', 'start': 0.0,
                   'seconds': round(wall, 2), 'cpu': round(cpu, 1), 'exit': 1 if bad else 0, 'ok': not bad,
                   'load': round(os.getloadavg()[0], 2), 'pool': a.pool})
+    if a.fractures:
+        fracture_tables(a.out, a.rungs, a.growth, a.workers)
+        print(f'check {commit} {tier}: {"FAILED" if bad else "ok"}, {len(jobs)} jobs; {wall:.0f} s')
+        return 1 if bad else 0
     hashes = ', '.join(f'{n} {p.split("-")[0]}' for p, n in check.hash_counts.items())
     want = 2 * len(bench.SCENES)
     same = (f'{want} hashes same' if check.hash_counts and all(n == want for n in check.hash_counts.values())

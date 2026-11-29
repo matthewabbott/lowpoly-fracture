@@ -755,7 +755,7 @@ answer to the merge's overlap at birth, an owner question. Mass and inertia are 
 2.2e-5 of the exact cells'; milestone 12 weighs the cells). On the way the milestone also took fracture under load
 (the first 16 jobs of a step in full, the rest by cheap rules), the masonry fix and a bound on merged pieces.
 
-Exit: recorded blasts fracture exactly. Met: `tools/check-fractures.py --all --strict` (the twelve rungs, S5's
+Exit: recorded blasts fracture exactly. Met: `tools/check.py --fractures --all --strict` (the twelve rungs, S5's
 script and blocks broken for ten generations in five materials, at 1 and 8 workers: no violation, every hull from
 its cell's faces), recorded jobs replaying to their digests across compilers and machines, and the four-rung check
 in the CI.
