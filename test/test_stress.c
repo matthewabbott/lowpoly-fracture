@@ -1047,10 +1047,10 @@ static const KeepFire lp_heavyFire = { 12, 0, 360, -1.0f }; // 30 grenades
 static void FireGrenadeAt( lpWorld* w, int shot, float side )
 {
 	uint64_t h = lpMix64( 0x5EC7ull + (uint64_t)shot );
-	float u0 = (float)( h & 0xFFFF ) / 65535.0f, u1 = (float)( ( h >> 16 ) & 0xFFFF ) / 65535.0f;
-	float u2 = (float)( ( h >> 32 ) & 0xFFFF ) / 65535.0f;
-	lpVec3 origin = { 8.0f * ( u0 - 0.5f ), 1.8f, 14.0f };
-	lpVec3 target = { side * ( 1.5f + 5.0f * u1 ), 0.3f + 3.2f * u2, -2.5f };
+	float across = (float)( h & 0xFFFF ) / 65535.0f, spread = (float)( ( h >> 16 ) & 0xFFFF ) / 65535.0f;
+	float rise = (float)( ( h >> 32 ) & 0xFFFF ) / 65535.0f;
+	lpVec3 origin = { 8.0f * ( across - 0.5f ), 1.8f, 14.0f };
+	lpVec3 target = { side * ( 1.5f + 5.0f * spread ), 0.3f + 3.2f * rise, -2.5f };
 	lpCommand c = { 0 };
 	c.kind = lp_commandImpact;
 	c.tick = (int64_t)lpWorld_GetTick( w );
@@ -1104,12 +1104,12 @@ static FireRun KeepUnderFire( lpWorldDef def, KeepFire fire )
 	return r;
 }
 
-static void PrintFireRun( const char* name, FireRun r )
+static void PrintFireRun( const char* name, FireRun run )
 {
 	printf( "  %s: %d judged (%d under fire, at most %d steps apart), %d audits; provisional %d after the fire, %d at "
 			"the end; keep %.1f m^3\n",
-			name, r.judged, r.judgedUnderFire, r.gap, r.audits, r.provisionalAfterFire, r.provisionalAtEnd,
-			(double)r.volume );
+			name, run.judged, run.judgedUnderFire, run.gap, run.audits, run.provisionalAfterFire, run.provisionalAtEnd,
+			(double)run.volume );
 }
 
 // Under sustained fire the keep is judged (each shot restarts its solve), on its reduced system with the whole step's

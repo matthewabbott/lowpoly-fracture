@@ -387,16 +387,16 @@ static StraightWalk WalkStraight( float z, float yaw, int settle )
 	Walk( &s, rig, go, 120 ); // up to speed
 	lpVec3 f = lpWorld_GetRigState( s.world, rig ).forward;
 	lpVec3 heading = lpNormalize( (lpVec3){ f.x, 0.0f, f.z } );
-	StraightWalk r = { 0 };
-	r.walk = Walk( &s, rig, go, 600 );
-	lpVec3 d = lpSub( r.walk.end, r.walk.start );
-	r.distance = d.x * heading.x + d.z * heading.z;
-	r.lateral = fabsf( d.x * heading.z - d.z * heading.x );
-	r.speed = r.distance / 10.0f;
-	r.top = s.world->rigs.data[rig].def.gait.maxSpeed;
-	r.able = lpWorld_GetRigState( s.world, rig ).able;
+	StraightWalk run = { 0 };
+	run.walk = Walk( &s, rig, go, 600 );
+	lpVec3 d = lpSub( run.walk.end, run.walk.start );
+	run.distance = d.x * heading.x + d.z * heading.z;
+	run.lateral = fabsf( d.x * heading.z - d.z * heading.x );
+	run.speed = run.distance / 10.0f;
+	run.top = s.world->rigs.data[rig].def.gait.maxSpeed;
+	run.able = lpWorld_GetRigState( s.world, rig ).able;
 	DestroySim( &s );
-	return r;
+	return run;
 }
 
 // Forward at full speed on flat ground: it keeps most of its top speed, straight (sideways off the heading it had at
@@ -440,7 +440,7 @@ static FootCastRun WalkTwo( int cap )
 		rigs[k] = lpAddHexapod( s.world, (lpVec3){ k == 0 ? -4.0f : 4.0f, 0.0f, -12.0f }, 0.0f, 0 );
 	}
 	Run( &s, 30 );
-	FootCastRun r = { 0 };
+	FootCastRun run = { 0 };
 	for ( int k = 0; k < 2; ++k )
 	{
 		lpWorld_SetRigControl( s.world, rigs[k], &go );
@@ -449,22 +449,22 @@ static FootCastRun WalkTwo( int cap )
 	for ( int t = 0; t < 480; ++t )
 	{
 		Run( &s, 1 );
-		r.mostCasts = lpMaxInt( r.mostCasts, lpWorld_GetStats( s.world ).footCasts );
+		run.mostCasts = lpMaxInt( run.mostCasts, lpWorld_GetStats( s.world ).footCasts );
 		for ( int k = 0; k < 2; ++k )
 		{
-			r.worstTilt = fmaxf( r.worstTilt, Tilt( lpWorld_GetRigState( s.world, rigs[k] ).up ) );
+			run.worstTilt = fmaxf( run.worstTilt, Tilt( lpWorld_GetRigState( s.world, rigs[k] ).up ) );
 		}
 	}
-	r.slowest = 1e9f;
+	run.slowest = 1e9f;
 	for ( int k = 0; k < 2; ++k )
 	{
 		lpRigState st = lpWorld_GetRigState( s.world, rigs[k] );
-		r.slowest = fminf( r.slowest, (float)( st.position.z - start[k].z ) );
-		r.able += st.able;
+		run.slowest = fminf( run.slowest, (float)( st.position.z - start[k].z ) );
+		run.able += st.able;
 	}
-	r.valid = lpWorld_Validate( s.world );
+	run.valid = lpWorld_Validate( s.world );
 	DestroySim( &s );
-	return r;
+	return run;
 }
 
 // maxFootCastsPerStep caps a step's foothold casts; a foot not cast lands where it was planned (lpf.h): on flat

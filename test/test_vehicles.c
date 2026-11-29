@@ -628,29 +628,29 @@ static CastRun DriveFourCars( int cap )
 		Drive( &s, cars[i].vehicle, 0.5f, 0.0f, 0.0f, false );
 		lpWorld_GetBodyTransform( s.world, cars[i].body, start + i );
 	}
-	CastRun r = { 0 };
+	CastRun run = { 0 };
 	for ( int t = 0; t < 150; ++t )
 	{
 		Run( &s, 1 );
-		r.mostCasts = lpMaxInt( r.mostCasts, lpWorld_GetStats( s.world ).wheelCasts );
+		run.mostCasts = lpMaxInt( run.mostCasts, lpWorld_GetStats( s.world ).wheelCasts );
 		for ( int i = 0; i < 4; ++i )
 		{
 			lpWorldTransform xf;
 			lpWorld_GetBodyTransform( s.world, cars[i].body, &xf );
-			r.worstTilt = fmaxf( r.worstTilt, 1.0f - lpRotateVector( xf.q, (lpVec3){ 0.0f, 1.0f, 0.0f } ).y );
+			run.worstTilt = fmaxf( run.worstTilt, 1.0f - lpRotateVector( xf.q, (lpVec3){ 0.0f, 1.0f, 0.0f } ).y );
 		}
 	}
-	r.slowest = 1e9f;
+	run.slowest = 1e9f;
 	for ( int i = 0; i < 4; ++i )
 	{
 		lpWorldTransform xf;
 		lpWorld_GetBodyTransform( s.world, cars[i].body, &xf );
-		r.slowest = fminf( r.slowest, lpLength( lpSubPos( xf.p, start[i].p ) ) );
-		r.attached += lpWorld_GetVehicleState( s.world, cars[i].vehicle ).attached;
+		run.slowest = fminf( run.slowest, lpLength( lpSubPos( xf.p, start[i].p ) ) );
+		run.attached += lpWorld_GetVehicleState( s.world, cars[i].vehicle ).attached;
 	}
-	r.valid = lpWorld_Validate( s.world );
+	run.valid = lpWorld_Validate( s.world );
 	DestroySim( &s );
-	return r;
+	return run;
 }
 
 // maxWheelCastsPerStep caps a step's suspension casts; a wheel not cast keeps its last contact, and over the cap every

@@ -1662,21 +1662,22 @@ static int TestContraptionOnTime( void )
 // A script's tool line is the command lpScriptToolCommand makes of that tool, origin and aim
 static bool SameAsTool( const lpCommand* c, int tool, lpVec3 origin, lpVec3 dir )
 {
-	lpCommand t = lpScriptToolCommand( tool, origin, dir );
-	if ( c->kind != t.kind )
+	lpCommand cmd = lpScriptToolCommand( tool, origin, dir );
+	if ( c->kind != cmd.kind )
 	{
 		return false;
 	}
 	if ( c->kind == lp_commandSpawn )
 	{
-		return c->spawn.templateIndex == t.spawn.templateIndex &&
-			   memcmp( &c->spawn.transform, &t.spawn.transform, sizeof( lpTransform ) ) == 0 &&
-			   memcmp( &c->spawn.linearVelocity, &t.spawn.linearVelocity, sizeof( lpVec3 ) ) == 0 &&
-			   memcmp( &c->spawn.angularVelocity, &t.spawn.angularVelocity, sizeof( lpVec3 ) ) == 0;
+		return c->spawn.templateIndex == cmd.spawn.templateIndex &&
+			   memcmp( &c->spawn.transform, &cmd.spawn.transform, sizeof( lpTransform ) ) == 0 &&
+			   memcmp( &c->spawn.linearVelocity, &cmd.spawn.linearVelocity, sizeof( lpVec3 ) ) == 0 &&
+			   memcmp( &c->spawn.angularVelocity, &cmd.spawn.angularVelocity, sizeof( lpVec3 ) ) == 0;
 	}
 	const lpImpactDef* a = &c->impact.def;
-	const lpImpactDef* b = &t.impact.def;
-	return memcmp( &c->impact.origin, &t.impact.origin, sizeof( lpPos ) ) == 0 && c->impact.range == t.impact.range &&
+	const lpImpactDef* b = &cmd.impact.def;
+	return memcmp( &c->impact.origin, &cmd.impact.origin, sizeof( lpPos ) ) == 0 &&
+		   c->impact.range == cmd.impact.range &&
 		   memcmp( &a->direction, &b->direction, sizeof( lpVec3 ) ) == 0 && a->radius == b->radius &&
 		   a->energy == b->energy && a->impulse == b->impulse && a->explosion == b->explosion;
 }

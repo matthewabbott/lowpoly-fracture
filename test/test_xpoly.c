@@ -345,8 +345,9 @@ static int CheckHalf( const lpXPoly* in, const lpIPlane* plane, const lpXPoly* h
 		bool found = false;
 		for ( int g = 0; g < half->faceCount - 1 && found == false; ++g )
 		{
-			const lpXFace* h = half->faces + g;
-			found = lpIPlane_Equal( &h->plane, &face->plane ) && h->material == face->material && h->tag == face->tag;
+			const lpXFace* halfFace = half->faces + g;
+			found = lpIPlane_Equal( &halfFace->plane, &face->plane ) && halfFace->material == face->material &&
+					halfFace->tag == face->tag;
 		}
 		ENSURE( found );
 	}

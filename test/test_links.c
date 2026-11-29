@@ -535,20 +535,20 @@ static DeferredRun GrenadeByARope( int jobs, bool* valid )
 	lpLinkDef def = LinkAt( lp_linkRope, postA, postB, (lpPos){ -2.0f, 1.0f, 0.4f } );
 	def.anchorB = (lpPos){ 2.0f, 1.0f, 0.4f };
 	lpImpactDef im = Blast( (lpPos){ 0.0f, 0.3f, 0.0f }, 1.4f, 80000.0f, 12.0f );
-	DeferredRun r = { 0 };
-	r.def = def;
+	DeferredRun run = { 0 };
+	run.def = def;
 	int rope = lpCreateLink( s.world, &def );
 	lpWorld_AddImpact( s.world, &im );
 	*valid = rope >= 0;
 	for ( int tick = 0; tick < 6; ++tick )
 	{
 		Run( &s, 1 );
-		r.deferred += lpWorld_GetStats( s.world ).deferredJobs;
+		run.deferred += lpWorld_GetStats( s.world ).deferredJobs;
 		*valid = *valid && lpWorld_Validate( s.world );
 	}
-	r.rope = lpWorld_GetLinkState( s.world, rope );
+	run.rope = lpWorld_GetLinkState( s.world, rope );
 	DestroySim( &s );
-	return r;
+	return run;
 }
 
 // With one fracture job a step, a grenade's work among four blocks is deferred to later steps, but a rope passing by
@@ -656,38 +656,48 @@ static int HingesOn( const Sim* s, int body )
 	return count;
 }
 
+// The yard's cart, its rope and its crates, found by what they are: the rope ties a body on four axles (one such), the
+// crates are armed and ride in it
+static int FindCart( Sim* s, int* rope, int* cart, int crates[4], int* armed )
+{
+	*rope = -1;
+	*cart = -1;
+	for ( int i = 0; i < lpWorld_GetLinkCapacity( s->world ); ++i )
+	{
+		lpLinkState st = lpWorld_GetLinkState( s->world, i );
+		if ( st.alive && st.type == lp_linkRope && st.bodyB >= 0 && HingesOn( s, st.bodyB ) >= 4 )
+		{
+			ENSURE( *rope < 0 ); // one cart
+			*rope = i;
+			*cart = st.bodyB;
+		}
+	}
+	ENSURE( *rope >= 0 );
+	lpBodyInfo start = lpWorld_GetBodyInfo( s->world, *cart );
+	*armed = 0;
+	for ( int i = 0; i < lpWorld_GetBodyCapacity( s->world ) && *armed < 4; ++i )
+	{
+		lpBodyInfo b = lpWorld_GetBodyInfo( s->world, i );
+		float away = lpLength( lpSubPos( b.transform.p, start.transform.p ) );
+		if ( b.alive && BodyArmed( s->world, i, NULL ) && away < 1.5f )
+		{
+			crates[( *armed )++] = i;
+		}
+	}
+	ENSURE( *armed >= 1 ); // the case: something volatile rides in the cart
+	return 0;
+}
+
 // The yard demo's first shot: the rifle cuts the cart's rope, the cart rolls down the ramp into the brick wall and
-// its volatile crates go off. The cart, its rope and its crates are found by what they are (the rope ties a body on
-// four axles; the crates are armed and ride in it), and the shot is aimed at the rope, wherever the yard puts them.
+// its volatile crates go off. The cart, its rope and its crates are found by what they are (FindCart), and the shot is
+// aimed at the rope, wherever the yard puts them.
 static int TestYardCart( void )
 {
 	Sim s = CreateSim( lp_sceneYard );
 	Run( &s, 10 );
-	int rope = -1, cart = -1;
-	for ( int i = 0; i < lpWorld_GetLinkCapacity( s.world ); ++i )
-	{
-		lpLinkState st = lpWorld_GetLinkState( s.world, i );
-		if ( st.alive && st.type == lp_linkRope && st.bodyB >= 0 && HingesOn( &s, st.bodyB ) >= 4 )
-		{
-			ENSURE( rope < 0 ); // one cart
-			rope = i;
-			cart = st.bodyB;
-		}
-	}
-	ENSURE( rope >= 0 );
+	int rope, cart, armed, crates[4];
+	ENSURE( FindCart( &s, &rope, &cart, crates, &armed ) == 0 );
 	lpBodyInfo start = lpWorld_GetBodyInfo( s.world, cart );
-	int armed = 0;
-	int crates[4];
-	for ( int i = 0; i < lpWorld_GetBodyCapacity( s.world ) && armed < 4; ++i )
-	{
-		lpBodyInfo b = lpWorld_GetBodyInfo( s.world, i );
-		float away = lpLength( lpSubPos( b.transform.p, start.transform.p ) );
-		if ( b.alive && BodyArmed( s.world, i, NULL ) && away < 1.5f )
-		{
-			crates[armed++] = i;
-		}
-	}
-	ENSURE( armed >= 1 ); // the case: something volatile rides in the cart
 
 	lpLinkState st = lpWorld_GetLinkState( s.world, rope );
 	lpVec3 mid = lpMulSV( 0.5f, lpAdd( lpToVec3( st.pointA ), lpToVec3( st.pointB ) ) );

@@ -85,10 +85,10 @@ typedef enum lpXMergeResult
 // One pair (allowedVolume in m^3, keep-out points on the grid): lp_xMergeTaken with the merged piece in work->piece,
 // else why not (counted into stats too). gridA and gridB: each cell's vertices rounded to the grid; orderA and orderB:
 // their lpGeom_SortPoints (NULL: sorted here).
-lpXMergeResult lpXMerge_PairSorted( const lpXPoly* a, const int32_t ( *gridA )[3], const uint8_t* orderA, const lpXPoly* b,
-						  const int32_t ( *gridB )[3], const uint8_t* orderB, double allowedVolume,
-						  const int32_t ( *keepOut )[3], int keepOutCount, uint8_t interiorMaterial, lpXMergeWork* work,
-						  lpXMergeStats* stats );
+lpXMergeResult lpXMerge_PairSorted( const lpXPoly* a, const int32_t ( *gridA )[3], const uint8_t* orderA,
+						  const lpXPoly* b, const int32_t ( *gridB )[3], const uint8_t* orderB,
+						  double allowedVolume, const int32_t ( *keepOut )[3], int keepOutCount,
+						  uint8_t interiorMaterial, lpXMergeWork* work, lpXMergeStats* stats );
 
 // Merges the cells of class mergeClass: cells, their float shapes (the same faces in the same order), sites and classes
 // compacted in place; returns the new count. Pairs are tried in cell and face order. groupOf (or NULL): for each cell

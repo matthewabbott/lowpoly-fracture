@@ -74,6 +74,35 @@ static lpPos PieceCenter( const Sim* s, int piece )
 	return (lpPos){ xf.p.x + (double)r.x, xf.p.y + (double)r.y, xf.p.z + (double)r.z };
 }
 
+// What the pieces of object 77 (AddRigOf: parts 0 and 1 the frame, 2 the tank) hold: whether each keeps its part's tag
+// and channels, the shares of the tank's feed in all, the largest, and the worst off its volume's share of the tank
+typedef struct ShareTally
+{
+	bool kept;
+	float share, largest, worst;
+} ShareTally;
+
+static ShareTally TallyShares( const Sim* s, float tankVolume )
+{
+	ShareTally tally = { true, 0.0f, 0.0f, 0.0f };
+	for ( int i = 0; i < lpWorld_GetPieceCapacity( s->world ); ++i )
+	{
+		lpPieceInfo info = lpWorld_GetPieceInfo( s->world, i );
+		if ( info.body >= 0 && info.userId == 77u )
+		{
+			const lpPiece* p = s->world->pieces.data + i;
+			tally.kept = tally.kept && info.tag == ( info.part < 2 ? TagFrame : TagTank );
+			tally.kept = tally.kept && p->carries == ( info.part < 2 ? 0x3 : 0x1 ) && p->needs == 0;
+			// A tank cell's share is its volume's share of the tank (the frame feeds nothing)
+			float expected = info.part == 2 ? info.volume / tankVolume : 0.0f;
+			tally.worst = fmaxf( tally.worst, fabsf( p->sourceShare - expected ) );
+			tally.largest = info.part == 2 ? fmaxf( tally.largest, p->sourceShare ) : tally.largest;
+			tally.share += p->sourceShare;
+		}
+	}
+	return tally;
+}
+
 // Every piece made from an object keeps its object's id, its part and tag, whatever breaks it (lpf.h: fracture cells
 // inherit all of a part's system); a source's cells share its feed by volume, so each holds less than the whole. The
 // tank is wood here, so that it breaks (the other tests' metal one never does).
@@ -111,28 +140,14 @@ static int TestPartIdentitySurvivesFracture( void )
 	int frame = CountPieces( &s, 77u, 0, NULL ) + CountPieces( &s, 77u, 1, NULL );
 	int tank = CountPieces( &s, 77u, 2, NULL );
 	int all = CountPieces( &s, 77u, -1, NULL );
-	float share = 0.0f, worst = 0.0f, largest = 0.0f;
-	for ( int i = 0; i < lpWorld_GetPieceCapacity( s.world ); ++i )
-	{
-		lpPieceInfo info = lpWorld_GetPieceInfo( s.world, i );
-		if ( info.body >= 0 && info.userId == 77u )
-		{
-			const lpPiece* p = s.world->pieces.data + i;
-			ENSURE( info.tag == ( info.part < 2 ? TagFrame : TagTank ) );
-			ENSURE( p->carries == ( info.part < 2 ? 0x3 : 0x1 ) && p->needs == 0 );
-			// A tank cell's share is its volume's share of the tank (the frame feeds nothing)
-			float expected = info.part == 2 ? info.volume / tankVolume : 0.0f;
-			worst = fmaxf( worst, fabsf( p->sourceShare - expected ) );
-			largest = info.part == 2 ? fmaxf( largest, p->sourceShare ) : largest;
-			share += p->sourceShare;
-		}
-	}
+	ShareTally tally = TallyShares( &s, tankVolume );
 	// The shares need not sum to 1: a merged cell is the hull of two, up to the merge's slack more than both (xmerge.h)
 	printf( "  %d pieces of the object after the blasts (%d of the frame, %d of the tank); the tank's cells hold "
 			"shares up to %.3f, %.3f in all (each off its volume's by %.1e)\n",
-			all, frame, tank, largest, share, worst );
+			all, frame, tank, tally.largest, tally.share, tally.worst );
+	ENSURE( tally.kept );
 	ENSURE( frame > 2 && tank > 1 ); // the case: the blasts broke the frame and the tank
-	ENSURE( worst < 1e-4f && largest < 1.0f );
+	ENSURE( tally.worst < 1e-4f && tally.largest < 1.0f );
 	DestroySim( &s );
 	return 0;
 }
