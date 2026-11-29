@@ -17,11 +17,33 @@ simulation should also meet. Where today's number is tighter than the outcome ne
 when a redesign or a new core fails such a test while the outcome in words still holds, the tolerance is re-judged
 here, in the entry, not quietly in the test.
 
-**Kinds.** Every test in `lpf_test` has one (test/test_macros.h):
-- *outcome* and *determinism* tests are the contract, and every one is named below;
-- *mechanism* tests pin today's implementation (unit geometry, the stress solver against its exact oracle, tooling,
-  the physics engine's own numerics) and change with it;
-- *timing* tests print costs.
+**Test rules.** Every test names the fault it catches. Picture two edits: one breaks the promised effect, the other
+keeps it with different internals. The test fails on the first and passes on the second.
+
+Every test in `lpf_test` has a kind (test/test_macros.h):
+- *outcome*: what a game can observe, through `lpf.h`. It asserts its entry's words and nothing more, and shows that
+  its case happened. Every clause of the words has an assert or a sheet, or is struck.
+- *determinism*: equal inputs give equal bits across runs, worker counts and machines, checked exactly.
+- *mechanism*: a promise a header makes to its callers (an invariant, a cap, a budget), against an independent oracle
+  where there is one. It goes with the path it protects. A cap is a count; costs are the bench's.
+
+Outcome and determinism tests are the contract, each named below.
+
+**Numbers.** Prefer a relation (paired runs, a direction, an order, conservation) to a value. Use a value when units,
+a cap or a deadline matter. A tolerance has its reason, and is checked on neighbours before it changes. A test sets
+what it depends on (def fields, its own bodies and shots), not defaults or a scene's coordinates. The test prints
+today's numbers; an entry cites them only as evidence for its tolerance.
+
+**Golden values** are three: the bench hashes (for changes meant to change nothing; a commit that moves one says
+why), `LP_SELF_TEST_HASH` (every machine's arithmetic) and E1's tick (until milestone 18 gives it a twin; a scene edit
+means reviewing it, not resetting it). Another stored result needs a named consumer.
+
+**Test-only surface.** Use what is public. A hook only tests call stays private and narrow (to inject a fault or
+reach a hidden invariant) and goes with its test. `src/phys.h` carries nothing for a test's sake.
+
+**Adding and deleting.** A new or rewritten test is shown failing on a planted fault or an old failing revision.
+Deletions and weaker rewrites are inspected together: each fault they alone caught is caught by a kept test, or shown
+immaterial by a reviewed counterexample. The clearest gauge of each promise stays.
 
 ```
 lpf_test --contract                               # the contract only

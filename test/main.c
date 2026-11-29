@@ -24,7 +24,7 @@ int lp_testOracleSolves = 0;
 int lp_testOracleFlips = 0;
 int lp_testOracleJoints = 0;
 
-const char* lp_testKindNames[LP_TEST_KINDS] = { "outcome", "determinism", "mechanism", "timing" };
+const char* lp_testKindNames[LP_TEST_KINDS] = { "outcome", "determinism", "mechanism" };
 int lp_testKinds = ( 1 << LP_TEST_KINDS ) - 1;
 int lp_testFuzz = 0;
 bool lp_testListing = false;
@@ -123,7 +123,7 @@ static int CheckCatalogue( const char* path )
 
 static int Usage( void )
 {
-	printf( "usage: lpf_test [--kind outcome|determinism|mechanism|timing] [--contract] [suite [TestName]]\n"
+	printf( "usage: lpf_test [--kind outcome|determinism|mechanism] [--contract] [suite [TestName]]\n"
 			"       lpf_test --list | --check-catalogue docs/catalogue.md\n"
 			"       lpf_test --fuzz n poly TestWeldedHullThin  (n seeded shapes in place of the test's slice)\n"
 			"suites: poly fracture world debris stress links vehicles systems rigs\n" );

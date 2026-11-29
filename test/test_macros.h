@@ -9,18 +9,12 @@
 // lpf_test <suite> <test> runs only the test of that name
 extern const char* lp_testFilter;
 
-// What a test pins (docs/catalogue.md). The contract, which a redesign or a new physics core must still meet:
-// - OUTCOME: a behaviour the games rely on, with a tolerance a different but plausible simulation would also meet;
-// - DETERMINISM: the same state, bit for bit, across runs and worker counts.
-// The rest pins today's implementation, and may change with it:
-// - MECHANISM: unit geometry, a solver against its oracle, tooling, the physics engine's own numerics;
-// - TIMING: costs, printed only.
+// A test's kind: the rules are docs/catalogue.md's ("Test rules"); OUTCOME and DETERMINISM are the contract.
 enum
 {
 	OUTCOME,
 	DETERMINISM,
 	MECHANISM,
-	TIMING,
 	LP_TEST_KINDS
 };
 extern const char* lp_testKindNames[LP_TEST_KINDS];
