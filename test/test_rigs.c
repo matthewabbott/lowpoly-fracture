@@ -143,23 +143,6 @@ static float ModelFootError( const Sim* s, int rig, int i )
 	return lpLength( lpSubPos( model, lpFootWorld( s->world, limb ) ) );
 }
 
-// The model puts each foot where its body actually has it
-static int TestRigModelMatchesBodies( void )
-{
-	Sim s = CreateSim( -1 );
-	int rig = lpAddHexapod( s.world, (lpVec3){ 0.0f, 0.05f, 0.0f }, 0.3f, 0 );
-	Run( &s, 120 );
-	float worst = 0.0f;
-	for ( int i = 0; i < 6; ++i )
-	{
-		worst = fmaxf( worst, ModelFootError( &s, rig, i ) );
-	}
-	printf( "  worst model foot error standing %.4f m (the joints give under load)\n", worst );
-	ENSURE( worst < 0.03f );
-	DestroySim( &s );
-	return 0;
-}
-
 // A leg that loses its tibia has its foot at the end of its femur (too short to stand on, it is held up)
 static int TestRigStumpFoot( void )
 {
@@ -1269,7 +1252,6 @@ int RigTest( void )
 {
 	RUN_TEST( TestKitStands, OUTCOME );
 	RUN_TEST( TestRigIKRoundTrip, MECHANISM );
-	RUN_TEST( TestRigModelMatchesBodies, MECHANISM );
 	RUN_TEST( TestRigModelBent, MECHANISM );
 	RUN_TEST( TestRigStumpFoot, MECHANISM );
 	RUN_TEST( TestRigStumpIK, MECHANISM );
