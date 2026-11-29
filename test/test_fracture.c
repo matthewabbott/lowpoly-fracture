@@ -1626,7 +1626,7 @@ static int TestLongPieceSites( void )
 	ENSURE( exact != NULL );
 	lpFractureCheck check;
 	lpFractureCheck_Init( &check );
-	int split = 0, unbisected = 0, rejects = 0;
+	int split = 0, unbisected = 0, rejects = 0, alone = 0;
 	for ( int seed = 0; seed < 100; ++seed )
 	{
 		lpFractureInput input = { 0 };
@@ -1656,14 +1656,17 @@ static int TestLongPieceSites( void )
 			lpFractureCheck_Tiling( &check, exact, cells, count );
 			lpFractureCheck_Overlap( &check, cells, count );
 		}
-		if ( seed == 3 )
+		if ( input.maxCells == 2 && stats.sitesUnbisected > 0 )
 		{
-			ENSURE( stats.sitesUnbisected == 1 && count < 2 ); // two sites, one left
+			ENSURE( count < 2 ); // two sites, one left: it stays whole
+			alone += 1;
 		}
 		FreeCells( cells, count );
 	}
 	free( exact );
-	ENSURE( unbisected >= 1 && rejects == 0 && split >= 20 );
+	// The case happened, or the rule went untested: a site left unbisected, and a two-site piece left whole by it (today
+	// 22 of the 100 seeds and 7 of the 50); and the tiling held wherever the piece was cut
+	ENSURE( unbisected >= 1 && alone >= 1 && rejects == 0 && split >= 20 );
 	ENSURE( lpFractureCheck_Violations( &check ) == 0 );
 	return 0;
 }
