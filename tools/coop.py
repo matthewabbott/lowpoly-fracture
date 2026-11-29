@@ -126,6 +126,10 @@ class Player:
     def state(self):
         return self.ask('state')
 
+    def record(self):
+        """What session.json keeps of it (Player(**record) makes it again)"""
+        return {'peer': self.peer, 'port': self.port, 'pid': self.pid, 'log': self.log}
+
     def look_at(self, point, back=8.0, up=5.0):
         """The free camera behind and above a point, looking at it: V takes the car nearest the camera"""
         x, y, z = point
@@ -343,8 +347,7 @@ class Session:
 
     def save(self):
         data = {'name': self.name, 'scene': self.scene, 'game': self.game, 'display': self.display, 'xvfb': self.xvfb,
-                'players': [{'peer': p.peer, 'port': p.port, 'pid': p.pid, 'log': p.log} for p in self.players],
-                'others': [{'peer': p.peer, 'port': p.port, 'pid': p.pid, 'log': p.log} for p in self.others]}
+                'players': [p.record() for p in self.players], 'others': [p.record() for p in self.others]}
         with open(os.path.join(self.dir, 'session.json'), 'w') as f:
             json.dump(data, f, indent=1)
 
@@ -355,10 +358,8 @@ class Session:
             raise CoopError('no session "%s" (coop.py launch --name %s)' % (name, name))
         with open(path) as f:
             data = json.load(f)
-        return Session(data['name'], [Player(p['peer'], p['port'], p['pid'], p['log']) for p in data['players']],
-                       data['scene'], data.get('game'),
-                       [Player(p['peer'], p['port'], p['pid'], p['log']) for p in data.get('others', [])],
-                       data.get('display'), data.get('xvfb', 0))
+        return Session(data['name'], [Player(**p) for p in data['players']], data['scene'], data.get('game'),
+                       [Player(**p) for p in data.get('others', [])], data.get('display'), data.get('xvfb', 0))
 
     # -- the clock --
 
