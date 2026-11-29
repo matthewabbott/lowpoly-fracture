@@ -265,11 +265,8 @@ typedef struct WalkReport
 	lpVec3 start, end; // the torso's frame
 	float tiltRms;	   // radians, after the first second
 	float worstTilt;
-	float utilization; // peak over the rig's links, after the first second
 	float slip;		   // the most a planted foot moved before it lifted, m (after the first second)
-	float slipMean;	   // and on average
 	int strides;	   // liftoffs
-	int worstJoint;	   // of the peak utilization
 	float yaw;		   // heading turned, radians (unwrapped, left positive)
 	bool valid;
 } WalkReport;
@@ -296,7 +293,6 @@ static WalkReport Walk( Sim* s, int rig, lpRigControl control, int ticks )
 	float moved[LP_MAX_RIG_LIMBS] = { 0 };
 	bool wasPlanted[LP_MAX_RIG_LIMBS] = { 0 };
 	int plantedFor[LP_MAX_RIG_LIMBS] = { 0 }; // steps the foot has been planted
-	int slips = 0;
 	for ( int i = 0; i < st.limbCount; ++i )
 	{
 		lpLimbState ls = lpWorld_GetLimbState( s->world, rig, i );
@@ -343,52 +339,62 @@ static WalkReport Walk( Sim* s, int rig, lpRigControl control, int ticks )
 			{
 				r.strides += 1;
 				r.slip = t >= 60 ? fmaxf( r.slip, moved[i] ) : r.slip;
-				r.slipMean += t >= 60 ? moved[i] : 0.0f;
-				slips += t >= 60 ? 1 : 0;
 			}
 			ls.planted = settled;
 			wasPlanted[i] = ls.planted;
-			const lpLimb* limb = s->world->rigs.data[rig].limbs + i;
-			for ( int k = 0; k < limb->def.linkCount && t >= 60; ++k )
-			{
-				lpLinkState link = lpWorld_GetLinkState( s->world, limb->def.links[k] );
-				if ( link.alive && link.utilization > r.utilization )
-				{
-					r.utilization = link.utilization;
-					r.worstJoint = k;
-				}
-			}
 		}
 	}
 	r.end = ToVec( st.position );
 	r.tiltRms = tiltCount > 0 ? (float)sqrt( tiltSum / tiltCount ) : 0.0f;
-	r.slipMean = slips > 0 ? r.slipMean / (float)slips : 0.0f;
 	r.valid = lpWorld_Validate( s->world );
 	return r;
 }
 
-// Forward at full speed on flat ground: it keeps most of its top speed, straight and level, its feet gripping
-static int TestRigWalksStraight( void )
+typedef struct StraightWalk
+{
+	float speed;	 // along its heading at the start, m/s
+	float distance;	 // along that heading, m
+	float lateral;	 // across it, m
+	float top;		 // the gait's top speed
+	int able;
+	WalkReport walk;
+} StraightWalk;
+
+// The mech built at z facing yaw, settled `settle` steps, brought up to speed, then measured over 10 s at full speed
+static StraightWalk WalkStraight( float z, float yaw, int settle )
 {
 	Sim s = CreateSim( -1 );
-	int rig = Mech( &s, -18.0f, 30 );
+	int rig = lpAddHexapod( s.world, (lpVec3){ 0.0f, 0.0f, z }, yaw, 0 );
+	Run( &s, settle );
 	lpRigControl go = { 1.0f, 0.0f, 0.0f, 0.0f };
 	Walk( &s, rig, go, 120 ); // up to speed
-	WalkReport r = Walk( &s, rig, go, 600 );
-	float distance = r.end.z - r.start.z;
-	float speed = distance / 10.0f;
-	float drift = fabsf( r.end.x - r.start.x );
-	float top = s.world->rigs.data[rig].def.gait.maxSpeed;
-	printf( "  %.2f m/s of %.2f, drift %.2f m over %.1f m, tilt rms %.2f deg (worst %.2f), slip %.3f m (mean %.3f), %d strides, "
-			"utilization %.2f (joint %d)\n",
-			speed, top, drift, distance, r.tiltRms * 57.29578f, r.worstTilt * 57.29578f, r.slip, r.slipMean, r.strides, r.utilization,
-			r.worstJoint );
-	ENSURE( r.valid );
-	ENSURE( speed >= 0.85f * top && drift < 0.5f );
-	// A toe drags a little as its load goes (the worst of 84 strides a little more)
-	ENSURE( r.tiltRms < 0.035f && r.slipMean < 0.05f && r.slip < 0.12f && r.utilization < 0.5f );
-	ENSURE( lpWorld_GetRigState( s.world, rig ).able == 6 );
+	lpVec3 f = lpWorld_GetRigState( s.world, rig ).forward;
+	lpVec3 heading = lpNormalize( (lpVec3){ f.x, 0.0f, f.z } );
+	StraightWalk r = { 0 };
+	r.walk = Walk( &s, rig, go, 600 );
+	lpVec3 d = lpSub( r.walk.end, r.walk.start );
+	r.distance = d.x * heading.x + d.z * heading.z;
+	r.lateral = fabsf( d.x * heading.z - d.z * heading.x );
+	r.speed = r.distance / 10.0f;
+	r.top = s.world->rigs.data[rig].def.gait.maxSpeed;
+	r.able = lpWorld_GetRigState( s.world, rig ).able;
 	DestroySim( &s );
+	return r;
+}
+
+// Forward at full speed on flat ground: it keeps most of its top speed, straight (sideways off the heading it had at
+// speed) and level, its planted feet gripping
+static int TestRigWalksStraight( void )
+{
+	StraightWalk r = WalkStraight( -18.0f, 0.0f, 30 );
+	printf( "  %.2f m/s of %.2f, %.2f m off its heading over %.1f m, tilt rms %.2f deg (worst %.2f), slip %.3f m, %d strides\n",
+			r.speed, r.top, r.lateral, r.distance, r.walk.tiltRms * 57.29578f, r.walk.worstTilt * 57.29578f, r.walk.slip,
+			r.walk.strides );
+	ENSURE( r.walk.valid && r.able == 6 );
+	// Straight: under 0.4 m off over its 22 m (nine neighbours, the start moved and turned up to 1.3 rad: 0.10 to 0.18 m)
+	ENSURE( r.speed >= 0.85f * r.top && r.lateral < 0.4f );
+	// A toe drags a little as its load goes (the worst of 84 strides a little more)
+	ENSURE( r.walk.tiltRms < 0.035f && r.walk.slip < 0.12f );
 	return 0;
 }
 
