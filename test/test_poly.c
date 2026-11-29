@@ -3,6 +3,7 @@
 #include "hull_cells.h"
 #include "phys_extra.h"
 #include "poly.h"
+#include "test_geomfuzz.h"
 #include "test_macros.h"
 #include "test_sim.h"
 #include "whull.h"
@@ -352,11 +353,7 @@ static int TestHullFromFaces( void )
 		int cuts = 1 + trial % 24;
 		for ( int k = 0; k < cuts; ++k )
 		{
-			lpVec3 n;
-			n.x = lpRandom_Range( &rng, -1.0f, 1.0f );
-			n.y = lpRandom_Range( &rng, -1.0f, 1.0f );
-			n.z = lpRandom_Range( &rng, -1.0f, 1.0f );
-			n = lpNormalize( n );
+			lpVec3 n = lpNormalize( FuzzBox( &rng ) );
 			float reach = 0.6f * lpRandom_Range( &rng, 0.0f, 1.0f ) * lpMinFloat( h.x, lpMinFloat( h.y, h.z ) );
 			lpVec3 on = lpAdd( t.p, lpMulSV( reach, n ) );
 			int32_t g[3];

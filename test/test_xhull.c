@@ -2,6 +2,7 @@
 // Exact hulls, authored parts made exact, the grown-plane overlap test and the merge's bridges (src/xhull.h, xmerge.h).
 // Part of suite `geom`.
 
+#include "test_geomfuzz.h"
 #include "test_macros.h"
 #include "test_sim.h"
 #include "wcensus.h"
@@ -12,11 +13,6 @@
 #include <stdlib.h>
 
 // ---- brute force ----
-
-static int Sign128( lpI128 x )
-{
-	return lpI128_Sign( x );
-}
 
 static void Sub3( const int32_t a[3], const int32_t b[3], int64_t out[3] )
 {
@@ -36,34 +32,6 @@ static void Cross64( const int64_t u[3], const int64_t v[3], int64_t out[3] )
 static lpI128 Dot128( const int64_t u[3], const int64_t v[3] )
 {
 	return lpI128_Add( lpI128_Add( lpI128_Mul64( u[0], v[0] ), lpI128_Mul64( u[1], v[1] ) ), lpI128_Mul64( u[2], v[2] ) );
-}
-
-static uint64_t Gcd64( uint64_t a, uint64_t b )
-{
-	while ( b != 0 )
-	{
-		uint64_t r = a % b;
-		a = b;
-		b = r;
-	}
-	return a;
-}
-
-static uint64_t Abs64( int64_t x )
-{
-	return x < 0 ? 0u - (uint64_t)x : (uint64_t)x;
-}
-
-static int ComparePoints( const int32_t a[3], const int32_t b[3] )
-{
-	for ( int i = 0; i < 3; ++i )
-	{
-		if ( a[i] != b[i] )
-		{
-			return a[i] < b[i] ? -1 : 1;
-		}
-	}
-	return 0;
 }
 
 static int CompareNormals( const int64_t a[3], const int64_t b[3] )
@@ -101,7 +69,7 @@ static int Turn( const int64_t n[3], const int32_t a[3], const int32_t b[3], con
 	Sub3( b, a, e );
 	Sub3( q, a, f );
 	Cross64( e, f, c );
-	return Sign128( Dot128( n, c ) );
+	return lpI128_Sign( Dot128( n, c ) );
 }
 
 // q in the closed triangle a b c, all on a plane of normal n
@@ -146,12 +114,12 @@ static void BruteHull( const int32_t ( *in )[3], int count, Brute* br )
 		bool seen = false;
 		for ( int j = 0; j < br->count && seen == false; ++j )
 		{
-			seen = ComparePoints( br->points[j], in[i] ) == 0;
+			seen = lpGeom_ComparePoints( br->points[j], in[i] ) == 0;
 		}
 		if ( seen == false )
 		{
 			int j = br->count++;
-			while ( j > 0 && ComparePoints( br->points[j - 1], in[i] ) > 0 )
+			while ( j > 0 && lpGeom_ComparePoints( br->points[j - 1], in[i] ) > 0 )
 			{
 				memcpy( br->points[j], br->points[j - 1], sizeof( br->points[j] ) );
 				j -= 1;
@@ -190,7 +158,7 @@ static void BruteHull( const int32_t ( *in )[3], int count, Brute* br )
 				{
 					int64_t g[3];
 					Sub3( br->points[q], br->points[a], g );
-					int s = Sign128( Dot128( n, g ) );
+					int s = lpI128_Sign( Dot128( n, g ) );
 					above += s > 0 ? 1 : 0;
 					below += s < 0 ? 1 : 0;
 				}
@@ -203,7 +171,7 @@ static void BruteHull( const int32_t ( *in )[3], int count, Brute* br )
 					continue; // all on one plane: flat
 				}
 				int sign = above > 0 ? -1 : 1;
-				uint64_t gcd = Gcd64( Gcd64( Abs64( n[0] ), Abs64( n[1] ) ), Abs64( n[2] ) );
+				uint64_t gcd = lpGcd64( lpGcd64( lpAbs64( n[0] ), lpAbs64( n[1] ) ), lpAbs64( n[2] ) );
 				int64_t prim[3] = { sign * n[0] / (int64_t)gcd, sign * n[1] / (int64_t)gcd, sign * n[2] / (int64_t)gcd };
 				bool known = false;
 				for ( int k = 0; k < br->faceCount && known == false; ++k )
@@ -285,11 +253,11 @@ static int CheckHull( const int32_t ( *in )[3], int count, const lpGeomHull* hul
 	{
 		if ( br->vertex[i] )
 		{
-			ENSURE( ComparePoints( hull->points[v], br->points[i] ) == 0 );
+			ENSURE( lpGeom_ComparePoints( hull->points[v], br->points[i] ) == 0 );
 			int lowest = -1;
 			for ( int k = 0; k < count && lowest < 0; ++k )
 			{
-				lowest = ComparePoints( in[k], br->points[i] ) == 0 ? k : -1;
+				lowest = lpGeom_ComparePoints( in[k], br->points[i] ) == 0 ? k : -1;
 			}
 			ENSURE( hull->source[v] == lowest );
 			v += 1;
@@ -308,7 +276,7 @@ static int CheckHull( const int32_t ( *in )[3], int count, const lpGeomHull* hul
 			ENSURE( prev[0] < loop[0] || ( prev[0] == loop[0] && prev[1] < loop[1] ) );
 		}
 		// The normal: a positive multiple of the brute-force face's, from the loop's first three corners
-		uint64_t g = Gcd64( Gcd64( Abs64( face->n[0] ), Abs64( face->n[1] ) ), Abs64( face->n[2] ) );
+		uint64_t g = lpGcd64( lpGcd64( lpAbs64( face->n[0] ), lpAbs64( face->n[1] ) ), lpAbs64( face->n[2] ) );
 		int64_t prim[3] = { face->n[0] / (int64_t)g, face->n[1] / (int64_t)g, face->n[2] / (int64_t)g };
 		const BruteFace* bf = NULL;
 		for ( int k = 0; k < br->faceCount && bf == NULL; ++k )
@@ -334,7 +302,7 @@ static int CheckHull( const int32_t ( *in )[3], int count, const lpGeomHull* hul
 			bool found = false;
 			for ( int j = 0; j < bf->cornerCount && found == false; ++j )
 			{
-				found = ComparePoints( br->points[bf->corners[j]], hull->points[loop[k]] ) == 0;
+				found = lpGeom_ComparePoints( br->points[bf->corners[j]], hull->points[loop[k]] ) == 0;
 			}
 			ENSURE( found );
 			const int32_t* a = hull->points[loop[k]];
@@ -375,17 +343,6 @@ static int CheckHull( const int32_t ( *in )[3], int count, const lpGeomHull* hul
 	return 0;
 }
 
-static int32_t RandomIn( lpRandom* rng, int32_t m )
-{
-	if ( m <= 0 )
-	{
-		return 0;
-	}
-	uint64_t high = lpRandom_Next( rng ); // one draw per statement (determinism rule 13)
-	uint64_t r = high << 32 | lpRandom_Next( rng );
-	return (int32_t)( r % (uint64_t)( 2 * (int64_t)m + 1 ) ) - m;
-}
-
 static int32_t Clamp( int64_t x )
 {
 	return (int32_t)( x > LP_GRID_RANGE ? LP_GRID_RANGE : ( x < -LP_GRID_RANGE ? -LP_GRID_RANGE : x ) );
@@ -401,7 +358,7 @@ static int FuzzSet( lpRandom* rng, int32_t ( *out )[3], int* kind )
 	int32_t centre[3];
 	for ( int i = 0; i < 3; ++i )
 	{
-		centre[i] = RandomIn( rng, LP_GRID_RANGE - reach );
+		centre[i] = FuzzIn( rng, LP_GRID_RANGE - reach );
 	}
 	int count = 4 + (int)( lpRandom_Next( rng ) % 20u );
 	if ( lpRandom_Next( rng ) % 50u == 0 )
@@ -430,14 +387,14 @@ static int FuzzSet( lpRandom* rng, int32_t ( *out )[3], int* kind )
 			{
 				for ( int i = 0; i < 3; ++i )
 				{
-					e[j][i] = RandomIn( rng, 3 );
+					e[j][i] = FuzzIn( rng, 3 );
 				}
 			}
 			int32_t scale = 1 + reach / 8;
 			for ( int n = 0; n < count; ++n )
 			{
-				int32_t s = RandomIn( rng, 4 ) * scale;
-				int32_t t = k == 2 ? RandomIn( rng, 4 ) * scale : 0;
+				int32_t s = FuzzIn( rng, 4 ) * scale;
+				int32_t t = k == 2 ? FuzzIn( rng, 4 ) * scale : 0;
 				for ( int i = 0; i < 3; ++i )
 				{
 					out[n][i] = Clamp( (int64_t)centre[i] + (int64_t)s * e[0][i] + (int64_t)t * e[1][i] );
@@ -454,7 +411,7 @@ static int FuzzSet( lpRandom* rng, int32_t ( *out )[3], int* kind )
 				{
 					for ( int i = 0; i < 3; ++i )
 					{
-						out[n][i] = Clamp( (int64_t)centre[i] + RandomIn( rng, reach ) );
+						out[n][i] = Clamp( (int64_t)centre[i] + FuzzIn( rng, reach ) );
 					}
 				}
 				else
@@ -472,7 +429,7 @@ static int FuzzSet( lpRandom* rng, int32_t ( *out )[3], int* kind )
 			{
 				for ( int i = 0; i < 3; ++i )
 				{
-					out[n][i] = Clamp( (int64_t)centre[i] + (int64_t)8 * step * RandomIn( rng, 2 ) );
+					out[n][i] = Clamp( (int64_t)centre[i] + (int64_t)8 * step * FuzzIn( rng, 2 ) );
 				}
 			}
 			for ( int n = corners; n < count; ++n )
@@ -497,7 +454,7 @@ static int FuzzSet( lpRandom* rng, int32_t ( *out )[3], int* kind )
 			{
 				for ( int i = 0; i < 3; ++i )
 				{
-					out[n][i] = RandomIn( rng, LP_GRID_RANGE );
+					out[n][i] = FuzzIn( rng, LP_GRID_RANGE );
 				}
 			}
 			break;
@@ -508,7 +465,7 @@ static int FuzzSet( lpRandom* rng, int32_t ( *out )[3], int* kind )
 			{
 				for ( int i = 0; i < 3; ++i )
 				{
-					out[n][i] = Clamp( (int64_t)centre[i] + RandomIn( rng, reach ) );
+					out[n][i] = Clamp( (int64_t)centre[i] + FuzzIn( rng, reach ) );
 				}
 			}
 			break;
@@ -659,7 +616,7 @@ static int TestHullBudget( void )
 		int32_t base[3], p[4][3];
 		for ( int i = 0; i < 3; ++i )
 		{
-			base[i] = RandomIn( &rng, LP_GRID_RANGE - S );
+			base[i] = FuzzIn( &rng, LP_GRID_RANGE - S );
 		}
 		bool corners = round % 2 == 0;
 		for ( int k = 0; k < 4; ++k )
@@ -804,22 +761,6 @@ static int TestExactShapes( void )
 
 // ---- the grown-plane test against known distances ----
 
-// An axis-aligned box of integer bounds
-static bool IntBox( const int64_t lo[3], const int64_t hi[3], lpXPoly* out, lpXWork* scratch )
-{
-	lpIPlane planes[6];
-	for ( int i = 0; i < 3; ++i )
-	{
-		lpIPlane up = { { 0, 0, 0 }, hi[i] };
-		lpIPlane down = { { 0, 0, 0 }, -lo[i] };
-		up.n[i] = 1;
-		down.n[i] = -1;
-		planes[2 * i] = up;
-		planes[2 * i + 1] = down;
-	}
-	return lpXPoly_FromPlanes( planes, NULL, NULL, 6, out, scratch ) == lp_xBuilt;
-}
-
 static int TestGrownFuzz( void )
 {
 	lpRandom rng;
@@ -838,10 +779,10 @@ static int TestGrownFuzz( void )
 		int64_t lo[2][3], hi[2][3], gap = INT64_MIN;
 		for ( int i = 0; i < 3; ++i )
 		{
-			int64_t c = RandomIn( &rng, LP_GRID_RANGE / 2 );
+			int64_t c = FuzzIn( &rng, LP_GRID_RANGE / 2 );
 			int64_t ha = 1 + (int64_t)( lpRandom_Next( &rng ) % 3000u );
 			int64_t hb = 1 + (int64_t)( lpRandom_Next( &rng ) % 3000u );
-			int64_t g = RandomIn( &rng, (int32_t)( 2 * margin ) );
+			int64_t g = FuzzIn( &rng, (int32_t)( 2 * margin ) );
 			g -= lpRandom_Next( &rng ) % 4u == 0 ? 3000 : 0; // some overlap on this axis
 			lo[0][i] = c - ha;
 			hi[0][i] = c + ha;
@@ -852,7 +793,7 @@ static int TestGrownFuzz( void )
 			int64_t axisGap = above > below ? above : below;
 			gap = axisGap > gap ? axisGap : gap;
 		}
-		ENSURE( IntBox( lo[0], hi[0], x, scratch ) && IntBox( lo[1], hi[1], x + 1, scratch ) );
+		ENSURE( FuzzIntBox( lo[0], hi[0], x, scratch ) && FuzzIntBox( lo[1], hi[1], x + 1, scratch ) );
 		bool grown = lpXPoly_NearlyOverlap( x, x + 1, margin, work );
 		ENSURE( grown == ( gap <= margin ) );
 		lpShape* sa = lpShape_CreateExact( x );
@@ -879,7 +820,7 @@ static int TestGrownFuzz( void )
 		{
 			for ( int i = 0; i < 3; ++i )
 			{
-				u[i] = RandomIn( &rng, 3 );
+				u[i] = FuzzIn( &rng, 3 );
 			}
 		}
 		while ( u[0] == 0 && u[1] == 0 && u[2] == 0 );
@@ -890,7 +831,7 @@ static int TestGrownFuzz( void )
 		int32_t shift[3];
 		for ( int i = 0; i < 3; ++i )
 		{
-			shift[i] = RandomIn( &rng, 1 << 22 );
+			shift[i] = FuzzIn( &rng, 1 << 22 );
 		}
 		bool built = true;
 		for ( int side = 0; side < 2 && built; ++side )
@@ -909,7 +850,7 @@ static int TestGrownFuzz( void )
 					int64_t along = 0;
 					for ( int i = 0; i < 3; ++i )
 					{
-						q[i] = RandomIn( &rng, reach );
+						q[i] = FuzzIn( &rng, reach );
 						along += (int64_t)q[i] * u[i];
 					}
 					if ( ( side == 0 && along < 0 ) || ( side == 1 && along > 0 ) )
@@ -1007,7 +948,7 @@ static bool RandomSolid( lpRandom* rng, const int32_t centre[3], int32_t reach, 
 			lo[i] = centre[i] - half;
 			hi[i] = centre[i] + half;
 		}
-		return IntBox( lo, hi, out, scratch );
+		return FuzzIntBox( lo, hi, out, scratch );
 	}
 	int32_t pts[24][3];
 	int count = 6 + (int)( lpRandom_Next( rng ) % 18u );
@@ -1015,7 +956,7 @@ static bool RandomSolid( lpRandom* rng, const int32_t centre[3], int32_t reach, 
 	{
 		for ( int i = 0; i < 3; ++i )
 		{
-			pts[n][i] = centre[i] + RandomIn( rng, reach );
+			pts[n][i] = centre[i] + FuzzIn( rng, reach );
 		}
 	}
 	return lpGeom_Hull( (const int32_t( * )[3])pts, count, hull ) == lp_hullSolid &&
@@ -1051,7 +992,7 @@ static int TestWeldCheck( void )
 		int32_t origin[3];
 		for ( int i = 0; i < 3; ++i )
 		{
-			origin[i] = RandomIn( &rng, 1 << 22 );
+			origin[i] = FuzzIn( &rng, 1 << 22 );
 		}
 		if ( tiling == false )
 		{
@@ -1064,7 +1005,7 @@ static int TestWeldCheck( void )
 				int32_t centre[3];
 				for ( int i = 0; i < 3; ++i )
 				{
-					centre[i] = origin[i] + RandomIn( &rng, spread );
+					centre[i] = origin[i] + FuzzIn( &rng, spread );
 				}
 				count += RandomSolid( &rng, centre, reach, cells + count, scratch, hull ) ? 1 : 0;
 			}
@@ -1079,7 +1020,7 @@ static int TestWeldCheck( void )
 				lo[i] = origin[i] - half;
 				hi[i] = origin[i] + half;
 			}
-			ENSURE( IntBox( lo, hi, cells, scratch ) );
+			ENSURE( FuzzIntBox( lo, hi, cells, scratch ) );
 			count = 1;
 			int cuts = 3 + (int)( lpRandom_Next( &rng ) % 6u );
 			lpVec3 normal = { 1.0f, 0.0f, 0.0f };
@@ -1096,11 +1037,9 @@ static int TestWeldCheck( void )
 				}
 				else
 				{
-					float nx = lpRandom_Range( &rng, -1.0f, 1.0f );
-					float ny = lpRandom_Range( &rng, -1.0f, 1.0f );
-					float nz = lpRandom_Range( &rng, -1.0f, 1.0f );
+					lpVec3 random = FuzzBox( &rng );
 					bool axis = lpRandom_Next( &rng ) % 4u == 0;
-					normal = axis ? (lpVec3){ 0.0f, 1.0f, 0.0f } : (lpVec3){ nx, ny, nz };
+					normal = axis ? (lpVec3){ 0.0f, 1.0f, 0.0f } : random;
 					if ( lpLengthSquared( normal ) < 0.01f )
 					{
 						continue;
@@ -1108,7 +1047,7 @@ static int TestWeldCheck( void )
 					normal = lpNormalize( normal );
 					for ( int i = 0; i < 3; ++i )
 					{
-						through[i] = origin[i] + RandomIn( &rng, half );
+						through[i] = origin[i] + FuzzIn( &rng, half );
 					}
 				}
 				lpIPlane plane;
@@ -1224,24 +1163,21 @@ static int TestMergePieces( void )
 		int32_t reach = 2000 + (int32_t)( lpRandom_Next( &rng ) % 60000u );
 		for ( int i = 0; i < 3; ++i )
 		{
-			centre[i] = RandomIn( &rng, LP_GRID_RANGE / 2 );
+			centre[i] = FuzzIn( &rng, LP_GRID_RANGE / 2 );
 			int32_t h = reach / 2 + (int32_t)( lpRandom_Next( &rng ) % (uint32_t)reach );
 			lo[i] = (int64_t)centre[i] - h;
 			hi[i] = (int64_t)centre[i] + h;
 		}
-		ENSURE( IntBox( lo, hi, whole, &work->clip ) );
+		ENSURE( FuzzIntBox( lo, hi, whole, &work->clip ) );
 		int cuts = (int)( lpRandom_Next( &rng ) % 4u );
 		for ( int k = 0; k < cuts; ++k )
 		{
 			int32_t p[3];
 			for ( int i = 0; i < 3; ++i )
 			{
-				p[i] = centre[i] + RandomIn( &rng, reach / 2 );
+				p[i] = centre[i] + FuzzIn( &rng, reach / 2 );
 			}
-			lpVec3 dir;
-			dir.x = lpRandom_Range( &rng, -1.0f, 1.0f );
-			dir.y = lpRandom_Range( &rng, -1.0f, 1.0f );
-			dir.z = lpRandom_Range( &rng, -1.0f, 1.0f );
+			lpVec3 dir = FuzzBox( &rng );
 			int bits = 2 + (int)( lpRandom_Next( &rng ) % 22u );
 			lpIPlane plane;
 			if ( lpIPlane_MakeSnapped( dir, bits, p, &plane, NULL ) && lpIPlane_ClassifyPoint( &plane, centre ) < 0 &&
@@ -1252,10 +1188,7 @@ static int TestMergePieces( void )
 		}
 
 		// Two halves, by a plane through the centre (site 0 below it, site 1 above)
-		lpVec3 dir;
-		dir.x = lpRandom_Range( &rng, -1.0f, 1.0f );
-		dir.y = lpRandom_Range( &rng, -1.0f, 1.0f );
-		dir.z = lpRandom_Range( &rng, -1.0f, 1.0f );
+		lpVec3 dir = FuzzBox( &rng );
 		int bits = 1 + (int)( lpRandom_Next( &rng ) % 23u );
 		lpIPlane split;
 		if ( lpIPlane_MakeSnapped( dir, bits, centre, &split, NULL ) == false )

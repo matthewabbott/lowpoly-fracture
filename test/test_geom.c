@@ -3,6 +3,7 @@
 // planes, the bit budget at its bounds against a 256-bit reference, the constructors and their ranges.
 
 #include "geom.h"
+#include "test_geomfuzz.h"
 #include "test_macros.h"
 
 #include <stdlib.h>
@@ -257,17 +258,10 @@ static void KeepLargest( Wide largest[3], const Wide mag[3] )
 
 // ---- random inputs ----
 
-static uint64_t Next64( lpRandom* rng )
-{
-	uint64_t hi = lpRandom_Next( rng );
-	uint64_t lo = lpRandom_Next( rng );
-	return hi << 32 | lo;
-}
-
 // Random int64 of a random bit length, half of them negative: edges and carries come up often
 static int64_t RandomI64( lpRandom* rng )
 {
-	uint64_t x = Next64( rng );
+	uint64_t x = FuzzNext64( rng );
 	int bits = (int)( lpRandom_Next( rng ) % 65u );
 	x = bits >= 64 ? x : x & ( ( 1ull << bits ) - 1u );
 	return ( lpRandom_Next( rng ) & 1u ) ? (int64_t)( 0u - x ) : (int64_t)x;
@@ -276,8 +270,8 @@ static int64_t RandomI64( lpRandom* rng )
 static lpI128 RandomI128( lpRandom* rng )
 {
 	lpI128 r;
-	r.lo = Next64( rng );
-	r.hi = Next64( rng );
+	r.lo = FuzzNext64( rng );
+	r.hi = FuzzNext64( rng );
 	int bits = (int)( lpRandom_Next( rng ) % 129u ); // keep the top `bits` bits' worth of magnitude
 	if ( bits < 64 )
 	{
@@ -304,22 +298,12 @@ static int64_t RandomIn( lpRandom* rng, int64_t m )
 	}
 	else
 	{
-		x = (int64_t)( Next64( rng ) % span ) - m;
+		x = (int64_t)( FuzzNext64( rng ) % span ) - m;
 	}
 	return x;
 }
 
 // A plane in range (not canonical: the predicates need only the ranges), its offset near the edge of the range often
-// A vector in [-1, 1]^3, its draws as statements (rule 13: an initializer's order is unspecified)
-static lpVec3 RandomBox( lpRandom* rng )
-{
-	lpVec3 v;
-	v.x = lpRandom_Range( rng, -1.0f, 1.0f );
-	v.y = lpRandom_Range( rng, -1.0f, 1.0f );
-	v.z = lpRandom_Range( rng, -1.0f, 1.0f );
-	return v;
-}
-
 static lpIPlane RandomPlane( lpRandom* rng, int32_t maxNormal )
 {
 	lpIPlane p;
@@ -637,7 +621,7 @@ static int TestPlaneCanonical( void )
 		}
 
 		// A snapped normal and its negation give exactly negated planes (rounding half away from zero is symmetric)
-		lpVec3 n = RandomBox( &rng );
+		lpVec3 n = FuzzBox( &rng );
 		int k = 1 + (int)( lpRandom_Next( &rng ) % 23u );
 		if ( lpIPlane_MakeSnapped( n, k, a, &p, NULL ) )
 		{
@@ -917,7 +901,7 @@ static int TestConstructors( void )
 	int checked = 0;
 	for ( int i = 0; i < 300; ++i )
 	{
-		lpVec3 axis = RandomBox( &rng );
+		lpVec3 axis = FuzzBox( &rng );
 		if ( i % 3 == 0 )
 		{
 			axis = (lpVec3){ 0.0f, 0.0f, 1.0f }; // the common case: grain along a box axis
@@ -996,7 +980,7 @@ static int TestConstructors( void )
 	// c. Snapped planes contain their point; the normal is within asin(2^-k / sqrt 2) of the float one
 	for ( int i = 0; i < 20000; ++i )
 	{
-		lpVec3 n = RandomBox( &rng );
+		lpVec3 n = FuzzBox( &rng );
 		int k = (int)( lpRandom_Next( &rng ) % 24u );
 		int32_t p[3];
 		for ( int j = 0; j < 3; ++j )
@@ -1037,7 +1021,7 @@ static int TestConstructors( void )
 		int wedgeCount = 0;
 		for ( int w = 0; w < 6; ++w )
 		{
-			lpVec3 direction = RandomBox( &rng );
+			lpVec3 direction = FuzzBox( &rng );
 			int k = gRange == 8 ? 16 : 8;
 			if ( lpIPlane_MakeAxial( g, p, direction, k, wedges + wedgeCount, NULL ) == false )
 			{
@@ -1121,10 +1105,7 @@ static int TestConstructors( void )
 	int ties = 0;
 	for ( int i = 0; i < 40000; ++i )
 	{
-		lpVec3 axis; // one draw per statement
-		axis.x = lpRandom_Range( &rng, -1.0f, 1.0f );
-		axis.y = lpRandom_Range( &rng, -1.0f, 1.0f );
-		axis.z = lpRandom_Range( &rng, -1.0f, 1.0f );
+		lpVec3 axis = FuzzBox( &rng );
 		int kind = i % 8;
 		if ( kind == 1 )
 		{
@@ -1360,8 +1341,8 @@ static lpI128 RandomPositive128( lpRandom* rng, int maxBits )
 {
 	int bits = 1 + (int)( lpRandom_Next( rng ) % (uint32_t)maxBits );
 	lpI128 r;
-	r.lo = Next64( rng );
-	r.hi = Next64( rng );
+	r.lo = FuzzNext64( rng );
+	r.hi = FuzzNext64( rng );
 	if ( bits <= 64 )
 	{
 		r.hi = 0;
@@ -1430,9 +1411,9 @@ static int TestCanonicalRounding( void )
 	// Grid ties: x / w = q + 1/2 exactly (x = (2q + 1) m, w = 2m), and one off either side
 	for ( int i = 0; i < 20000; ++i )
 	{
-		int64_t m = (int64_t)( Next64( &rng ) >> 1 ); // one draw per statement
+		int64_t m = (int64_t)( FuzzNext64( &rng ) >> 1 ); // one draw per statement
 		m = ( m >> ( lpRandom_Next( &rng ) % 63u ) ) | 1;
-		int64_t half = (int64_t)( Next64( &rng ) >> 15 );
+		int64_t half = (int64_t)( FuzzNext64( &rng ) >> 15 );
 		half >>= lpRandom_Next( &rng ) % 49u;
 		half = ( lpRandom_Next( &rng ) & 1u ) ? -half : half;
 		lpI128 w = lpI128_Mul64( m, 2 );

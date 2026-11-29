@@ -2,6 +2,7 @@
 // The exact working polyhedron (src/xpoly.h, milestone 11a's C2): the clip fuzzed through vertices, edges and faces,
 // half-space intersections against brute force, boxes and conversions, and the clip's cost. Part of suite `geom`.
 
+#include "test_geomfuzz.h"
 #include "test_macros.h"
 #include "xpoly.h"
 
@@ -9,22 +10,6 @@
 
 #define A_MAX LP_PLANE_NORMAL_MAX
 #define P_MAX LP_GRID_RANGE
-
-static uint64_t Gcd64( uint64_t a, uint64_t b )
-{
-	while ( b != 0 )
-	{
-		uint64_t r = a % b;
-		a = b;
-		b = r;
-	}
-	return a;
-}
-
-static uint64_t Abs64( int64_t x )
-{
-	return x < 0 ? 0u - (uint64_t)x : (uint64_t)x;
-}
 
 // The canonical plane c_0 p_0 + ... (planes as (n, d) 4-vectors): it holds every point on all of the p_i. False when
 // it is no plane or out of range.
@@ -40,7 +25,7 @@ static bool CombinePlanes( const lpIPlane* const* planes, const int* c, int coun
 		}
 		d += (int64_t)c[i] * planes[i]->d; // |d| < 2^49, |c| <= 3: far inside int64
 	}
-	uint64_t g = Gcd64( Gcd64( Gcd64( Abs64( n[0] ), Abs64( n[1] ) ), Abs64( n[2] ) ), Abs64( d ) );
+	uint64_t g = lpGcd64( lpGcd64( lpGcd64( lpAbs64( n[0] ), lpAbs64( n[1] ) ), lpAbs64( n[2] ) ), lpAbs64( d ) );
 	if ( n[0] == 0 && n[1] == 0 && n[2] == 0 )
 	{
 		return false;
@@ -91,31 +76,10 @@ static lpXBuild PolyFromFloat( const lpPoly* poly, lpVec3 origin, lpXPoly* out, 
 	return lpXPoly_FromPlanes( planes, materials, tags, poly->faceCount, out, work );
 }
 
-static lpVec3 RandomDirection( lpRandom* rng )
-{
-	for ( ;; )
-	{
-		lpVec3 v;
-		v.x = lpRandom_Range( rng, -1.0f, 1.0f );
-		v.y = lpRandom_Range( rng, -1.0f, 1.0f );
-		v.z = lpRandom_Range( rng, -1.0f, 1.0f );
-		float l2 = lpLengthSquared( v );
-		if ( l2 > 0.01f && l2 <= 1.0f )
-		{
-			return lpMulSV( 1.0f / sqrtf( l2 ), v );
-		}
-	}
-}
-
-static int32_t RandomInt( lpRandom* rng, int32_t m )
-{
-	return (int32_t)( lpRandom_Next( rng ) % (uint32_t)( 2 * m + 1 ) ) - m;
-}
-
 // A plane with a normal snapped to k bits through grid point p (k small: small normals, many coincidences)
 static bool SnappedPlane( lpRandom* rng, const int32_t p[3], int k, lpIPlane* plane )
 {
-	return lpIPlane_MakeSnapped( RandomDirection( rng ), k, p, plane, NULL );
+	return lpIPlane_MakeSnapped( FuzzDirection( rng ), k, p, plane, NULL );
 }
 
 // A random exact polyhedron: an axis-aligned box cut a few times, or half-spaces with small normals tangent around a
@@ -128,7 +92,7 @@ static bool RandomPoly( lpRandom* rng, lpXPoly* out, lpXWork* work )
 	int32_t centre[3];
 	for ( int k = 0; k < 3; ++k )
 	{
-		centre[k] = RandomInt( rng, P_MAX - 2 * reach );
+		centre[k] = FuzzIn( rng, P_MAX - 2 * reach );
 	}
 	if ( lpRandom_Next( rng ) % 3u == 0 )
 	{
@@ -148,7 +112,7 @@ static bool RandomPoly( lpRandom* rng, lpXPoly* out, lpXWork* work )
 			int32_t p[3];
 			for ( int k = 0; k < 3; ++k )
 			{
-				p[k] = centre[k] + RandomInt( rng, reach / 2 );
+				p[k] = centre[k] + FuzzIn( rng, reach / 2 );
 			}
 			lpIPlane plane;
 			if ( SnappedPlane( rng, p, 1 + (int)( lpRandom_Next( rng ) % 6u ), &plane ) &&
@@ -164,7 +128,7 @@ static bool RandomPoly( lpRandom* rng, lpXPoly* out, lpXWork* work )
 		int k = 1 + (int)( lpRandom_Next( rng ) % 8u );
 		for ( int i = 0; i < n; ++i )
 		{
-			lpVec3 dir = RandomDirection( rng );
+			lpVec3 dir = FuzzDirection( rng );
 			float r = (float)reach * lpRandom_Range( rng, 0.5f, 1.0f );
 			int32_t p[3] = { centre[0] + (int32_t)( r * dir.x ), centre[1] + (int32_t)( r * dir.y ),
 							 centre[2] + (int32_t)( r * dir.z ) };
@@ -856,14 +820,14 @@ static int TestXHalfSpaces( void )
 		int32_t centre[3];
 		for ( int k = 0; k < 3; ++k )
 		{
-			centre[k] = RandomInt( &rng, P_MAX - 2 * reach );
+			centre[k] = FuzzIn( &rng, P_MAX - 2 * reach );
 		}
 		int kind = round % 5; // 0-2 tangent sets, 3 a half-open set (unbounded), 4 a set with no interior
 		int n = 4 + (int)( lpRandom_Next( &rng ) % 12u );
 		int k = 1 + (int)( lpRandom_Next( &rng ) % 6u );
 		for ( int i = 0; i < n; ++i )
 		{
-			lpVec3 dir = RandomDirection( &rng );
+			lpVec3 dir = FuzzDirection( &rng );
 			if ( kind == 3 && dir.z < 0.2f )
 			{
 				dir.z = 0.2f + lpRandom_Float( &rng ); // every normal up: nothing bounds it downward
@@ -995,7 +959,7 @@ static int TestXBuild( void )
 		h.x = lpRandom_Range( &rng, 0.01f, 3.0f ); // one draw per statement: C leaves the order inside an initializer open
 		h.y = lpRandom_Range( &rng, 0.01f, 3.0f );
 		h.z = lpRandom_Range( &rng, 0.01f, 3.0f );
-		lpVec3 axis = RandomDirection( &rng );
+		lpVec3 axis = FuzzDirection( &rng );
 		float angle = lpRandom_Range( &rng, -3.0f, 3.0f );
 		lpCosSin cs = lpComputeCosSin( 0.5f * angle );
 		lpTransform t = { lpVec3_zero, { lpMulSV( cs.sine, axis ), cs.cosine } };
