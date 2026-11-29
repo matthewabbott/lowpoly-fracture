@@ -688,11 +688,48 @@ static int SupportsOf( const lpVec3* points, int count, int index )
 	return supports;
 }
 
+// Whether a tetrahedron's corners, in some order a, b, c, d, span the shape's vertices: each within |ab| of a, within
+// c's distance of the line ab, and within d's distance of the plane abc (slack: a millionth of |ab|, for the floats)
+static bool SpannedBySimplex( const lpPhysHull* hull, const lpShape* shape )
+{
+	for ( int order = 0; order < 24; ++order )
+	{
+		int rest[4] = { 0, 1, 2, 3 }, pick[4];
+		for ( int k = 0, code = order; k < 4; ++k )
+		{
+			int slot = code % ( 4 - k );
+			code /= 4 - k;
+			pick[k] = rest[slot];
+			rest[slot] = rest[3 - k];
+		}
+		lpVec3 a = lpPhys_GetHullPoint( hull, pick[0] );
+		lpVec3 edge = lpSub( lpPhys_GetHullPoint( hull, pick[1] ), a );
+		lpVec3 normal = lpCross( edge, lpSub( lpPhys_GetHullPoint( hull, pick[2] ), a ) );
+		float slack = 1e-6f * lpLength( edge );
+		float line = lpLength( normal ) / lpLength( edge );
+		float plane = fabsf( lpDot( lpNormalize( normal ), lpSub( lpPhys_GetHullPoint( hull, pick[3] ), a ) ) );
+		bool spans = true;
+		for ( int v = 0; v < shape->vertexCount && spans; ++v )
+		{
+			lpVec3 offset = lpSub( shape->vertices[v], a );
+			spans = lpLength( offset ) <= lpLength( edge ) + slack &&
+					lpLength( lpCross( edge, offset ) ) / lpLength( edge ) <= line + slack &&
+					fabsf( lpDot( lpNormalize( normal ), offset ) ) <= plane + slack;
+		}
+		if ( spans )
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 // lpShape_CreateHullWelded. From its own faces when they fit: a box as it is, and a box with a corner cut 4 um deep
 // (three vertices where one was) with those welded into one. The reduced hull when they do not: cells that once had no
 // hull (hull_cells.h) each get one of at most 128 edges holding all but a thousandth of the cell, and a prism of 43
 // sides too. And the reduced hull keeps what a fixed set of directions would miss: the apex of a low pyramid, and of a
-// shallow cap on a block, which none of a cube's 26 directions reaches
+// shallow cap on a block, which none of a cube's 26 directions reaches. With room for four points only, the reduced
+// hull is its starting simplex, which spans the vertices (SpannedBySimplex) of clouds of every aspect, turn and place
 static int TestWeldedHull( void )
 {
 	lpXPoly* exact = malloc( sizeof( lpXPoly ) + sizeof( lpXWork ) );
@@ -802,6 +839,31 @@ static int TestWeldedHull( void )
 		ENSURE( r.vertexCount == count && r.edgeCount == ( block == 1 ? 16 : 8 ) && r.edgeCount <= LP_PHYS_MAX_HULL_EDGES );
 		ENSURE( HullHasPoint( hull, points[apex], 3e-5f ) );
 		ENSURE_REL( r.volume, shape->volume, 1e-3 );
+		lpPhys_DestroyHull( hull );
+		lpShape_Destroy( shape );
+	}
+
+	lpRandom rng;
+	lpRandom_Seed( &rng, 0x5EED5ull, 4 );
+	for ( int cloud = 0; cloud < 400; ++cloud )
+	{
+		lpVec3 extent, points[12];
+		extent.x = ThinPow10( lpRandom_Range( &rng, -2.0f, 0.5f ) ); // one draw per statement
+		extent.y = ThinPow10( lpRandom_Range( &rng, -2.0f, 0.5f ) );
+		extent.z = ThinPow10( lpRandom_Range( &rng, -2.0f, 0.5f ) );
+		lpQuat turn = ThinRandomQuat( &rng );
+		float distance = lpRandom_Range( &rng, 0.0f, 60.0f );
+		lpVec3 place = lpMulSV( distance, FuzzDirection( &rng ) );
+		for ( int k = 0; k < 12; ++k )
+		{
+			lpVec3 p = FuzzBox( &rng );
+			p = (lpVec3){ p.x * extent.x, p.y * extent.y, p.z * extent.z };
+			points[k] = lpAdd( place, lpRotateVector( turn, p ) );
+		}
+		shape = ExactShape( points, 12, 0 );
+		ENSURE( shape != NULL );
+		hull = lpShape_CreateHullReduced( shape, 4 );
+		ENSURE( hull != NULL && lpPhys_GetHullVertexCount( hull ) == 4 && SpannedBySimplex( hull, shape ) );
 		lpPhys_DestroyHull( hull );
 		lpShape_Destroy( shape );
 	}
