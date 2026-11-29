@@ -2060,7 +2060,8 @@ static int MissingFarWall( const lpWorld* w )
 }
 
 // Two Voronoi sites more than 128 m apart on an axis can have a bisector past a plane's range: the later site goes
-// before any cell is made, so on a box 254 m long the cells tile it and share no volume; one site left, it stays whole.
+// before any cell is made, so on a box 254 m long the cells tile it and share no volume; one site left, it stays whole;
+// of twelve, those left still split it.
 static int TestLongPieceSites( void )
 {
 	lpPoly box;
@@ -2069,7 +2070,7 @@ static int TestLongPieceSites( void )
 	ENSURE( exact != NULL );
 	lpFractureCheck check;
 	lpFractureCheck_Init( &check );
-	int split = 0, unbisected = 0, rejects = 0, alone = 0;
+	int split = 0, unbisected = 0, rejects = 0, alone = 0, longSplit = 0;
 	for ( int seed = 0; seed < 100; ++seed )
 	{
 		lpFractureInput input = { 0 };
@@ -2104,12 +2105,17 @@ static int TestLongPieceSites( void )
 			ENSURE( count < 2 ); // two sites, one left: it stays whole
 			alone += 1;
 		}
+		if ( input.maxCells == 12 && stats.sitesUnbisected > 0 )
+		{
+			ENSURE( count >= 2 ); // the sites left still split it
+			longSplit += 1;
+		}
 		FreeCells( cells, count );
 	}
 	free( exact );
 	// The case happened, or the rule went untested: a site left unbisected, and a two-site piece left whole by it (today
 	// 22 of the 100 seeds and 7 of the 50); and the tiling held wherever the piece was cut
-	ENSURE( unbisected >= 1 && alone >= 1 && rejects == 0 && split >= 20 );
+	ENSURE( unbisected >= 1 && alone >= 1 && longSplit >= 1 && rejects == 0 && split >= 20 );
 	ENSURE( lpFractureCheck_Violations( &check ) == 0 );
 	return 0;
 }
