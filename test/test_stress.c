@@ -102,9 +102,9 @@ static lpVec3 UpperCentroid( const lpWorld* w, const bool* upper )
 }
 
 // Knock out a wedge of more than half the ring from the tower, like a felling cut. The part above has its centre of
-// mass past the remaining support, so the dry joints on the far side open and it topples toward the cut instead of
-// standing or crumbling straight down. How far the courses above the cut went toward it (toward, m, signed) and down
-// (drop, m), from just after the wedge is gone to 8 s later.
+// mass past the remaining support, so the dry joints on the far side open and it falls toward the cut, as a whole or
+// in parts (dry-laid, it leaves in several bodies at once, which lean out together). How far the courses above the
+// cut went toward it (toward, m, signed) and down (drop, m), from just after the wedge is gone to 8 s later.
 static int TowerWedge( int workers, int maxStressWork, TowerCut cut, float* toward, float* drop, uint64_t* hash,
 					   int* peakWork )
 {
@@ -183,6 +183,9 @@ static int TowerWedge( int workers, int maxStressWork, TowerCut cut, float* towa
 // down. Nine neighbours, each removing another set of blocks and leaving the top unsupported (the cut turned by 0.15,
 // -0.2, 0.31, 0.6 and -0.6 rad, narrower or wider, a course higher, three courses deep), go 3.8 to 7.8 m toward it and
 // 6.9 to 8.3 m down; today 6.1 and 7.1, mirrored 6.3 and 6.9. A stress check that breaks nothing leaves it standing.
+// Whether it topples as a whole is not asserted: the stone above the cut is in several bodies within 6 steps (the
+// largest holds 6 to 23% of it in these runs), and with every joint of the tower broken at once it still leans out
+// as a loose dry stack, the same distances toward the cut and down, so no public gauge here tells a topple from that.
 static int TestTowerTopples( void )
 {
 	float toward[3], drop[3];
