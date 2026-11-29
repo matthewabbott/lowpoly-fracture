@@ -189,11 +189,6 @@ void lpXPoly_FromForm( const lpFace* faces, int faceCount, const uint8_t* indice
 // every triple three such faces meeting in one point, the cached point; and a positive volume.
 const char* lpXPoly_Validate( const lpXPoly* poly );
 
-static inline bool lpXPoly_IsValid( const lpXPoly* poly )
-{
-	return lpXPoly_Validate( poly ) == NULL;
-}
-
 // True if vertex va of a and vertex vb of b are the same point, by incidence
 bool lpXPoly_SamePoint( const lpXPoly* a, int va, const lpXPoly* b, int vb );
 

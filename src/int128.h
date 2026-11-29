@@ -215,25 +215,14 @@ static inline double lpI128_ToDouble( lpI128 a )
 // ---- the native path ----
 
 #if defined( LP_INT128_PORTABLE )
-#define LP_INT128_PATH "portable"
+// the portable reference throughout
 #elif defined( _MSC_VER ) && ( defined( _M_X64 ) || defined( _M_AMD64 ) ) && !defined( _M_ARM64EC )
-#define LP_INT128_PATH "msvc-x64"
 #define LP_INT128_MSVC_X64 1
 #elif defined( _MSC_VER ) && ( defined( _M_ARM64 ) || defined( _M_ARM64EC ) )
-#define LP_INT128_PATH "msvc-arm64"
 #define LP_INT128_MSVC_ARM64 1
 #elif !defined( _MSC_VER ) && defined( __SIZEOF_INT128__ )
-#define LP_INT128_PATH "int128"
 #define LP_INT128_NATIVE 1
-#else
-#define LP_INT128_PATH "portable"
 #endif
-
-// The path lpI128_* takes in this build: "int128", "msvc-x64", "msvc-arm64" or "portable"
-static inline const char* lpI128_Path( void )
-{
-	return LP_INT128_PATH;
-}
 
 #if defined( LP_INT128_NATIVE )
 
