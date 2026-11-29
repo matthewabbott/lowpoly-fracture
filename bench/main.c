@@ -8,7 +8,7 @@
 //   lpf_bench --scene town --period 3 --workers 1,8 --check-fractures --record-fractures build/fractures/barrage.lpfr
 //   lpf_bench --replay-fractures build/fractures/barrage.lpfr --repeat 3 [--job 42] [--check-fractures]   (fractures.c)
 //   lpf_bench --growth stone:6,3,3 --lineages 200 --generations 10   (a block broken generation after generation: growth.c)
-//   lpf_bench --scene keep --period 4 --workers 1 --check-welds   (every weld by its true distance: welds.c)
+//   lpf_bench --scene keep --period 4 --workers 1 --check-welds   (every weld by its true distance: check/wcensus.h)
 //
 // Also checks determinism: the final state hash must be the same for every worker count. Exit codes: 2 when worker
 // counts (or a replayed job) differ, 4 when --check-hash fails, 6 when the fracture checks or the weld census differ
@@ -23,7 +23,7 @@
 #include "script.h"
 #include "twin.h"
 #include "unattended.h"
-#include "welds.h"
+#include "wcensus.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -78,7 +78,7 @@ typedef struct Result
 	double sumHash, maxHash; // the state hash each tick, kept incrementally (what a lockstep peer computes)
 	bool hashBroken;		  // --check-hash found the incremental hash off a full recompute
 	lpBenchFractures* bf; // --check-fractures, --record-fractures
-	lpWeldCensus* welds;  // --check-welds
+	lpWeldCensus* welds;  // --check-welds (check/wcensus.h)
 } Result;
 
 // Stress budgets from --stress-work (0: the world's defaults)
@@ -115,7 +115,7 @@ static bool s_dumped;
 static bool s_checkFractures;
 static const char* s_recordFractures;
 
-// --check-welds: the weld census of each run (welds.c)
+// --check-welds: the weld census of each run (check/wcensus.h)
 static bool s_checkWelds;
 
 static Result RunOnce( int scene, int workers, int ticks, int period, float fragmentScale, int maxDebris )
@@ -132,7 +132,7 @@ static Result RunOnce( int scene, int workers, int ticks, int period, float frag
 	r.workers = workers;
 	if ( s_checkWelds )
 	{
-		r.welds = lpBenchWelds_Begin( world ); // before the scene, for its own welds
+		r.welds = lpWeldCensus_Create( world ); // before the scene, for its own welds
 	}
 	uint64_t loadTicks = lpGetTicks();
 	lpBuildScene( world, scene );
@@ -686,7 +686,7 @@ int main( int argc, char** argv )
 		}
 		if ( r.welds != NULL )
 		{
-			lpBenchWelds_Print( r.welds );
+			lpWeldCensus_Print( r.welds );
 		}
 	}
 	printf( "impacts %d, fractures %d, cells %d\n", results[0].impacts, results[0].fractures, results[0].cells );
@@ -715,14 +715,14 @@ int main( int argc, char** argv )
 	if ( s_checkWelds )
 	{
 		static char first[8192], other[8192];
-		lpBenchWelds_Counts( results[0].welds, first, (int)sizeof( first ) );
+		lpWeldCensus_Json( results[0].welds, false, first, (int)sizeof( first ) );
 		bool agree = true;
 		for ( int w = 1; w < workerCount; ++w )
 		{
-			lpBenchWelds_Counts( results[w].welds, other, (int)sizeof( other ) );
+			lpWeldCensus_Json( results[w].welds, false, other, (int)sizeof( other ) );
 			agree = agree && strcmp( first, other ) == 0;
 		}
-		int missed = lpBenchWelds_Violations( results[0].welds );
+		int missed = lpWeldCensus_Violations( results[0].welds );
 		printf( "weld census agrees across worker counts: %s; pairs within the margin that the exact test refused %d\n",
 				agree ? "yes" : "NO", missed );
 		fracturesAgree = fracturesAgree && agree;
@@ -777,8 +777,8 @@ int main( int argc, char** argv )
 				if ( r.welds != NULL )
 				{
 					static char counts[8192], times[1024];
-					lpBenchWelds_Counts( r.welds, counts, (int)sizeof( counts ) );
-					lpBenchWelds_Times( r.welds, times, (int)sizeof( times ) );
+					lpWeldCensus_Json( r.welds, false, counts, (int)sizeof( counts ) );
+					lpWeldCensus_Json( r.welds, true, times, (int)sizeof( times ) );
 					fprintf( f, ", \"welds\": {%s, %s}", counts, times );
 				}
 				fprintf( f, "}%s\n", w + 1 < workerCount ? "," : "" );
@@ -793,7 +793,7 @@ int main( int argc, char** argv )
 	{
 		hashBroken = hashBroken || results[w].hashBroken;
 		lpBenchFractures_Free( results[w].bf );
-		free( results[w].welds );
+		lpWeldCensus_Destroy( results[w].welds );
 	}
 	if ( deterministic == false )
 	{

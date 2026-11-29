@@ -4,6 +4,8 @@
 
 #include "phys_extra.h"
 
+#include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 
 static const float lp_weldMargin = 0.03f; // the weld margin as a true distance: the bound of "within it and refused"
@@ -217,4 +219,119 @@ void lpWeldCensus_Destroy( lpWeldCensus* census )
 	lpArray_Free( census->made );
 	free( census->work );
 	free( census );
+}
+
+int lpWeldCensus_Violations( const lpWeldCensus* census )
+{
+	return (int)( census->at[0].missed + census->at[1].missed + census->at[0].disagreed + census->at[1].disagreed );
+}
+
+int lpWeldCensus_Json( lpWeldCensus* census, bool times, char* out, int capacity )
+{
+	lpCheckText t = { out, capacity, 0 };
+	if ( times )
+	{
+		lpWeldCensus_Finish( census );
+		const lpWeldTally* c = census->at;
+		const lpWeldTally* s = census->at + 1;
+		lpCheckText_Append( &t,
+							"\"creationMs\": %.4f, \"stepMs\": %.4f, \"stepClipMs\": %.4f, \"worstStepMs\": %.4f, "
+							"\"worstStepClipMs\": %.4f, \"worstStepTick\": %llu",
+							lpTicksToMilliseconds( c->ticks ), lpTicksToMilliseconds( s->ticks ),
+							lpTicksToMilliseconds( s->stats.clipTicks ), lpTicksToMilliseconds( s->worstTicks ),
+							lpTicksToMilliseconds( s->worstClipTicks ), (unsigned long long)s->worstTick );
+		return t.length;
+	}
+	for ( int c = 0; c < 2; ++c )
+	{
+		const lpWeldTally* w = census->at + c;
+		const lpWeldStats* s = &w->stats;
+		const int64_t* k = w->faceKinds;
+		lpCheckText_Append( &t,
+							"%s\"%s\": {\"tried\": %lld, \"byFace\": %lld, \"faceKinds\": [%lld, %lld, %lld, %lld, %lld], "
+							"\"examined\": %lld, \"welds\": %lld, \"missed\": %lld, \"gjkTwoAnswers\": %lld, \"bins\": [",
+							c == 0 ? "" : ", ", c == 0 ? "creation" : "step", (long long)w->tried, (long long)w->byFace,
+							(long long)k[lp_faceExact], (long long)k[lp_faceUnit], (long long)k[lp_faceApart],
+							(long long)k[lp_faceTurned], (long long)k[lp_faceTilted], (long long)w->examined,
+							(long long)w->welds, (long long)w->missed, (long long)w->gjkTwoAnswers );
+		for ( int b = 0; b < LP_WELD_BINS; ++b )
+		{
+			lpCheckText_Append( &t, "%s%lld", b == 0 ? "" : ", ", (long long)w->bins[b] );
+		}
+		lpCheckText_Append( &t,
+							"], \"farthest\": %.5f, \"checkedYes\": %lld, \"checkedNo\": %lld, \"clippedYes\": %lld, "
+							"\"clippedNo\": %lld, \"notAsked\": %lld, \"clipPlanes\": %lld, \"gaps\": [",
+							w->welds > 0 ? (double)w->farthest.distance : 0.0, (long long)s->directions[lp_weldCheckedYes],
+							(long long)s->directions[lp_weldCheckedNo], (long long)s->directions[lp_weldClippedYes],
+							(long long)s->directions[lp_weldClippedNo], (long long)s->directions[lp_weldNotAsked],
+							(long long)s->clips );
+		for ( int p = 0; p < 3; ++p )
+		{
+			const int64_t* g = w->gaps[p];
+			lpCheckText_Append( &t, "%s[%lld, %lld, %lld, %lld]", p == 0 ? "" : ", ", (long long)g[0], (long long)g[1],
+								(long long)g[2], (long long)g[3] );
+		}
+		lpCheckText_Append( &t, "]}" );
+	}
+	return t.length;
+}
+
+void lpWeldCensus_Print( lpWeldCensus* census )
+{
+	static char text[8192];
+	printf( "        weld census (faceKinds: exact, a grid unit apart, farther, turned, tilted; bins: to 0.1 mm, 1 mm, "
+			"1 cm, 3 cm, 3.5 cm, 4.25 cm, 6 cm, farther; gaps: by how the parent held the neighbour)\n" );
+	lpWeldCensus_Json( census, false, text, (int)sizeof( text ) );
+	lpCheckText_Print( text );
+	lpWeldCensus_Json( census, true, text, (int)sizeof( text ) );
+	lpCheckText_Print( text );
+	for ( int c = 0; c < 2; ++c )
+	{
+		const lpWeldPair* f = &census->at[c].farthest;
+		if ( census->at[c].welds > 0 )
+		{
+			printf( "        the farthest weld %s: %.2f cm (tick %llu, pieces %d and %d)\n",
+					c == 0 ? "at creation" : "in the step",
+					100.0 * (double)f->distance, (unsigned long long)f->tick, f->a, f->b );
+		}
+		const lpWeldPair* p = &census->at[c].firstMissed;
+		if ( census->at[c].missed > 0 )
+		{
+			printf( "        WITHIN THE MARGIN AND REFUSED: the first %.3f cm apart, tick %llu, pieces %d and %d\n",
+					100.0 * (double)p->distance, (unsigned long long)p->tick, p->a, p->b );
+		}
+	}
+}
+
+void lpCheckText_Append( lpCheckText* t, const char* format, ... )
+{
+	va_list args;
+	va_start( args, format );
+	int room = t->size - t->length;
+	char* at = t->data != NULL && room > 0 ? t->data + t->length : NULL;
+	int n = vsnprintf( at, room > 0 ? (size_t)room : 0, format, args );
+	va_end( args );
+	t->length += n > 0 ? n : 0;
+}
+
+void lpCheckText_Print( const char* members )
+{
+	int depth = 0;
+	int column = 0;
+	printf( "        " );
+	for ( const char* c = members; *c != 0; ++c )
+	{
+		depth += *c == '{' || *c == '[' ? 1 : 0;
+		depth -= *c == '}' || *c == ']' ? 1 : 0;
+		if ( depth <= 1 && c[0] == ',' && c[1] == ' ' && column > 90 )
+		{
+			printf( ",\n        " );
+			column = 0;
+			c += 1;
+			continue;
+		}
+		putchar( *c );
+		column += 1;
+	}
+	printf( "\n" );
 }

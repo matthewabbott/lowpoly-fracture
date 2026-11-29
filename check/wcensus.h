@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MIT
-// The weld census (milestone 11a, C7; lpf_bench --check-welds, and a test): every pair lpTryBond tries, seen through
-// the world's bond hook: bonded by a shared face, or asked the weld test (lpShape_NearlyOverlapExact), with the pair's
-// true distance (Box3D's GJK, from the backend's extras: the engine does not call it) and the test's time. It counts
-// and never decides: a world with a census steps as one without. Part of lpf_check, not of the engine (the review of
-// 11a; it was in world.c, with a byte on every bond).
+// The weld census (lpf_bench --check-welds, and a test): every pair lpTryBond tries, seen through the world's bond
+// hook: bonded by a shared face, or asked the weld test (lpShape_NearlyOverlapExact), with the pair's true distance
+// (Box3D's GJK, from the backend's extras: the engine does not call it) and the test's time. It counts and never
+// decides: a world with a census steps as one without. Also the text helper lpf_bench reports its checks with.
 #pragma once
 
 #include "fracture.h"
@@ -93,3 +92,22 @@ lpWeldCensus* lpWeldCensus_Create( lpWorld* world );
 void lpWeldCensus_Finish( lpWeldCensus* census );
 // Frees it. The world's hooks are the caller's to clear if the world lives on (lpWorld_SetBondHook, _SetFractureHook).
 void lpWeldCensus_Destroy( lpWeldCensus* census );
+// The counts as JSON members, the same whatever the worker count; times: the times instead. Returns the length.
+int lpWeldCensus_Json( lpWeldCensus* census, bool times, char* out, int capacity );
+// Printed: the counts, then the times
+void lpWeldCensus_Print( lpWeldCensus* census );
+// Pairs within the margin that the weld test refused (none, by its proof), and pairs the census's own run of the test
+// decided otherwise than the engine's (none: the test is pure)
+int lpWeldCensus_Violations( const lpWeldCensus* census );
+
+// Text appended to a caller's buffer (JSON members, for lpf_bench): what does not fit is counted in length, not written
+typedef struct lpCheckText
+{
+	char* data;
+	int size;
+	int length;
+} lpCheckText;
+
+void lpCheckText_Append( lpCheckText* t, const char* format, ... );
+// Prints JSON members (a counts text) a few to a line (an object of them broken too), each line indented
+void lpCheckText_Print( const char* members );
