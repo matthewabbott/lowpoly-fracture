@@ -2,8 +2,8 @@
 """Benchmark ladder: runs lpf_bench on a fixed set of rungs and compares with the committed baseline.
 
   python3 tools/bench.py                    # compare with the baseline; exit 3 if a simulation hash changed
-  python3 tools/bench.py --accept-hashes    # compare timings only (after an intended behaviour change)
-  python3 tools/bench.py --update           # record this machine's timings (and new or accepted hashes)
+  python3 tools/bench.py --update           # record this machine's timings (and hashes for new rungs)
+  python3 tools/bench.py --accept-hashes --update   # an intended hash change: accept and record it, in one run
   python3 tools/bench.py --repeat 3         # best of 3 runs per rung (timings are noisy, about +-10% run to run)
   python3 tools/bench.py --strict-solver    # also exit 3 if a stress solver hash changed (for refactors of the solver)
   python3 tools/bench.py --results DIR --machine potato-pc --commit REV   # lpf_bench --json files run elsewhere
@@ -211,8 +211,8 @@ def compare(current, machine, ticks, period, strict_solver=False, accept_hashes=
                                             f"{delta(run['stepMaxMs'], old.get('stepMaxMs')):<17} | ")
             print(f"{rung:<7} {run['workers']:>3} | {cols}{run['maxPieces']:<8} {contacts:<15} | {run['hash']} {mark}")
     if changed and not accept_hashes:
-        print('simulation hashes changed: behaviour differs from the baseline (use --accept-hashes if intended, '
-              'then --update)')
+        print('simulation hashes changed: behaviour differs from the baseline (if intended, record it in one run: '
+              'bench.py --accept-hashes --update)')
         return 3
     return 0
 

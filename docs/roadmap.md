@@ -151,9 +151,10 @@ and self-test ([determinism-rules.md](determinism-rules.md)).
 ### 8. The physics seam
 
 Every Box3D call goes through `src/phys.h` (`src/phys_box3d.c` is the only file that sees Box3D; the build enforces it),
-the maths is our own (`lpmath.h`), and wakes test the pieces' real bounds. The lag experiment (every physics read a
-tick late, as a GPU pipeline would give) found what breaks: the servos, the tyres, freezing, stress loads after a
-snap, and reads from two ticks mixed. What it asks of milestone 12 is listed there; the experiment's code is gone.
+the maths is our own (`lpmath.h`), and wakes test the pieces' real bounds. The lag experiment (every physics read a tick
+late, as a GPU pipeline would give; commit 0b013bd; its verdict is in this file's milestone 8 at tag
+docs-archive-2026-11) found what breaks: the servos, the tyres, freezing, stress loads after a snap, and reads from two
+ticks mixed. What it asks of milestone 12 is listed there; the experiment's code is gone.
 
 ### 9. The outcome catalogue, the engine surface and a seams-first review
 

@@ -13,6 +13,7 @@ build/remote/<host>/<commit>/.
   python3 tools/remote.py run potato-pc [-c REV] -- '.\\bin\\lpf_bench.exe --scene keep --workers 4'
   python3 tools/remote.py fetch potato-pc [-c REV] out\\x                # C:\\lpf\\<commit>\\out\\x -> build/remote/...
   python3 tools/remote.py shot potato-pc [-c REV] [--scene town] [--frames 120] [-- sandbox args]
+                                                      # -> build/remote/<host>/<commit, 12 hex>/out/shot/shot.png
   python3 tools/remote.py info potato-pc             # hardware, driver, Vulkan, power plan, logged-on user
   python3 tools/remote.py quiet potato-pc [--status | --undo] [--only services,apps,display,wu]   # test-box mode
 

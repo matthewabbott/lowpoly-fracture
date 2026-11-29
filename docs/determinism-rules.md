@@ -15,7 +15,7 @@ scenes and the app from breaking it. Milestone 7 measured it ([multiplayer-resea
    (`lpmath.h`, from Box3D) and `lpCbrt`: built from `+ - * /`, identical everywhere. Allowed from the C library:
    `sqrtf`, `floorf`, `ceilf`, `fabsf`, `remainderf`, `nextafterf` (exact). C libraries differ in `cbrtf`, `sinf` and
    `atan2f` (Windows' `cbrtf` misses correct rounding on 27% of inputs), and a scene built from them differs before the
-   first step. Random unit vectors use rejection sampling, not `sin`/`cos`.
+   first step. Random unit vectors use rejection sampling (`lpRandomUnitVector`, `src/fracture.h`), not `sin`/`cos`.
 3. **Randomness is PCG32 seeded from simulation state**: world seed, tick, piece index and generation
    (`lpMix64`). Never time, addresses or `rand()`.
 4. **Iteration order is always an index order.** Pools are arrays with LIFO free lists; nothing iterates a hash map
@@ -105,14 +105,14 @@ scenes and the app from breaking it. Milestone 7 measured it ([multiplayer-resea
 - `lpf_test world`: `TestDeterminism` compares per-tick `lpWorld_Hash` across reruns and 1 vs 4 workers;
   `TestFpGuard` turns flush-to-zero on between steps and expects identical world and solver hashes and a counted
   repair; `TestDeterminismSelfTest` checks the self-test's known answers and its hash against the reference.
-- The `determinism` CI workflow (`.github/workflows/determinism.yml`, on a push to the branches it names):
-  every bench rung at 1 and 8 workers on Windows (MSVC, clang-cl, ARM64), Linux (gcc, clang, x64 and ARM64) and
-  macOS (arm64, and x86_64 under Rosetta 2), plus the x64 binaries under box64 and Prism, diffed per tick against
-  Windows MSVC; `lpf_test` on every native leg; a gcc ARM64 leg with contraction on as the positive control; on one
-  leg (Linux x64, clang) `tools/check.py --fractures --strict`, milestone 11a's check that the fracture jobs of four
-  rungs are exact and the same at 1 and 8 workers. The summary fails the run when a leg differs from the reference
-  on any row (all but the control, which must differ on every row, and box64 with its default flags), or a leg's
-  worker counts disagree: milestone 10's ARM64 split went unnoticed for a day under a summary that only reported.
+- The `determinism` CI workflow (`.github/workflows/determinism.yml`, on every push to `sandbox`, `master` and
+  `m*-wip`): every bench rung at 1 and 8 workers on Windows (MSVC, clang-cl, ARM64), Linux (gcc, clang, x64 and ARM64)
+  and macOS (arm64, and x86_64 under Rosetta 2), plus the x64 binaries under box64 and Prism, diffed per tick against
+  Windows MSVC; `lpf_test` on every native leg; a gcc ARM64 leg with contraction on as the positive control; on one leg
+  (Linux x64, clang) `tools/check.py --fractures --strict`, milestone 11a's check that the fracture jobs of four rungs
+  are exact and the same at 1 and 8 workers. The summary fails the run when a leg differs from the reference on any row
+  (all but the control, which must differ on every row, and box64 with its default flags), or a leg's worker counts
+  disagree: milestone 10's ARM64 split went unnoticed for a day under a summary that only reported.
 - Compilers miscompile too, and a leg that differs from the others is how the cross-compiler CI catches it: gcc 13's
   backprop pass folds a live comparison to false on x64 and ARM64 (`lab/gpu/repro/gcc13-backprop.c`), so gcc builds
   take `-fno-ssa-backprop` (top-level `CMakeLists.txt`), and every Linux and macOS leg runs that reproducer built with

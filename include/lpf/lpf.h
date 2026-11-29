@@ -285,9 +285,11 @@ typedef struct lpPartDef
 	lpDetonatorDef detonator; // this part goes off alone, and takes only its own pieces with it (a fuel tank)
 } lpPartDef;
 
-// An object spans +-128 m in its own frame (the range of the grid its parts are exact on; the world itself is as large
-// as lpPos reaches). Ground or a structure larger than that is several objects side by side, each with its own
-// transform: static objects need nothing between them, and a body rests on or drives across their seam as on one.
+// An object spans +-128 m in its own frame (LP_GRID_RANGE, the bit budget of the grid its parts are exact on:
+// src/geom.h; the world itself is as large as lpPos reaches). Ground or a structure larger than that is several objects
+// side by side, each with its own transform: static objects need nothing between them; a body rests across their seam
+// and a car drives over it as on one, but what slides across it on its hull can catch on it, as on the seam between two
+// parts of one object (the ghost edge: docs/catalogue.md, S15).
 typedef struct lpObjectDef
 {
 	lpWorldTransform transform;

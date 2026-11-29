@@ -141,11 +141,12 @@ estimates are uncalibrated: the binding cost is verification (the catalogue, pro
 
 The red team could not break lockstep's flat bandwidth, the CPU determinism evidence, the solver state in the hash,
 block-scaled int32's cost, the float GPU verdict, or gating Box3D's deletion on the GPU paying. Of its amendments, the
-lag experiment (milestone 8's verdict), the delayed-body feel test, the split of L1, the hash over Box3D's contact
-state, the widened L0, the reconvergence measurement (milestone 10's lab) and the integer toy (milestone 11) are done;
-the player as a rig is answered by §10. Still open from it: a character controller (milestone 15), versioning of the
-save format, field telemetry and desync triage, a determinism rule for game code (AI and scripts run on the host and
-emit commands, or follow the rules under a hash CI), and terrain (the integer core has no meshes or height fields).
+lag experiment (milestone 8's verdict: roadmap §8, commit 0b013bd), the delayed-body feel test, the split of L1, the
+hash over Box3D's contact state, the widened L0, the reconvergence measurement (milestone 10's lab) and the integer toy
+(milestone 11) are done; the player as a rig is answered by §10. Still open from it: a character controller (milestone
+15), versioning of the save format, field telemetry and desync triage, a determinism rule for game code (AI and scripts
+run on the host and emit commands, or follow the rules under a hash CI), and terrain (the integer core has no meshes or
+height fields).
 
 ## 7. Hypotheses
 
