@@ -13,10 +13,15 @@ import os
 import sys
 from array import array
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools"))
+import lpftools  # noqa: E402
+
+bench = lpftools.tool("bench")  # the summary job has a checkout: the rungs are tools/bench.py's, as ladder.sh's are
+
 REFERENCE = "windows-x64-msvc"
 CONTROL = "linux-arm64-gcc-contract"  # FMA contraction on: must differ from the reference on every row
 INFORMATIONAL = {"box64-default"}  # box64's default dynarec flags differed on one transient line (determinism-rules.md)
-RUNGS = ["walls", "town", "pile", "lumber", "tower", "ruins", "yard", "keep", "barrage", "siege", "track", "mech"]
+RUNGS = bench.SCENES
 PROBES = ["cbrtf", "sqrtf", "sinf", "cosf", "atan2f"]
 
 
@@ -28,19 +33,19 @@ def read_lines(path):
         return None
 
 
-def read_hashes(leg_dir, variant):
+def read_hashes(leg_dir):
     table = {}
-    for line in read_lines(os.path.join(leg_dir, variant, "hashes.txt")) or []:
+    for line in read_lines(os.path.join(leg_dir, "default", "hashes.txt")) or []:
         parts = line.split()
         if len(parts) >= 5 and parts[1] != "-":
             table[(parts[0], parts[1])] = (parts[2], parts[3], parts[4])
     return table
 
 
-def first_diff(ref_dir, leg_dir, variant, rung, workers):
+def first_diff(ref_dir, leg_dir, rung, workers):
     name = f"{rung}.w{workers}.txt"
-    a = read_lines(os.path.join(ref_dir, variant, "ticks", name))
-    b = read_lines(os.path.join(leg_dir, variant, "ticks", name))
+    a = read_lines(os.path.join(ref_dir, "default", "ticks", name))
+    b = read_lines(os.path.join(leg_dir, "default", "ticks", name))
     if a is None or b is None:
         return "?"
     for x, y in zip(a, b):
@@ -51,7 +56,7 @@ def first_diff(ref_dir, leg_dir, variant, rung, workers):
     return "len" if len(a) != len(b) else None
 
 
-def cell(ref, got, ref_dir, leg_dir, variant, rung, workers):
+def cell(ref, got, ref_dir, leg_dir, rung, workers):
     if got is None:
         return "-"
     mark = "" if got[2] == "exit=0" else f" ({got[2]})"
@@ -59,7 +64,7 @@ def cell(ref, got, ref_dir, leg_dir, variant, rung, workers):
         return got[0][:8] + mark
     if got[0] == ref[0] and got[1] == ref[1]:
         return "=" + mark
-    where = first_diff(ref_dir, leg_dir, variant, rung, workers)
+    where = first_diff(ref_dir, leg_dir, rung, workers)
     if got[0] == ref[0]:
         return f"solver differs @{where}{mark}"
     return f"DIFF @{where}{mark}"
@@ -102,34 +107,33 @@ def main():
                "otherwise the first differing tick (`load` = right after the scene was built). An exit code other "
                "than 0 means the leg's own worker counts disagreed (lpf_bench exit 2).\n")
 
-    for variant, title in (("default", "The build (portable maths: no C-library roots or trig in the core and scenes)"),):
-        ref_hashes = read_hashes(ref_dir, variant)
-        leg_hashes = {leg: read_hashes(os.path.join(root, f"det-{leg}"), variant) for leg in legs}
-        out.append(f"\n## {title}\n")
-        out.append("| rung | w | reference | " + " | ".join(legs[1:]) + " |")
-        out.append("|---|---|---|" + "---|" * (len(legs) - 1))
-        for rung in RUNGS:
-            for workers in ("1", "8"):
-                ref = ref_hashes.get((rung, workers))
-                row = [rung, workers, ref[0] if ref else "-"]
-                for leg in legs[1:]:
-                    got = leg_hashes[leg].get((rung, workers))
-                    row.append(cell(ref, got, ref_dir, os.path.join(root, f"det-{leg}"), variant, rung, workers))
-                out.append("| " + " | ".join(row) + " |")
-        same = []
-        for leg in legs[1:]:
-            n = sum(1 for k, v in leg_hashes[leg].items() if ref_hashes.get(k) and v[:2] == ref_hashes[k][:2])
-            same.append(f"{leg} {n}/{len(ref_hashes)}")
-        out.append("\nMatching the reference: " + ", ".join(same) + "\n")
-        problems = verdict(ref_leg, ref_hashes, leg_hashes)
-        rule = (f"every leg but `{CONTROL}` (the control, which must differ on every row) and "
-                + ", ".join(f"`{leg}`" for leg in sorted(INFORMATIONAL)) + " (informational) {} the reference on all "
-                + f"{2 * len(RUNGS)} rows, with its worker counts agreeing")
-        if problems:
-            lines = [f"**FAIL**: {rule.format('must match')}.\n"] + [f"- {p}" for p in problems]
-        else:
-            lines = [f"**PASS**: {rule.format('matches')}."]
-        out[2:2] = ["## Verdict\n"] + lines + [""]
+    ref_hashes = read_hashes(ref_dir)
+    leg_hashes = {leg: read_hashes(os.path.join(root, f"det-{leg}")) for leg in legs}
+    out.append("\n## The build (portable maths: no C-library roots or trig in the core and scenes)\n")
+    out.append("| rung | w | reference | " + " | ".join(legs[1:]) + " |")
+    out.append("|---|---|---|" + "---|" * (len(legs) - 1))
+    for rung in RUNGS:
+        for workers in ("1", "8"):
+            ref = ref_hashes.get((rung, workers))
+            row = [rung, workers, ref[0] if ref else "-"]
+            for leg in legs[1:]:
+                got = leg_hashes[leg].get((rung, workers))
+                row.append(cell(ref, got, ref_dir, os.path.join(root, f"det-{leg}"), rung, workers))
+            out.append("| " + " | ".join(row) + " |")
+    same = []
+    for leg in legs[1:]:
+        n = sum(1 for k, v in leg_hashes[leg].items() if ref_hashes.get(k) and v[:2] == ref_hashes[k][:2])
+        same.append(f"{leg} {n}/{len(ref_hashes)}")
+    out.append("\nMatching the reference: " + ", ".join(same) + "\n")
+    problems = verdict(ref_leg, ref_hashes, leg_hashes)
+    rule = (f"every leg but `{CONTROL}` (the control, which must differ on every row) and "
+            + ", ".join(f"`{leg}`" for leg in sorted(INFORMATIONAL)) + " (informational) {} the reference on all "
+            + f"{2 * len(RUNGS)} rows, with its worker counts agreeing")
+    if problems:
+        lines = [f"**FAIL**: {rule.format('must match')}.\n"] + [f"- {p}" for p in problems]
+    else:
+        lines = [f"**PASS**: {rule.format('matches')}."]
+    out[2:2] = ["## Verdict\n"] + lines + [""]
 
     out.append("\n## C library probe\n")
     out.append("Values that differ from the reference leg's libm, of the probe's sweep (cbrtf and sqrtf: 2^-30..2^30; "

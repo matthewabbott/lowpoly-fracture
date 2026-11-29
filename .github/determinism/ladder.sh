@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs every tools/bench.ps1 rung at workers 1 and 8 with per-tick hash logs.
+# Runs every tools/bench.py rung at workers 1 and 8 with per-tick hash logs.
 #   ladder.sh <lpf_bench> <outdir> [runner prefix, e.g. box64 or arch -x86_64]
 # Writes <outdir>/hashes.txt ("rung workers hash solverHash exit"), <outdir>/ticks/<rung>.w<N>.txt and the bench output.
 bench="$1"
