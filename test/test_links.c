@@ -631,45 +631,63 @@ static int TestYardAtRest( void )
 	return 0;
 }
 
+// A body's hinges: how many links of that type it is at one end of (the cart's axles)
+static int HingesOn( const Sim* s, int body )
+{
+	int count = 0;
+	for ( int i = 0; i < lpWorld_GetLinkCapacity( s->world ); ++i )
+	{
+		lpLinkState st = lpWorld_GetLinkState( s->world, i );
+		count += st.alive && st.type == lp_linkHinge && ( st.bodyA == body || st.bodyB == body ) ? 1 : 0;
+	}
+	return count;
+}
+
 // The yard demo's first shot: the rifle cuts the cart's rope, the cart rolls down the ramp into the brick wall and
-// its volatile crates go off
+// its volatile crates go off. The cart, its rope and its crates are found by what they are (the rope ties a body on
+// four axles; the crates are armed and ride in it), and the shot is aimed at the rope, wherever the yard puts them.
 static int TestYardCart( void )
 {
 	Sim s = CreateSim( lp_sceneYard );
 	Run( &s, 10 );
-	int rope = -1;
+	int rope = -1, cart = -1;
 	for ( int i = 0; i < lpWorld_GetLinkCapacity( s.world ); ++i )
 	{
 		lpLinkState st = lpWorld_GetLinkState( s.world, i );
-		rope = st.alive && st.type == lp_linkRope && st.pointA.x < -11.0f ? i : rope;
+		if ( st.alive && st.type == lp_linkRope && st.bodyB >= 0 && HingesOn( &s, st.bodyB ) >= 4 )
+		{
+			ENSURE( rope < 0 ); // one cart
+			rope = i;
+			cart = st.bodyB;
+		}
 	}
 	ENSURE( rope >= 0 );
-	int cart = lpWorld_GetLinkState( s.world, rope ).bodyB;
+	lpBodyInfo start = lpWorld_GetBodyInfo( s.world, cart );
 	int armed = 0;
 	int crates[4];
-	for ( int i = 0; i < s.world->bodies.count && armed < 4; ++i )
+	for ( int i = 0; i < lpWorld_GetBodyCapacity( s.world ) && armed < 4; ++i )
 	{
-		float trigger = 0.0f;
-		if ( BodyArmed( s.world, i, &trigger ) && trigger < 3.8f ) // the crates, not the rack's flasks
+		lpBodyInfo b = lpWorld_GetBodyInfo( s.world, i );
+		if ( b.alive && BodyArmed( s.world, i, NULL ) && lpLength( lpSubPos( b.transform.p, start.transform.p ) ) < 1.5f )
 		{
 			crates[armed++] = i;
 		}
 	}
-	ENSURE( armed == 2 );
-	lpWorldTransform start;
-	lpWorld_GetBodyTransform( s.world, cart, &start );
+	ENSURE( armed >= 1 ); // the case: something volatile rides in the cart
 
-	lpRayHit hit = Fire( &s, (lpVec3){ -1.3f, 2.8f, 3.5f }, lpAdd( (lpVec3){ -1.3f, 2.8f, 3.5f }, (lpVec3){ -10.03f, -0.02f, -11.5f } ) );
+	lpLinkState st = lpWorld_GetLinkState( s.world, rope );
+	lpVec3 mid = lpMulSV( 0.5f, lpAdd( lpToVec3( st.pointA ), lpToVec3( st.pointB ) ) );
+	lpRayHit hit = Fire( &s, (lpVec3){ mid.x, mid.y, mid.z + 5.0f }, (lpVec3){ mid.x, mid.y, mid.z - 5.0f } );
 	ENSURE( hit.link == rope );
 	float farthest = 0.0f;
 	bool valid = true;
 	for ( int tick = 0; tick < 240; ++tick )
 	{
 		Run( &s, 1 );
-		lpWorldTransform xf;
-		if ( lpWorld_GetBodyTransform( s.world, cart, &xf ) && s.world->bodies.data[cart].generation == 0 )
+		lpBodyInfo b = lpWorld_GetBodyInfo( s.world, cart );
+		if ( b.alive && b.generation == start.generation )
 		{
-			farthest = fmaxf( farthest, (float)( xf.p.x - start.p.x ) );
+			farthest = fmaxf( farthest, lpLength( lpSubPos( b.transform.p, start.transform.p ) ) );
 		}
 		valid = valid && ( tick % 10 != 0 || lpWorld_Validate( s.world ) );
 	}
@@ -685,8 +703,8 @@ static int TestYardCart( void )
 		ropes += st.alive && st.type == lp_linkRope ? 1 : 0;
 		hinges += st.alive && st.type == lp_linkHinge ? 1 : 0;
 	}
-	printf( "  the cart rolled %.1f m; %d of 2 crates went off; left: %d ropes, %d hinges\n", (double)farthest, wentOff, ropes,
-			hinges );
+	printf( "  the cart rolled %.1f m; %d of %d crates went off; left: %d ropes, %d hinges\n", (double)farthest, wentOff, armed,
+			ropes, hinges );
 	ENSURE( valid );
 	ENSURE( farthest > 3.0f );
 	ENSURE( wentOff >= 1 );
