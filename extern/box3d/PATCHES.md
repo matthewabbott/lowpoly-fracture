@@ -111,16 +111,16 @@
   um of a piece's surface (`LP_XPATTERN_THIN`), which is where the slab came from. Clouds can fail at any width (a
   needle, four corners of one face) and NULL is their answer. Physics hulls leave quickhull at C6
   (`b3CreateHullFromFaces`).
-- `hull.c`, `b3UpdateHullBulkProperties`: the sums are in double (volume, centroid, area, the six inertia sums, and
-  the Steiner term, which was `b3Steiner` in floats), and the results are rounded to float once, at the end. The inner
+- `hull.c`, `b3UpdateHullBulkProperties`: the sums are in double (volume, centroid, area, the six inertia sums, and the
+  Steiner term, which was `b3Steiner` in floats), and the results are rounded to float once, at the end. The inner
   radius is still the float plane distances of the rounded centre. Why: the function refuses a hull whose volume, area
-  or inner radius is not positive, and both ways of making a hull end in it (`b3CreateHull` and
-  `b3CreateHullFromFaces`, through `b3MakeHull`). In floats the error of a needle's volume grows with the square of
-  its length over its width (each tetrahedron from the first vertex is a difference of products of long edges), and
-  past a few thousand to one the volume or the radius came out negative: a valid hull was refused, whoever built its
-  faces, and its cell became dust (milestone 11a's C6a met it; "The limit that is left" in
-  docs/research/m11a-exact-fracture.md). Prisms of 3 to 8 sides, half of them out to 100 m, 2000 a row
-  (`build/c5/needleprobe2.c`, scratch), refused before -> after:
+  or inner radius is not positive, and both ways of making a hull end in it (`b3CreateHull` and `b3CreateHullFromFaces`,
+  through `b3MakeHull`). In floats the error of a needle's volume grows with the square of its length over its width
+  (each tetrahedron from the first vertex is a difference of products of long edges), and past a few thousand to one the
+  volume or the radius came out negative: a valid hull was refused, whoever built its faces, and its cell became dust
+  (milestone 11a's C6a met it; "The limit that is left" in section "C6a" of docs/research/m11a-exact-fracture.md at tag
+  docs-archive-2026-11). Prisms of 3 to 8 sides, half of them out to 100 m, 2000 a row (`build/c5/needleprobe2.c`,
+  scratch), refused before -> after:
 
   | width | length / width | from faces | reduced hull | both steps of `lpShape_CreateHullWelded` | quickhull | volume off, from faces: median, worst |
   |---|---|---|---|---|---|---|
@@ -166,22 +166,22 @@
   is `0 - a` on SSE but `-a` in the 3-lane scalar path that ARM64 uses (only the SAT's face separation calls it, and
   only compares the result), and NEON's `b3UnionAABBV` uses `vminq`/`vmaxq` (bounds are only compared).
 
-- `distance.c`, `b3ShapeDistance` (GJK): no convergence test (it stops only on a support pair already in the simplex
-  or on the squared distance failing to drop), so one order can overestimate the distance. On the ladder, at one
-  worker: 8 of about 1.8 million calls answered differently in the two orders, all in CCD's time of impact (siege 5;
-  barrage, town and track 1 each), the worst 0.0706 m against a proven 0.0595 m, the rest under 1 mm; with the patch
-  above, 4 in 40 million fuzz pairs, all under 0.6 mm, and no false zero. We reach it through CCD (`b3TimeOfImpact`),
-  shape casts (`b3World_CastShape`: wheels, footholds) and `lpPhys_HullDistance`; Box3D's other 13 callers are for
-  spheres, capsules, meshes, height fields, movers, closest-point queries and `b3World_Explode`, none of which we use.
-  Measured in milestone 11a's C8 (docs/research/m11a-exact-fracture.md, "C8: the plan", 7) and left as it is. Every
-  call asked again in both orders from empty caches, twelve rungs, 1.80 million calls: 4 pairs answer more than
-  0.1 mm apart (siege 2, town 1, track 1), the two over 1 mm both the 120 m ground slab (8 points, +-60 m) against
-  one 14-vertex piece of debris above it: 0.0595 m one way, which is the true gap (the lowest vertex's height), and
-  0.0706 m the other. The cause is not a missing convergence test but a stall taken for one: in the order (debris,
-  slab) the simplex takes a slab corner at a weight of 6e-6, the closest point's distance comes out at 0.0705906
-  where it was 0.0705903 (a rise inside the rounding of sums over coordinates of 60 m), and "the squared distance
-  did not drop" ends the search one vertex short; the other order rounds the other way and goes on. Two variants,
-  against today's hashes:
+- `distance.c`, `b3ShapeDistance` (GJK): no convergence test (it stops only on a support pair already in the simplex or
+  on the squared distance failing to drop), so one order can overestimate the distance. On the ladder, at one worker: 8
+  of about 1.8 million calls answered differently in the two orders, all in CCD's time of impact (siege 5; barrage, town
+  and track 1 each), the worst 0.0706 m against a proven 0.0595 m, the rest under 1 mm; with the patch above, 4 in 40
+  million fuzz pairs, all under 0.6 mm, and no false zero. We reach it through CCD (`b3TimeOfImpact`), shape casts
+  (`b3World_CastShape`: wheels, footholds) and `lpPhys_HullDistance`; Box3D's other 13 callers are for spheres,
+  capsules, meshes, height fields, movers, closest-point queries and `b3World_Explode`, none of which we use. Measured
+  in milestone 11a's C8 (docs/research/m11a-exact-fracture.md at tag docs-archive-2026-11, section "C8: the plan", item
+  7) and left as it is. Every call asked again in both orders from empty caches, twelve rungs, 1.80 million calls: 4
+  pairs answer more than 0.1 mm apart (siege 2, town 1, track 1), the two over 1 mm both the 120 m ground slab (8
+  points, +-60 m) against one 14-vertex piece of debris above it: 0.0595 m one way, which is the true gap (the lowest
+  vertex's height), and 0.0706 m the other. The cause is not a missing convergence test but a stall taken for one: in
+  the order (debris, slab) the simplex takes a slab corner at a weight of 6e-6, the closest point's distance comes out
+  at 0.0705906 where it was 0.0705903 (a rise inside the rounding of sums over coordinates of 60 m), and "the squared
+  distance did not drop" ends the search one vertex short; the other order rounds the other way and goes on. Two
+  variants, against today's hashes:
 
   | variant | rungs whose hash changes | two-order answers over 0.1 mm (over 1 mm) | worst |
   |---|---|---|---|

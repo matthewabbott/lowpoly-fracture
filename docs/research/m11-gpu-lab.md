@@ -39,8 +39,8 @@ is not repeated here.
 | spark-gb10 | NVIDIA GB10 (580.82.09), llvmpipe (Mesa, LLVM 20.1.2) | gcc 13.3, clang 18.1 (aarch64, Grace) |
 | mac-m5 | Apple M5 (MoltenVK 1.4) | Apple clang 21 (arm64; x64 under Rosetta 2) |
 
-Pending: a Pascal GPU (GTX 1060) and an AMD GPU (the owner's low-end box). The Pascal number gates milestone 12, not
-this milestone.
+Pending: the floor machine's GTX 780 Ti (Kepler) and an AMD GPU, the gate before milestone 12 (roadmap §11; until
+2026-11-28 a Pascal GTX 1060 was to be the floor).
 
 ## Bit agreement (E11's full solve, 60 steps; mismatching words against the twin at 1k / 10k / 100k contacts)
 
@@ -86,8 +86,8 @@ allowed) differs on both ISAs.
 
 The laptop's twin timings in this run were taken while another build was compiling; E11's (F 118 / 25 ms at 1 / 8
 threads) stand for the laptop. Multiply throughput (mulbench), relative to an fp32 fma: an int32×int32→int64 product
-with a shift costs 5.7× on the RTX 3060, 8.1× on the GB10 and the UHD; Pascal, with no full-rate int32 multiply, is
-predicted worse (the gate before milestone 12).
+with a shift costs 5.7× on the RTX 3060, 8.1× on the GB10 and the UHD; Kepler and Pascal, with no full-rate int32
+multiply, are predicted worse (the floor's 780 Ti is the gate before milestone 12).
 
 ## Port notes (what made E11 portable)
 

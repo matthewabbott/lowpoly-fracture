@@ -200,9 +200,9 @@ Decided 2026-10-04 by the owner on the GPU lab's evidence: **block-scaled intege
 the twins against Box3D; bit-exact on every device) passed for both dialects on every device to hand; the tree with
 both dialects is tagged `m11-dual-dialect`. The lab is `lab/gpu` (its README).
 
-**The gate before milestone 12, still open:** E11's binaries and the toy on a Pascal GPU (GTX 1060: no full-rate
-int32 multiply) and an AMD GPU. The floor machine's GTX 780 Ti (Kepler, also reduced-rate int32 multiply) is early
-evidence, not the gate; the AMD half needs hardware.
+**The gate before milestone 12, still open:** E11's binaries and the toy on the floor machine's GTX 780 Ti (Kepler:
+no full-rate int32 multiply; the floor is [goals.md](goals.md)'s, and the plan assumes no Pascal card) and on an AMD
+GPU; the AMD half needs hardware.
 
 ## 11b. Cutting and chopping
 
@@ -300,9 +300,10 @@ AVX2); identical hashes across the CI matrix.
 A Vulkan runtime (one command buffer per tick, timeline semaphores, readback), every kernel from the core's shared
 C-and-HLSL sources, differential tests against the twin on every GPU to hand, the startup self-test battery in the
 handshake with the twin as the fallback, and the GPU or the twin chosen per tick by body count (they give the same
-bits). Box3D and its patches are deleted at the end if the gate passes; if it does not, Box3D stays.
+bits). Box3D and its patches are deleted at the end if the gate passes, there and on a Pascal-class card
+(multiplayer-research.md §4); until then, Box3D stays.
 
-Exit: 5,000 awake bodies under 16.7 ms on the low-end box; 20,000 under 8 ms of GPU time on the 3060; hashes
+Exit: 5,000 awake bodies under 16.7 ms on the floor machine; 20,000 under 8 ms of GPU time on the 3060; hashes
 identical after a driver update.
 
 ## 14. The snapshot

@@ -66,10 +66,14 @@ touchstone, in 3D: every detail can matter to play, down to a crack in a pane of
 - **Built by agents:** every behaviour a headless test, every bug a replay.
 
 First targets, to be pinned by measurement:
-- **Floor:** a GTX 1060-class PC with an old quad-core (a game may raise it): 4-player co-op in a destructible town
-  block at 60 Hz, a building collapse leaving thousands of physical pieces, about 5,000 awake bodies. The floor machine
-  since 2026-11-27 is the owner's old PC, `potato-pc`: an i5-4670 (4 cores, 4 threads), a GTX 780 Ti and 8 GB of RAM.
-  Its GPU has about a GTX 1060's throughput on an older architecture.
+- **Floor:** the PC we test on, `potato-pc` (the owner, 2026-11-28; a game may raise it): an i5-4670 (4 cores, 4
+  threads), a GTX 780 Ti (Kepler, 3 GB) and 8 GB of RAM. On it: 4-player co-op in a destructible town block at 60 Hz,
+  a building collapse leaving thousands of physical pieces, about 5,000 awake bodies. The limits that bind are its 3 GB
+  of VRAM, Vulkan 1.2 (Kepler's last driver branch is R470) and Direct3D feature level 11_0. It is not strictly weaker
+  than a GTX 1060, nor comparable to one: the 1060 is usually ahead in games, the 780 Ti has more FP32 throughput and
+  bandwidth on paper and half the memory, and neither has a full-rate 32×32→64 integer product, by different routes.
+  So a Pascal-class card is a further gate for deleting Box3D ([multiplayer-research.md](multiplayer-research.md)
+  §4), not the floor.
 - **Dream:** an RTX 2080-class PC: a whole district under barrage, tens of thousands of physical bodies.
 - **Always:** solo equals co-op; any session replays exactly; a zone left and revisited is as it was left; joining a
   game in progress takes seconds.
