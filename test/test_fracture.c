@@ -737,7 +737,8 @@ static int TestFractureHookChangesNothing( void )
 
 // A loop of site draws that places no site in its first LP_SITE_FIRST_DRAWS draws gives up. A piece that cannot take a
 // site (a pane too thin for the sites' margin) stays whole for a tenth of the draws; where no loop gives up, the draws
-// and the sites are the same to the bit.
+// and the sites are the same to the bit. The margin itself shrinks with a thin piece (lpGenerateImpactSites): a plank
+// thinner than the sites' spacing still takes sites, all of them well inside it.
 static int TestSiteDrawsGiveUp( void )
 {
 	// The pane: 2 m by 1 m and 4 cm thick, tilted, struck on its face
@@ -807,6 +808,36 @@ static int TestSiteDrawsGiveUp( void )
 		}
 	}
 	ENSURE( sites > 8 * jobs );
+
+	// A plank 2 cm thick, far thinner than the sites' spacing, struck on its face: the margin that keeps sites off the
+	// surface shrinks with the piece, so it still takes sites, every one inside it by a good part of its half thickness
+	lpPoly plank;
+	lpPoly_MakeBox( &plank, (lpVec3){ 1.0f, 0.5f, 0.01f }, lpTransform_identity, 0 );
+	int planks = 0, taken = 0;
+	float shallowest = 1.0f;
+	for ( int seed = 1; seed <= 50; ++seed )
+	{
+		lpFractureInput input = { 0 };
+		input.parent = &plank;
+		input.impact = (lpVec3){ 0.2f, 0.1f, 0.01f };
+		input.radius = 0.6f;
+		input.fragmentSize = 0.14f;
+		input.maxCells = 64;
+		input.pattern = lp_breakImpact;
+		input.seed = (uint64_t)seed;
+		int count = lpFracture_VoronoiSites( &input, with, NULL );
+		planks += 1;
+		taken += count >= 2 ? 1 : 0;
+		for ( int i = 0; i < count; ++i )
+		{
+			for ( int f = 0; f < plank.faceCount; ++f )
+			{
+				float depth = plank.faces[f].plane.offset - lpDot( plank.faces[f].plane.normal, with[i] );
+				shallowest = depth < shallowest ? depth : shallowest;
+			}
+		}
+	}
+	ENSURE( taken == planks && shallowest > 0.3f * 0.01f ); // (the margin's rule: 0.45 of the half thickness here)
 	return 0;
 }
 
