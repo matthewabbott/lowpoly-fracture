@@ -820,6 +820,14 @@ static int TestConstructors( void )
 			ENSURE( lpIPlane_MakeMetricBisector( &metric, b, a, &back, NULL ) );
 			lpIPlane negated = lpIPlane_Negate( plane );
 			ENSURE( lpIPlane_Equal( &back, &negated ) ); // neighbours share the plane exactly
+			for ( int k = 0; k < 4; ++k )
+			{
+				// The header's equality: false when any one field differs
+				lpIPlane other = plane;
+				other.n[k % 3] += k < 3 ? 1 : 0;
+				other.d += k < 3 ? 0 : 1;
+				ENSURE( lpIPlane_Equal( &plane, &other ) == false && lpIPlane_Equal( &plane, &plane ) );
+			}
 			for ( int q = 0; q < 16; ++q )
 			{
 				int32_t x[3];
@@ -1127,6 +1135,7 @@ static int TestCanonicalRounding( void )
 	lpRandom_Seed( &rng, 0xC2C2ull, 9 );
 	uint32_t bits;
 	int64_t q;
+	int nearCount = 0, nearClear = 0;
 
 	// Random rationals: |x| up to 2^99, w up to 2^74
 	for ( int i = 0; i < 200000; ++i )
@@ -1165,7 +1174,29 @@ static int TestCanonicalRounding( void )
 		}
 		lpVec3 f = lpIVertex_RoundToFloat( &v );
 		ENSURE( f.x == lpGeom_RoundToFloat( v.x, v.w ) && f.z == lpGeom_RoundToFloat( v.z, v.w ) );
+
+		// The side from the ratios (lpIVertex_ClassifyFrom and LP_SIDE_SLACK, geom.h's inline filter) is the exact
+		// side: on the vertex's own planes, and on planes a few offset units from it, where the filter's slack decides
+		double ratio[3] = { lpGeom_Ratio( v.x, v.w ), lpGeom_Ratio( v.y, v.w ), lpGeom_Ratio( v.z, v.w ) };
+		for ( int k = 0; k < 3; ++k )
+		{
+			lpDPlane doubles = lpIPlane_ToDouble( planes + k );
+			ENSURE( lpIVertex_ClassifyFrom( &v, ratio, planes + k, &doubles ) == 0 );
+		}
+		lpIPlane near = RandomPlane( &rng, i % 4 < 2 ? A_MAX : 4096 );
+		double offset = (double)near.n[0] * ratio[0] + (double)near.n[1] * ratio[1] + (double)near.n[2] * ratio[2];
+		for ( int64_t step = -3; step <= 3 && fabs( offset ) < (double)D_MAX - 8.0; ++step )
+		{
+			near.d = (int64_t)floor( offset + 0.5 ) + step;
+			lpDPlane doubles = lpIPlane_ToDouble( &near );
+			double terms = fabs( doubles.n[0] * ratio[0] ) + fabs( doubles.n[1] * ratio[1] ) +
+						   fabs( doubles.n[2] * ratio[2] ) + fabs( doubles.d );
+			nearClear += fabs( offset - doubles.d ) > terms * LP_SIDE_SLACK ? 1 : 0;
+			nearCount += 1;
+			ENSURE( lpIVertex_ClassifyFrom( &v, ratio, &near, &doubles ) == lpIVertex_Classify( &v, &near ) );
+		}
 	}
+	ENSURE( nearClear > nearCount / 20 && nearClear < nearCount * 19 / 20 ); // the near planes straddle the slack
 
 	// Grid ties: x / w = q + 1/2 exactly (x = (2q + 1) m, w = 2m), and one off either side
 	for ( int i = 0; i < 20000; ++i )

@@ -17,8 +17,9 @@
 //   n.(d - a): terms <= S^3, partial sums <= 2 S^3, the determinant itself              |det| <= 2 S^3
 // int64 holds every step for S <= LP_HULL_SPAN64 = 1,664,510 u (25.4 m: 2 S^3 < 2^63); wider point sets take the
 // int128 products (the grid's range gives S <= 2^24: normals below 2^48, determinants below 2^73). An offset n.p for a
-// grid point p is below 3 2^71: int128. Every bound is reached (a = 0, b = (S, S, 0), c = (0, S, S), d = (S, 0, S)),
-// and TestHullBudget checks the int64 path there against the int128 one.
+// grid point p is below 3 2^71: int128. Every bound is reached (a = 0, b = (S, S, 0), c = (0, S, S), d = (S, 0, S)):
+// the static assert below pins 2 S^3 < 2^63 <= 2 (S + 1)^3, and TestHullFuzz checks the int64 path at that pattern
+// against the int128 one.
 
 #pragma once
 
@@ -29,6 +30,9 @@
 #define LP_HULL_MAX_FACES ( 2 * LP_HULL_MAX_POINTS - 4 )
 #define LP_HULL_MAX_INDICES ( 6 * LP_HULL_MAX_POINTS - 12 )
 #define LP_HULL_SPAN64 1664510 // the widest span whose orientations fit int64
+_Static_assert( 2ull * LP_HULL_SPAN64 * LP_HULL_SPAN64 * LP_HULL_SPAN64 < ( 1ull << 63 ) &&
+					2ull * ( LP_HULL_SPAN64 + 1 ) * ( LP_HULL_SPAN64 + 1 ) * ( LP_HULL_SPAN64 + 1 ) >= ( 1ull << 63 ),
+				"LP_HULL_SPAN64 is the widest span S with 2 S^3 < 2^63" );
 
 typedef enum lpHullKind
 {

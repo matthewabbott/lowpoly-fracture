@@ -594,6 +594,19 @@ static int TestHullFuzz( void )
 	ENSURE( lpGeom_Hull( (const int32_t( * )[3])points, LP_HULL_MAX_POINTS + 1, hull ) == lp_hullTooMany );
 	points[0][0] = LP_GRID_RANGE + 1;
 	ENSURE( lpGeom_Hull( (const int32_t( * )[3])points, 4, hull ) == lp_hullOffGrid );
+
+	// The int64 orientation at its bound (xhull.h), at the grid's edge: the corner pattern's determinant is 2 S^3
+	const int32_t span = LP_HULL_SPAN64, low = LP_GRID_RANGE - LP_HULL_SPAN64, high = LP_GRID_RANGE;
+	const int32_t corner[4][3] = { { low, low, low }, { high, high, low }, { low, high, high }, { high, low, high } };
+	ENSURE( lpGeom_Orient( corner[0], corner[1], corner[2], corner[3], false ) ==
+			lpGeom_Orient( corner[0], corner[1], corner[2], corner[3], true ) );
+	int64_t edges[3][3], normal[3];
+	Sub3( corner[1], corner[0], edges[0] );
+	Sub3( corner[2], corner[0], edges[1] );
+	Sub3( corner[3], corner[0], edges[2] );
+	Cross64( edges[0], edges[1], normal );
+	lpI128 det = Dot128( normal, edges[2] ), bound = lpI128_Mul64( 2 * (int64_t)span * span, span );
+	ENSURE( lpI128_Equal( det, bound ) || lpI128_Equal( lpI128_Neg( det ), bound ) );
 	free( br );
 	free( tri );
 	free( again );
