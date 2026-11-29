@@ -255,6 +255,24 @@ static int EnsureValid( const lpXPoly* poly )
 	return 0;
 }
 
+// The edges of poly crossing the plane (one end strictly inside, the other strictly outside): the vertices a cut makes
+static int CrossingCount( const lpXPoly* poly, const lpIPlane* plane )
+{
+	int count = 0;
+	for ( int f = 0; f < poly->faceCount; ++f )
+	{
+		const lpXFace* face = poly->faces + f;
+		for ( int k = 0; k < face->count; ++k )
+		{
+			int a = poly->indices[face->first + k];
+			int b = poly->indices[face->first + ( k + 1 ) % face->count];
+			bool inside = lpIVertex_Classify( poly->vertices + a, plane ) < 0;
+			count += inside && lpIVertex_Classify( poly->vertices + b, plane ) > 0 ? 1 : 0;
+		}
+	}
+	return count;
+}
+
 // The polyhedron as a cell whose vertices sit spread out near the top of a pool that is all but full, so that the next
 // lpXPool_Reserve moves them (to the bottom: the base is 0)
 static void SpreadCell( const lpXPoly* poly, lpXPool* pool, lpXCell* cell )
@@ -437,6 +455,26 @@ static int TestXClipFuzz( void )
 			{
 				lpXCell_ToPoly( scratch->cells + 1, &scratch->pool, fromCell );
 				ENSURE( SamePoly( fromCell, halfA ) );
+
+				// The pool's limit (xpoly.h): a cut whose new vertices just fill the pool is made; one more than it
+				// holds is refused, leaving the pool as it was (assert builds stop there: the caller did not reserve)
+				int crossings = CrossingCount( poly, &plane );
+				lpXCell* last = scratch->cells + 1;
+				lpXPool_Load( &scratch->pool, poly, cell );
+				scratch->pool.count = LP_XPOOL_CAPACITY - crossings;
+				ENSURE( lpXCell_Clip( cell, &scratch->pool, &plane, material, 1000 + step, last, NULL ) == ra );
+				ENSURE( scratch->pool.count == LP_XPOOL_CAPACITY );
+				lpXCell_ToPoly( last, &scratch->pool, fromCell );
+				ENSURE( SamePoly( fromCell, halfA ) );
+#if defined( NDEBUG ) && !defined( LP_FORCE_ASSERT )
+				if ( crossings > 0 )
+				{
+					scratch->pool.count = LP_XPOOL_CAPACITY - crossings + 1;
+					lpClipResult over = lpXCell_Clip( cell, &scratch->pool, &plane, material, 1000 + step, last, NULL );
+					ENSURE( over == lp_clipOverflow );
+					ENSURE( scratch->pool.count == LP_XPOOL_CAPACITY - crossings + 1 );
+				}
+#endif
 			}
 			if ( out == 0 || out + on == poly->vertexCount )
 			{
