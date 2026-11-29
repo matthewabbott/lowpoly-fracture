@@ -163,8 +163,8 @@ static int TestPartDetonatorBlowsOnlyItsPart( void )
 	return 0;
 }
 
-// An object's own detonator still takes the whole object, with the blast at its centre of mass
-static int TestObjectDetonatorUnchanged( void )
+// An object's own detonator takes the whole object, its blast (of the detonator's radius) at the centre of mass
+static int TestObjectDetonatorTakesAll( void )
 {
 	Sim s = CreateSim( -1 );
 	lpPartDef part = BoxPart( lpVec3_zero, (lpVec3){ 0.2f, 0.2f, 0.2f }, lp_metal );
@@ -172,16 +172,17 @@ static int TestObjectDetonatorUnchanged( void )
 	parts[1].transform.p = (lpVec3){ 0.4f, 0.0f, 0.0f };
 	lpObjectDef def = ObjectAt( (lpPos){ 0.0f, 0.2f, 0.0f }, parts, 2, false );
 	def.detonator = (lpDetonatorDef){ 4.5f, 1.8f, 120000.0f, 12.0f };
+	def.userId = 31u;
 	int body = lpCreateObject( s.world, &def );
 	lpPos center = lpPhys_GetWorldCenter( s.world->phys, s.world->bodies.data[body].id );
 	lpImpactDef im = Blast( (lpPos){ 0.9f, 0.2f, 0.0f }, 1.4f, 80000.0f, 6.0f );
 	lpWorld_AddImpact( s.world, &im );
 	Run( &s, 1 );
-	ENSURE( s.world->pendingDestroy.count == 1 && s.world->nextImpacts.count >= 1 );
+	ENSURE( s.world->nextImpacts.count >= 1 ); // the blast it set off, queued for the next step
 	lpImpactDef blast = s.world->nextImpacts.data[0];
 	ENSURE( blast.radius == 1.8f && lpLength( lpSubPos( blast.point, center ) ) < 0.05f );
 	Run( &s, 1 );
-	ENSURE( s.world->bodies.data[body].alive == false );
+	ENSURE( lpWorld_GetBodyInfo( s.world, body ).alive == false && CountPieces( &s, 31u, -1, NULL ) == 0 );
 	ENSURE( lpWorld_Validate( s.world ) );
 	DestroySim( &s );
 	return 0;
@@ -711,7 +712,7 @@ int SystemsTest( void )
 {
 	RUN_TEST( TestPartIdentitySurvivesFracture, MECHANISM );
 	RUN_TEST( TestPartDetonatorBlowsOnlyItsPart, OUTCOME );
-	RUN_TEST( TestObjectDetonatorUnchanged, MECHANISM );
+	RUN_TEST( TestObjectDetonatorTakesAll, MECHANISM );
 	RUN_TEST( TestTankTornOffStaysVolatile, OUTCOME );
 	RUN_TEST( TestDetonatorDelay, OUTCOME );
 	RUN_TEST( TestSupplyCut, OUTCOME );
