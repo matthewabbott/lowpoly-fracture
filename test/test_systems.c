@@ -13,9 +13,9 @@ enum
 	TagTank = 2,
 };
 
-// A dynamic wooden frame (two slabs) with a small metal fuel tank bolted under its middle; `volatileTank` gives the tank
-// a detonator of its own
-static int AddRig( Sim* s, lpVec3 at, uint32_t userId, bool volatileTank )
+// A dynamic wooden frame (two slabs) with a small fuel tank of `tankMaterial` bolted under its middle; `volatileTank`
+// gives the tank a detonator of its own
+static int AddRigOf( Sim* s, lpVec3 at, uint32_t userId, bool volatileTank, lpMaterialId tankMaterial )
 {
 	lpPartDef parts[3];
 	for ( int k = 0; k < 2; ++k )
@@ -24,7 +24,7 @@ static int AddRig( Sim* s, lpVec3 at, uint32_t userId, bool volatileTank )
 		parts[k].system.tag = TagFrame;
 		parts[k].system.carries = 0x3;
 	}
-	parts[2] = BoxPart( (lpVec3){ 0.0f, -0.25f, 0.0f }, (lpVec3){ 0.25f, 0.15f, 0.25f }, lp_metal );
+	parts[2] = BoxPart( (lpVec3){ 0.0f, -0.25f, 0.0f }, (lpVec3){ 0.25f, 0.15f, 0.25f }, tankMaterial );
 	parts[2].system.tag = TagTank;
 	parts[2].system.sources = 0x1;
 	parts[2].system.needs = 0x3; // needs above its lowest source are dropped
@@ -35,6 +35,12 @@ static int AddRig( Sim* s, lpVec3 at, uint32_t userId, bool volatileTank )
 	lpObjectDef def = ObjectAt( lpToPos( at ), parts, 3, false );
 	def.userId = userId;
 	return lpCreateObject( s->world, &def );
+}
+
+// The same with a metal tank (it never fractures)
+static int AddRig( Sim* s, lpVec3 at, uint32_t userId, bool volatileTank )
+{
+	return AddRigOf( s, at, userId, volatileTank, lp_metal );
 }
 
 // Pieces anywhere in the world of that object and part
@@ -58,14 +64,27 @@ static int CountPieces( const Sim* s, uint32_t userId, int part, float* volume )
 	return count;
 }
 
-// Every piece made from an object keeps its object's id, its part and tag, whatever breaks it; sources keep a share
-// of their object's sources by volume, which only shrinks
+// Where a piece is in the world
+static lpPos PieceCenter( const Sim* s, int piece )
+{
+	lpPieceInfo info = lpWorld_GetPieceInfo( s->world, piece );
+	lpWorldTransform xf;
+	lpWorld_GetBodyTransform( s->world, info.body, &xf );
+	lpVec3 r = lpRotateVector( xf.q, info.centroid );
+	return (lpPos){ xf.p.x + (double)r.x, xf.p.y + (double)r.y, xf.p.z + (double)r.z };
+}
+
+// Every piece made from an object keeps its object's id, its part and tag, whatever breaks it (lpf.h: fracture cells
+// inherit all of a part's system); a source's cells share its feed by volume, so each holds less than the whole. The
+// tank is wood here, so that it breaks (the other tests' metal one never does).
 static int TestPartIdentitySurvivesFracture( void )
 {
 	Sim s = CreateSim( -1 );
-	int body = AddRig( &s, (lpVec3){ 0.0f, 1.0f, 0.0f }, 77u, false );
+	int body = AddRigOf( &s, (lpVec3){ 0.0f, 1.0f, 0.0f }, 77u, false, lp_wood ); // a tank that can break
 	const lpBody* b = s.world->bodies.data + body;
 	ENSURE( b->pieces.count == 3 );
+	int tankPiece = b->pieces.data[2];
+	float tankVolume = lpWorld_GetPieceInfo( s.world, tankPiece ).volume;
 	for ( int k = 0; k < 3; ++k )
 	{
 		const lpPiece* p = s.world->pieces.data + b->pieces.data[k];
@@ -79,9 +98,20 @@ static int TestPartIdentitySurvivesFracture( void )
 	lpWorld_AddImpact( s.world, &im );
 	Run( &s, 30 );
 	ENSURE( lpWorld_Validate( s.world ) );
+	// A second blast at the tank, wherever the first one left it, so the source breaks too
+	for ( int i = 0; i < lpWorld_GetPieceCapacity( s.world ); ++i )
+	{
+		lpPieceInfo info = lpWorld_GetPieceInfo( s.world, i );
+		tankPiece = info.body >= 0 && info.userId == 77u && info.part == 2 ? i : tankPiece;
+	}
+	lpImpactDef atTank = Blast( PieceCenter( &s, tankPiece ), 0.6f, 90000.0f, 2.0f );
+	lpWorld_AddImpact( s.world, &atTank );
+	Run( &s, 30 );
+	ENSURE( lpWorld_Validate( s.world ) );
 	int frame = CountPieces( &s, 77u, 0, NULL ) + CountPieces( &s, 77u, 1, NULL );
+	int tank = CountPieces( &s, 77u, 2, NULL );
 	int all = CountPieces( &s, 77u, -1, NULL );
-	float share = 0.0f;
+	float share = 0.0f, worst = 0.0f, largest = 0.0f;
 	for ( int i = 0; i < lpWorld_GetPieceCapacity( s.world ); ++i )
 	{
 		lpPieceInfo info = lpWorld_GetPieceInfo( s.world, i );
@@ -89,12 +119,20 @@ static int TestPartIdentitySurvivesFracture( void )
 		{
 			const lpPiece* p = s.world->pieces.data + i;
 			ENSURE( info.tag == ( info.part < 2 ? TagFrame : TagTank ) );
-			ENSURE( p->carries == ( info.part < 2 ? 0x3 : 0x1 ) );
+			ENSURE( p->carries == ( info.part < 2 ? 0x3 : 0x1 ) && p->needs == 0 );
+			// A tank cell's share is its volume's share of the tank (the frame feeds nothing)
+			float expected = info.part == 2 ? info.volume / tankVolume : 0.0f;
+			worst = fmaxf( worst, fabsf( p->sourceShare - expected ) );
+			largest = info.part == 2 ? fmaxf( largest, p->sourceShare ) : largest;
 			share += p->sourceShare;
 		}
 	}
-	printf( "  %d pieces of the object after a blast (%d of the frame), tank share left %.3f\n", all, frame, share );
-	ENSURE( frame > 2 && share > 0.0f && share <= 1.0001f );
+	// The shares need not sum to 1: a merged cell is the hull of two, up to the merge's slack more than both (xmerge.h)
+	printf( "  %d pieces of the object after the blasts (%d of the frame, %d of the tank); the tank's cells hold shares up to "
+			"%.3f, %.3f in all (each off its volume's by %.1e)\n",
+			all, frame, tank, largest, share, worst );
+	ENSURE( frame > 2 && tank > 1 ); // the case: the blasts broke the frame and the tank
+	ENSURE( worst < 1e-4f && largest < 1.0f );
 	DestroySim( &s );
 	return 0;
 }
