@@ -323,7 +323,8 @@ int lpCreateObject( lpWorld* world, const lpObjectDef* def );
 //
 // Box3D joints between objects: a weld, a hinge, a ball joint or a rope. A link breaks when its load stays over its
 // limit (it creaks first), and it outlives the pieces it was made on: when they split off or fracture, it follows the
-// piece that holds its anchor, and breaks if that piece is lost.
+// piece that holds its anchor, and breaks if that piece is lost. A linked body is never frozen nor demoted: it sleeps
+// as full debris, outside every debris budget (frozen, its joints would jam).
 
 typedef enum lpLinkType
 {

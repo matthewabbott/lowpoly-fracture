@@ -113,7 +113,6 @@ static int TestSignHangs( void )
 	ENSURE( st.alive && lpWorld_GetLinkState( s.world, right ).alive );
 	ENSURE_NEAR( BodyY( &s, sign ), 2.5f, 0.05f );
 	ENSURE_NEAR( st.utilization, 0.5f * weight / 1000.0f, 0.05f * weight / 1000.0f );
-	ENSURE( s.world->bodies.data[sign].kind == lp_kindDebris ); // linked: never frozen
 	DestroySim( &s );
 	return 0;
 }
@@ -196,7 +195,9 @@ static int TestHingeDoorSwings( void )
 	return 0;
 }
 
-// With no room in the debris budgets, a hanging block stays full physics; a loose one beside it is demoted
+// A linked body is never frozen nor demoted (lpf.h, links): with no room in the debris budgets, a block hanging on a
+// rope stays full debris though it falls asleep (asleep, unlinked debris is frozen into rubble); a loose one beside it
+// is frozen or demoted
 static int TestLinkedNeverDemoted( void )
 {
 	lpWorldDef ld = lpDefaultWorldDef();
@@ -207,13 +208,18 @@ static int TestLinkedNeverDemoted( void )
 	int hung = AddBox( &s, (lpVec3){ 0.0f, 2.5f, 0.0f }, (lpVec3){ 0.2f, 0.2f, 0.2f }, lp_stone, false );
 	int loose = AddBox( &s, (lpVec3){ 3.0f, 0.2f, 0.0f }, (lpVec3){ 0.2f, 0.2f, 0.2f }, lp_stone, false );
 	ENSURE( Rope( &s, beam, (lpVec3){ 0.0f, 3.9f, 0.0f }, hung, (lpVec3){ 0.0f, 2.7f, 0.0f }, 0.0f ) >= 0 );
-	bool valid;
-	StepValidated( &s, 600, &valid );
-	const lpBody* h = s.world->bodies.data + hung;
-	const lpBody* l = s.world->bodies.data + loose;
-	ENSURE( valid );
-	ENSURE( h->alive && h->kind == lp_kindDebris && h->tier == lp_tierFull );
-	ENSURE( l->alive == false || l->kind != lp_kindDebris || l->tier != lp_tierFull );
+	bool valid = true, slept = false;
+	for ( int t = 0; t < 600; ++t )
+	{
+		Run( &s, 1 );
+		valid = valid && lpWorld_Validate( s.world );
+		lpBodyInfo h = lpWorld_GetBodyInfo( s.world, hung );
+		slept = slept || ( h.alive && h.awake == false ); // the case: unlinked, it would have been frozen
+		ENSURE( h.alive && h.kind == lp_kindDebris && h.tier == lp_tierFull );
+	}
+	lpBodyInfo l = lpWorld_GetBodyInfo( s.world, loose );
+	ENSURE( valid && slept );
+	ENSURE( l.alive == false || l.kind != lp_kindDebris || l.tier != lp_tierFull );
 	DestroySim( &s );
 	return 0;
 }
