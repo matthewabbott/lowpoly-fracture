@@ -316,14 +316,11 @@ void lpCheckText_Append( lpCheckText* t, const char* format, ... )
 
 void lpCheckText_Print( const char* members )
 {
-	int depth = 0;
 	int column = 0;
 	printf( "        " );
 	for ( const char* c = members; *c != 0; ++c )
 	{
-		depth += *c == '{' || *c == '[' ? 1 : 0;
-		depth -= *c == '}' || *c == ']' ? 1 : 0;
-		if ( depth <= 1 && c[0] == ',' && c[1] == ' ' && column > 90 )
+		if ( c[0] == ',' && c[1] == ' ' && c[2] == '"' && column > 90 ) // between members, never inside an array
 		{
 			printf( ",\n        " );
 			column = 0;

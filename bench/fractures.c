@@ -4,11 +4,11 @@
 
 #include "fractures.h"
 
+#include "wcensus.h"
 #include "world.h"
 #include "xmerge.h"
 
 #include <float.h>
-#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -163,266 +163,130 @@ void lpBenchFractures_Free( lpBenchFractures* bf )
 	free( bf );
 }
 
-// ---- printing ----
+// ---- the counts, by fcheck.h's tables of fields ----
 
-static void lpPrintBins( const char* name, const int* bins, bool faces, int max )
+// One struct's fields as JSON members, their keys the table's (a dotted key is one inside an object), the times left
+// out (they differ from run to run)
+static void lpAppendFields( lpCheckText* t, const lpCountField* fields, int count, const void* s )
 {
-	printf( "%s max %d [", name, max );
-	for ( int k = 0; k < LP_CELL_BINS; ++k )
-	{
-		if ( k < LP_CELL_BINS - 1 )
-		{
-			printf( "%s<=%d: %d", k > 0 ? ", " : "", lpCellBinLimit( faces, k ), bins[k] );
-		}
-		else
-		{
-			printf( ", more: %d", bins[k] );
-		}
-	}
-	printf( "]" );
-}
-
-static double lpOrZero( double minimum )
-{
-	return minimum == DBL_MAX ? 0.0 : minimum;
-}
-
-static void lpPrintCensus( const lpShapeCensus* c )
-{
-	printf( "max |coordinate| %.3f m (%d vertices beyond %.0f m), min edge %.3g m, min face area %.3g m^2, faces max %d, vertices "
-			"max %d, close pairs %d, grid collisions %d",
-			c->maxCoordinate, c->beyondRange, LP_CHECK_RANGE, lpOrZero( c->minEdge ), lpOrZero( c->minFaceArea ), c->maxFaces,
-			c->maxVertices, c->closePairs, c->gridCollisions );
-}
-
-void lpBenchFractures_Print( const lpBenchFractures* bf )
-{
-	const lpFractureStats* s = &bf->stats;
-	printf( "        fracture jobs: %d (", bf->jobs );
-	for ( int k = 0; k < 5; ++k )
-	{
-		printf( "%s%s %d", k > 0 ? ", " : "", lp_patternNames[k], bf->patterns[k] );
-	}
-	printf( "); pattern cells %d (sites %d from %d draws, %d loops gave up, slivers absorbed %d, dropped %d, left for "
-			"refracturing %d), cells out %d; under load %d jobs, %d left their piece whole (%d cells)\n",
-			s->patternCells, s->sitesDrawn, s->siteDraws, s->siteGiveUps, s->sliversAbsorbed, s->cellsDropped,
-			s->cellsRefractured, s->outputCells, bf->underLoad, s->leftWhole, s->leftWholeCells );
-	printf( "        volume to dust by rule (m^3): ejecta under the particle volume %.4g, slivers %.4g, cells thinner than "
-			"0.1 mm %.4g (%d), degenerate cells %.4g; by no rule: a hull that failed %.4g (%d)\n",
-			(double)s->dustVolume, (double)s->sliverVolume, (double)s->thinVolume, s->hullFailsThin, (double)s->droppedVolume,
-			(double)s->hullFailVolume, s->hullFailsOther );
-	printf( "        clips %d, all exact (out of room %d; cuts not made %d); sites rounded onto another %d, not inside the "
-			"piece %d, with no bisector %d; planes a constructor refused %d; partitions not used %d\n",
-			s->exactClips, s->clipOverflows, s->failureCount, s->siteDuplicates, s->sitesOutside, s->sitesUnbisected,
-			s->planeRejects, s->partitionsDiscarded );
-	printf( "        radial jobs cut as a tree of splits, to lose no sliver: %d (cuts refused for a part that is no cell %d)\n",
-			s->radialTrees, s->cutsRefused );
-	printf( "        merge: %d tried, %d too big, %d past %d edges, %d pre-rejected, %d hulls, %d accepted (own faces kept "
-			"%d, bridges %d) | bonds: %d by tag (%d more facets in them), %d by contact | chips: %d ghosts into %d\n",
-			s->mergeTried, s->mergeTooBig, s->mergeTooManyEdges, LP_MERGE_MAX_EDGES, s->mergePrerejected, s->mergeHulls,
-			s->mergeAccepted, s->mergeRetagged, s->mergeBridges, s->bondsByTag, s->bondFacetsJoined, s->bondsByContact,
-			s->ghostsChipped, s->chipsMade );
-	printf( "        hulls: %d built: %d from their cell's faces (%d welded), %d reduced (%.4g m^3 left out); none for %d "
-			"thin cells, %d failed\n",
-			s->hullsBuilt, s->hullsFaces, s->hullsWelded, s->hullsReduced, (double)s->reducedVolume, s->hullFailsThin,
-			s->hullFailsOther );
-	printf( "        cells out: " );
-	lpPrintBins( "faces", s->faceBins, true, s->maxFaces );
-	printf( "; " );
-	lpPrintBins( "vertices", s->vertexBins, false, s->maxVertices );
-	printf( "\n        job cpu ms: pattern %.0f, merge %.0f, hulls %.0f, bonds %.0f, chips %.0f\n", (double)s->voronoiMs,
-			(double)s->mergeMs, (double)s->hullMs, (double)s->bondMs, (double)s->chipMs );
-	if ( bf->haveParts )
-	{
-		printf( "        parts at build: %d (%d ground); all: ", bf->parts.parts, bf->parts.groundParts );
-		lpPrintCensus( &bf->parts.all );
-		printf( "\n                                 without the ground: " );
-		lpPrintCensus( &bf->parts.noGround );
-		printf( "\n" );
-	}
-	if ( bf->check == false )
-	{
-		return;
-	}
-	const lpFractureCheck* c = &bf->total;
-	printf( "        checks of %d jobs (%.0f ms): %d exactness violations (%d of them checks that could not be made; %d measures "
-			"made in halves)\n",
-			c->jobs, bf->validateMs, lpFractureCheck_Violations( c ), c->validatorOverflows, c->measuresHalved );
-	printf( "          a tiling: %d jobs off, %d by more than 1e-3 (max relative error %.3g)\n", c->tilingViolations, c->tilingGaps,
-			c->tilingMaxError );
-	printf( "          b overlap: %d of %d pairs (max %.3g m^3, %.3g of the smaller cell; total %.3g m^3)\n", c->overlapViolations,
-			c->overlapPairs, c->overlapMax, c->overlapMaxRelative, c->overlapTotal );
-	printf( "          c siblings: %d cut faces: %d exact, %d covered (T-junctions), %d near (max distance %.3g m), %d unmatched "
-			"(%.3g m^2, max %.3g m^2)\n",
-			c->siblingFaces, c->siblingExact, c->siblingCovered, c->siblingNear, c->siblingMaxDistance, c->siblingUnmatched,
-			c->siblingUnmatchedArea, c->siblingMaxUnmatchedArea );
-	printf( "          d cells: %d invalid of %d, judged on their exact form\n", c->invalidCells, c->exactCells );
-	printf( "            their floats (rounding, not violations): a vertex %.3g m outside a plane of its cell and %.3g m off "
-			"its own face's at most, %d faces of no area, %d vertex pairs on one float point\n",
-			c->maxConvexExcess, c->maxPlanarity, c->floatDegenerateFaces, c->floatSameVertices );
-	printf( "          e merge: %d keepers, %d outside their cell (max excess %.3g m)\n", c->keepersChecked, c->containViolations,
-			c->maxContainExcess );
-	printf( "          f chips: %d sets, %d off (max tiling error %.3g, max overlap %.3g m^3), %d mismatches\n", c->chipSets,
-			c->chipViolations, c->chipMaxTilingError, c->chipMaxOverlap, c->chipMismatches );
-	printf( "          g census of %d cells: ", c->census.shapes );
-	lpPrintCensus( &c->census );
-	printf( "\n" );
-	printf( "          h the jobs' hulls (C6), of %d cells that need one: %d from their faces (%d welded), %d reduced "
-			"(%.3g m^3 left out), %d none, %d invalid; most edges %d\n",
-			c->hullCells, c->hullsFaces, c->hullsWelded, c->hullsReduced, c->hullReducedLoss, c->hullsNone, c->hullsInvalid,
-			c->hullMaxEdges );
-	printf( "            a face's vertex off its plane %.3g m, a vertex outside a plane %.3g m, of the cell outside %.3g m, "
-			"volume off %.3g\n",
-			c->hullMaxOffPlane, c->hullMaxOutside, c->hullMaxCut, c->hullMaxVolumeOff );
-	printf( "          worst jobs (replay with --job k): tiling #%d, overlap #%d, siblings unmatched #%d, near #%d, containment "
-			"#%d, first invalid #%d\n",
-			bf->worstTiling, bf->worstOverlap, bf->worstSibling, bf->worstNear, bf->worstContain, bf->firstInvalid );
-	printf( "          by pattern (jobs: max tiling error, max overlap m^3, near sibling faces and their max distance m, max "
-			"containment excess m):\n" );
-	for ( int k = 0; k < 5; ++k )
-	{
-		const lpFractureCheck* p = bf->byPattern + k;
-		printf( "            %-8s %5d: %.3g, %.3g, %d %.3g, %.3g\n", lp_patternNames[k], p->jobs, p->tilingMaxError, p->overlapMax,
-				p->siblingNear, p->siblingMaxDistance, p->maxContainExcess );
-	}
-}
-
-// ---- counts as JSON ----
-
-typedef struct lpText
-{
-	char* data;
-	int size;
-	int length;
-} lpText;
-
-static void lpAppend( lpText* t, const char* format, ... )
-{
-	va_list args;
-	va_start( args, format );
-	int room = t->size - t->length;
-	int n = vsnprintf( t->data != NULL && room > 0 ? t->data + t->length : NULL, room > 0 ? (size_t)room : 0, format, args );
-	va_end( args );
-	t->length += n > 0 ? n : 0;
-}
-
-static void lpAppendInts( lpText* t, const char* name, const int* values, int count, int stride )
-{
-	lpAppend( t, "\"%s\": [", name );
+	const char* object = NULL; // the open object's key, its length below
+	int objectLength = 0;
+	const char* separator = "";
 	for ( int k = 0; k < count; ++k )
 	{
-		lpAppend( t, "%s%d", k > 0 ? ", " : "", values[k * stride] );
+		const lpCountField* f = fields + k;
+		const char* dot = strchr( f->name, '.' );
+		int length = dot != NULL ? (int)( dot - f->name ) : 0;
+		if ( object != NULL && ( length != objectLength || strncmp( f->name, object, (size_t)length ) != 0 ) )
+		{
+			lpCheckText_Append( t, "}" );
+			object = NULL;
+		}
+		if ( f->kind == lp_countMs )
+		{
+			continue;
+		}
+		if ( dot != NULL && object == NULL )
+		{
+			lpCheckText_Append( t, "%s\"%.*s\": {", separator, length, f->name );
+			object = f->name;
+			objectLength = length;
+			separator = "";
+		}
+		const char* at = (const char*)s + f->offset;
+		lpCheckText_Append( t, "%s\"%s\": ", separator, dot != NULL ? dot + 1 : f->name );
+		separator = ", ";
+		switch ( f->kind )
+		{
+			case lp_countInt:
+			case lp_countIntMax:
+				lpCheckText_Append( t, "%d", *(const int*)at );
+				break;
+			case lp_countBins:
+				for ( int b = 0; b < LP_CELL_BINS; ++b )
+				{
+					lpCheckText_Append( t, "%s%d", b == 0 ? "[" : ", ", ( (const int*)at )[b] );
+				}
+				lpCheckText_Append( t, "]" );
+				break;
+			case lp_countFloat:
+				lpCheckText_Append( t, "%.9g", (double)*(const float*)at );
+				break;
+			case lp_countDoubleMin: // DBL_MAX: none
+				lpCheckText_Append( t, "%.9g", *(const double*)at == DBL_MAX ? 0.0 : *(const double*)at );
+				break;
+			default:
+				lpCheckText_Append( t, "%.9g", *(const double*)at );
+				break;
+		}
 	}
-	lpAppend( t, "], " );
+	lpCheckText_Append( t, "%s", object != NULL ? "}" : "" );
 }
 
-static void lpAppendCensus( lpText* t, const char* name, const lpShapeCensus* c )
+static void lpAppendCensus( lpCheckText* t, const char* name, const lpShapeCensus* c )
 {
-	lpAppend( t,
-			  "\"%s\": {\"shapes\": %d, \"maxCoordinate\": %.9g, \"beyondRange\": %d, \"minEdge\": %.9g, \"minFaceArea\": %.9g, "
-			  "\"closePairs\": %d, \"gridCollisions\": %d, \"maxFaces\": %d, \"maxVertices\": %d}",
-			  name, c->shapes, c->maxCoordinate, c->beyondRange, lpOrZero( c->minEdge ), lpOrZero( c->minFaceArea ), c->closePairs,
-			  c->gridCollisions, c->maxFaces, c->maxVertices );
+	lpCheckText_Append( t, "\"%s\": {", name );
+	lpAppendFields( t, lp_shapeCensusFields, lp_shapeCensusFieldCount, c );
+	lpCheckText_Append( t, "}, " );
 }
 
 int lpBenchFractures_Counts( const lpBenchFractures* bf, char* text, int size )
 {
-	lpText t = { text, size, 0 };
-	const lpFractureStats* s = &bf->stats;
-	lpAppend( &t, "\"jobs\": %d, ", bf->jobs );
-	lpAppendInts( &t, "patterns", bf->patterns, 5, 1 );
-	lpAppend( &t, "\"siteDraws\": %d, \"siteGiveUps\": %d, ", s->siteDraws, s->siteGiveUps );
-	lpAppend( &t, "\"jobsUnderLoad\": %d, \"leftWhole\": %d, \"leftWholeCells\": %d, ", bf->underLoad, s->leftWhole,
-			  s->leftWholeCells );
-	lpAppend( &t, "\"sitesDrawn\": %d, \"sliversAbsorbed\": %d, \"cellsDropped\": %d, \"patternCells\": %d, \"outputCells\": %d, ",
-			  s->sitesDrawn, s->sliversAbsorbed, s->cellsDropped, s->patternCells, s->outputCells );
-	lpAppend( &t, "\"radialTrees\": %d, \"cutsRefused\": %d, ", s->radialTrees, s->cutsRefused );
-	lpAppend( &t, "\"cellsRefractured\": %d, \"dustVolume\": %.9g, \"sliverVolume\": %.9g, \"noHullVolume\": %.9g, \"droppedVolume\": %.9g, ",
-			  s->cellsRefractured, (double)s->dustVolume, (double)s->sliverVolume, (double)s->noHullVolume,
-			  (double)s->droppedVolume );
-	lpAppend( &t, "\"failureCount\": %d, ", s->failureCount );
-	lpAppend( &t,
-			  "\"mergeTried\": %d, \"mergeTooBig\": %d, \"mergeTooManyEdges\": %d, \"mergePrerejected\": %d, "
-			  "\"mergeHulls\": %d, \"mergeAccepted\": %d, "
-			  "\"mergeRetagged\": %d, \"mergeBridges\": %d, \"bondsByTag\": %d, \"bondFacetsJoined\": %d, \"bondsByContact\": %d, "
-			  "\"hullsBuilt\": %d, "
-			  "\"hullFailsOther\": %d, \"ghostsChipped\": %d, \"chipsMade\": %d, \"maxFaces\": %d, "
-			  "\"maxVertices\": %d, ",
-			  s->mergeTried, s->mergeTooBig, s->mergeTooManyEdges, s->mergePrerejected, s->mergeHulls, s->mergeAccepted,
-			  s->mergeRetagged,
-			  s->mergeBridges, s->bondsByTag, s->bondFacetsJoined, s->bondsByContact, s->hullsBuilt, s->hullFailsOther,
-			  s->ghostsChipped, s->chipsMade, s->maxFaces, s->maxVertices );
-	lpAppend( &t,
-			  "\"hullFailsThin\": %d, \"thinVolume\": %.9g, \"hullFailVolume\": %.9g, \"exactClips\": %d, "
-			  "\"clipOverflows\": %d, \"siteDuplicates\": %d, \"sitesOutside\": %d, \"planeRejects\": %d, "
-			  "\"sitesUnbisected\": %d, \"partitionsDiscarded\": %d, ",
-			  s->hullFailsThin, (double)s->thinVolume, (double)s->hullFailVolume, s->exactClips, s->clipOverflows,
-			  s->siteDuplicates, s->sitesOutside, s->planeRejects, s->sitesUnbisected, s->partitionsDiscarded );
-	lpAppend( &t, "\"hullsFaces\": %d, \"hullsWelded\": %d, \"hullsReduced\": %d, \"reducedVolume\": %.9g, ", s->hullsFaces,
-			  s->hullsWelded, s->hullsReduced, (double)s->reducedVolume );
-	lpAppendInts( &t, "faceBins", s->faceBins, LP_CELL_BINS, 1 );
-	lpAppendInts( &t, "vertexBins", s->vertexBins, LP_CELL_BINS, 1 );
+	lpCheckText t = { text, size, 0 };
+	lpCheckText_Append( &t, "\"jobs\": %d, \"jobsUnderLoad\": %d, \"patterns\": [", bf->jobs, bf->underLoad );
+	for ( int k = 0; k < 5; ++k )
+	{
+		lpCheckText_Append( &t, "%s%d", k > 0 ? ", " : "", bf->patterns[k] );
+	}
+	lpCheckText_Append( &t, "], " );
+	lpAppendFields( &t, lp_fractureStatsFields, lp_fractureStatsFieldCount, &bf->stats );
+	lpCheckText_Append( &t, ", " );
 	if ( bf->haveParts )
 	{
-		lpAppend( &t, "\"parts\": %d, \"groundParts\": %d, ", bf->parts.parts, bf->parts.groundParts );
+		lpCheckText_Append( &t, "\"parts\": %d, \"groundParts\": %d, ", bf->parts.parts, bf->parts.groundParts );
 		lpAppendCensus( &t, "partsAll", &bf->parts.all );
-		lpAppend( &t, ", " );
 		lpAppendCensus( &t, "partsNoGround", &bf->parts.noGround );
-		lpAppend( &t, ", " );
 	}
 	if ( bf->check )
 	{
 		const lpFractureCheck* c = &bf->total;
-		lpAppend( &t, "\"violations\": %d, \"checkedJobs\": %d, \"checkedPatternCells\": %d, \"checkedOutputCells\": %d, ",
-				  lpFractureCheck_Violations( c ), c->jobs, c->patternCells, c->outputCells );
-		lpAppend( &t, "\"tilingViolations\": %d, \"tilingGaps\": %d, \"tilingMaxError\": %.9g, ", c->tilingViolations,
-				  c->tilingGaps, c->tilingMaxError );
-		lpAppend( &t,
-				  "\"overlapPairs\": %d, \"overlapViolations\": %d, \"overlapMax\": %.9g, \"overlapMaxRelative\": %.9g, "
-				  "\"overlapTotal\": %.9g, ",
-				  c->overlapPairs, c->overlapViolations, c->overlapMax, c->overlapMaxRelative, c->overlapTotal );
-		lpAppend( &t,
-				  "\"siblingFaces\": %d, \"siblingExact\": %d, \"siblingCovered\": %d, \"siblingNear\": %d, \"siblingUnmatched\": %d, "
-				  "\"siblingMaxDistance\": %.9g, \"siblingUnmatchedArea\": %.9g, \"siblingMaxUnmatchedArea\": %.9g, ",
-				  c->siblingFaces, c->siblingExact, c->siblingCovered, c->siblingNear, c->siblingUnmatched, c->siblingMaxDistance,
-				  c->siblingUnmatchedArea, c->siblingMaxUnmatchedArea );
-		lpAppend( &t,
-				  "\"invalidCells\": %d, \"maxConvexExcess\": %.9g, \"maxPlanarity\": %.9g, ", c->invalidCells,
-				  c->maxConvexExcess, c->maxPlanarity );
-		lpAppend( &t, "\"exactCells\": %d, \"floatDegenerateFaces\": %d, \"floatSameVertices\": %d, ", c->exactCells,
-				  c->floatDegenerateFaces, c->floatSameVertices );
-		lpAppend( &t, "\"keepersChecked\": %d, \"containViolations\": %d, \"maxContainExcess\": %.9g, ", c->keepersChecked,
-				  c->containViolations, c->maxContainExcess );
-		lpAppend( &t,
-				  "\"chipSets\": %d, \"chipViolations\": %d, \"chipMaxTilingError\": %.9g, \"chipMaxOverlap\": %.9g, "
-				  "\"chipMismatches\": %d, \"validatorOverflows\": %d, \"measuresHalved\": %d, ",
-				  c->chipSets, c->chipViolations, c->chipMaxTilingError, c->chipMaxOverlap, c->chipMismatches,
-				  c->validatorOverflows, c->measuresHalved );
-		lpAppend( &t,
-				  "\"hulls\": {\"cells\": %d, \"faces\": %d, \"welded\": %d, \"reduced\": %d, \"none\": %d, "
-				  "\"invalid\": %d, \"maxEdges\": %d, \"reducedLoss\": %.9g, \"maxOffPlane\": %.9g, \"maxOutside\": %.9g, "
-				  "\"maxCut\": %.9g, \"maxVolumeOff\": %.9g}, ",
-				  c->hullCells, c->hullsFaces, c->hullsWelded, c->hullsReduced, c->hullsNone, c->hullsInvalid,
-				  c->hullMaxEdges, c->hullReducedLoss, c->hullMaxOffPlane, c->hullMaxOutside, c->hullMaxCut, c->hullMaxVolumeOff );
+		lpCheckText_Append( &t, "\"violations\": %d, ", lpFractureCheck_Violations( c ) );
+		lpAppendFields( &t, lp_fractureCheckFields, lp_fractureCheckFieldCount, c );
+		lpCheckText_Append( &t, ", " );
 		lpAppendCensus( &t, "census", &c->census );
-		lpAppend( &t,
-				  ", \"worstJobs\": {\"tiling\": %d, \"overlap\": %d, \"siblings\": %d, \"near\": %d, \"containment\": %d, "
-				  "\"invalid\": %d}, ",
-				  bf->worstTiling, bf->worstOverlap, bf->worstSibling, bf->worstNear, bf->worstContain, bf->firstInvalid );
-		lpAppend( &t, "\"byPattern\": {" );
+		lpCheckText_Append( &t,
+							"\"worstJobs\": {\"tiling\": %d, \"overlap\": %d, \"siblings\": %d, \"near\": %d, \"containment\": %d, "
+							"\"invalid\": %d}, \"byPattern\": {",
+							bf->worstTiling, bf->worstOverlap, bf->worstSibling, bf->worstNear, bf->worstContain, bf->firstInvalid );
 		for ( int k = 0; k < 5; ++k )
 		{
 			const lpFractureCheck* p = bf->byPattern + k;
-			lpAppend( &t,
-					  "%s\"%s\": {\"jobs\": %d, \"violations\": %d, \"tilingMaxError\": %.9g, \"overlapMax\": %.9g, \"siblingNear\": %d, "
-					  "\"siblingUnmatched\": %d, \"siblingMaxDistance\": %.9g, \"maxContainExcess\": %.9g}",
-					  k > 0 ? ", " : "", lp_patternNames[k], p->jobs, lpFractureCheck_Violations( p ), p->tilingMaxError, p->overlapMax,
-					  p->siblingNear, p->siblingUnmatched, p->siblingMaxDistance, p->maxContainExcess );
+			lpCheckText_Append( &t,
+								"%s\"%s\": {\"jobs\": %d, \"violations\": %d, \"tilingMaxError\": %.9g, \"overlapMax\": %.9g, "
+								"\"siblingNear\": %d, \"siblingUnmatched\": %d, \"siblingMaxDistance\": %.9g, \"maxContainExcess\": %.9g}",
+								k > 0 ? ", " : "", lp_patternNames[k], p->jobs, lpFractureCheck_Violations( p ), p->tilingMaxError,
+								p->overlapMax, p->siblingNear, p->siblingUnmatched, p->siblingMaxDistance, p->maxContainExcess );
 		}
-		lpAppend( &t, "}, " );
+		lpCheckText_Append( &t, "}, " );
 	}
-	lpAppend( &t, "\"countsEnd\": true" );
+	lpCheckText_Append( &t, "\"countsEnd\": true" );
 	return t.length;
+}
+
+void lpBenchFractures_Print( const lpBenchFractures* bf )
+{
+	static char text[16384];
+	printf( "        fracture jobs (patterns: impact, grain, radial, masonry, snap; bins of faces and vertices up to" );
+	for ( int k = 0; k < LP_CELL_BINS - 1; ++k )
+	{
+		printf( " %d/%d", lpCellBinLimit( true, k ), lpCellBinLimit( false, k ) );
+	}
+	printf( ", more; merges refused past %d edges; beyondRange: past %.0f m)\n", LP_MERGE_MAX_EDGES, LP_CHECK_RANGE );
+	lpBenchFractures_Counts( bf, text, (int)sizeof( text ) );
+	lpCheckText_Print( text );
+	const lpFractureStats* s = &bf->stats;
+	printf( "        job cpu ms: pattern %.0f, merge %.0f, hulls %.0f, bonds %.0f, chips %.0f; checks %.0f\n", (double)s->voronoiMs,
+			(double)s->mergeMs, (double)s->hullMs, (double)s->bondMs, (double)s->chipMs, bf->validateMs );
 }
 
 // ---- replay ----

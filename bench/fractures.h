@@ -37,10 +37,11 @@ lpBenchFractures* lpBenchFractures_Begin( lpWorld* world, bool check, const char
 void lpBenchFractures_End( lpBenchFractures* bf, lpWorld* world ); // the hook off, the recording closed
 void lpBenchFractures_Free( lpBenchFractures* bf );
 
-// What the run's jobs did and what the checks found, printed under the run's row
+// What the run's jobs did and what the checks found, printed under the run's row: the counts, then the times
 void lpBenchFractures_Print( const lpBenchFractures* bf );
 
-// The counts as a JSON object's members (no timings: they must agree between worker counts); returns the length
+// The counts as a JSON object's members, keyed by check/fcheck.h's tables of fields (no times: they must agree
+// between worker counts); returns the length
 int lpBenchFractures_Counts( const lpBenchFractures* bf, char* text, int size );
 
 // --replay-fractures: 0 when every job replayed the same (and with check, no violation); 2 when one differs, 5 on a
