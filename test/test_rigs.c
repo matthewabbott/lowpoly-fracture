@@ -305,6 +305,7 @@ static WalkReport Walk( Sim* s, int rig, lpRigControl control, int ticks )
 	lpPos plantedAt[LP_MAX_RIG_LIMBS];
 	float moved[LP_MAX_RIG_LIMBS] = { 0 };
 	bool wasPlanted[LP_MAX_RIG_LIMBS] = { 0 };
+	int plantedFor[LP_MAX_RIG_LIMBS] = { 0 }; // steps the foot has been planted
 	int slips = 0;
 	for ( int i = 0; i < st.limbCount; ++i )
 	{
@@ -333,10 +334,11 @@ static WalkReport Walk( Sim* s, int rig, lpRigControl control, int ticks )
 		}
 		for ( int i = 0; i < st.limbCount; ++i )
 		{
-			// Slip: how far a planted foot moves once it has settled (a foot that lands late finishes its landing first)
+			// Slip: how far a planted foot moves once it has settled, planted 0.3 s (a foot that lands late finishes its
+			// landing first)
 			lpLimbState ls = lpWorld_GetLimbState( s->world, rig, i );
-			const lpLimb* inner = s->world->rigs.data[rig].limbs + i;
-			bool settled = ls.planted && inner->holdClock >= 0.3f;
+			plantedFor[i] = ls.planted ? plantedFor[i] + 1 : 0;
+			bool settled = plantedFor[i] >= 18;
 			if ( settled && wasPlanted[i] == false )
 			{
 				plantedAt[i] = ls.foot;
