@@ -19,7 +19,7 @@ static int TestStructuresStand( void )
 		int breaks = 0;
 		for ( int tick = 1; tick < 240; ++tick )
 		{
-			lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+			Run( &s, 1 );
 			breaks += tick >= 60 ? lpWorld_GetStats( s.world ).stressBreaks : 0;
 		}
 		lpStats st = lpWorld_GetStats( s.world );
@@ -49,10 +49,7 @@ static bool CantileverFalls( float length, float gravityScale )
 	parts[1].halfExtents = (lpVec3){ 0.5f * length, 0.3f, 0.2f };
 	parts[1].transform.p = (lpVec3){ 0.5f + 0.5f * length, 0.6f, 0.0f };
 	parts[1].joint = lp_jointMortar;
-	lpObjectDef def = lpDefaultObjectDef();
-	def.isStatic = true;
-	def.parts = parts;
-	def.partCount = 2;
+	lpObjectDef def = ObjectDef( parts, 2, true );
 	def.gravityScale = gravityScale;
 	lpCreateObject( s.world, &def );
 	float before = StructureVolume( s.world );
@@ -132,7 +129,7 @@ static int TowerWedge( int workers, int maxStressWork, float* drift, uint64_t* h
 	*peakWork = 0;
 	for ( int tick = 0; tick < 480; ++tick )
 	{
-		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+		Run( &s, 1 );
 		*peakWork = s.world->stressWork > *peakWork ? s.world->stressWork : *peakWork;
 	}
 	lpVec3 end = MaterialCentroid( s.world, lp_stone );
@@ -181,12 +178,12 @@ static int TestDamagedWallSettles( void )
 					.direction = { 0.0f, 0.0f, -1.0f }, .radius = 0.35f, .energy = 4000.0f, .impulse = 20.0f };
 			lpWorld_AddImpact( s.world, &im );
 		}
-		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+		Run( &s, 1 );
 	}
 	int lateBreaks = 0;
 	for ( int tick = 0; tick < 120; ++tick )
 	{
-		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+		Run( &s, 1 );
 		lateBreaks += lpWorld_GetStats( s.world ).stressBreaks;
 	}
 	lpStats st = lpWorld_GetStats( s.world );
@@ -222,10 +219,7 @@ static int BeamRun( bool loaded, float* stoneY, float* biggestWood )
 	parts[3].transform.p = (lpVec3){ 0.0f, 1.3f, 0.0f };
 	parts[3].material = lp_stone;
 	parts[3].halfExtents = (lpVec3){ 0.25f, 0.25f, 0.25f };
-	lpObjectDef def = lpDefaultObjectDef();
-	def.isStatic = true;
-	def.parts = parts;
-	def.partCount = loaded ? 4 : 3;
+	lpObjectDef def = ObjectDef( parts, loaded ? 4 : 3, true );
 	lpCreateObject( s.world, &def );
 	Run( &s, 180 );
 	*stoneY = 99.0f;
@@ -475,7 +469,7 @@ static KeepRun KeepDamageDef( lpWorldDef def, lpVec3 lo, lpVec3 hi, const lpImpa
 	r.settled = -1;
 	for ( int step = 0; step < steps; ++step )
 	{
-		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+		Run( &s, 1 );
 		lpStats st = lpWorld_GetStats( s.world );
 		r.breaks += st.stressBreaks;
 		r.stressMs += st.stressMs;
@@ -988,7 +982,7 @@ static FireRun KeepUnderFire( lpWorldDef def )
 		{
 			lpSceneBombard( s.world, lp_sceneKeep, tick, 12 );
 		}
-		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+		Run( &s, 1 );
 		lpStats st = lpWorld_GetStats( s.world );
 		r.judged += st.stressJudged;
 		r.judgedUnderFire += tick < 120 ? st.stressJudged : 0;
@@ -1057,12 +1051,9 @@ static int AddBeam( Sim* s, lpVec3 center, float length, int parts, bool isStati
 		defs[k].grainAxis = (lpVec3){ 1.0f, 0.0f, 0.0f };
 		defs[k].anchored = anchorMiddle && k == parts / 2;
 	}
-	lpObjectDef def = lpDefaultObjectDef();
-	def.isStatic = isStatic;
+	lpObjectDef def = ObjectDef( defs, parts, isStatic );
 	def.solveStress = isStatic == false;
 	def.transform.p = (lpPos){ center.x, center.y, center.z };
-	def.parts = defs;
-	def.partCount = parts;
 	return lpCreateObject( s->world, &def );
 }
 
@@ -1144,10 +1135,8 @@ static int TestReliefMatchesSupported( void )
 	lpPartDef ridge = lpDefaultPartDef();
 	ridge.halfExtents = (lpVec3){ 0.4f, 0.5f, 0.3f };
 	ridge.anchored = true;
-	lpObjectDef def = lpDefaultObjectDef();
+	lpObjectDef def = ObjectDef( &ridge, 1, true );
 	def.transform.p = (lpPos){ 0.0f, 0.5f, 0.0f };
-	def.parts = &ridge;
-	def.partCount = 1;
 	lpCreateObject( s.world, &def );
 	lpWorld_SettleStructures( s.world );
 	int moving = AddBeam( &s, (lpVec3){ 0.0f, 1.05f, 0.0f }, 5.0f, 5, false, false );
@@ -1177,10 +1166,8 @@ static int TestReliefLandingSnaps( void )
 		lpPartDef ridge = lpDefaultPartDef();
 		ridge.halfExtents = (lpVec3){ 0.1f, 0.5f, 0.5f };
 		ridge.anchored = true;
-		lpObjectDef def = lpDefaultObjectDef();
+		lpObjectDef def = ObjectDef( &ridge, 1, true );
 		def.transform.p = (lpPos){ 0.0f, 0.5f, 0.0f };
-		def.parts = &ridge;
-		def.partCount = 1;
 		lpCreateObject( s.world, &def );
 		lpWorld_SettleStructures( s.world );
 		int beam = AddBeam( &s, (lpVec3){ 0.0f, 1.05f + drops[k], 0.0f }, 4.0f, 2, false, false );
@@ -1216,10 +1203,8 @@ static int CrashEngine( float speed, int workers, uint64_t* hash )
 	wall.halfExtents = (lpVec3){ 4.0f, 0.9f, 0.15f };
 	wall.material = lp_brick;
 	wall.anchored = true;
-	lpObjectDef def = lpDefaultObjectDef();
+	lpObjectDef def = ObjectDef( &wall, 1, true );
 	def.transform.p = (lpPos){ 0.0f, 0.9f, 0.15f };
-	def.parts = &wall;
-	def.partCount = 1;
 	lpCreateObject( s.world, &def );
 	lpWorld_SettleStructures( s.world );
 	int vehicle = lpAddCar( s.world, (lpVec3){ 0.0f, 0.0f, -8.0f }, 0.0f, 0 );
@@ -1339,7 +1324,7 @@ static int TestTowerFelled( void )
 	for ( int tick = 0; tick < 1200; ++tick )
 	{
 		next = lpScriptPlay( s.world, &script, next );
-		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+		Run( &s, 1 );
 		float any = MaxBodySpeed( s.world );
 		float kick = 0.0f;
 		float speed = FastestAboveGround( s.world, lastSpeed, lastSeen, tick, &kick, &fell );
@@ -1397,10 +1382,7 @@ static int AddLongWall( Sim* s, int columns, int rows, bool bridge )
 			d->anchored = bridge ? c == 0 || c == columns - 1 : r == 0;
 		}
 	}
-	lpObjectDef def = lpDefaultObjectDef();
-	def.isStatic = true;
-	def.parts = defs;
-	def.partCount = count;
+	lpObjectDef def = ObjectDef( defs, count, true );
 	int body = lpCreateObject( s->world, &def );
 	free( defs );
 	lpWorld_SettleStructures( s->world );

@@ -12,11 +12,8 @@ static int AddBox( Sim* s, lpVec3 position, lpVec3 half, int material, lpVec3 ve
 	lpPartDef part = lpDefaultPartDef();
 	part.halfExtents = half;
 	part.material = (uint8_t)material;
-	lpObjectDef def = lpDefaultObjectDef();
-	def.isStatic = false;
+	lpObjectDef def = ObjectDef( &part, 1, false );
 	def.transform.p = position;
-	def.parts = &part;
-	def.partCount = 1;
 	def.linearVelocity = velocity;
 	return lpCreateObject( s->world, &def );
 }
@@ -63,11 +60,8 @@ static int TestGravityScale( void )
 		parts[i].transform.p = (lpVec3){ i == 0 ? -0.3f : 0.3f, 0.0f, 0.0f };
 		parts[i].material = lp_wood;
 	}
-	lpObjectDef def = lpDefaultObjectDef();
-	def.isStatic = false;
+	lpObjectDef def = ObjectDef( parts, 2, false );
 	def.transform.p = (lpPos){ -6.0f, 8.0f, 0.0f };
-	def.parts = parts;
-	def.partCount = 2;
 	def.gravityScale = 0.5f;
 	int plank = lpCreateObject( s.world, &def );
 	ENSURE( s.world->bodies.data[plank].pieces.count == 2 );
@@ -167,11 +161,8 @@ static int TestLogEnds( void )
 	part.pointCount = 16;
 	part.material = lp_wood;
 	part.grainAxis = (lpVec3){ 1.0f, 0.0f, 0.0f };
-	lpObjectDef def = lpDefaultObjectDef();
-	def.isStatic = false;
+	lpObjectDef def = ObjectDef( &part, 1, false );
 	def.transform.p = (lpVec3){ 0.0f, 0.21f, 0.0f };
-	def.parts = &part;
-	def.partCount = 1;
 	lpCreateObject( s.world, &def );
 	Run( &s, 30 );
 
@@ -180,7 +171,7 @@ static int TestLogEnds( void )
 	lpWorld_AddImpact( s.world, &im );
 	for ( int i = 0; i < 180; ++i )
 	{
-		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+		Run( &s, 1 );
 		ENSURE( lpWorld_Validate( s.world ) );
 	}
 
@@ -233,7 +224,7 @@ static int TestGhostLanding( void )
 	int maxGhosts = 0;
 	for ( int i = 0; i < 300; ++i )
 	{
-		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+		Run( &s, 1 );
 		ENSURE( lpWorld_Validate( s.world ) );
 		int ghosts = lpWorld_GetStats( s.world ).ghostBodies;
 		maxGhosts = ghosts > maxGhosts ? ghosts : maxGhosts;
@@ -284,10 +275,7 @@ static float CrateX( bool withRubble )
 	}
 	int crate = AddBox( &s, (lpVec3){ 0.0f, 0.6f, 0.0f }, (lpVec3){ 0.6f, 0.6f, 0.6f }, lp_stone, (lpVec3){ 8.0f, 0.0f, 0.0f } );
 	float x = 0.0f;
-	for ( int i = 0; i < 45; ++i )
-	{
-		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
-	}
+	Run( &s, 45 );
 	lpWorldTransform xf;
 	lpWorld_GetBodyTransform( s.world, crate, &xf );
 	x = (float)xf.p.x;
@@ -329,7 +317,7 @@ static int TestFragileRubble( void )
 	int woke = -1;
 	for ( int i = 0; i < 60 && woke < 0; ++i )
 	{
-		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+		Run( &s, 1 );
 		if ( s.world->bodies.data[rock].kind == lp_kindDebris )
 		{
 			woke = i;
@@ -355,7 +343,7 @@ static int TestBudgetLadder( void )
 	for ( int tick = 0; tick < 420; ++tick )
 	{
 		lpSceneBombard( s.world, lp_sceneWall, tick, 20 );
-		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+		Run( &s, 1 );
 		ENSURE( lpWorld_Validate( s.world ) );
 		demotions += lpWorld_GetStats( s.world ).demotionsThisStep;
 	}
@@ -402,7 +390,7 @@ static int DeferredRun( int budget, int* maxJobs, int* totalFractures, int* left
 	*totalFractures = 0;
 	for ( int i = 0; i < 90; ++i )
 	{
-		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+		Run( &s, 1 );
 		ENSURE( lpWorld_Validate( s.world ) );
 		lpStats st = lpWorld_GetStats( s.world );
 		*maxJobs = st.fracturesThisStep > *maxJobs ? st.fracturesThisStep : *maxJobs;
@@ -442,11 +430,8 @@ static float BreakSpinningSlab( bool crack, int* made )
 		parts[k].transform.p = (lpVec3){ 3.0f + 0.6f * (float)k, 0.0f, 0.0f };
 		parts[k].material = lp_stone;
 	}
-	lpObjectDef def = lpDefaultObjectDef();
-	def.isStatic = false;
+	lpObjectDef def = ObjectDef( parts, 2, false );
 	def.transform.p = (lpPos){ 0.0f, 10.0f, 0.0f };
-	def.parts = parts;
-	def.partCount = 2;
 	def.gravityScale = 0.0f;
 	def.linearVelocity = (lpVec3){ 0.0f, 0.0f, 2.0f };
 	def.angularVelocity = (lpVec3){ 0.0f, 3.0f, 5.0f };
@@ -518,7 +503,7 @@ static int TestRubbleLingers( void )
 	for ( int tick = 0; tick < 600; ++tick )
 	{
 		lpSceneBombard( s.world, lp_sceneTown, tick, 3 );
-		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+		Run( &s, 1 );
 	}
 	float fought = LooseVolume( s.world ) - before;
 	Run( &s, 3600 );

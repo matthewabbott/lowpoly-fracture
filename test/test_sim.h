@@ -37,6 +37,16 @@ static inline Sim CreateSimDef( lpWorldDef ld, int scene )
 	return s;
 }
 
+// An object of `count` parts, static (a structure) or moving
+static inline lpObjectDef ObjectDef( const lpPartDef* parts, int count, bool isStatic )
+{
+	lpObjectDef def = lpDefaultObjectDef();
+	def.isStatic = isStatic;
+	def.parts = parts;
+	def.partCount = count;
+	return def;
+}
+
 static inline Sim CreateSim( int scene )
 {
 	return CreateSimDef( lpDefaultWorldDef(), scene );

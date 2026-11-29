@@ -57,7 +57,7 @@ static int TestWallDamage( void )
 	for ( int tick = 0; tick < 300; ++tick )
 	{
 		Bombard( &s, tick );
-		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+		Run( &s, 1 );
 		ENSURE( lpWorld_Validate( s.world ) );
 		lpStats st = lpWorld_GetStats( s.world );
 		fractures += st.fracturesThisStep;
@@ -81,7 +81,7 @@ static int RunHashes( int scene, int workers, int ticks, uint64_t* hashes )
 	for ( int tick = 0; tick < ticks; ++tick )
 	{
 		Bombard( &s, tick );
-		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+		Run( &s, 1 );
 		hashes[tick] = lpWorld_Hash( s.world );
 	}
 	DestroySim( &s );
@@ -125,8 +125,8 @@ static int TestTwinWorlds( void )
 	{
 		lpSceneBombard( a.world, lp_sceneTown, tick, 6 );
 		lpSceneBombard( b.world, lp_sceneTown, tick, 6 );
-		lpWorld_Step( a.world, 1.0f / 60.0f, 4 );
-		lpWorld_Step( b.world, 1.0f / 60.0f, 4 );
+		Run( &a, 1 );
+		Run( &b, 1 );
 		if ( lpWorld_Hash( a.world ) != lpWorld_Hash( b.world ) )
 		{
 			printf( "  the twins differ at tick %d\n", tick );
@@ -152,8 +152,8 @@ static int TestDesyncNamed( void )
 		Sim b = CreateSimWorkers( lp_scenePile, 1 );
 		for ( int tick = 0; tick < 60; ++tick )
 		{
-			lpWorld_Step( a.world, 1.0f / 60.0f, 4 );
-			lpWorld_Step( b.world, 1.0f / 60.0f, 4 );
+			Run( &a, 1 );
+			Run( &b, 1 );
 		}
 		int body = -1;
 		for ( int i = 0; i < lpWorld_GetBodyCapacity( b.world ) && body < 0; ++i )
@@ -198,8 +198,8 @@ static int TestDesyncNamed( void )
 		ENSURE( lpLab_Diff( a.world, b.world, diffs, 16 ) == 0 );
 		for ( int tick = 0; tick < 60; ++tick )
 		{
-			lpWorld_Step( a.world, 1.0f / 60.0f, 4 );
-			lpWorld_Step( b.world, 1.0f / 60.0f, 4 );
+			Run( &a, 1 );
+			Run( &b, 1 );
 			ENSURE( lpWorld_Hash( a.world ) == lpWorld_Hash( b.world ) );
 		}
 		printf( "    repaired with its unit (%d bytes): equal for the next 60 ticks\n", bytes );
@@ -231,7 +231,7 @@ static int TestFpGuard( void )
 				lpFpBreakForTest();
 				breaks += 1;
 			}
-			lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+			Run( &s, 1 );
 			uint64_t* out = run == 0 ? clean[tick] : broken[tick];
 			out[0] = lpWorld_Hash( s.world );
 			out[1] = lpWorld_HashStress( s.world );
@@ -295,10 +295,7 @@ static int TestTemplateRounding( void )
 	lpPartDef part = lpDefaultPartDef();
 	part.halfExtents = (lpVec3){ 0.5f, 0.5f, 0.5f };
 	part.transform.p.x = 511.0f / 67108864.0f; // 0x1.ffp-18: its faces lie near half a grid unit
-	lpObjectDef def = lpDefaultObjectDef();
-	def.isStatic = false;
-	def.parts = &part;
-	def.partCount = 1;
+	lpObjectDef def = ObjectDef( &part, 1, false );
 	int ta = lpWorld_AddTemplate( a, &def );
 	fesetround( FE_DOWNWARD );
 	int tb = lpWorld_AddTemplate( b, &def );
@@ -362,10 +359,7 @@ static int TestWeldAtMargin( void )
 			far[axis] += 1.0f + (float)units / 65536.0f;
 			parts[0].transform.p = (lpVec3){ base[0], base[1], base[2] };
 			parts[1].transform.p = (lpVec3){ far[0], far[1], far[2] };
-			lpObjectDef od = lpDefaultObjectDef();
-			od.isStatic = true;
-			od.parts = parts;
-			od.partCount = 2;
+			lpObjectDef od = ObjectDef( parts, 2, true );
 			ENSURE( lpCreateObject( w, &od ) >= 0 );
 			int bonds = w->bondCount;
 			lpDestroyWorld( w );
@@ -379,57 +373,67 @@ static int TestWeldAtMargin( void )
 	return 0;
 }
 
+// A world made from def (with a template when asked), described and destroyed
+static char* DescribeDef( const lpWorldDef* def, bool withTemplate )
+{
+	lpWorld* w = lpCreateWorld( def );
+	lpPartDef part = lpDefaultPartDef();
+	lpObjectDef ball = ObjectDef( &part, 1, true );
+	if ( withTemplate )
+	{
+		lpWorld_AddTemplate( w, &ball );
+	}
+	char* text = Describe( w );
+	lpDestroyWorld( w );
+	return text;
+}
+
 // Two machines' sessions agree only when every setting, material, joint and template does: a peer whose world differs
 // in one is refused by the key that names it
 static int TestSessionHandshake( void )
 {
-	lpWorldDef def = lpDefaultWorldDef();
-	lpWorld* a = lpCreateWorld( &def );
-	lpWorld* same = lpCreateWorld( &def );
-	def.maxStressWork += 1;
-	lpWorld* work = lpCreateWorld( &def );
-	def = lpDefaultWorldDef();
-	def.fullFractureJobsPerStep = 0; // always under load: another simulation
-	lpWorld* load = lpCreateWorld( &def );
-	def = lpDefaultWorldDef();
 	lpMaterialDef materials[lp_materialCount];
 	memcpy( materials, lpDefaultMaterials(), sizeof( materials ) );
 	materials[lp_brick].bondStrength *= 1.01f;
-	def.materials = materials;
-	lpWorld* brick = lpCreateWorld( &def );
-	def = lpDefaultWorldDef();
-	def.workerCount = 7; // results do not depend on it
-	lpWorld* workers = lpCreateWorld( &def );
-	lpWorld* spawns = lpCreateWorld( &def );
-	lpPartDef part = lpDefaultPartDef();
-	lpObjectDef ball = lpDefaultObjectDef();
-	ball.parts = &part;
-	ball.partCount = 1;
-	lpWorld_AddTemplate( spawns, &ball );
-
-	char* textA = Describe( a );
-	char* textSame = Describe( same );
-	char* textWork = Describe( work );
-	char* textLoad = Describe( load );
-	char* textBrick = Describe( brick );
-	char* textWorkers = Describe( workers );
-	char* textSpawns = Describe( spawns );
-	ENSURE( textA && textSame && textWork && textBrick && textWorkers && textSpawns );
+	char brick[32];
+	snprintf( brick, sizeof( brick ), "material.%d", (int)lp_brick );
+	// Each a world one setting away from the default, and the key it is refused on ("": it agrees)
+	const struct
+	{
+		const char* what;
+		const char* key;
+		int workers;   // 0: the default's
+		int moreWork;  // added to maxStressWork
+		bool underLoad; // always under load: another simulation
+		const lpMaterialDef* materials;
+		bool withTemplate;
+	} cases[] = {
+		{ "the same", "", 0, 0, false, NULL, false },
+		{ "7 workers", "", 7, 0, false, NULL, false }, // results do not depend on them
+		{ "maxStressWork + 1", "maxStressWork", 0, 1, false, NULL, false },
+		{ "always under load", "fullFractureJobsPerStep", 0, 0, true, NULL, false },
+		{ "brick 1% stronger", brick, 0, 0, false, materials, false },
+		{ "a template only one side has", "template.0", 0, 0, false, NULL, true },
+	};
+	lpWorldDef base = lpDefaultWorldDef();
+	char* textA = DescribeDef( &base, false );
+	ENSURE( textA != NULL );
 	char key[64];
-	ENSURE( lpSessionCompare( textA, textSame, key, sizeof( key ) ) && key[0] == 0 );
-	ENSURE( lpSessionCompare( textA, textWorkers, key, sizeof( key ) ) );
-	ENSURE( lpSessionCompare( textA, textWork, key, sizeof( key ) ) == false && strcmp( key, "maxStressWork" ) == 0 );
-	printf( "  maxStressWork + 1: refused on '%s'\n", key );
-	ENSURE( textLoad != NULL );
-	ENSURE( lpSessionCompare( textA, textLoad, key, sizeof( key ) ) == false && strcmp( key, "fullFractureJobsPerStep" ) == 0 );
-	printf( "  always under load: refused on '%s'\n", key );
-	char expected[32];
-	snprintf( expected, sizeof( expected ), "material.%d", (int)lp_brick );
-	ENSURE( lpSessionCompare( textA, textBrick, key, sizeof( key ) ) == false && strcmp( key, expected ) == 0 );
-	printf( "  brick 1%% stronger: refused on '%s'\n", key );
-	ENSURE( lpSessionCompare( textA, textSpawns, key, sizeof( key ) ) == false && strcmp( key, "template.0" ) == 0 );
-	ENSURE( lpSessionCompare( textSpawns, textA, key, sizeof( key ) ) == false && strcmp( key, "template.0" ) == 0 );
-	printf( "  a template only one side has: refused on '%s'\n", key );
+	for ( int k = 0; k < (int)( sizeof( cases ) / sizeof( cases[0] ) ); ++k )
+	{
+		lpWorldDef def = lpDefaultWorldDef();
+		def.workerCount = cases[k].workers > 0 ? cases[k].workers : def.workerCount;
+		def.maxStressWork += cases[k].moreWork;
+		def.fullFractureJobsPerStep = cases[k].underLoad ? 0 : def.fullFractureJobsPerStep;
+		def.materials = cases[k].materials;
+		char* text = DescribeDef( &def, cases[k].withTemplate );
+		ENSURE( text != NULL );
+		bool agrees = cases[k].key[0] == 0;
+		ENSURE( lpSessionCompare( textA, text, key, sizeof( key ) ) == agrees && strcmp( key, cases[k].key ) == 0 );
+		ENSURE( lpSessionCompare( text, textA, key, sizeof( key ) ) == agrees && strcmp( key, cases[k].key ) == 0 );
+		printf( "  %s: %s%s%s\n", cases[k].what, agrees ? "agrees" : "refused on '", key, agrees ? "" : "'" );
+		free( text );
+	}
 
 	// An app's own lines, in another order on the other side, still agree; a truncated buffer still reports the length
 	size_t n = strlen( textA );
@@ -440,25 +444,13 @@ static int TestSessionHandshake( void )
 	snprintf( withAppReordered, n + 64, "dt 0.0166666675\nscene town\n%s", textA );
 	ENSURE( lpSessionCompare( withApp, withAppReordered, key, sizeof( key ) ) );
 	ENSURE( lpSessionCompare( withApp, textA, key, sizeof( key ) ) == false && strcmp( key, "scene" ) == 0 );
+	lpWorld* a = lpCreateWorld( &base );
 	char small[16];
 	ENSURE( lpWorld_DescribeSession( a, small, sizeof( small ) ) == (int)n && strlen( small ) == sizeof( small ) - 1 );
-
+	lpDestroyWorld( a );
 	free( withApp );
 	free( withAppReordered );
 	free( textA );
-	free( textSame );
-	free( textWork );
-	free( textLoad );
-	free( textBrick );
-	free( textWorkers );
-	free( textSpawns );
-	lpDestroyWorld( a );
-	lpDestroyWorld( same );
-	lpDestroyWorld( work );
-	lpDestroyWorld( load );
-	lpDestroyWorld( brick );
-	lpDestroyWorld( workers );
-	lpDestroyWorld( spawns );
 	return 0;
 }
 
@@ -477,7 +469,7 @@ static int TestHouseCollapse( void )
 					.impulse = 15.0f, .explosion = true };
 			lpWorld_AddImpact( s.world, &im );
 		}
-		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+		Run( &s, 1 );
 		ENSURE( lpWorld_Validate( s.world ) );
 		splits += lpWorld_GetStats( s.world ).splitsThisStep;
 	}
@@ -503,19 +495,16 @@ static int TestDetonator( void )
 	part.points = points;
 	part.pointCount = 8;
 	part.material = lp_glass;
-	lpObjectDef def = lpDefaultObjectDef();
-	def.isStatic = false;
+	lpObjectDef def = ObjectDef( &part, 1, false );
 	def.transform.p = (lpVec3){ 1.0f, 1.5f, 0.0f };
 	def.linearVelocity = (lpVec3){ 0.0f, 1.0f, -16.0f };
-	def.parts = &part;
-	def.partCount = 1;
 	def.detonator = (lpDetonatorDef){ 4.5f, 1.8f, 120000.0f, 12.0f };
 	int flask = lpCreateObject( s.world, &def );
 
 	int fractures = 0, cells = 0;
 	for ( int tick = 0; tick < 90; ++tick )
 	{
-		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+		Run( &s, 1 );
 		ENSURE( lpWorld_Validate( s.world ) );
 		fractures += lpWorld_GetStats( s.world ).fracturesThisStep;
 		cells += lpWorld_GetStats( s.world ).cellsThisStep;
@@ -540,10 +529,7 @@ static int TestDetonatorTrigger( void )
 	lpPartDef part = lpDefaultPartDef();
 	part.halfExtents = (lpVec3){ 0.2f, 0.2f, 0.2f };
 	part.material = lp_metal; // does not fracture
-	lpObjectDef def = lpDefaultObjectDef();
-	def.isStatic = false;
-	def.parts = &part;
-	def.partCount = 1;
+	lpObjectDef def = ObjectDef( &part, 1, false );
 	const float triggers[3] = { 2.5f, 3.5f, 0.5f };
 	int crates[3];
 	for ( int k = 0; k < 3; ++k )
@@ -581,11 +567,8 @@ static int TestDetonatorIndexReuse( void )
 	lpPartDef part = lpDefaultPartDef();
 	part.halfExtents = (lpVec3){ 0.2f, 0.2f, 0.2f };
 	part.material = lp_metal; // does not fracture, so the blast only sets it off
-	lpObjectDef def = lpDefaultObjectDef();
-	def.isStatic = false;
+	lpObjectDef def = ObjectDef( &part, 1, false );
 	def.transform.p = (lpPos){ 0.0f, 0.2f, 0.0f };
-	def.parts = &part;
-	def.partCount = 1;
 	def.detonator = (lpDetonatorDef){ 4.5f, 1.8f, 120000.0f, 12.0f };
 	int armed = lpCreateObject( s.world, &def );
 
@@ -611,10 +594,7 @@ static int TestDetonatorIndexReuse( void )
 static int TestPull( void )
 {
 	Sim s = CreateSimWorkers( lp_scenePile, 1 );
-	for ( int tick = 0; tick < 120; ++tick )
-	{
-		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
-	}
+	Run( &s, 120 );
 	// Grab the loose piece on top of the heap
 	int piece = -1;
 	float top = -1.0e9f;
@@ -638,7 +618,7 @@ static int TestPull( void )
 	for ( int tick = 0; tick < 120; ++tick )
 	{
 		lpWorld_Pull( s.world, piece, local, target, 40.0f, 400.0f );
-		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+		Run( &s, 1 );
 	}
 	lpPos end = lpWorld_ToWorldFrame( s.world, piece, local );
 	float error = lpLength( lpSubPos( end, target ) );
@@ -662,7 +642,7 @@ static int TestRefractureBonds( void )
 					.direction = { 0.0f, 0.0f, -1.0f }, .radius = 0.8f, .energy = 9000.0f };
 			lpWorld_AddImpact( s.world, &im );
 		}
-		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+		Run( &s, 1 );
 		ENSURE( lpWorld_Validate( s.world ) );
 		ENSURE( lpWorld_ValidateBondGeometry( s.world ) );
 	}
@@ -706,7 +686,7 @@ static int TestFragmentColours( void )
 	for ( int tick = 0; tick < 200; ++tick )
 	{
 		Bombard( &s, tick );
-		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+		Run( &s, 1 );
 	}
 	lpVertex* vertices = (lpVertex*)malloc( sizeof( lpVertex ) * (size_t)lpWorld_GetMaxPieceVertices() );
 	int fragments = 0, faces = 0, wrong = 0;
@@ -754,7 +734,7 @@ static int TestBuildingGoesQuiet( void )
 					.impulse = 15.0f, .explosion = true };
 			lpWorld_AddImpact( s.world, &im );
 		}
-		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+		Run( &s, 1 );
 		lpStats st = lpWorld_GetStats( s.world );
 		lastBreak = st.stressBreaks > 0 ? tick : lastBreak;
 		lastUnsettled = st.unsettledStructures > 0 ? tick : lastUnsettled;
@@ -965,10 +945,7 @@ static int TestTemplateSpawn( void )
 	part.points = points;
 	part.pointCount = 8;
 	part.material = lp_wood;
-	lpObjectDef crate = lpDefaultObjectDef();
-	crate.isStatic = false;
-	crate.parts = &part;
-	crate.partCount = 1;
+	lpObjectDef crate = ObjectDef( &part, 1, false );
 	crate.transform.p = (lpPos){ 0.5f, 6.0f, 0.5f };
 	crate.linearVelocity = (lpVec3){ 0.0f, -8.0f, 1.0f };
 	crate.angularVelocity = (lpVec3){ 1.0f, 2.0f, 0.5f };
@@ -1063,7 +1040,7 @@ static int TestHashIncremental( void )
 		{
 			lpSceneBombard( s.world, scenes[k][0], tick, scenes[k][1] );
 			lpSceneDrive( s.world, scenes[k][0], tick );
-			lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+			Run( &s, 1 );
 			if ( lpWorld_CheckHash( s.world, message, (int)sizeof( message ) ) == false )
 			{
 				printf( "  %s: %s\n", lpSceneName( scenes[k][0] ), message );
@@ -1455,11 +1432,8 @@ static int TestQueryBounds( void )
 		part.halfExtents = (lpVec3){ 0.5f, 2.0f, 2.0f };
 		part.material = lp_stone;
 		part.anchored = true;
-		lpObjectDef wall = lpDefaultObjectDef();
-		wall.isStatic = true;
+		lpObjectDef wall = ObjectDef( &part, 1, true );
 		wall.transform.p = (lpPos){ distances[k], 2.0f, 0.0f };
-		wall.parts = &part;
-		wall.partCount = 1;
 		lpCreateObject( t.world, &wall );
 		lpCommand c = RoundCommand( (int64_t)lpWorld_GetTick( t.world ), 0, 0, (lpPos){ 0.0f, 2.0f, 0.0f } );
 		c.impact.origin = (lpPos){ 0.0f, 2.0f, 0.0f };
@@ -1542,7 +1516,7 @@ static int RunContraption( int workers, int* standing, uint64_t* hash )
 	int fired = -1;
 	for ( int tick = 0; tick < 3600 && fired < 0 && detonator >= 0; ++tick )
 	{
-		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+		Run( &s, 1 );
 		fired = s.world->detonators.data[detonator].armed ? -1 : tick;
 	}
 	// Dominoes still upright (tilted under 30 degrees)
@@ -1683,7 +1657,7 @@ static int TestScriptReplay( void )
 		for ( int tick = 0; tick < 240; ++tick )
 		{
 			next = lpScriptPlay( s.world, &script, next );
-			lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
+			Run( &s, 1 );
 			uint64_t h = lpWorld_Hash( s.world );
 			if ( run == 0 )
 			{
