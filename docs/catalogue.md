@@ -63,7 +63,7 @@ Serves: "The fracture look", "Mess", "Everything is physical and breaks where it
 
 | id | outcome | pinned by | tolerance |
 |---|---|---|---|
-| F1 | An impact breaks an object locally: the cells tile it, smaller near the impact | `TestImpactPattern` | at least 8 cells tile the slab to 1e-5 of its volume (they tile it exactly; the float volumes round); the cells nearest the impact smaller than the rest |
+| F1 | An impact breaks an object locally: the cells tile it, smaller near the impact | `TestImpactPattern` | at least 8 cells tile the slab to 1e-5 of its volume (they tile it exactly; the float volumes round); the cells nearest the impact smaller than the rest; never more cells than the material's `maxCells` (a block struck at several points, with caps it reaches) |
 | F2 | Wood splinters along its grain | `TestGrainPattern` | splinters at least 1.5 times longer along the grain than across |
 | F3 | Glass shatters radially | `TestRadialPattern` | on the struck face the cracks run out from the impact: at least six distinct rays of crack point back at it (within 1 mm), on panes facing along each axis and struck at three points, where the impact pattern's Voronoi cells give at most two; the cells tile the pane |
 | F4 | Brick breaks along its mortar | `TestMasonryGrid`, `TestMasonryWallHole` | every cut on a bed or head joint (the band zone's column sides on an even course's head joint), more than 10 cells and no more than a job holds (128), volume conserved; after a grenade every bond left between bricks is mortar |

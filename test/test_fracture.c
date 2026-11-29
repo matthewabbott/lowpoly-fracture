@@ -90,6 +90,29 @@ static int TestImpactPattern( void )
 	ENSURE( nearCount > 0 && farCount > 0 );
 	ENSURE( nearVolume / (float)nearCount < farVolume / (float)farCount );
 	FreeCells( cells, count );
+
+	// At most the material's maxCells cells (lpMaterialDef.maxCells: cells per fracture), its sites too (they fill an
+	// array of LP_MAX_SITES): a block struck at several points with 6 to 14. The plan reaches the cap only below 11 (the
+	// inner sites stop 9 short of it, and five ring and three far sites follow), so most of these runs meet it.
+	int capped = 0;
+	lpPoly block;
+	lpPoly_MakeBox( &block, (lpVec3){ 1.2f, 1.2f, 1.2f }, lpTransform_identity, 0 );
+	for ( int run = 0; run < 18; ++run )
+	{
+		input = SlabInput( &slab, lp_breakImpact );
+		input.parent = &block;
+		input.maxCells = 6 + run % 9;
+		input.radius = 0.4f + 0.2f * (float)( run / 9 );
+		input.impact = (lpVec3){ -0.6f + 0.15f * (float)( run % 9 ), -0.3f + 0.15f * (float)( run % 5 ), 1.2f };
+		input.seed = 7 + (uint64_t)run;
+		lpVec3 sites[LP_MAX_SITES];
+		int siteCount = lpFracture_VoronoiSites( &input, sites, NULL );
+		count = PatternCells( &input, cells, NULL, NULL, NULL );
+		ENSURE( siteCount <= input.maxCells && count >= 2 && count <= input.maxCells );
+		capped += count == input.maxCells ? 1 : 0;
+		FreeCells( cells, count );
+	}
+	ENSURE( capped >= 1 ); // the cap was reached, so it was tested
 	return 0;
 }
 
