@@ -1490,6 +1490,35 @@ static uint64_t HardLanding( float hitRadius, float cap, int* impacts )
 	return hash;
 }
 
+// A directional impact (not a blast) at a loose, weightless 1 m stone block: an impulse of a quarter of what would
+// give pushSpeedCap leaves it at a quarter of the cap, and a far larger one at the cap (lpWorldDef.pushSpeedCap)
+static int TestPushSpeedCap( void )
+{
+	float speed[2];
+	for ( int run = 0; run < 2; ++run )
+	{
+		Sim s = CreateSim( -1 );
+		lpPartDef part = lpDefaultPartDef();
+		part.halfExtents = (lpVec3){ 0.5f, 0.5f, 0.5f };
+		part.material = lp_stone;
+		lpObjectDef def = ObjectDef( &part, 1, false );
+		def.transform.p = (lpPos){ 0.0f, 5.0f, 0.0f };
+		def.gravityScale = 0.0f;
+		int block = lpCreateObject( s.world, &def );
+		float cap = s.world->def.pushSpeedCap, mass = lpWorld_GetMaterial( s.world, lp_stone )->density;
+		lpImpactDef im = { .point = { 0.0f, 5.0f, 0.0f }, .direction = { 1.0f, 0.0f, 0.0f }, .radius = 1.0f,
+						   .energy = 1.0f, .impulse = run == 0 ? 0.25f * cap * mass : 100.0f * cap * mass };
+		lpWorld_AddImpact( s.world, &im );
+		Run( &s, 1 );
+		speed[run] = lpWorld_GetBodyInfo( s.world, block ).linearVelocity.x / cap;
+		DestroySim( &s );
+	}
+	printf( "  pushed at %.3f and %.3f of the cap\n", (double)speed[0], (double)speed[1] );
+	ENSURE( speed[0] > 0.2f && speed[0] < 0.3f );
+	ENSURE( speed[1] > 0.95f && speed[1] < 1.05f );
+	return 0;
+}
+
 // How far one step's queries reach: an impact or a flask's blast asking for 10 m acts within maxImpactRadius, the
 // block past it is untouched, bit for bit; a collision hit asking for 10 m is the hit at the cap, bit for bit; and a
 // command's ray finds a wall 200 m away but not one 300 m away (past
@@ -1936,6 +1965,7 @@ int WorldTest( void )
 	RUN_TEST( TestContraptionOnTime, OUTCOME );
 	RUN_TEST( TestWorldTables, MECHANISM );
 	RUN_TEST( TestQueryBounds, MECHANISM );
+	RUN_TEST( TestPushSpeedCap, MECHANISM );
 	RUN_TEST( TestScriptRoundTrip, MECHANISM );
 	RUN_TEST( TestScriptReplay, DETERMINISM );
 	RUN_TEST( TestInspection, MECHANISM );
