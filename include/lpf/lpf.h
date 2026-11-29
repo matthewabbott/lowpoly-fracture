@@ -335,11 +335,9 @@ typedef enum lpLinkType
 
 // A motorised hinge or ball joint (a muscle, a crane's slew): a servo turns it toward its target
 // (lpWorld_SetLinkTarget, lpWorld_SetLinkTargetRotation) with at most maxTorque, less as the link is damaged and as
-// what it needs is fed. It holds up to that torque and gives past it: a weak muscle sags. Unfed, it brakes with at most
-// holdTorque (a worm gear holds, a severed muscle does not). Its own torque never counts against the link's maxTorque.
-// A motor that jams (dented armor grinding on a knee): as the link is damaged (by blasts, and by the pieces at its ends
-// breaking up) it turns slower, by jam times the damage, and sticks, holding with jam times the damage of its
-// maxTorque even unfed.
+// what it needs is fed; past that it gives (a weak muscle sags). Unfed, it brakes with at most holdTorque. Its own
+// torque never counts against the link's maxTorque. As the link is damaged (blasts, its end pieces breaking up), a
+// motor that jams turns slower by jam times the damage and sticks with that share of maxTorque, even unfed.
 typedef struct lpMotorDef
 {
 	float maxTorque;  // N*m; 0 (and no holdTorque) = no motor
@@ -417,11 +415,10 @@ int lpWorld_GetLinkCapacity( const lpWorld* world ); // every link index is belo
 
 // ---- vehicles ----
 //
-// A vehicle is a body on wheels. A wheel is a link (lp_linkWheel) with one end on the piece at its mount and the other
-// on the road: its suspension casts the tyre down from the mount, and a small impulse solve per body gives it grip.
-// Like any link it follows its piece through splits and fractures, takes blast damage and strains under load; when it
-// breaks (a hard landing, a blast, its mount blown out or torn off) it comes off as a wheel of its own. A vehicle
-// never names a body: cut a chassis in two and each half keeps the wheels mounted on it.
+// A vehicle is a body on wheels. A wheel is a link (lp_linkWheel) from the piece at its mount to the road: its
+// suspension casts the tyre down from the mount, and an impulse solve per body gives it grip. Like any link it follows
+// its piece, takes blast damage and strains; broken (a hard landing, a blast, its mount lost) it comes off as a wheel of
+// its own. A vehicle never names a body: cut a chassis in two and each half keeps the wheels mounted on it.
 
 typedef struct lpWheelDef
 {
@@ -480,8 +477,7 @@ typedef struct lpVehicleControl
 	bool handbrake;
 } lpVehicleControl;
 
-// Persists until changed and is applied from the next step. It is simulation state (hashed): record it like any
-// input, at the tick it changed.
+// Persists until changed, applied from the next step; hashed: record it like any input, at the tick it changed
 void lpWorld_SetVehicleControl( lpWorld* world, int vehicle, const lpVehicleControl* control );
 
 typedef struct lpVehicleState
@@ -530,11 +526,10 @@ lpWheelState lpWorld_GetWheelState( const lpWorld* world, int link );
 // ---- rigs ----
 //
 // A rig walks a body on limbs (a mech's legs, a creature's). It makes no physics of its own: the limbs are chains of
-// motorised hinges (lpCreateLink with a motor) from the body outward, and the rig only steers their servos. Its
-// kinematics come from the links' frames and measured angles, so it follows its pieces through splits and fractures
-// like the links do. Each limb's capability is recomputed every step: which of its joints are still on, how strong
-// the weakest is (damage, supply), and where its foot is (after a break, the far end of the last segment left: a stump
-// walks as a peg). A rig never names a body: the torso is the body holding most of its limbs' first links.
+// motorised hinges from the body outward, and the rig steers their servos from the links' frames and measured angles,
+// so it follows its pieces as links do. Each step it recomputes each limb's joints still on, the weakest one's strength
+// (damage, supply) and its foot (after a break, the end of the last segment left: a stump walks as a peg). The torso is
+// the body holding most of its limbs' first links.
 
 #define LP_MAX_RIG_LIMBS 8
 #define LP_MAX_LIMB_JOINTS 3
@@ -634,14 +629,12 @@ typedef struct lpRigControl
 	float crouch;  // 0 to 1 of crouchDepth
 } lpRigControl;
 
-// Persists until changed and is applied from the next step. It is simulation state (hashed): record it like any input,
-// at the tick it changed.
+// Persists until changed, applied from the next step; hashed: record it like any input, at the tick it changed
 void lpWorld_SetRigControl( lpWorld* world, int rig, const lpRigControl* control );
 
-// A rig the game walks itself (lp_walkerNone): what it asks of one limb. Each active limb's joints are driven toward the
+// A rig the game walks itself (lp_walkerNone): what it asks of one limb. An active limb's joints are driven toward the
 // IK of its foot at `point` from the rig's pose, fed the joint speeds that move the foot at `velocity` against the pose's
-// own motion. Gait, balance and footholds are the game's (the built-in walker in gait.c is one way to do them).
-// Persists until changed, and is simulation state (hashed): record it like any input.
+// motion; gait, balance and footholds are the game's. Persists until changed (hashed): record it like any input.
 typedef struct lpFootTarget
 {
 	bool active;	 // false: its servos keep their last targets
@@ -700,9 +693,9 @@ typedef struct lpLimbState
 lpLimbState lpWorld_GetLimbState( const lpWorld* world, int rig, int limb );
 
 // A limb reaching for a world point (a strike, a stomp, a grab): it leaves the gait once the others keep the centre of
-// mass over their feet by the margin (until then the body leans toward them, and the limb's state says it is not
-// reaching yet), and IK drives its foot at the point within what is left of its chain and its servos' caps: a weak limb
-// swings slower and hits softer. Persistent and hashed, like the controls; turned off, the limb steps back into the gait.
+// mass over their feet by the margin (until then the body leans toward them and its state is not reaching), and IK
+// drives its foot at the point as far as its chain and servos allow: a weak limb hits softer. Persistent and hashed;
+// turned off, the limb steps back into the gait.
 void lpWorld_SetLimbTarget( lpWorld* world, int rig, int limb, bool active, lpPos point );
 
 // ---- impacts ----

@@ -35,7 +35,7 @@ static void lpBegin( void )
 	lp_builder.pointCount = 0;
 }
 
-static lpPartDef* lpBox( lpVec3 center, lpVec3 half, lpQuat q, int material, uint32_t color, bool anchored )
+static lpPartDef* lpBoxQ( lpVec3 center, lpVec3 half, lpQuat q, int material, uint32_t color, bool anchored )
 {
 	if ( lp_builder.partCount == lp_maxParts )
 	{
@@ -49,6 +49,11 @@ static lpPartDef* lpBox( lpVec3 center, lpVec3 half, lpQuat q, int material, uin
 	part->color = color;
 	part->anchored = anchored;
 	return part;
+}
+
+static lpPartDef* lpBox( lpVec3 center, lpVec3 half, int material, uint32_t color, bool anchored )
+{
+	return lpBoxQ( center, half, lpQuat_identity, material, color, anchored );
 }
 
 static lpPartDef* lpHull( const lpVec3* points, int count, int material, uint32_t color, bool anchored )
@@ -148,35 +153,9 @@ int lpSceneDescribeSession( const lpWorld* world, int scene, int period, float t
 
 const char* lpSceneName( int scene )
 {
-	switch ( scene )
-	{
-		case lp_sceneWall:
-			return "walls";
-		case lp_sceneHouse:
-			return "house";
-		case lp_sceneTown:
-			return "town";
-		case lp_sceneTower:
-			return "tower";
-		case lp_scenePile:
-			return "pile";
-		case lp_sceneLumber:
-			return "lumber";
-		case lp_sceneRuins:
-			return "ruins";
-		case lp_sceneYard:
-			return "yard";
-		case lp_sceneKeep:
-			return "keep";
-		case lp_sceneTrack:
-			return "track";
-		case lp_sceneMech:
-			return "mech";
-		case lp_sceneContraption:
-			return "contraption";
-		default:
-			return "?";
-	}
+	static const char* names[lp_sceneCount] = { "walls", "house", "town",	"tower", "pile", "lumber",
+												"ruins", "yard",  "keep", "track", "mech", "contraption" };
+	return scene >= 0 && scene < lp_sceneCount ? names[scene] : "?";
 }
 
 int lpSceneFromName( const char* name )
@@ -194,7 +173,7 @@ int lpSceneFromName( const char* name )
 void lpAddGround( lpWorld* world, float halfSize )
 {
 	lpBegin();
-	lpBox( (lpVec3){ 0.0f, -0.5f, 0.0f }, (lpVec3){ halfSize, 0.5f, halfSize }, lpQuat_identity, lp_ground, LP_GRASS, true );
+	lpBox( (lpVec3){ 0.0f, -0.5f, 0.0f }, (lpVec3){ halfSize, 0.5f, halfSize }, lp_ground, LP_GRASS, true );
 	lpCommit( world, lpVec3_zero, 0.0f, true );
 }
 
@@ -218,7 +197,7 @@ static void lpWallPanels( const lpWorld* world, lpVec3 origin, float length, flo
 		for ( int c = 0; c < columns; ++c )
 		{
 			lpVec3 center = { origin.x + ( (float)c + 0.5f ) * w, origin.y + y0 + ( (float)r + 0.5f ) * h, origin.z };
-			lpBox( center, (lpVec3){ 0.5f * w, 0.5f * h, 0.5f * thickness }, lpQuat_identity, material, color,
+			lpBox( center, (lpVec3){ 0.5f * w, 0.5f * h, 0.5f * thickness }, material, color,
 				   anchorBottom && r == 0 && y0 <= 0.001f );
 		}
 	}
@@ -275,7 +254,8 @@ static void lpWallWithOpenings( lpQuat q, lpVec3 origin, float length, float y0,
 				{
 					lpVec3 center = lpAdd( origin, lpMulSV( cx, ax ) );
 					center.y = y0 + ( (float)r + 0.5f ) * h;
-					lpBox( center, (lpVec3){ 0.5f * w, 0.5f * h, 0.5f * thickness }, q, material, color, anchorBottom && r == 0 );
+					lpBoxQ( center, (lpVec3){ 0.5f * w, 0.5f * h, 0.5f * thickness }, q, material, color,
+							anchorBottom && r == 0 );
 				}
 			}
 		}
@@ -291,17 +271,17 @@ static void lpWallWithOpenings( lpQuat q, lpVec3 origin, float length, float y0,
 		if ( o->y0 - y0 > 0.05f )
 		{
 			center.y = 0.5f * ( y0 + o->y0 );
-			lpBox( center, (lpVec3){ hw, 0.5f * ( o->y0 - y0 ), 0.5f * thickness }, q, material, color, anchorBottom );
+			lpBoxQ( center, (lpVec3){ hw, 0.5f * ( o->y0 - y0 ), 0.5f * thickness }, q, material, color, anchorBottom );
 		}
 		if ( y1 - o->y1 > 0.05f )
 		{
 			center.y = 0.5f * ( o->y1 + y1 );
-			lpBox( center, (lpVec3){ hw, 0.5f * ( y1 - o->y1 ), 0.5f * thickness }, q, material, color, false );
+			lpBoxQ( center, (lpVec3){ hw, 0.5f * ( y1 - o->y1 ), 0.5f * thickness }, q, material, color, false );
 		}
 		if ( o->glass )
 		{
 			center.y = 0.5f * ( o->y0 + o->y1 );
-			lpBox( center, (lpVec3){ hw, 0.5f * ( o->y1 - o->y0 ), 0.02f }, q, lp_glass, LP_GLASS, false );
+			lpBoxQ( center, (lpVec3){ hw, 0.5f * ( o->y1 - o->y0 ), 0.02f }, q, lp_glass, LP_GLASS, false );
 		}
 		x = o->x1;
 	}
@@ -325,7 +305,7 @@ static void lpAddHouse( lpWorld* world, lpVec3 base, float yaw, uint64_t seed )
 	float hd = 0.5f * depth;
 
 	// Foundation slab
-	lpBox( (lpVec3){ 0.0f, 0.1f, 0.0f }, (lpVec3){ hw + 0.1f, 0.1f, hd + 0.1f }, lpQuat_identity, lp_concrete, LP_CONCRETE, true );
+	lpBox( (lpVec3){ 0.0f, 0.1f, 0.0f }, (lpVec3){ hw + 0.1f, 0.1f, hd + 0.1f }, lp_concrete, LP_CONCRETE, true );
 
 	float floorY = 0.2f;
 	for ( int s = 0; s < stories; ++s )
@@ -371,7 +351,7 @@ static void lpAddHouse( lpWorld* world, lpVec3 base, float yaw, uint64_t seed )
 		for ( int p = 0; p < planks; ++p )
 		{
 			float z = -hd + ( (float)p + 0.5f ) * pw;
-			lpBox( (lpVec3){ 0.0f, ceilingY, z }, (lpVec3){ hw, 0.1f, 0.5f * pw }, lpQuat_identity, lp_wood, LP_PLANK, false );
+			lpBox( (lpVec3){ 0.0f, ceilingY, z }, (lpVec3){ hw, 0.1f, 0.5f * pw }, lp_wood, LP_PLANK, false );
 		}
 	}
 
@@ -389,7 +369,7 @@ static void lpAddHouse( lpWorld* world, lpVec3 base, float yaw, uint64_t seed )
 		{
 			float x = -0.5f * ( width + 0.6f ) + ( (float)k + 0.5f ) * segW;
 			lpVec3 center = { x, topY + 0.5f * rise + 0.08f, (float)side * 0.5f * hd };
-			lpBox( center, (lpVec3){ 0.5f * segW, 0.08f, 0.5f * slant + 0.25f }, q, lp_wood, roofColor, false );
+			lpBoxQ( center, (lpVec3){ 0.5f * segW, 0.08f, 0.5f * slant + 0.25f }, q, lp_wood, roofColor, false );
 		}
 	}
 	// Gable ends: triangular prisms
@@ -409,8 +389,8 @@ static void lpAddHouse( lpWorld* world, lpVec3 base, float yaw, uint64_t seed )
 		for ( int sz = -1; sz <= 1; sz += 2 )
 		{
 			float h = topY - floorY;
-			lpBox( (lpVec3){ (float)sx * ( hw + 0.08f ), floorY + 0.5f * h, (float)sz * ( hd + 0.08f ) }, (lpVec3){ 0.1f, 0.5f * h, 0.1f },
-				   lpQuat_identity, lp_wood, LP_BEAM, false );
+			lpBox( (lpVec3){ (float)sx * ( hw + 0.08f ), floorY + 0.5f * h, (float)sz * ( hd + 0.08f ) },
+				   (lpVec3){ 0.1f, 0.5f * h, 0.1f }, lp_wood, LP_BEAM, false );
 		}
 	}
 
@@ -528,7 +508,7 @@ static void lpAddShed( lpWorld* world, lpVec3 base, float yaw )
 		for ( int sz = -1; sz <= 1; sz += 2 )
 		{
 			lpBox( (lpVec3){ (float)sx * 0.5f * w, 0.5f * h, (float)sz * 0.5f * d }, (lpVec3){ 0.08f, 0.5f * h, 0.08f },
-				   lpQuat_identity, lp_wood, LP_BEAM, true );
+				   lp_wood, LP_BEAM, true );
 		}
 	}
 	int rows = 8;
@@ -537,15 +517,19 @@ static void lpAddShed( lpWorld* world, lpVec3 base, float yaw )
 	{
 		float y = ( (float)r + 0.5f ) * ph;
 		uint32_t color = ( r % 2 ) ? LP_PLANK : 0x9A6A3Au;
-		lpBox( (lpVec3){ 0.0f, y, -0.5f * d }, (lpVec3){ 0.5f * w - 0.08f, 0.5f * ph - 0.005f, 0.03f }, lpQuat_identity, lp_wood, color, r == 0 );
-		lpBox( (lpVec3){ -0.5f * w, y, 0.0f }, (lpVec3){ 0.03f, 0.5f * ph - 0.005f, 0.5f * d - 0.08f }, lpQuat_identity, lp_wood, color, r == 0 );
-		lpBox( (lpVec3){ 0.5f * w, y, 0.0f }, (lpVec3){ 0.03f, 0.5f * ph - 0.005f, 0.5f * d - 0.08f }, lpQuat_identity, lp_wood, color, r == 0 );
+		lpBox( (lpVec3){ 0.0f, y, -0.5f * d }, (lpVec3){ 0.5f * w - 0.08f, 0.5f * ph - 0.005f, 0.03f }, lp_wood, color,
+			   r == 0 );
+		lpBox( (lpVec3){ -0.5f * w, y, 0.0f }, (lpVec3){ 0.03f, 0.5f * ph - 0.005f, 0.5f * d - 0.08f }, lp_wood, color,
+			   r == 0 );
+		lpBox( (lpVec3){ 0.5f * w, y, 0.0f }, (lpVec3){ 0.03f, 0.5f * ph - 0.005f, 0.5f * d - 0.08f }, lp_wood, color,
+			   r == 0 );
 	}
 	lpQuat tilt = lpMakeQuatFromAxisAngle( (lpVec3){ 1.0f, 0.0f, 0.0f }, 0.18f );
 	for ( int k = 0; k < 5; ++k )
 	{
 		float x = -0.5f * w - 0.2f + ( (float)k + 0.5f ) * ( w + 0.4f ) / 5.0f;
-		lpBox( (lpVec3){ x, h + 0.12f, 0.0f }, (lpVec3){ 0.5f * ( w + 0.4f ) / 5.0f, 0.05f, 0.5f * d + 0.3f }, tilt, lp_wood, LP_ROOF, false );
+		lpBoxQ( (lpVec3){ x, h + 0.12f, 0.0f }, (lpVec3){ 0.5f * ( w + 0.4f ) / 5.0f, 0.05f, 0.5f * d + 0.3f }, tilt,
+				lp_wood, LP_ROOF, false );
 	}
 	lpCommit( world, base, yaw, true );
 }
@@ -560,8 +544,8 @@ static void lpAddArch( lpWorld* world, lpVec3 base, float radius, float thicknes
 	for ( int side = -1; side <= 1; side += 2 )
 	{
 		lpPartDef* pier = lpBox( (lpVec3){ (float)side * mid, 0.5f * springing, 0.0f },
-								 (lpVec3){ 0.5f * thickness + 0.1f, 0.5f * springing, 0.5f * depth }, lpQuat_identity, lp_stone,
-								 LP_STONE_DARK, true );
+								 (lpVec3){ 0.5f * thickness + 0.1f, 0.5f * springing,
+								 0.5f * depth }, lp_stone, LP_STONE_DARK, true );
 		if ( pier != NULL )
 		{
 			pier->joint = lp_jointDry;
@@ -598,7 +582,7 @@ static void lpAddColonnade( lpWorld* world, lpVec3 base, int columns, float spac
 	lpBegin();
 	for ( int i = 0; i < columns; ++i )
 	{
-		lpBox( (lpVec3){ (float)i * spacing, 0.5f * height, 0.0f }, (lpVec3){ 0.2f, 0.5f * height, 0.2f }, lpQuat_identity, lp_stone,
+		lpBox( (lpVec3){ (float)i * spacing, 0.5f * height, 0.0f }, (lpVec3){ 0.2f, 0.5f * height, 0.2f }, lp_stone,
 			   LP_STONE, true );
 	}
 	for ( int i = 0; i + 1 < columns; ++i )
@@ -606,7 +590,7 @@ static void lpAddColonnade( lpWorld* world, lpVec3 base, int columns, float spac
 		float x0 = (float)i * spacing - ( i == 0 ? 0.2f : 0.0f );
 		float x1 = (float)( i + 1 ) * spacing + ( i + 2 == columns ? 0.2f : 0.0f );
 		lpBox( (lpVec3){ 0.5f * ( x0 + x1 ), height + 0.175f, 0.0f }, (lpVec3){ 0.5f * ( x1 - x0 ), 0.175f, 0.25f },
-			   lpQuat_identity, lp_stone, LP_STONE_DARK, false );
+			   lp_stone, LP_STONE_DARK, false );
 	}
 	lpCommit( world, base, 0.0f, true );
 }
@@ -616,9 +600,9 @@ static void lpAddColonnade( lpWorld* world, lpVec3 base, int columns, float spac
 static void lpAddBalconies( lpWorld* world, lpVec3 base )
 {
 	lpBegin();
-	lpBox( (lpVec3){ 0.0f, 1.5f, 0.0f }, (lpVec3){ 2.0f, 1.5f, 0.2f }, lpQuat_identity, lp_stone, LP_STONE, true );
-	lpBox( (lpVec3){ -1.0f, 2.2f, 0.2f + 0.4f }, (lpVec3){ 0.5f, 0.2f, 0.4f }, lpQuat_identity, lp_stone, LP_STONE_DARK, false );
-	lpBox( (lpVec3){ 1.0f, 2.2f, 0.2f + 0.625f }, (lpVec3){ 0.5f, 0.2f, 0.625f }, lpQuat_identity, lp_stone, LP_STONE_DARK, false );
+	lpBox( (lpVec3){ 0.0f, 1.5f, 0.0f }, (lpVec3){ 2.0f, 1.5f, 0.2f }, lp_stone, LP_STONE, true );
+	lpBox( (lpVec3){ -1.0f, 2.2f, 0.2f + 0.4f }, (lpVec3){ 0.5f, 0.2f, 0.4f }, lp_stone, LP_STONE_DARK, false );
+	lpBox( (lpVec3){ 1.0f, 2.2f, 0.2f + 0.625f }, (lpVec3){ 0.5f, 0.2f, 0.625f }, lp_stone, LP_STONE_DARK, false );
 	lpCommit( world, base, 0.0f, true );
 }
 
@@ -630,14 +614,14 @@ static void lpAddFence( lpWorld* world, lpVec3 base, float yaw, float length )
 	for ( int i = 0; i < posts; ++i )
 	{
 		float x = -0.5f * length + (float)i * step;
-		lpBox( (lpVec3){ x, 0.55f, 0.0f }, (lpVec3){ 0.06f, 0.55f, 0.06f }, lpQuat_identity, lp_wood, LP_BEAM, true );
+		lpBox( (lpVec3){ x, 0.55f, 0.0f }, (lpVec3){ 0.06f, 0.55f, 0.06f }, lp_wood, LP_BEAM, true );
 	}
 	for ( int i = 0; i + 1 < posts; ++i )
 	{
 		float x = -0.5f * length + ( (float)i + 0.5f ) * step;
 		for ( int r = 0; r < 2; ++r )
 		{
-			lpBox( (lpVec3){ x, 0.4f + 0.45f * (float)r, 0.1f }, (lpVec3){ 0.5f * step, 0.06f, 0.04f }, lpQuat_identity, lp_wood,
+			lpBox( (lpVec3){ x, 0.4f + 0.45f * (float)r, 0.1f }, (lpVec3){ 0.5f * step, 0.06f, 0.04f }, lp_wood,
 				   LP_PLANK, false );
 		}
 	}
@@ -662,7 +646,8 @@ static void lpAddTowerAt( lpWorld* world, lpVec3 base, int levels )
 			lpVec3 c = { radius * cs.cosine, ( (float)l + 0.5f ) * levelH, radius * cs.sine };
 			lpQuat q = lpYaw( -a + 0.5f * LP_PI );
 			uint32_t color = ( ( l + s ) % 3 == 0 ) ? LP_STONE_DARK : LP_STONE;
-			lpPartDef* block = lpBox( c, (lpVec3){ 0.5f * side, 0.5f * levelH, 0.5f * t }, q, lp_stone, color, l == 0 );
+			lpPartDef* block = lpBoxQ( c, (lpVec3){ 0.5f * side, 0.5f * levelH, 0.5f * t }, q, lp_stone, color,
+									   l == 0 );
 			if ( block != NULL )
 			{
 				block->joint = lp_jointDry; // dry-stacked: friction only, so the tower hinges and falls once it leans
@@ -675,7 +660,8 @@ static void lpAddTowerAt( lpWorld* world, lpVec3 base, int levels )
 		float a = 2.0f * LP_PI * (float)s / (float)sides;
 		lpCosSin cs = lpComputeCosSin( a );
 		lpVec3 c = { radius * cs.cosine, (float)levels * levelH + 0.35f, radius * cs.sine };
-		lpPartDef* merlon = lpBox( c, (lpVec3){ 0.35f * side, 0.35f, 0.5f * t }, lpYaw( -a + 0.5f * LP_PI ), lp_stone, LP_STONE, false );
+		lpPartDef* merlon = lpBoxQ( c, (lpVec3){ 0.35f * side, 0.35f, 0.5f * t }, lpYaw( -a + 0.5f * LP_PI ), lp_stone,
+									LP_STONE, false );
 		if ( merlon != NULL )
 		{
 			merlon->joint = lp_jointDry;
@@ -706,7 +692,7 @@ static void lpKeepStone( bool alongX, float across, float thickness, float a, fl
 	float hy = 0.5f * ( y1 - y0 );
 	lpVec3 center = alongX ? (lpVec3){ mid, y0 + hy, across } : (lpVec3){ across, y0 + hy, mid };
 	lpVec3 half = alongX ? (lpVec3){ 0.5f * ( b - a ), hy, 0.5f * thickness } : (lpVec3){ 0.5f * thickness, hy, 0.5f * ( b - a ) };
-	lpBox( center, half, lpQuat_identity, lp_stone, color, anchored );
+	lpBox( center, half, lp_stone, color, anchored );
 }
 
 // One course of a wall run over [a, b], in running bond: joints on a grid of stone lengths from the keep's corner,
@@ -835,11 +821,11 @@ int lpAddKeep( lpWorld* world, lpVec3 base, int floors )
 			for ( int m = 0; m < 8; ++m )
 			{
 				float z = -4.9f + 1.4f * (float)m;
-				lpBox( (lpVec3){ s * 0.5f * ( cross + inner ), y - 0.21f, z }, (lpVec3){ 0.5f * ( inner - cross ), 0.15f, 0.125f },
-					   lpQuat_identity, lp_wood, LP_BEAM, false );
-				lpBox( (lpVec3){ s * ( inner - 0.225f ), y - 0.51f, z }, (lpVec3){ 0.225f, 0.15f, 0.175f }, lpQuat_identity, lp_stone,
+				lpBox( (lpVec3){ s * 0.5f * ( cross + inner ), y - 0.21f, z },
+					   (lpVec3){ 0.5f * ( inner - cross ), 0.15f, 0.125f }, lp_wood, LP_BEAM, false );
+				lpBox( (lpVec3){ s * ( inner - 0.225f ), y - 0.51f, z }, (lpVec3){ 0.225f, 0.15f, 0.175f }, lp_stone,
 					   LP_STONE_DARK, false );
-				lpBox( (lpVec3){ s * ( cross + 0.225f ), y - 0.51f, z }, (lpVec3){ 0.225f, 0.15f, 0.175f }, lpQuat_identity, lp_stone,
+				lpBox( (lpVec3){ s * ( cross + 0.225f ), y - 0.51f, z }, (lpVec3){ 0.225f, 0.15f, 0.175f }, lp_stone,
 					   LP_STONE_DARK, false );
 			}
 			float x0 = cross + 0.04f;
@@ -855,7 +841,7 @@ int lpAddKeep( lpWorld* world, lpVec3 base, int floors )
 					float joint = -4.9f + 1.4f * (float)m;
 					float z1 = last ? inner : joint - 0.02f;
 					lpBox( (lpVec3){ s * 0.5f * ( px0 + px1 ), y - 0.03f, 0.5f * ( z0 + z1 ) },
-						   (lpVec3){ 0.5f * ( px1 - px0 ), 0.03f, 0.5f * ( z1 - z0 ) }, lpQuat_identity, lp_wood, LP_PLANK, false );
+						   (lpVec3){ 0.5f * ( px1 - px0 ), 0.03f, 0.5f * ( z1 - z0 ) }, lp_wood, LP_PLANK, false );
 					if ( last )
 					{
 						break;
@@ -901,26 +887,24 @@ static void lpAddCartOnRamp( lpWorld* world, float z )
 
 	// The ramp: one anchored stone slab
 	lpBegin();
-	lpBox( lpVec3_zero, (lpVec3){ 0.5f * length, 0.1f, 1.2f }, lpQuat_identity, lp_stone, LP_STONE, true );
+	lpBox( lpVec3_zero, (lpVec3){ 0.5f * length, 0.1f, 1.2f }, lp_stone, LP_STONE, true );
 	lpCommitDef( world, lpMulAdd( lpMulAdd( foot, -0.5f * length, down ), -0.1f, normal ), tilt, lpDefaultObjectDef() );
 
 	// The post at the top that the cart is tied to
 	lpVec3 top = lpMulAdd( foot, -length, down );
 	lpBegin();
 	float postHalf = 0.5f * ( top.y + 0.9f );
-	lpBox( lpVec3_zero, (lpVec3){ 0.1f, postHalf, 0.1f }, lpQuat_identity, lp_wood, LP_BEAM, true );
+	lpBox( lpVec3_zero, (lpVec3){ 0.1f, postHalf, 0.1f }, lp_wood, LP_BEAM, true );
 	int post = lpCommit( world, (lpVec3){ top.x - 0.5f, postHalf, z }, 0.0f, true );
 
 	// The cart: a plank bed with low sides, 1.5 m down the ramp, its wheels resting on the slab
 	lpVec3 origin = lpMulAdd( lpMulAdd( top, 1.5f, down ), 0.5f, normal );
 	lpBegin();
-	lpBox( lpVec3_zero, (lpVec3){ 0.8f, 0.05f, 0.5f }, lpQuat_identity, lp_wood, LP_PLANK, false );
+	lpBox( lpVec3_zero, (lpVec3){ 0.8f, 0.05f, 0.5f }, lp_wood, LP_PLANK, false );
 	for ( int side = -1; side <= 1; side += 2 )
 	{
-		lpBox( (lpVec3){ 0.0f, 0.2f, 0.47f * (float)side }, (lpVec3){ 0.8f, 0.15f, 0.03f }, lpQuat_identity, lp_wood, LP_BEAM,
-			   false );
-		lpBox( (lpVec3){ 0.77f * (float)side, 0.2f, 0.0f }, (lpVec3){ 0.03f, 0.15f, 0.44f }, lpQuat_identity, lp_wood, LP_BEAM,
-			   false );
+		lpBox( (lpVec3){ 0.0f, 0.2f, 0.47f * (float)side }, (lpVec3){ 0.8f, 0.15f, 0.03f }, lp_wood, LP_BEAM, false );
+		lpBox( (lpVec3){ 0.77f * (float)side, 0.2f, 0.0f }, (lpVec3){ 0.03f, 0.15f, 0.44f }, lp_wood, LP_BEAM, false );
 	}
 	int cart = lpCommitDef( world, origin, tilt, lpDynamicDef() );
 
@@ -949,7 +933,7 @@ static void lpAddCartOnRamp( lpWorld* world, float z )
 	for ( int k = 0; k < 2; ++k )
 	{
 		lpBegin();
-		lpBox( lpVec3_zero, (lpVec3){ 0.2f, 0.2f, 0.2f }, lpQuat_identity, lp_wood, LP_PLANK, false );
+		lpBox( lpVec3_zero, (lpVec3){ 0.2f, 0.2f, 0.2f }, lp_wood, LP_PLANK, false );
 		lpObjectDef def = lpDynamicDef();
 		// The cart reaches the wall at 3.9 m/s and a crate meets the boards at 3.5 m/s: a trigger of 3 m/s leaves a
 		// margin, under the 4 m/s where collisions start to damage
@@ -967,12 +951,12 @@ static void lpAddCartOnRamp( lpWorld* world, float z )
 static void lpAddHangingSign( lpWorld* world, lpVec3 base )
 {
 	lpBegin();
-	lpBox( (lpVec3){ -1.1f, 1.6f, 0.0f }, (lpVec3){ 0.1f, 1.6f, 0.1f }, lpQuat_identity, lp_wood, LP_BEAM, true );
-	lpBox( (lpVec3){ 1.1f, 1.6f, 0.0f }, (lpVec3){ 0.1f, 1.6f, 0.1f }, lpQuat_identity, lp_wood, LP_BEAM, true );
-	lpBox( (lpVec3){ 0.0f, 3.3f, 0.0f }, (lpVec3){ 1.3f, 0.1f, 0.12f }, lpQuat_identity, lp_wood, LP_BEAM, false );
+	lpBox( (lpVec3){ -1.1f, 1.6f, 0.0f }, (lpVec3){ 0.1f, 1.6f, 0.1f }, lp_wood, LP_BEAM, true );
+	lpBox( (lpVec3){ 1.1f, 1.6f, 0.0f }, (lpVec3){ 0.1f, 1.6f, 0.1f }, lp_wood, LP_BEAM, true );
+	lpBox( (lpVec3){ 0.0f, 3.3f, 0.0f }, (lpVec3){ 1.3f, 0.1f, 0.12f }, lp_wood, LP_BEAM, false );
 	int gallows = lpCommit( world, base, 0.0f, true );
 	lpBegin();
-	lpBox( lpVec3_zero, (lpVec3){ 0.6f, 0.35f, 0.03f }, lpQuat_identity, lp_wood, LP_PLANK, false );
+	lpBox( lpVec3_zero, (lpVec3){ 0.6f, 0.35f, 0.03f }, lp_wood, LP_PLANK, false );
 	int sign = lpCommit( world, (lpVec3){ base.x, base.y + 2.0f, base.z }, 0.0f, false );
 	for ( int side = -1; side <= 1; side += 2 )
 	{
@@ -987,12 +971,12 @@ static void lpAddHangingSign( lpWorld* world, lpVec3 base )
 static void lpAddDoorway( lpWorld* world, lpVec3 base )
 {
 	lpBegin();
-	lpBox( (lpVec3){ -0.7f, 1.15f, 0.0f }, (lpVec3){ 0.1f, 1.15f, 0.1f }, lpQuat_identity, lp_wood, LP_BEAM, true );
-	lpBox( (lpVec3){ 0.7f, 1.15f, 0.0f }, (lpVec3){ 0.1f, 1.15f, 0.1f }, lpQuat_identity, lp_wood, LP_BEAM, true );
-	lpBox( (lpVec3){ 0.0f, 2.4f, 0.0f }, (lpVec3){ 0.8f, 0.1f, 0.1f }, lpQuat_identity, lp_wood, LP_BEAM, false );
+	lpBox( (lpVec3){ -0.7f, 1.15f, 0.0f }, (lpVec3){ 0.1f, 1.15f, 0.1f }, lp_wood, LP_BEAM, true );
+	lpBox( (lpVec3){ 0.7f, 1.15f, 0.0f }, (lpVec3){ 0.1f, 1.15f, 0.1f }, lp_wood, LP_BEAM, true );
+	lpBox( (lpVec3){ 0.0f, 2.4f, 0.0f }, (lpVec3){ 0.8f, 0.1f, 0.1f }, lp_wood, LP_BEAM, false );
 	int frame = lpCommit( world, base, 0.0f, true );
 	lpBegin();
-	lpBox( lpVec3_zero, (lpVec3){ 0.55f, 1.02f, 0.03f }, lpQuat_identity, lp_wood, LP_PLANK, false );
+	lpBox( lpVec3_zero, (lpVec3){ 0.55f, 1.02f, 0.03f }, lp_wood, LP_PLANK, false );
 	int door = lpCommit( world, (lpVec3){ base.x, base.y + 1.12f, base.z }, 0.0f, false );
 	lpLinkDef hinge = lpLinkBetween( lp_linkHinge, frame, door, (lpVec3){ base.x - 0.575f, base.y + 1.12f, base.z }, lpVec3_zero );
 	hinge.axis = (lpVec3){ 0.0f, 1.0f, 0.0f };
@@ -1006,17 +990,17 @@ static void lpAddDoorway( lpWorld* world, lpVec3 base )
 static void lpAddDrawbridge( lpWorld* world, lpVec3 base )
 {
 	lpBegin();
-	lpBox( (lpVec3){ -1.3f, 1.6f, -0.3f }, (lpVec3){ 0.4f, 1.6f, 0.5f }, lpQuat_identity, lp_stone, LP_STONE, true );
-	lpBox( (lpVec3){ 1.3f, 1.6f, -0.3f }, (lpVec3){ 0.4f, 1.6f, 0.5f }, lpQuat_identity, lp_stone, LP_STONE, true );
-	lpBox( (lpVec3){ 0.0f, 3.4f, -0.3f }, (lpVec3){ 1.7f, 0.2f, 0.5f }, lpQuat_identity, lp_stone, LP_STONE_DARK, false );
-	lpBox( (lpVec3){ 0.0f, 0.05f, -0.3f }, (lpVec3){ 0.9f, 0.05f, 0.5f }, lpQuat_identity, lp_stone, LP_STONE_DARK, true );
+	lpBox( (lpVec3){ -1.3f, 1.6f, -0.3f }, (lpVec3){ 0.4f, 1.6f, 0.5f }, lp_stone, LP_STONE, true );
+	lpBox( (lpVec3){ 1.3f, 1.6f, -0.3f }, (lpVec3){ 0.4f, 1.6f, 0.5f }, lp_stone, LP_STONE, true );
+	lpBox( (lpVec3){ 0.0f, 3.4f, -0.3f }, (lpVec3){ 1.7f, 0.2f, 0.5f }, lp_stone, LP_STONE_DARK, false );
+	lpBox( (lpVec3){ 0.0f, 0.05f, -0.3f }, (lpVec3){ 0.9f, 0.05f, 0.5f }, lp_stone, LP_STONE_DARK, true );
 	int gate = lpCommit( world, base, 0.0f, true );
 
 	lpQuat lean = lpMakeQuatFromAxisAngle( (lpVec3){ 1.0f, 0.0f, 0.0f }, 0.05f );
 	lpVec3 foot = { base.x, base.y + 0.1f, base.z + 0.2f }; // the sill's front edge
 	lpVec3 center = lpAdd( foot, lpRotateVector( lean, (lpVec3){ 0.0f, 1.4f, -0.06f } ) );
 	lpBegin();
-	lpBox( lpVec3_zero, (lpVec3){ 0.85f, 1.4f, 0.06f }, lpQuat_identity, lp_wood, LP_PLANK, false );
+	lpBox( lpVec3_zero, (lpVec3){ 0.85f, 1.4f, 0.06f }, lp_wood, LP_PLANK, false );
 	int bridge = lpCommitDef( world, center, lean, lpDynamicDef() );
 	lpLinkDef hinge = lpLinkBetween( lp_linkHinge, gate, bridge, foot, lpVec3_zero );
 	hinge.axis = (lpVec3){ 1.0f, 0.0f, 0.0f };
@@ -1035,10 +1019,10 @@ static void lpAddDrawbridge( lpWorld* world, lpVec3 base )
 static void lpAddPorterRack( lpWorld* world, lpVec3 base )
 {
 	lpBegin();
-	lpBox( (lpVec3){ 0.0f, 0.03f, 0.0f }, (lpVec3){ 0.35f, 0.03f, 0.25f }, lpQuat_identity, lp_wood, LP_PLANK, false );
-	lpBox( (lpVec3){ -0.3f, 0.66f, 0.0f }, (lpVec3){ 0.04f, 0.6f, 0.04f }, lpQuat_identity, lp_wood, LP_BEAM, false );
-	lpBox( (lpVec3){ 0.3f, 0.66f, 0.0f }, (lpVec3){ 0.04f, 0.6f, 0.04f }, lpQuat_identity, lp_wood, LP_BEAM, false );
-	lpBox( (lpVec3){ 0.0f, 1.3f, 0.0f }, (lpVec3){ 0.34f, 0.04f, 0.04f }, lpQuat_identity, lp_wood, LP_BEAM, false );
+	lpBox( (lpVec3){ 0.0f, 0.03f, 0.0f }, (lpVec3){ 0.35f, 0.03f, 0.25f }, lp_wood, LP_PLANK, false );
+	lpBox( (lpVec3){ -0.3f, 0.66f, 0.0f }, (lpVec3){ 0.04f, 0.6f, 0.04f }, lp_wood, LP_BEAM, false );
+	lpBox( (lpVec3){ 0.3f, 0.66f, 0.0f }, (lpVec3){ 0.04f, 0.6f, 0.04f }, lp_wood, LP_BEAM, false );
+	lpBox( (lpVec3){ 0.0f, 1.3f, 0.0f }, (lpVec3){ 0.34f, 0.04f, 0.04f }, lp_wood, LP_BEAM, false );
 	lpObjectDef def = lpDynamicDef();
 	def.gravityScale = 0.5f;
 	int rack = lpCommitDef( world, base, lpQuat_identity, def );
@@ -1086,7 +1070,7 @@ static void lpWedge( float halfWidth, float z0, float z1, float h, int material,
 static lpPartDef* lpCarPart( lpVec3 center, lpVec3 half, int material, uint32_t color, uint16_t tag, uint8_t carries,
 							 uint8_t sources, uint8_t needs )
 {
-	lpPartDef* part = lpBox( center, half, lpQuat_identity, material, color, false );
+	lpPartDef* part = lpBox( center, half, material, color, false );
 	if ( part != NULL )
 	{
 		part->system = (lpPartSystem){ tag, carries, sources, needs };
@@ -1181,9 +1165,8 @@ int lpAddCrane( lpWorld* world, lpVec3 base, float loadMass )
 {
 	// A steel base plate with the mast's foot set in it: the crane's weight and swing load the timber at its foot
 	lpBegin();
-	lpPartDef* footing = lpBox( (lpVec3){ 0.0f, 0.4f, 0.0f }, (lpVec3){ 1.2f, 0.4f, 1.2f }, lpQuat_identity, lp_metal, 0x6F7378u,
-								true );
-	lpPartDef* mast = lpBox( (lpVec3){ 0.0f, 4.8f, 0.0f }, (lpVec3){ 0.35f, 4.0f, 0.35f }, lpQuat_identity, lp_wood, LP_BEAM, false );
+	lpPartDef* footing = lpBox( (lpVec3){ 0.0f, 0.4f, 0.0f }, (lpVec3){ 1.2f, 0.4f, 1.2f }, lp_metal, 0x6F7378u, true );
+	lpPartDef* mast = lpBox( (lpVec3){ 0.0f, 4.8f, 0.0f }, (lpVec3){ 0.35f, 4.0f, 0.35f }, lp_wood, LP_BEAM, false );
 	if ( footing != NULL && mast != NULL )
 	{
 		footing->joint = lp_jointSolid;
@@ -1193,10 +1176,10 @@ int lpAddCrane( lpWorld* world, lpVec3 base, float loadMass )
 	int tower = lpCommit( world, base, 0.0f, true );
 
 	lpBegin();
-	lpBox( lpVec3_zero, (lpVec3){ 0.9f, 0.2f, 0.9f }, lpQuat_identity, lp_sheetMetal, 0xD9A12Bu, false );
+	lpBox( lpVec3_zero, (lpVec3){ 0.9f, 0.2f, 0.9f }, lp_sheetMetal, 0xD9A12Bu, false );
 	int deck = lpCommitDef( world, lpAdd( base, (lpVec3){ 0.0f, 9.0f, 0.0f } ), lpQuat_identity, lpDynamicDef() );
 	lpBegin();
-	lpPartDef* beam = lpBox( lpVec3_zero, (lpVec3){ 5.0f, 0.2f, 0.2f }, lpQuat_identity, lp_wood, 0xD9A12Bu, false );
+	lpPartDef* beam = lpBox( lpVec3_zero, (lpVec3){ 5.0f, 0.2f, 0.2f }, lp_wood, 0xD9A12Bu, false );
 	if ( beam != NULL )
 	{
 		beam->grainAxis = (lpVec3){ 1.0f, 0.0f, 0.0f };
@@ -1204,7 +1187,7 @@ int lpAddCrane( lpWorld* world, lpVec3 base, float loadMass )
 	int jib = lpCommitDef( world, lpAdd( base, (lpVec3){ 5.0f, 9.4f, 0.0f } ), lpQuat_identity, lpDynamicDef() );
 	float side = lpCbrt( loadMass / lpWorld_GetMaterial( world, lp_metal )->density );
 	lpBegin();
-	lpBox( lpVec3_zero, (lpVec3){ 0.5f * side, 0.5f * side, 0.5f * side }, lpQuat_identity, lp_metal, 0x3A3D42u, false );
+	lpBox( lpVec3_zero, (lpVec3){ 0.5f * side, 0.5f * side, 0.5f * side }, lp_metal, 0x3A3D42u, false );
 	int load = lpCommitDef( world, lpAdd( base, (lpVec3){ 9.8f, 9.2f - 5.0f - 0.5f * side, 0.0f } ), lpQuat_identity, lpDynamicDef() );
 
 	lpVec3 top = lpAdd( base, (lpVec3){ 0.0f, 8.8f, 0.0f } );
@@ -1269,7 +1252,7 @@ static int lpHexSegment( lpWorld* world, lpVec3 center, lpQuat q, lpVec3 half, u
 	for ( int h = 0; h < halves; ++h )
 	{
 		float x = halves == 2 ? ( h == 0 ? -partHalf.x : partHalf.x ) : 0.0f;
-		lpPartDef* part = lpBox( (lpVec3){ x, 0.0f, 0.0f }, partHalf, lpQuat_identity, lp_sheetMetal, color, false );
+		lpPartDef* part = lpBox( (lpVec3){ x, 0.0f, 0.0f }, partHalf, lp_sheetMetal, color, false );
 		if ( part != NULL )
 		{
 			part->grainAxis = (lpVec3){ 1.0f, 0.0f, 0.0f };
@@ -1282,8 +1265,8 @@ static int lpHexSegment( lpWorld* world, lpVec3 center, lpQuat q, lpVec3 half, u
 		// The sole sits square to the leg's plane (not tilted with the tibia), its top at the tibia's tip, welded on
 		lpQuat local = lpInvMulQuat( q, legQ );
 		lpVec3 tip = { half.x, 0.0f, 0.0f };
-		lpPartDef* sole = lpBox( lpAdd( tip, lpRotateVector( local, (lpVec3){ 0.0f, -LP_HEX_SOLE + 0.02f, 0.0f } ) ),
-								 (lpVec3){ 0.1f, LP_HEX_SOLE, 0.1f }, local, lp_rubber, 0x2A2A2Au, false );
+		lpPartDef* sole = lpBoxQ( lpAdd( tip, lpRotateVector( local, (lpVec3){ 0.0f, -LP_HEX_SOLE + 0.02f, 0.0f } ) ),
+								  (lpVec3){ 0.1f, LP_HEX_SOLE, 0.1f }, local, lp_rubber, 0x2A2A2Au, false );
 		if ( sole != NULL )
 		{
 			sole->joint = lp_jointWeld;
@@ -1310,13 +1293,14 @@ int lpAddHexapod( lpWorld* world, lpVec3 base, float yaw, int style )
 	const uint8_t power = 1u << lp_channelPower, hydraulics = 1u << lp_channelHydraulics, control = 1u << lp_channelControl;
 	const uint8_t lines = power | hydraulics | control;
 	lpBegin();
-	lpPartDef* frame = lpBox( (lpVec3){ 0.0f, 0.0f, 0.0f }, (lpVec3){ 0.95f, 0.08f, 1.35f }, lpQuat_identity, lp_armor, steel, false );
-	lpPartDef* reactor = lpBox( (lpVec3){ 0.0f, 0.33f, -0.75f }, (lpVec3){ 0.35f, 0.25f, 0.35f }, lpQuat_identity, lp_armor, dark, false );
-	lpPartDef* reservoir = lpBox( (lpVec3){ 0.45f, 0.28f, 0.35f }, (lpVec3){ 0.3f, 0.2f, 0.25f }, lpQuat_identity, lp_armor, 0x7A5C2Eu,
+	lpPartDef* frame = lpBox( (lpVec3){ 0.0f, 0.0f, 0.0f }, (lpVec3){ 0.95f, 0.08f, 1.35f }, lp_armor, steel, false );
+	lpPartDef* reactor = lpBox( (lpVec3){ 0.0f, 0.33f, -0.75f }, (lpVec3){ 0.35f, 0.25f, 0.35f }, lp_armor, dark,
+								false );
+	lpPartDef* reservoir = lpBox( (lpVec3){ 0.45f, 0.28f, 0.35f }, (lpVec3){ 0.3f, 0.2f, 0.25f }, lp_armor, 0x7A5C2Eu,
 								  false );
-	lpPartDef* computer = lpBox( (lpVec3){ -0.45f, 0.23f, 0.45f }, (lpVec3){ 0.2f, 0.15f, 0.2f }, lpQuat_identity, lp_armor, 0x2E4A3Au,
+	lpPartDef* computer = lpBox( (lpVec3){ -0.45f, 0.23f, 0.45f }, (lpVec3){ 0.2f, 0.15f, 0.2f }, lp_armor, 0x2E4A3Au,
 								 false );
-	lpBox( (lpVec3){ 0.0f, 0.61f, 0.0f }, (lpVec3){ 0.9f, 0.03f, 1.2f }, lpQuat_identity, lp_armor, paint, false );
+	lpBox( (lpVec3){ 0.0f, 0.61f, 0.0f }, (lpVec3){ 0.9f, 0.03f, 1.2f }, lp_armor, paint, false );
 	if ( frame != NULL && reactor != NULL && reservoir != NULL && computer != NULL )
 	{
 		frame->system = (lpPartSystem){ lp_tagFrame, lines, 0, 0 };
@@ -1457,7 +1441,7 @@ static void lpAddTrack( lpWorld* world )
 	{
 		float a = 0.9f + 0.1f * (float)k;
 		lpBegin();
-		lpBox( lpVec3_zero, (lpVec3){ 4.5f, 0.08f, 0.4f }, lpQuat_identity, lp_stone, LP_STONE, true );
+		lpBox( lpVec3_zero, (lpVec3){ 4.5f, 0.08f, 0.4f }, lp_stone, LP_STONE, true );
 		lpCommit( world, lpRingPoint( r, a, 0.08f ), -a, true );
 	}
 
@@ -1466,7 +1450,7 @@ static void lpAddTrack( lpWorld* world )
 	{
 		float a = 1.5f + 0.02f * (float)( k % 3 );
 		lpBegin();
-		lpBox( lpVec3_zero, (lpVec3){ 0.35f, 0.35f, 0.35f }, lpQuat_identity, lp_wood, LP_PLANK, false );
+		lpBox( lpVec3_zero, (lpVec3){ 0.35f, 0.35f, 0.35f }, lp_wood, LP_PLANK, false );
 		lpCommit( world, lpRingPoint( r - 1.5f + 1.0f * (float)k, a, 0.36f + 0.72f * (float)( k / 3 ) ), 0.3f * (float)k, false );
 	}
 
@@ -1475,7 +1459,7 @@ static void lpAddTrack( lpWorld* world )
 		float a = 2.6f;
 		lpBegin();
 		lpWedge( 4.0f, -6.0f, -1.0f, 0.7f, lp_stone, LP_STONE_DARK );
-		lpBox( (lpVec3){ 0.0f, 0.35f, 0.0f }, (lpVec3){ 4.0f, 0.35f, 1.0f }, lpQuat_identity, lp_stone, LP_STONE_DARK, true );
+		lpBox( (lpVec3){ 0.0f, 0.35f, 0.0f }, (lpVec3){ 4.0f, 0.35f, 1.0f }, lp_stone, LP_STONE_DARK, true );
 		lpWedge( 4.0f, 6.0f, 1.0f, 0.7f, lp_stone, LP_STONE_DARK );
 		lpCommit( world, lpRingPoint( r, a, 0.0f ), -a, true );
 	}
@@ -1493,12 +1477,12 @@ static void lpAddTrack( lpWorld* world )
 		lpBegin();
 		for ( int side = -1; side <= 1; side += 2 )
 		{
-			lpBox( (lpVec3){ 0.0f, 0.4f, 4.5f * (float)side }, (lpVec3){ 2.2f, 0.4f, 0.5f }, lpQuat_identity, lp_stone, LP_STONE, true );
+			lpBox( (lpVec3){ 0.0f, 0.4f, 4.5f * (float)side }, (lpVec3){ 2.2f, 0.4f, 0.5f }, lp_stone, LP_STONE, true );
 		}
 		for ( int k = 0; k < 4; ++k )
 		{
 			lpPartDef* plank = lpBox( (lpVec3){ -1.35f + 0.9f * (float)k, 0.85f, 0.0f }, (lpVec3){ 0.44f, 0.05f, 5.0f },
-									  lpQuat_identity, lp_wood, LP_PLANK, false );
+									  lp_wood, LP_PLANK, false );
 			plank->grainAxis = (lpVec3){ 0.0f, 0.0f, 1.0f };
 		}
 		lpCommit( world, at, -a, true );
@@ -1566,7 +1550,7 @@ static lpVec3 lpDomino( lpWorld* world, lpVec3 at, lpVec3 travel, float height, 
 		q = lpMulQuat( lpMakeQuatFromAxisAngle( lpCross( (lpVec3){ 0.0f, 1.0f, 0.0f }, travel ), 0.25f ), q );
 	}
 	lpBegin();
-	lpBox( lpVec3_zero, half, lpQuat_identity, lp_wood, color, false );
+	lpBox( lpVec3_zero, half, lp_wood, color, false );
 	lpObjectDef def = lpDefaultObjectDef();
 	def.isStatic = false;
 	lpCommitDef( world, (lpVec3){ at.x, half.y + ( lean ? 0.01f : 0.0f ), at.z }, q, def );
@@ -1609,7 +1593,7 @@ static void lpAddContraption( lpWorld* world )
 	lpVec3 pivot = lpMulAdd( last, 0.065f * height, travel );
 	lpQuat facing = lpYaw( lpAtan2( -travel.z, travel.x ) );
 	lpBegin();
-	lpPartDef* vial = lpBox( lpVec3_zero, (lpVec3){ 0.07f, 0.09f, 0.07f }, lpQuat_identity, lp_glass, 0x6FD68Au, false );
+	lpPartDef* vial = lpBox( lpVec3_zero, (lpVec3){ 0.07f, 0.09f, 0.07f }, lp_glass, 0x6FD68Au, false );
 	vial->detonator.triggerSpeed = 4.0f; // where collisions start to damage (lpWorldDef.hitSpeed)
 	vial->detonator.radius = 1.8f;
 	vial->detonator.energy = 120000.0f;
@@ -1632,7 +1616,7 @@ static void lpAddMechYard( lpWorld* world )
 
 	// North up x = 0: a 0.4 m concrete step, loose rubble, a hump up and down 15 degrees
 	lpBegin();
-	lpBox( (lpVec3){ 0.0f, 0.2f, 0.0f }, (lpVec3){ 5.0f, 0.2f, 3.0f }, lpQuat_identity, lp_concrete, LP_CONCRETE, true );
+	lpBox( (lpVec3){ 0.0f, 0.2f, 0.0f }, (lpVec3){ 5.0f, 0.2f, 3.0f }, lp_concrete, LP_CONCRETE, true );
 	lpCommit( world, (lpVec3){ 0.0f, 0.0f, -9.0f }, 0.0f, true );
 	for ( int k = 0; k < 14; ++k )
 	{
@@ -1642,12 +1626,12 @@ static void lpAddMechYard( lpWorld* world )
 		at.y = size;
 		at.z = -2.0f + 4.0f * lpUnit( &rng );
 		lpBegin();
-		lpBox( lpVec3_zero, (lpVec3){ size, 0.8f * size, 1.2f * size }, lpQuat_identity, lp_stone, LP_STONE_DARK, false );
+		lpBox( lpVec3_zero, (lpVec3){ size, 0.8f * size, 1.2f * size }, lp_stone, LP_STONE_DARK, false );
 		lpCommit( world, at, 6.28f * lpUnit( &rng ), false );
 	}
 	lpBegin();
 	lpWedge( 5.0f, 6.0f, 10.0f, 1.07f, lp_stone, LP_STONE );
-	lpBox( (lpVec3){ 0.0f, 0.535f, 11.0f }, (lpVec3){ 5.0f, 0.535f, 1.0f }, lpQuat_identity, lp_stone, LP_STONE, true );
+	lpBox( (lpVec3){ 0.0f, 0.535f, 11.0f }, (lpVec3){ 5.0f, 0.535f, 1.0f }, lp_stone, LP_STONE, true );
 	lpWedge( 5.0f, 16.0f, 12.0f, 1.07f, lp_stone, LP_STONE );
 	lpCommit( world, lpVec3_zero, 0.0f, true );
 
@@ -1655,7 +1639,7 @@ static void lpAddMechYard( lpWorld* world )
 	for ( int k = 0; k < 7; ++k )
 	{
 		lpBegin();
-		lpBox( lpVec3_zero, (lpVec3){ 0.4f, 0.4f, 0.4f }, lpQuat_identity, lp_wood, LP_PLANK, false );
+		lpBox( lpVec3_zero, (lpVec3){ 0.4f, 0.4f, 0.4f }, lp_wood, LP_PLANK, false );
 		lpCommit( world, (lpVec3){ 6.0f + 0.9f * (float)( k % 4 ), 0.4f + 0.8f * (float)( k / 4 ), 19.0f + 0.7f * (float)( k % 3 ) },
 				  0.4f * (float)k, false );
 	}
@@ -1763,7 +1747,7 @@ static void lpAddPile( lpWorld* world, lpVec3 center, int count, uint64_t seed )
 				}
 				else
 				{
-					lpBox( lpVec3_zero, (lpVec3){ 0.35f, 0.35f, 0.35f }, lpQuat_identity, lp_wood, LP_PLANK, false );
+					lpBox( lpVec3_zero, (lpVec3){ 0.35f, 0.35f, 0.35f }, lp_wood, LP_PLANK, false );
 				}
 				lpCommit( world, p, 6.2831853f * lpUnit( &rng ), false );
 			}
@@ -1785,19 +1769,12 @@ static void lpAddToolTemplates( lpWorld* world )
 	points[12] = (lpVec3){ 0.04f, 0.2f, 0.0f };
 	points[13] = (lpVec3){ -0.03f, 0.2f, 0.035f };
 	points[14] = (lpVec3){ -0.03f, 0.2f, -0.035f };
-	lpPartDef part = lpDefaultPartDef();
-	part.points = points;
-	part.pointCount = 15;
-	part.material = lp_glass;
-	part.color = 0x6FD68Au;
-	lpObjectDef def = lpDefaultObjectDef();
-	def.isStatic = false;
-	def.parts = &part;
+	lpBegin();
+	lpHull( points, 15, lp_glass, 0x6FD68Au, false );
+	lpObjectDef def = lpDynamicDef();
+	def.parts = lp_builder.parts;
 	def.partCount = 1;
-	def.detonator.triggerSpeed = 4.5f;
-	def.detonator.radius = 1.8f;
-	def.detonator.energy = 120000.0f;
-	def.detonator.speed = 12.0f;
+	def.detonator = (lpDetonatorDef){ 4.5f, 1.8f, 120000.0f, 12.0f, 0.0f };
 	lpWorld_AddTemplate( world, &def );
 
 	// A metal cannonball, a chunky low-poly sphere of golden-spiral points
@@ -1809,15 +1786,9 @@ static void lpAddToolTemplates( lpWorld* world )
 		lpCosSin cs = lpComputeCosSin( a );
 		points[i] = (lpVec3){ 0.3f * r * cs.cosine, 0.3f * y, 0.3f * r * cs.sine };
 	}
-	part = lpDefaultPartDef();
-	part.points = points;
-	part.pointCount = 20;
-	part.material = lp_metal;
-	part.color = 0x3A3D42u;
-	def = lpDefaultObjectDef();
-	def.isStatic = false;
-	def.parts = &part;
-	def.partCount = 1;
+	lpBegin();
+	lpHull( points, 20, lp_metal, 0x3A3D42u, false );
+	def.detonator = (lpDetonatorDef){ 0 };
 	lpWorld_AddTemplate( world, &def );
 }
 
@@ -1834,8 +1805,8 @@ void lpBuildScene( lpWorld* world, int scene )
 			lpAddWall( world, (lpVec3){ -7.0f, 0.0f, -2.0f }, 0.5f * LP_PI, 5.0f, 2.6f, 0.25f, lp_plaster, LP_PLASTER, 1.5f );
 			lpAddFence( world, (lpVec3){ 5.0f, 0.0f, 0.0f }, 0.5f * LP_PI, 7.0f );
 			lpBegin();
-			lpBox( (lpVec3){ 0.0f, 1.6f, 0.0f }, (lpVec3){ 1.0f, 0.8f, 0.02f }, lpQuat_identity, lp_glass, LP_GLASS, true );
-			lpBox( (lpVec3){ 0.0f, 0.4f, 0.0f }, (lpVec3){ 1.1f, 0.4f, 0.1f }, lpQuat_identity, lp_wood, LP_BEAM, true );
+			lpBox( (lpVec3){ 0.0f, 1.6f, 0.0f }, (lpVec3){ 1.0f, 0.8f, 0.02f }, lp_glass, LP_GLASS, true );
+			lpBox( (lpVec3){ 0.0f, 0.4f, 0.0f }, (lpVec3){ 1.1f, 0.4f, 0.1f }, lp_wood, LP_BEAM, true );
 			lpCommit( world, (lpVec3){ -3.0f, 0.0f, 1.0f }, 0.0f, true );
 			lpAddTree( world, (lpVec3){ 8.0f, 0.0f, -6.0f }, 5.0f, 7u );
 			break;

@@ -808,6 +808,12 @@ int lpWorld_GetRigCapacity( const lpWorld* w )
 	return w->rigs.count;
 }
 
+// Its claw's link still holds
+static bool lpGripHeld( const lpWorld* w, const lpLimb* l )
+{
+	return l->grip >= 0 && w->links.data[l->grip].alive && w->links.data[l->grip].generation == l->gripGeneration;
+}
+
 lpLimbState lpWorld_GetLimbState( const lpWorld* w, int rig, int limb )
 {
 	lpLimbState s = { 0 };
@@ -829,7 +835,7 @@ lpLimbState lpWorld_GetLimbState( const lpWorld* w, int rig, int limb )
 	s.reaching = l->reaching;
 	s.touching = l->touching;
 	s.touchingGeneration = l->touching >= 0 ? w->pieces.data[l->touching].generation : 0;
-	bool holding = l->grip >= 0 && w->links.data[l->grip].alive && w->links.data[l->grip].generation == l->gripGeneration;
+	bool holding = lpGripHeld( w, l );
 	s.grip = holding ? l->grip : -1;
 	s.gripGeneration = holding ? l->gripGeneration : 0;
 	if ( l->tipBody >= 0 && w->bodies.data[l->tipBody].alive )
@@ -844,7 +850,7 @@ lpLimbState lpWorld_GetLimbState( const lpWorld* w, int rig, int limb )
 int lpApplyClaw( lpWorld* w, int rig, int limb, int mode, float maxForce, float maxTorque, float strength )
 {
 	lpLimb* l = w->rigs.data[rig].limbs + limb;
-	bool holding = l->grip >= 0 && w->links.data[l->grip].alive && w->links.data[l->grip].generation == l->gripGeneration;
+	bool holding = lpGripHeld( w, l );
 	if ( holding && mode != lp_clawGrab )
 	{
 		lpDestroyLink( w, l->grip );
