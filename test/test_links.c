@@ -509,13 +509,19 @@ static int TestBlastBreaksHinge( void )
 	return 0;
 }
 
-// A grenade among four stone blocks, with only one fracture job per step: the rest of its work is deferred to later
-// steps, but a rope passing by takes its damage once
-static int TestDeferredNoDoubleDamage( void )
+typedef struct DeferredRun
+{
+	int deferred; // job-steps deferred
+	lpLinkState rope;
+	lpLinkDef def;
+} DeferredRun;
+
+// A grenade among four stone blocks, a rope passing by; `jobs` fracture jobs a step
+static DeferredRun GrenadeByARope( int jobs, bool* valid )
 {
 	lpWorldDef ld = lpDefaultWorldDef();
-	ld.maxFractureJobsPerStep = 1;
-	ld.fullFractureJobsPerStep = 1; // never under load: the outer blocks wait for their jobs (under load they would be left whole)
+	ld.maxFractureJobsPerStep = jobs;
+	ld.fullFractureJobsPerStep = jobs; // never under load: the outer blocks wait for their jobs (under load they would be left whole)
 	Sim s = CreateSimDef( ld, -1 );
 	for ( int k = 0; k < 4; ++k )
 	{
@@ -528,29 +534,35 @@ static int TestDeferredNoDoubleDamage( void )
 	lpLinkDef def = LinkAt( lp_linkRope, postA, postB, (lpPos){ -2.0f, 1.0f, 0.4f } );
 	def.anchorB = (lpPos){ 2.0f, 1.0f, 0.4f };
 	lpImpactDef im = Blast( (lpPos){ 0.0f, 0.3f, 0.0f }, 1.4f, 80000.0f, 12.0f );
-	float d = sqrtf( 0.7f * 0.7f + 0.4f * 0.4f ); // from the blast to the rope
-	float x = 1.0f - d / im.radius;
-	float once = im.energy * x * x / ( LP_PI * im.radius * im.radius );
-	def.strength = 1.5f * once; // survives one dose, not two
+	DeferredRun r = { 0 };
+	r.def = def;
 	int rope = lpCreateLink( s.world, &def );
-	ENSURE( rope >= 0 );
 	lpWorld_AddImpact( s.world, &im );
-	bool valid;
-	int deferred = 0;
+	*valid = rope >= 0;
 	for ( int tick = 0; tick < 6; ++tick )
 	{
 		Run( &s, 1 );
-		deferred += lpWorld_GetStats( s.world ).deferredJobs;
-		valid = lpWorld_Validate( s.world );
-		ENSURE( valid );
+		r.deferred += lpWorld_GetStats( s.world ).deferredJobs;
+		*valid = *valid && lpWorld_Validate( s.world );
 	}
-	lpLinkState st = lpWorld_GetLinkState( s.world, rope );
-	printf( "  %d deferred job-steps; rope health %.0f (expected %.0f after one dose)\n", deferred, (double)st.health,
-			(double)( def.strength - once ) );
-	ENSURE( deferred > 0 );
-	ENSURE( st.alive );
-	ENSURE_NEAR( st.health, def.strength - once, 0.01f * once );
+	r.rope = lpWorld_GetLinkState( s.world, rope );
 	DestroySim( &s );
+	return r;
+}
+
+// With one fracture job a step, a grenade's work among four blocks is deferred to later steps, but a rope passing by
+// takes its damage once: the same as in a world that does all the work in the step (bit for bit)
+static int TestDeferredNoDoubleDamage( void )
+{
+	bool validFree, validThrottled;
+	DeferredRun all = GrenadeByARope( 64, &validFree );
+	DeferredRun one = GrenadeByARope( 1, &validThrottled );
+	printf( "  rope health %.1f of %.0f with all jobs in the step; %.1f with %d job-steps deferred\n", (double)all.rope.health,
+			(double)all.def.strength, (double)one.rope.health, one.deferred );
+	ENSURE( validFree && validThrottled );
+	ENSURE( all.deferred == 0 && one.deferred > 0 ); // the case: only the throttled world defers
+	ENSURE( all.rope.alive && all.rope.health < all.def.strength ); // the case: the blast reached the rope, and it held
+	ENSURE( one.rope.alive && one.rope.health == all.rope.health );
 	return 0;
 }
 
