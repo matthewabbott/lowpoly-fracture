@@ -1,11 +1,11 @@
 # The GPU lab
 
 Research code for milestone 11's arithmetic decision (docs/roadmap.md §11): can a rigid-body core on the GPU be
-bit-identical across machines, and in which arithmetic, the float dialect F or block-scaled integers (V4)? It is
-outside the engine: nothing in `src/`, the tests, `tools/build.ps1` or the determinism CI builds or reads it. Read it
-only for GPU work. The record of what it found is `docs/research/m11-gpu-lab.md`. Milestone 7's E11 (the first
-measurement, `docs/research/m7-gpu-experiments.md`) lives here now, unchanged in behaviour: its runners reproduce
-E11's hashes and logs.
+bit-identical across machines, and in which arithmetic, the float dialect F or block-scaled integers (V4)? It is outside
+the engine: nothing in `src/`, the tests, `tools/build.py` or the determinism CI builds or reads it. Read it only for
+GPU work. The record of what it found is `docs/research/m11-gpu-lab.md`. Milestone 7's E11 (the first measurement,
+`docs/research/m7-gpu-experiments.md` at tag `docs-archive-2026-11`) lives here now, unchanged in behaviour: its runners
+reproduce E11's hashes and logs.
 
 ## What is here
 

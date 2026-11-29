@@ -1,18 +1,18 @@
 # lowpoly-fracture: agent map
 
 A destruction-first engine: low-poly convex pieces instead of voxels, on vendored Box3D (behind one interface,
-`src/phys.h`). Priorities: agent-friendliness,
-then performance, then everything else. Determinism is mandatory (docs/determinism-rules.md).
+`src/phys.h`). Priorities: agent-friendliness, then performance, then everything else. Determinism is mandatory
+(docs/determinism-rules.md).
 
 ## Read this, skip that
 
-First-party code is about 615k tokens without the GPU lab (`tools/size.py --all`: the core, `src/` and `include/lpf/`,
-about 262k; the tests 169k): read what a task needs. `extern/` (sokol, imgui, Box3D; about 1.9M tokens) and
-`app/sandbox/shaders/generated/` and `lab/gpu/gen/` are vendored or generated: never read them whole. The Box3D API is in
-`extern/box3d/include/box3d/*.h`; our patches and known Box3D issues are in `extern/box3d/PATCHES.md` (sokol's few in
-`extern/sokol/PATCHES.md`).
-`docs/research/` (milestone 7's track reports and 11a's record, about 230k tokens) is evidence for
-`docs/multiplayer-research.md` and the roadmap: read a report only when a decision needs its detail.
+First-party code is too large to read whole (`tools/size.py --all` gives the sizes by area): read what a task needs.
+`extern/` (sokol, imgui, Box3D) and `app/sandbox/shaders/generated/` and `lab/gpu/gen/` are vendored or generated: never
+read them whole. The Box3D API is in `extern/box3d/include/box3d/*.h`; our patches and known Box3D issues are in
+`extern/box3d/PATCHES.md` (sokol's few in `extern/sokol/PATCHES.md`).
+`docs/research/` holds three dated records: exact fracture's (m11a), the integer core's design (m7-gpu-integer) and
+the GPU lab's (m11-gpu-lab). Milestone 7's other reports are archived: multiplayer-research.md lists each with its
+conclusion, read with `git show docs-archive-2026-11:docs/research/<report>.md`.
 
 ## Map
 
@@ -24,16 +24,16 @@ about 262k; the tests 169k): read what a task needs. `extern/` (sokol, imgui, Bo
 | `src/core.h/.c` | asserts, growable arrays (`LP_ARRAY`), PCG32 random, `lpMix64`, `lpCbrt`, `lpFloatToInt`, a radix sort, the timer (`lpGetTicks`), the floating-point guard (`lpFpGuard`) and the determinism self-test |
 | `src/poly.h/.c` | the float convex polyhedron (`lpPoly`: a polyhedron's rounded floats, for mass, bounds, distances and render meshes; nothing is cut in floats), `lpShape` (a piece's compact immutable copy, with its exact form), the face two shapes share (`lpShape_ContactExact`, and the float `lpShape_Contact` that `lpTryBond` still asks) |
 | `src/int128.h` | `lpI128`: signed 128-bit integers, one layout everywhere; the native path (`__int128`, MSVC's `_umul128` / `__umulh`) and the portable 32-bit-limb reference it is tested against (`LPF_INT128_PORTABLE` builds on it) |
-| `src/geom.h/.c` | exact geometry on the 2^-16 m grid (milestone 11a): canonical integer planes (`lpIPlane`) from four range-checked constructors (bisector, grain's metric bisector, snapped normal, plane about an axis), vertices of three planes (`lpIVertex`, homogeneous int128) and their classification, a rational rounded exactly to the nearest grid point or float; the bit budget proved in the header |
-| `src/xpoly.h/.c` | the exact working polyhedron (`lpXPoly`, milestone 11a): faces on `lpIPlane`s, vertices as face triples with their cached point; the exact clip (no tolerance, no shift), half-space intersection, boxes and float polyhedra converted, canonical floats, masses, the exact validator; a piece's `lpShape` to and from it (`lpShape_CreateExact`, `lpShape_ToXPoly`: the shape carries its planes and face triples); the weld test, the engine's only one (grown planes both ways, C7: `lpXPoly_NearlyOverlap`, and on two shapes with an exact check on vertices in front of the clip, `lpShape_NearlyOverlapExact`) |
+| `src/geom.h/.c` | exact geometry on the 2^-16 m grid: canonical integer planes (`lpIPlane`) from four range-checked constructors (bisector, grain's metric bisector, snapped normal, plane about an axis), vertices of three planes (`lpIVertex`, homogeneous int128) and their classification, a rational rounded exactly to the nearest grid point or float; the bit budget proved in the header |
+| `src/xpoly.h/.c` | the exact working polyhedron (`lpXPoly`): faces on `lpIPlane`s, vertices as face triples with their cached point; the exact clip (no tolerance, no shift), half-space intersection, boxes and float polyhedra converted, canonical floats, masses, the exact validator; a piece's `lpShape` to and from it (`lpShape_CreateExact`, `lpShape_ToXPoly`: the shape carries its planes and face triples); the weld test (grown planes both ways: `lpXPoly_NearlyOverlap`, and on two shapes with an exact check on vertices in front of the clip, `lpShape_NearlyOverlapExact`) |
 | `src/xvoronoi.h/.c` | the exact Voronoi stage (`lpXVoronoi_Run`: impact sites snapped to the grid and bisected, or the grain's lattice sites and metric bisectors; sliver absorption) |
 | `src/xhull.h/.c` | exact convex hulls of grid points (`lpGeom_Hull`), and authored parts made exact with them when their object is made (`lpXPoly_FromPart`) |
 | `src/xmerge.h/.c` | the keeper merge on exact cells (`lpXMerge_Cells`): the exact hull of a pair decides, the merged piece keeps the cells' own faces and bridges the rest; a piece of more than `LP_MERGE_MAX_EDGES` (128) edges is refused, so pieces do not grow past a physics hull over generations |
-| `src/whull.h/.c` | a piece's physics hull without quickhull (milestone 11a, C6): `lpShape_CreateHull`, the engine's one way to a hull, for fracture cells and authored parts: the shape's own faces with the vertices of one corner welded (`LP_HULL_WELD`), else a hull of fewer of its vertices through the exact hull (counted, none expected); no quickhull; `lpPhysHull_Measure` (a hull's planes and convexity against its shape) |
+| `src/whull.h/.c` | a piece's physics hull (`lpShape_CreateHull`, for fracture cells and authored parts): the shape's own faces with the vertices of one corner welded (`LP_HULL_WELD`, 0.1 mm), else a hull of fewer of its vertices through the exact hull (counted, none expected); no quickhull; `lpPhysHull_Measure` (a hull's planes and convexity against its shape) |
 | `src/xpattern.h/.c` | the other exact patterns (masonry on fracture.c's plan, radial, snap, chips) and the exact job's entry (`lpXFracture`), with the per-worker scratch (`lpFractureWork`); its header says what stays in floats and why |
 | `src/phys.h`, `src/phys_box3d.c` | the physics interface: every rigid-body operation the core uses (bodies, hull shapes from given faces, joints and motors, contacts, hits, moves, overlap and casts) on opaque handles, reports in piece and body indices and in our order; the Box3D backend is the only file that sees Box3D's headers (the build enforces it) |
-| `src/phys_extra.h` | Box3D's quickhull and GJK distance, which the engine does not call since 11a's C8 (`lpPhys_CreateHull`, `lpPhys_HullDistance`): for tests and the bench only, to test Box3D's own and to measure ours against it; nothing under `src/`, `scenes/` or `app/` may include it (the build enforces it) |
-| `src/fracture.h/.c` | the fracture job (`lpFracture_RunJob`, `_RunJobIn` with a worker's scratch: a snapshot in, classified cells, hulls and bonds out, world-free; `lpFractureStats`: what it did, counted and never hashed), the digests of what a job was given and what it made (`lpFractureJob_Digest`, `_InputDigest`), the site draws and the masonry plan (in floats: they choose where to cut, the exact stages cut), cell bonds, classification. One path: every piece is exact (an object with a part that cannot be made exact is refused by `lpCreateObject`) and the patterns are xpattern's |
+| `src/phys_extra.h` | Box3D's quickhull and GJK distance, which the engine does not call (`lpPhys_CreateHull`, `lpPhys_HullDistance`): for tests and the bench only, to test Box3D's own and to measure ours against it; nothing under `src/`, `scenes/` or `app/` may include it (the build enforces it) |
+| `src/fracture.h/.c` | the fracture job (`lpFracture_RunJob`, `_RunJobIn` with a worker's scratch: a snapshot in, classified cells, hulls and bonds out, world-free; `lpFractureStats`: what it did, counted and never hashed), the digests of what a job was given and what it made (`lpFractureJob_Digest`, `_InputDigest`), the site draws and the masonry plan (in floats: they choose where to cut, the exact stages cut), cell bonds, classification. Every piece is exact (an object with a part that cannot be made exact is refused by `lpCreateObject`) and the patterns are xpattern's |
 | `src/facet.h/.c` | flat-shaded render meshes per piece, interior colours |
 | `src/tasks.h/.c` | thread pool with a blocking parallel-for (fracture jobs; `lpTaskPool_ParallelForWorkers` tells each call its worker, for per-worker scratch) |
 | `src/world.h` | internal layout of `lpWorld` and the core's shared internals, used by tests too |
@@ -56,7 +56,7 @@ about 262k; the tests 169k): read what a task needs. `extern/` (sokol, imgui, Bo
 | `src/debris.c` | debris tiers: ghosts, scrap, light and full debris, loose grid, shove, budget ladder, filters |
 | `scenes/` | procedural scenes (walls, house, town, tower, pile, lumber, ruins, yard, keep, track, mech, contraption), the car kit (`lpAddCar`), a crane (`lpAddCrane`), the hexapod mech (`lpAddHexapod`), scripted bombardment and drivers (`lpSceneDrive`: laps, the mech's patrol, the crane; the scene's commands); `lpBuildScene` settles their structures. `script.c`: the replay scripts (commands as text: read, write, submit; the sandbox's tools live here), `dump.c`: a world's state as JSON |
 | `app/net/` | lockstep co-op, outside the core: transports (`net.c`: TCP, in memory, and `lpFault`: a link delayed or stalled, for tests) and the protocol (`lockstep.c`: session handshake, the host's clock, one packet a tick, hash reports, a mismatch followed down over the wire); `bench/pair.c` runs it headless (`lpf_bench --host 7777` / `--join host:7777`, `--inject-desync`, `--net-delay ms,jitter`, `--net-stall tick,ms`, `--leave-at tick`) |
-| `check/` | what the tests and the bench check with, a library of its own (`lpf_check`) that they link and the engine does not. `fcheck.h/.c`, fracture jobs checked (milestone 11a): a job's snapshot to and from bytes (`lpFractureJob_Write`, `_Read`), the validators of "fractures exactly" (tiling, overlap, sibling faces, validity, merge containment, chips, the census of coordinates and close vertices) and the census of a scene's parts; tools see each job through `lpWorld_SetFractureHook` (world.h), which cannot change the simulation. `check/wcensus.h/.c`: the weld census (every pair `lpTryBond` tries, counted through the world's bond hook: shared faces by their exact planes, welds by their true distance, how a broken piece held the neighbour), and `lpWorld_ValidateBondGeometry` (every bond's pieces touch, one bond a pair) |
+| `check/` | what the tests and the bench check with, a library of its own (`lpf_check`) that they link and the engine does not. `fcheck.h/.c`, fracture jobs checked: a job's snapshot to and from bytes (`lpFractureJob_Write`, `_Read`), the validators of "fractures exactly" (tiling, overlap, sibling faces, validity, merge containment, chips, the census of coordinates and close vertices) and the census of a scene's parts; tools see each job through `lpWorld_SetFractureHook` (world.h), which cannot change the simulation. `check/wcensus.h/.c`: the weld census (every pair `lpTryBond` tries, counted through the world's bond hook: shared faces by their exact planes, welds by their true distance, how a broken piece held the neighbour), and `lpWorld_ValidateBondGeometry` (every bond's pieces touch, one bond a pair) |
 | `bench/main.c` | headless benchmark: `lpf_bench --scene town --workers 1,8 --json out.json` (`--check-hash`: the kept hash against a full one every tick; `--full-jobs N`: fracture under load from the step's Nth job on, 0 always, 48 never) |
 | `bench/fractures.c` | the bench's fracture tools (check/fcheck.h does the work): `--check-fractures` validates every job of a run and counts what they did (exit 5 on an exactness violation, 6 when worker counts disagree; and the jobs' own hulls counted by path and measured: from faces, welded, reduced), `--record-fractures path` writes every job's snapshot and digest, `--replay-fractures path [--job k] [--repeat n]` runs recorded jobs alone (same or differs, stage times best of n, the slowest jobs) |
 | `bench/growth.c` | `lpf_bench --growth stone:6,3,3 [--hit radius,energy] [--lineages n] [--generations n] [--workers 1,8] [--check-fractures]`: one block broken generation after generation (its largest piece hit again), the cells' vertices, faces and edges and the job's time per generation (the merge's bound, `LP_MERGE_MAX_EDGES`, is on the pieces the merge makes: cells past it are counted by generation, no fault); exit 5 when a physics hull has more edges than one holds (`LP_PHYS_MAX_HULL_EDGES`, on the hull) or a cell is left without a hull or with a reduced one, or (`--check-fractures`: every job validated) on a violation or a hull not from its cell's faces; 6 when worker counts make other jobs |
@@ -66,9 +66,26 @@ about 262k; the tests 169k): read what a task needs. `extern/` (sokol, imgui, Bo
 | `tools/` | Python 3.10+, stdlib only, Linux and Windows (`lpftools.py`: presets, `.exe`, the MSVC environment from vswhere): `build.py` (configure, build, `--test`, `--shaders`), `shaders.py` (sokol-shdc; `--check` reports a stale header), `check.py` (fast, `--full` the gate before a commit, `--commit REV`, `--stats`; stage times in `build/metrics/`; `--fractures`: the fracture check alone, `--strict`, `--record`, `--all` 11a's exit check, a CI step), `bench.py` (the ladder, the rungs' one list; importable for remote results), `timed.py` (a timing run: the timing lock exclusive, checks hold it shared; pinned to the big cores; `bench.py` and `remote.py bench` lock too), `check-determinism.py` (headless), `perturb-script.py` (a script's shots moved a few cm, by seed: a run's neighbours; `s5-neighbours.py` runs S5's 108), `catalogue-shots.py` (the catalogue's contact sheets), `ref-frames.py` (reference clips beside them), `size.py` (the core in tokens, `--all` every area), `coop.py` (agent-driven co-op: launch one sandbox window per player, its own Xvfb when there is no display, send them requests, step or take turns, screenshots side by side, the scenarios; `python3 tools/coop.py help`), `remote.py` (Windows test machines: setup / build / test / bench / shot / run / info on potato-pc, cross-built at a commit; shots go through a scheduled task in the logged-on session; `quiet`: test-box mode until the next restart, `--status`, `--undo`) |
 | `cmake/windows-clangcl-xwin.cmake` | the cross toolchain: Windows x64 binaries built here with clang-cl and lld-link against the MSVC CRT and SDK that xwin splats (`tools/remote.py setup`) |
 | `lab/gpu/` | the GPU lab: research for milestone 11's arithmetic decision (float dialect or block-scaled integers), outside the engine, its build and its CI; read only for GPU work (`lab/gpu/README.md`). `lab.py` generates the kernels on Windows, builds, runs E11 and the toy (`toy/DESIGN.md`, `toy/NOTES.md`) and checks hashes, locally or over ssh; results per machine in `results/`, the record in `docs/research/m11-gpu-lab.md` |
-| `bench/hashes.json`, `bench/timings/` | the ladder's baseline (`tools/bench.py`): hashes and counts, the same on every machine; timings per machine (`<machine>.json`: `spark-d683` the dev box, `laptop` the old i7-10870H, `potato-pc` the low-end i5-4670) |
+| `bench/hashes.json`, `bench/timings/` | the ladder's baseline (`tools/bench.py`): hashes and counts, the same on every machine; timings per machine (`<machine>.json`: `spark-d683` the dev box, `laptop` the old i7-10870H, `potato-pc` the floor machine, docs/goals.md) |
 | `scripts/` | replay scripts of commands for the sandbox and `lpf_bench --script` (`tick[:peer] tool origin dir`, `tick drive vehicle throttle brake steer handbrake`, `tick walk rig forward strafe turn crouch`, `tick reach rig limb active x y z`, `tick grab rig limb`, `tick impact origin dir radius energy [impulse]`; the full list in `scenes/script.h`) |
-| `docs/` | goals (the north star, the kinds of game the engine serves, the feel), the outcome catalogue (`catalogue.md`: the contract, every outcome with its test or contact sheet in `catalogue/`), references (clips to aspire to; links only), feasibility, architecture, determinism rules, materials catalog, roadmap, perf log, multiplayer research (milestone 7's decisions; evidence in `docs/research/`) |
+| `docs/` | the docs, by question below ("Where to find what"); `docs/catalogue/` holds the catalogue's contact sheets |
+
+## Where to find what
+
+| you want | read |
+|---|---|
+| what the engine is for: the owner's aims, the floor machine, the games it serves, the feel | `docs/goals.md` |
+| what must keep working (the contract) | `docs/catalogue.md`; `lpf_test --contract` |
+| what must stay deterministic, and how CI checks it | `docs/determinism-rules.md` ("How it is checked": the CI's legs) |
+| how a subsystem works now, and a tunable's value | `docs/architecture.md`, by subsystem; the defaults are `lpDefaultWorldDef` (`src/world.c`) |
+| what is next, what is open, what the owner must decide | `docs/roadmap.md` ("Order", "Open questions for the owner", the milestones) |
+| why lockstep, why integers on the GPU, and the gates before Box3D goes | `docs/multiplayer-research.md` |
+| why fracture is exact, its bounds and constants | `docs/research/m11a-exact-fracture.md` |
+| a material's properties and starting values | `docs/materials.md` |
+| how fast it is, how timings are taken, what a change cost | `bench/timings/<machine>.json`; `docs/perf-log.md` |
+| clips to aspire to | `docs/references.md` |
+| Box3D's patches and known issues | `extern/box3d/PATCHES.md` |
+| the history of a decision | `git log`; archived docs at tag `docs-archive-2026-11` |
 
 ## Commands (bash; run from the repo root)
 
@@ -94,18 +111,18 @@ python3 tools/coop.py test                               # the co-op scenarios i
 build/gcc-release/bin/lpf_bench --scene town --period 3 --ticks 600 --twin warm:200 --repair motion,warm,sleep
 python lab/gpu/lab.py run --machine win-laptop --quick   # the GPU lab (after lab.py gen and lab.py build); remote HOST for the Spark
 build/gcc-release/bin/sandbox --scene town               # on a desktop
-python3 tools/remote.py test potato-pc                    # lpf_test on the low-end Windows PC, cross-built at HEAD (-c REV)
+python3 tools/remote.py test potato-pc                    # lpf_test on the floor machine (Windows), cross-built at HEAD (-c REV)
 python3 tools/remote.py bench potato-pc --workers 1,2,4 --repeat 3   # its ladder, compared here (--update: bench/timings/potato-pc.json)
 python3 tools/remote.py shot potato-pc --scene town      # a sandbox screenshot taken there
 python3 tools/remote.py quiet potato-pc                   # test-box mode until it restarts (--status, --undo)
 xvfb-run -a -s "-screen 0 1920x1080x24" build/gcc-release/bin/sandbox --scene lumber --script scripts/lumber_demo.txt --frames 120 --screenshot build/shots/x.png --hide-ui
 ```
 
-Visual checks: run the sandbox with `--frames N --screenshot path --hide-ui` (optionally `--camera x,y,z,yawDeg,pitchDeg`)
-and look at the PNG; on the Spark, under `xvfb-run` as above (Mesa's llvmpipe; the Spark has no desktop). The Linux
-presets build the sandbox when the X11/GL -dev packages are there (on the Spark since 2026-11-28); without them CMake
-warns, naming what is missing, and skips it (after installing them run `cmake --preset <name>` again). Multiplayer checks:
-`python3 tools/coop.py launch`, then drive each player's window by its requests
+Visual checks: run the sandbox with `--frames N --screenshot path --hide-ui` (optionally
+`--camera x,y,z,yawDeg,pitchDeg`) and look at the PNG; on the Spark, under `xvfb-run` as above (Mesa's llvmpipe; the
+Spark has no desktop). The Linux presets build the sandbox when the X11/GL -dev packages are there (on the Spark);
+without them CMake warns, naming what is missing, and skips it (after installing them run `cmake --preset <name>`
+again). Multiplayer checks: `python3 tools/coop.py launch`, then drive each player's window by its requests
 (`coop.py help` says how the sandbox plays), step the shared clock, and read `coop.py shot` and `coop.py all state`;
 several agents can each play one player with `coop.py turn pK N`.
 
@@ -117,8 +134,8 @@ several agents can each play one player with `coop.py turn pK N`.
   own order, no side effects inside one call's arguments or one initializer, `lpFloatToInt` for unbounded
   conversions, pure parallel jobs, nothing reads the camera or the clock. A refactor that is meant to be
   behaviour-preserving must keep the `lpf_bench` hashes identical, the stress solver's too (`tools/check.py` checks
-  them). The `determinism` CI (GitHub Actions, 14 legs, on every push to `sandbox`, `master`, `m*-wip`) checks
-  every OS, CPU and compiler; read a run with `gh run list` / `gh run view`.
+  them). The `determinism` CI (GitHub Actions; its legs and branches in docs/determinism-rules.md, "How it is
+  checked") checks every OS, CPU and compiler; read a run with `gh run list` / `gh run view`.
 - Performance: every per-step cap is a count, never a time budget. Log before and after numbers in docs/perf-log.md.
 - Stress solver changes: the oracle tests (`lpf_test stress TestKeepLocalHit`, `TestDriftSmallStructures`,
   `TestKeepBreach`, `TestKeepHole`) check every judgement on a reduced system against an exact solve.
