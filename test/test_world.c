@@ -934,19 +934,40 @@ static int TestCommandReferences( void )
 	return 0;
 }
 
-// An object spawned by command from a template is the object lpCreateObject makes from the same def at that tick
+// The render mesh of the piece of the object `userId` (one piece), into mesh; its vertex count (-1: none)
+static int MeshOf( const lpWorld* world, uint32_t userId, lpVertex* mesh )
+{
+	for ( int i = 0; i < lpWorld_GetPieceCapacity( world ); ++i )
+	{
+		lpPieceInfo info = lpWorld_GetPieceInfo( world, i );
+		if ( info.body >= 0 && info.userId == userId )
+		{
+			return lpWorld_BuildPieceMesh( world, i, mesh, lpWorld_GetMaxPieceVertices() );
+		}
+	}
+	return -1;
+}
+
+// An object spawned by command from a template is the object lpCreateObject makes from the same def at that tick: the
+// same piece (its render mesh, which reads every face's loop) and the same world after. A box with a corner cut off, so
+// its vertex count is odd and the copy's arrays fall at offsets that need their rounding (lpShape_Clone).
 static int TestTemplateSpawn( void )
 {
-	lpVec3 points[8];
-	for ( int i = 0; i < 8; ++i )
+	lpVec3 points[7];
+	for ( int i = 0; i < 7; ++i )
 	{
 		points[i] = (lpVec3){ i & 1 ? 0.3f : -0.3f, i & 2 ? 0.25f : -0.25f, i & 4 ? 0.4f : -0.4f };
 	}
 	lpPartDef part = lpDefaultPartDef();
 	part.points = points;
-	part.pointCount = 8;
+	part.pointCount = 7;
 	part.material = lp_wood;
 	lpObjectDef crate = ObjectDef( &part, 1, false );
+	crate.userId = 77;
+	lpVertex* meshes[2] = { malloc( sizeof( lpVertex ) * (size_t)lpWorld_GetMaxPieceVertices() ),
+							malloc( sizeof( lpVertex ) * (size_t)lpWorld_GetMaxPieceVertices() ) };
+	int counts[2] = { 0 };
+	ENSURE( meshes[0] != NULL && meshes[1] != NULL );
 	crate.transform.p = (lpPos){ 0.5f, 6.0f, 0.5f };
 	crate.linearVelocity = (lpVec3){ 0.0f, -8.0f, 1.0f };
 	crate.angularVelocity = (lpVec3){ 1.0f, 2.0f, 0.5f };
@@ -977,11 +998,17 @@ static int TestTemplateSpawn( void )
 			ENSURE( lpWorld_Submit( s.world, &spawn ) );
 			points[0].x = -0.3f;
 		}
-		Run( &s, 60 );
+		Run( &s, 1 );
+		counts[run] = MeshOf( s.world, crate.userId, meshes[run] );
+		Run( &s, 59 );
 		hashes[run] = lpWorld_Hash( s.world );
 		DestroySim( &s );
 	}
+	ENSURE( counts[0] > 0 && counts[1] == counts[0] );
+	ENSURE( memcmp( meshes[0], meshes[1], sizeof( lpVertex ) * (size_t)counts[0] ) == 0 );
 	ENSURE( hashes[0] == hashes[1] );
+	free( meshes[0] );
+	free( meshes[1] );
 	return 0;
 }
 
