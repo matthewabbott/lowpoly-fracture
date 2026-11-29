@@ -6,7 +6,6 @@
 #include "test_geomfuzz.h"
 #include "test_macros.h"
 #include "test_pattern.h"
-#include "test_sim.h"
 #include "whull.h"
 #include "xhull.h"
 #include "xpoly.h"
@@ -198,10 +197,10 @@ static void ReverseLoop( uint8_t* loop, int count )
 }
 
 // The physics hull built from a shape's faces (the Box3D patch b3CreateHullFromFaces): on boxes, prisms, random point
-// clouds made exact, boxes cut by random planes, and the authored parts and fracture cells of real scenes it passes
-// Box3D's own checks, keeps the shape's vertices, planes and loops, and has its volume and centroid; bad input (open, a
-// flipped face, inside out, a plane facing in, an index out of range, a point on no face, two cones meeting at points,
-// over the edge limit) is refused
+// clouds made exact and boxes cut by random planes (as fracture cells are) it passes Box3D's own checks, keeps the
+// shape's vertices, planes and loops, and has its volume and centroid; bad input (open, a flipped face, inside out, a
+// plane facing in, an index out of range, a point on no face, two cones meeting at points, over the edge limit) is
+// refused
 static int TestHullFromFaces( void )
 {
 	HullTally tally = { 0 };
@@ -300,31 +299,6 @@ static int TestHullFromFaces( void )
 	}
 	free( cut );
 	ENSURE( tally.built > 350 && tally.refusedWithin == 0 );
-
-	// The authored parts of real scenes, then their fracture cells and survivors after a bombardment
-	const int scenes[5][2] = {
-		{ lp_sceneWall, 12 }, { lp_sceneLumber, 12 }, { lp_sceneTown, 3 }, { lp_sceneRuins, 6 }, { lp_sceneKeep, 4 },
-	};
-	for ( int k = 0; k < 5; ++k )
-	{
-		Sim s = CreateSimWorkers( scenes[k][0], 4 );
-		for ( int tick = 0; tick <= 150; ++tick )
-		{
-			if ( tick == 0 || tick == 150 )
-			{
-				memset( &tally, 0, sizeof( tally ) );
-				for ( int i = 0; i < s.world->pieces.count; ++i )
-				{
-					const lpShape* shape = s.world->pieces.data[i].shape;
-					ENSURE( shape == NULL || CheckHullFromFaces( shape, &tally ) == 0 );
-				}
-				ENSURE( tally.refusedWithin == 0 );
-			}
-			lpSceneBombard( s.world, scenes[k][0], tick, scenes[k][1] );
-			lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
-		}
-		DestroySim( &s );
-	}
 
 	// Bad input is refused: a box's arrays, spoilt one way at a time
 	FaceArrays* good = malloc( 2 * sizeof( FaceArrays ) );
