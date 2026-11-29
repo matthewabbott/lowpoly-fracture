@@ -796,16 +796,6 @@ float lpGeom_RoundToFloat( lpI128 x, lpI128 w )
 	return lpRoundToFloat( &x, &w, lpI128_ToDouble( x ) / lpI128_ToDouble( w ) );
 }
 
-lpVec3 lpIVertex_RoundToFloat( const lpIVertex* v )
-{
-	double dw = lpI128_ToDouble( v->w );
-	lpVec3 r;
-	r.x = lpRoundToFloat( &v->x, &v->w, lpI128_ToDouble( v->x ) / dw );
-	r.y = lpRoundToFloat( &v->y, &v->w, lpI128_ToDouble( v->y ) / dw );
-	r.z = lpRoundToFloat( &v->z, &v->w, lpI128_ToDouble( v->z ) / dw );
-	return r;
-}
-
 lpVec3 lpIVertex_RoundToFloatFrom( const lpIVertex* v, const double ratio[3] )
 {
 	LP_ASSERT( lpIsRatioOf( v, ratio ) );

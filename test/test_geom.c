@@ -1233,12 +1233,13 @@ static int TestCanonicalRounding( void )
 				ENSURE( CheckGridRounding( *c[k], v.w, &q ) == 0 );
 			}
 		}
-		lpVec3 f = lpIVertex_RoundToFloat( &v );
-		ENSURE( f.x == lpGeom_RoundToFloat( v.x, v.w ) && f.z == lpGeom_RoundToFloat( v.z, v.w ) );
+		double ratio[3] = { lpGeom_Ratio( v.x, v.w ), lpGeom_Ratio( v.y, v.w ), lpGeom_Ratio( v.z, v.w ) };
+		lpVec3 f = lpIVertex_RoundToFloatFrom( &v, ratio );
+		ENSURE( f.x == lpGeom_RoundToFloat( v.x, v.w ) && f.y == lpGeom_RoundToFloat( v.y, v.w ) &&
+				f.z == lpGeom_RoundToFloat( v.z, v.w ) );
 
 		// The side from the ratios (lpIVertex_ClassifyFrom and LP_SIDE_SLACK, geom.h's inline filter) is the exact
 		// side: on the vertex's own planes, and on planes a few offset units from it, where the filter's slack decides
-		double ratio[3] = { lpGeom_Ratio( v.x, v.w ), lpGeom_Ratio( v.y, v.w ), lpGeom_Ratio( v.z, v.w ) };
 		for ( int k = 0; k < 3; ++k )
 		{
 			lpDPlane doubles = lpIPlane_ToDouble( planes + k );

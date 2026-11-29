@@ -272,11 +272,11 @@ static inline int lpIVertex_ClassifyFrom( const lpIVertex* vertex, const double 
 	return lpIVertex_Classify( vertex, plane );
 }
 
-// A vertex's coordinates rounded, as lpGeom_RoundToGrid and lpGeom_RoundToFloat round each (w converted once)
+// A vertex's coordinates rounded, as lpGeom_RoundToGrid rounds each (w converted once)
 void lpIVertex_RoundToGrid( const lpIVertex* v, int64_t out[3] );
-lpVec3 lpIVertex_RoundToFloat( const lpIVertex* v );
 
 // The same for a caller that has the estimates: ratio[i] = lpGeom_Ratio of coordinate i and w, bit for bit (asserted;
-// an lpXPoly keeps them for each vertex: xpoly.h's approx). The same answers, without the conversions and divisions.
+// an lpXPoly keeps them for each vertex: xpoly.h's approx). The same answers, without the conversions and divisions;
+// and to floats, as lpGeom_RoundToFloat rounds each.
 void lpIVertex_RoundToGridFrom( const lpIVertex* v, const double ratio[3], int64_t out[3] );
 lpVec3 lpIVertex_RoundToFloatFrom( const lpIVertex* v, const double ratio[3] );

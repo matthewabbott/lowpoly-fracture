@@ -147,7 +147,7 @@ lpXBuild lpXPoly_FromPlanes( const lpIPlane* planes, const uint8_t* materials, c
 // A box from six snapped planes (lpIPlane_MakeSnapped), each through the grid point nearest its face's centre in metres
 lpXBuild lpXPoly_MakeBox( lpVec3 halfExtents, lpTransform transform, uint8_t material, lpXPoly* out, lpXWork* work );
 
-// Each vertex rounded to the float nearest it, in metres (lpIVertex_RoundToFloat)
+// Each vertex rounded to the float nearest it, in metres (lpIVertex_RoundToFloatFrom)
 void lpXPoly_Round( const lpXPoly* poly, lpVec3* rounded );
 
 // Volume (m^3) and centroid (metres) in doubles from the rounded vertices (the deterministic thresholds' mass)
