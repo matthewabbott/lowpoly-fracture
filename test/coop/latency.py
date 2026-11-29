@@ -19,8 +19,8 @@ def run(coop):
     # ticks), however long a loaded machine takes; how fast is not this scenario's to say
     start = p0.state()['tick']
     p0.ask('run')
-    coop.until(lambda: p0.state()['tick'], lambda tick: tick >= start + 60, 'the session should run on past tick %d' % start,
-               seconds=60.0)
+    coop.until(lambda: p0.state()['tick'], lambda tick: tick >= start + 60,
+               'the session should run on past tick %d' % start, seconds=60.0)
     p0.ask('pause')
     closed = p0.state()['session']['closed']
     for p in s.players:

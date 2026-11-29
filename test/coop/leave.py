@@ -10,5 +10,6 @@ def run(coop):
     reply = p0.ask('step 30', ok=False)
     coop.check(reply.get('error') == 'stopped' and reply.get('report') == 'peer 2 left',
                'the host should stop because peer 2 left: %s' % reply)
-    b = coop.until(lambda: p1.state()['session'], lambda b: b['state'] != 'running', 'p1 should be told the session stopped')
+    b = coop.until(lambda: p1.state()['session'], lambda b: b['state'] != 'running',
+                   'p1 should be told the session stopped')
     coop.check(b['state'] == 'stopped' and b['report'] == 'peer 2 left', 'p1 should be told peer 2 left: %s' % b)
