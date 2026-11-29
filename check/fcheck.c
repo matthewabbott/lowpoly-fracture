@@ -1279,7 +1279,19 @@ void lpFractureCheck_Hull( lpFractureCheck* check, const lpShape* cell, const lp
 	}
 	lpHullReport r;
 	lpPhysHull_Measure( hull, cell, &r );
-	check->hullsInvalid += lpPhys_IsValidHull( hull ) ? 0 : 1;
+	double off = fabs( (double)r.volume - (double)cell->volume ) / (double)cell->volume;
+	// A hull from the cell's faces is the cell: within a hull's edges, each plane within LP_HULL_WELD_PLANE of its own
+	// vertices, convex and holding the cell to 20 um, the cell's volume to a thousandth; the distances measured in
+	// floats, so each with two float steps at the cell's farthest coordinate
+	lpAABB b = cell->bounds;
+	float reach = lpMaxFloat( lpMaxFloat( lpMaxFloat( fabsf( b.lowerBound.x ), fabsf( b.upperBound.x ) ),
+										  lpMaxFloat( fabsf( b.lowerBound.y ), fabsf( b.upperBound.y ) ) ),
+							  lpMaxFloat( fabsf( b.lowerBound.z ), fabsf( b.upperBound.z ) ) );
+	float rounding = 2.0f * FLT_EPSILON * lpMaxFloat( reach, 1.0f );
+	bool notCell = path == lp_hullPathFaces &&
+				   ( r.edgeCount > LP_PHYS_MAX_HULL_EDGES || r.offPlane > LP_HULL_WELD_PLANE + rounding ||
+					 r.outside >= 2e-5f + rounding || r.cut >= 2e-5f + rounding || off >= 1e-3 );
+	check->hullsInvalid += lpPhys_IsValidHull( hull ) && notCell == false ? 0 : 1;
 	check->hullsFaces += path == lp_hullPathFaces ? 1 : 0;
 	check->hullsWelded += path == lp_hullPathFaces && welded ? 1 : 0;
 	if ( path == lp_hullPathReduced )
@@ -1291,7 +1303,6 @@ void lpFractureCheck_Hull( lpFractureCheck* check, const lpShape* cell, const lp
 	check->hullMaxOffPlane = lpMaxD( check->hullMaxOffPlane, (double)r.offPlane );
 	check->hullMaxOutside = lpMaxD( check->hullMaxOutside, (double)r.outside );
 	check->hullMaxCut = lpMaxD( check->hullMaxCut, (double)r.cut );
-	double off = fabs( (double)r.volume - (double)cell->volume ) / (double)cell->volume;
 	check->hullMaxVolumeOff = lpMaxD( check->hullMaxVolumeOff, off );
 }
 

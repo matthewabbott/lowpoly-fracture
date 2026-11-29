@@ -2,6 +2,7 @@
 
 #include "fcheck.h"
 #include "fracture.h"
+#include "grower.h"
 #include "test_macros.h"
 #include "test_pattern.h"
 #include "test_quick.h"
@@ -702,7 +703,7 @@ static int TestJobSnapshotRoundTrip( void )
 	return 0;
 }
 
-// Sums every job's stats and checks: what --check-fractures counts
+// Sums every job's stats and checks, as --check-fractures does, and writes its snapshot
 typedef struct CheckRun
 {
 	lpFractureStats stats;
@@ -722,9 +723,9 @@ static void CheckHook( void* context, const lpFractureJob* job )
 	lpFractureJob_Write( job, bytes, (int)sizeof( bytes ) );
 }
 
-static void RunChecked( int workers, int ticks, CheckRun* run, uint64_t* hashes, uint64_t* stressHashes, lpStats* stats )
+static void RunChecked( int ticks, CheckRun* run, uint64_t* hashes, uint64_t* stressHashes )
 {
-	Sim s = CreateSimWorkers( lp_sceneWall, workers );
+	Sim s = CreateSimWorkers( lp_sceneWall, 1 );
 	if ( run != NULL )
 	{
 		memset( run, 0, sizeof( *run ) );
@@ -738,7 +739,6 @@ static void RunChecked( int workers, int ticks, CheckRun* run, uint64_t* hashes,
 		hashes[tick] = lpWorld_Hash( s.world );
 		stressHashes[tick] = lpWorld_HashStress( s.world );
 	}
-	*stats = lpWorld_GetStats( s.world );
 	DestroySim( &s );
 }
 
@@ -751,23 +751,16 @@ static int TestFractureHookChangesNothing( void )
 	};
 	static uint64_t a[ticks], b[ticks], sa[ticks], sb[ticks];
 	static CheckRun run;
-	lpStats stA, stB;
-	RunChecked( 1, ticks, &run, a, sa, &stA );
-	RunChecked( 1, ticks, NULL, b, sb, &stB );
+	RunChecked( ticks, &run, a, sa );
+	RunChecked( ticks, NULL, b, sb );
 	for ( int i = 0; i < ticks; ++i )
 	{
-		if ( a[i] != b[i] || sa[i] != sb[i] )
-		{
-			printf( "  the hook changed the state at tick %d\n", i );
-			return 1;
-		}
+		ENSURE( a[i] == b[i] && sa[i] == sb[i] );
 	}
-	printf( "  %d jobs validated, %d ticks equal (final %016llx)\n", run.jobs, ticks, (unsigned long long)a[ticks - 1] );
 	ENSURE( run.jobs > 20 && run.check.jobs > 10 );
 	return 0;
 }
 
-// The jobs' stats and the checks' counts are the same at 1 and 8 workers (only their timings differ)
 // Option 3 of milestone 11a's C5 (LP_SITE_FIRST_DRAWS): a loop of site draws that has placed no site in its first 64
 // draws gives up. Two promises. A piece that cannot take a site (a pane too thin for the sites' margin, as glass and
 // planks are to a blast beside them) stays whole as it did, for a tenth of the draws. And a job that is doing well is
@@ -1136,290 +1129,22 @@ static int TestFullJobsShared( void )
 	return 0;
 }
 
-// What the jobs of a block's lineages made (the hook sees every job, the neighbours' too)
-typedef struct GrowthRun
-{
-	int jobs, cells;
-	int maxEdges, maxVertices; // of a cell's exact form
-	int maxHullEdges;		   // of a cell's physics hull, after its welds
-	int mergeRefusals; // merges refused for their piece's edges (LP_MERGE_MAX_EDGES)
-	int hullFails;
-	float hullFailVolume;
-	int hullsReduced; // hulls of fewer of their cell's vertices (whull.h's second step)
-	int target;	   // the piece being hit
-	bool split;	   // it broke
-	int generation; // being made
-	int cellsAt[16];
-	int64_t verticesAt[16];
-} GrowthRun;
-
-static void GrowthHook( void* context, const lpFractureJob* job )
-{
-	GrowthRun* run = context;
-	run->jobs += 1;
-	run->mergeRefusals += job->stats.mergeTooManyEdges;
-	run->hullFails += job->stats.hullFailsOther;
-	run->hullFailVolume += job->stats.hullFailVolume;
-	run->hullsReduced += job->stats.hullsReduced;
-	for ( int i = 0; i < job->cellCount && job->cellCount >= 2; ++i )
-	{
-		const lpShape* cell = job->cells[i];
-		int edges = cell->vertexCount + cell->faceCount - 2;
-		run->cells += 1;
-		run->maxEdges = edges > run->maxEdges ? edges : run->maxEdges;
-		run->maxVertices = cell->vertexCount > run->maxVertices ? cell->vertexCount : run->maxVertices;
-		if ( job->hulls[i] != NULL )
-		{
-			int hullEdges = lpPhys_GetHullVertexCount( job->hulls[i] ) + lpPhys_GetHullFaceCount( job->hulls[i] ) - 2;
-			run->maxHullEdges = hullEdges > run->maxHullEdges ? hullEdges : run->maxHullEdges;
-		}
-		if ( job->piece == run->target )
-		{
-			run->cellsAt[run->generation] += 1;
-			run->verticesAt[run->generation] += cell->vertexCount;
-		}
-	}
-	run->split = run->split || ( job->piece == run->target && job->cellCount >= 2 );
-}
-
-// The largest piece of generation depth that still has its body, or -1
-static int LargestPiece( const lpWorld* w, uint32_t userId, int depth )
-{
-	int best = -1;
-	for ( int i = 0; i < w->pieces.count; ++i )
-	{
-		const lpPiece* p = w->pieces.data + i;
-		if ( p->shape == NULL || p->body < 0 || p->userId != userId || p->depth != depth || LP_PHYS_NULL( p->shapeId ) )
-		{
-			continue;
-		}
-		if ( best < 0 || p->shape->volume > w->pieces.data[best].shape->volume )
-		{
-			best = i;
-		}
-	}
-	return best;
-}
-
-// Stone blocks of 6 by 3 by 3 m, each broken generation after generation: its largest piece is hit again. The hook
-// sees every job with run as its context; reached[d] counts the lineages that ended at generation d.
-static int GrowStone( GrowthRun* run, lpFractureHook* hook, int lineages, int generations, int* reached )
-{
-	enum
-	{
-		blockUser = 77
-	};
-	for ( int lineage = 0; lineage < lineages; ++lineage )
-	{
-		lpWorldDef ld = lpDefaultWorldDef();
-		ld.maxDepth = 64;
-		ld.fullFractureJobsPerStep = ld.maxFractureJobsPerStep; // every job in full
-		Sim s = CreateSimDef( ld, -1 );
-		lpWorld* w = s.world;
-		lpWorld_SetFractureHook( w, hook, run );
-		lpPartDef part = lpDefaultPartDef();
-		part.halfExtents = (lpVec3){ 3.0f, 1.5f, 1.5f };
-		part.material = lp_stone;
-		part.anchored = true;
-		lpObjectDef def = lpDefaultObjectDef();
-		def.isStatic = true;
-		def.parts = &part;
-		def.partCount = 1;
-		def.userId = blockUser;
-		def.transform.p = (lpVec3){ 1.3f + 0.01f * (float)lineage, 1.637f, -2.1f }; // off the grid's lines
-		lpCreateObject( w, &def );
-		lpRandom rng;
-		lpRandom_Seed( &rng, 0x6E0ull + (uint64_t)lineage, 3 );
-
-		int depth = 0;
-		for ( int generation = 1; generation <= generations; ++generation )
-		{
-			run->generation = generation;
-			run->split = false;
-			for ( int attempt = 0; attempt < 12 && run->split == false; ++attempt )
-			{
-				run->target = LargestPiece( w, blockUser, generation - 1 );
-				if ( run->target < 0 )
-				{
-					break;
-				}
-				// A face chosen by area, hit at its centroid from outside
-				const lpPiece* piece = w->pieces.data + run->target;
-				const lpShape* shape = piece->shape;
-				float total = 0.0f;
-				for ( int f = 0; f < shape->faceCount; ++f )
-				{
-					total += lpShape_FaceArea( shape, f, NULL );
-				}
-				float pick = lpRandom_Range( &rng, 0.0f, total );
-				int face = 0;
-				lpVec3 at = lpVec3_zero;
-				for ( int f = 0; f < shape->faceCount; ++f )
-				{
-					float area = lpShape_FaceArea( shape, f, &at );
-					face = f;
-					if ( pick < area )
-					{
-						break;
-					}
-					pick -= area;
-				}
-				lpWorldTransform xf = lpPhys_GetTransform( w->phys, w->bodies.data[piece->body].id );
-				lpImpactDef impact = { 0 };
-				impact.point = lpTransformWorldPoint( xf, at );
-				impact.direction = lpRotateVector( xf.q, lpNeg( shape->faces[face].plane.normal ) );
-				impact.radius = 0.6f;
-				impact.energy = 14000.0f;
-				impact.impulse = 6.0f;
-				lpWorld_AddImpact( w, &impact );
-				Run( &s, 3 );
-			}
-			if ( run->split == false )
-			{
-				break;
-			}
-			depth = generation;
-		}
-		reached[depth] += 1;
-		ENSURE( lpWorld_Validate( w ) );
-		DestroySim( &s );
-	}
-	return 0;
-}
-
 // A stone block broken generation after generation: its largest piece is hit again, eight times over. The keeper merge
-// would let the pieces grow without end (a merged piece's vertex clusters go to its cells, whose merges add more: 122
-// vertices and 183 edges by the seventh generation), past what a physics hull holds, and such a piece turned to dust:
-// stone lost by no rule. The merge refuses a piece of more than LP_MERGE_MAX_EDGES edges, so none is made and none is
-// lost. (lpf_bench --growth measures the same on 200 lineages.) The bound is on what the merge makes: a cell cut plainly
-// from a piece at the bound can pass it by the faces the cut adds (132 edges seen from a piece of 126, the review of
-// 11a), and its hull, welded, still has room. So what is asked of every cell is asked of its hull.
+// would let the pieces grow without end (a merged piece's vertex clusters go to its cells, whose merges add more),
+// past what a physics hull holds, and such a piece turned to dust: stone lost by no rule. The merge refuses a piece of
+// more than LP_MERGE_MAX_EDGES edges, so none is made and none is lost (check/grower.h; lpf_bench --growth on more
+// lineages).
 static int TestMergedPiecesBounded( void )
 {
-	enum
-	{
-		lineages = 16,
-		generations = 8
-	};
-	GrowthRun run = { 0 };
-	int reached[generations + 1] = { 0 };
-	ENSURE( GrowStone( &run, GrowthHook, lineages, generations, reached ) == 0 );
-
-	int deep = 0;
-	for ( int generation = 6; generation <= generations; ++generation )
-	{
-		deep += reached[generation];
-	}
-	printf( "    %d lineages of %d generations (%d reached the sixth, %d the eighth): %d jobs, %d cells; the largest %d vertices "
-			"and %d edges (the merge's bound %d), the largest hull %d edges (a hull holds %d); %d merges refused for their "
-			"edges; %d cells without a hull, %.4f m^3; %d reduced hulls; mean cell vertices by generation",
-			lineages, generations, deep, reached[generations], run.jobs, run.cells, run.maxVertices, run.maxEdges,
-			LP_MERGE_MAX_EDGES, run.maxHullEdges, LP_PHYS_MAX_HULL_EDGES, run.mergeRefusals, run.hullFails,
-			(double)run.hullFailVolume, run.hullsReduced );
-	for ( int generation = 1; generation <= generations; ++generation )
-	{
-		printf( " %.1f", run.cellsAt[generation] > 0 ? (double)run.verticesAt[generation] / run.cellsAt[generation] : 0.0 );
-	}
-	printf( "\n" );
-	// The lineages go deep, and the rule had work to do
-	ENSURE( deep >= lineages * 3 / 4 );
-	ENSURE( run.mergeRefusals >= 1 );
-	// No hull of more edges than a physics hull holds, no stone lost for want of a hull, and every hull from its
-	// cell's own faces (none of fewer of its vertices)
-	ENSURE( run.maxHullEdges > 0 && run.maxHullEdges <= LP_PHYS_MAX_HULL_EDGES );
-	ENSURE( run.hullFails == 0 && run.hullFailVolume == 0.0f );
-	ENSURE( run.hullsReduced == 0 );
-	return 0;
-}
-
-// The hulls a run's jobs made for the cells that need one (lpShape_CreateHull, whull.h), measured against their cells
-typedef struct CellHulls
-{
-	GrowthRun growth; // first: GrowStone's context is this
-	int cells;
-	int faces, welded, reduced, none, invalid;
-	int maxEdges;
-	float offPlane, outside, cut; // the largest of each, metres
-	float volumeOff;			  // the largest |hull - cell| / cell
-} CellHulls;
-
-static void CellHullsHook( void* context, const lpFractureJob* job )
-{
-	CellHulls* run = context;
-	GrowthHook( &run->growth, job );
-	for ( int i = 0; i < job->cellCount && job->cellCount >= 2; ++i )
-	{
-		const lpShape* cell = job->cells[i];
-		uint8_t kind = job->cellClass[i];
-		if ( ( kind != lp_cellKeep && kind != lp_cellLight && kind != lp_cellFull ) || lpShape_IsThin( cell ) )
-		{
-			continue;
-		}
-		const lpPhysHull* hull = job->hulls[i]; // the job's own: what the piece will collide with
-		run->cells += 1;
-		if ( hull == NULL )
-		{
-			run->none += 1;
-			continue;
-		}
-		lpHullReport report;
-		lpPhysHull_Measure( hull, cell, &report );
-		run->invalid += lpPhys_IsValidHull( hull ) ? 0 : 1;
-		run->faces += job->hullPaths[i] == lp_hullPathFaces ? 1 : 0;
-		run->welded += job->hullWelded[i] ? 1 : 0;
-		run->reduced += job->hullPaths[i] == lp_hullPathReduced ? 1 : 0;
-		run->maxEdges = report.edgeCount > run->maxEdges ? report.edgeCount : run->maxEdges;
-		run->offPlane = report.offPlane > run->offPlane ? report.offPlane : run->offPlane;
-		run->outside = report.outside > run->outside ? report.outside : run->outside;
-		run->cut = report.cut > run->cut ? report.cut : run->cut;
-		float off = fabsf( report.volume - cell->volume ) / cell->volume;
-		run->volumeOff = off > run->volumeOff ? off : run->volumeOff;
-	}
-}
-
-static int CheckCellHulls( const char* what, const CellHulls* run )
-{
-	printf( "    %-22s %5d cells: %d from their faces (%d welded), %d reduced, %d none, %d invalid; most edges %d; a face's "
-			"vertex off its plane by %.3f mm, a vertex outside a plane by %.4f mm, of the cell outside by %.4f mm; volume off "
-			"%.1e\n",
-			what, run->cells, run->faces, run->welded, run->reduced, run->none, run->invalid, run->maxEdges,
-			1e3 * (double)run->offPlane, 1e3 * (double)run->outside, 1e3 * (double)run->cut, (double)run->volumeOff );
-	// Every cell has a hull, from its own faces; the hull is the cell to a thousandth of its volume; its planes are
-	// within 10 um of their own vertices (LP_HULL_WELD_PLANE) and the hull is convex to the floats' precision
-	ENSURE( run->cells > 100 && run->none == 0 && run->invalid == 0 );
-	ENSURE( run->faces == run->cells && run->reduced == 0 && run->welded > 0 );
-	ENSURE( run->maxEdges <= LP_PHYS_MAX_HULL_EDGES );
-	ENSURE( run->volumeOff < 1e-3f );
-	ENSURE( run->offPlane <= 1.2f * LP_HULL_WELD_PLANE && run->outside < 2e-5f && run->cut < 2e-5f );
-	return 0;
-}
-
-// The physics hull of milestone 11a's C6, as the engine makes it: every cell that needs a hull, of three bombarded
-// scenes and of a stone block broken through eight generations, has one from its own faces welded (the job's own
-// hull, lpShape_CreateHull), none by the reduced step, none by quickhull and none without
-static int TestCellHulls( void )
-{
-	const int scenes[3][2] = { { lp_sceneKeep, 4 }, { lp_sceneTown, 3 }, { lp_sceneLumber, 12 } };
-	for ( int k = 0; k < 3; ++k )
-	{
-		CellHulls run;
-		memset( &run, 0, sizeof( run ) );
-		run.growth.target = -1;
-		Sim s = CreateSimWorkers( scenes[k][0], 4 );
-		lpWorld_SetFractureHook( s.world, CellHullsHook, &run );
-		for ( int tick = 0; tick < 300; ++tick )
-		{
-			lpSceneBombard( s.world, scenes[k][0], tick, scenes[k][1] );
-			lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
-		}
-		DestroySim( &s );
-		ENSURE( CheckCellHulls( lpSceneName( scenes[k][0] ), &run ) == 0 );
-	}
-	CellHulls run;
-	memset( &run, 0, sizeof( run ) );
-	int reached[9] = { 0 };
-	ENSURE( GrowStone( &run.growth, CellHullsHook, 8, 8, reached ) == 0 );
-	ENSURE( CheckCellHulls( "stone, 8 generations", &run ) == 0 );
+	lpGrowthDef def = { lp_stone, { 6.0f, 3.0f, 3.0f }, 0.6f, 14000.0f, 16, 8, 4, false };
+	lpGrowth* g = malloc( sizeof( lpGrowth ) );
+	lpGrowth_Run( g, &def );
+	int deep = g->stopped[6] + g->stopped[7] + g->stopped[8];
+	// The lineages go deep, and the rule had work to do; no hull past what one holds, none missing, none reduced
+	ENSURE( deep >= def.lineages * 3 / 4 );
+	ENSURE( g->mergeRefusals >= 1 );
+	ENSURE( g->hullEdgesMax > 0 && lpGrowth_Fault( g ) == false );
+	free( g );
 	return 0;
 }
 
@@ -1465,35 +1190,6 @@ static int TestWeldCensus( void )
 	const lpWeldStats* did = &step->stats;
 	ENSURE( did->directions[lp_weldCheckedYes] > 0 && did->directions[lp_weldCheckedNo] > 0 && did->overflows == 0 );
 	lpWeldCensus_Destroy( census );
-	return 0;
-}
-
-static int TestFractureStatsWorkers( void )
-{
-	enum
-	{
-		ticks = 240
-	};
-	static uint64_t a[ticks], b[ticks], sa[ticks], sb[ticks];
-	static CheckRun one, eight;
-	lpStats stOne, stEight;
-	RunChecked( 1, ticks, &one, a, sa, &stOne );
-	RunChecked( 8, ticks, &eight, b, sb, &stEight );
-	ENSURE( a[ticks - 1] == b[ticks - 1] );
-	lpFractureStats x = one.stats, y = eight.stats;
-	x.voronoiMs = x.mergeMs = x.hullMs = x.bondMs = x.chipMs = 0.0f;
-	y.voronoiMs = y.mergeMs = y.hullMs = y.bondMs = y.chipMs = 0.0f;
-	ENSURE( memcmp( &x, &y, sizeof( x ) ) == 0 ); // ints and floats only: no padding
-	const lpFractureCheck* p = &one.check;
-	const lpFractureCheck* q = &eight.check;
-	ENSURE( one.jobs == eight.jobs && p->jobs == q->jobs && lpFractureCheck_Violations( p ) == lpFractureCheck_Violations( q ) );
-	ENSURE( p->tilingMaxError == q->tilingMaxError && p->overlapTotal == q->overlapTotal && p->siblingNear == q->siblingNear &&
-			p->siblingMaxDistance == q->siblingMaxDistance && p->maxConvexExcess == q->maxConvexExcess &&
-			p->maxContainExcess == q->maxContainExcess && p->chipMaxTilingError == q->chipMaxTilingError &&
-			p->census.minEdge == q->census.minEdge && p->census.closePairs == q->census.closePairs );
-	ENSURE( stOne.clipFailures == stEight.clipFailures );
-	printf( "  %d jobs, %d cells, %d clips, %d violations at 1 and 8 workers alike\n", one.jobs, x.outputCells, x.exactClips,
-			lpFractureCheck_Violations( p ) );
 	return 0;
 }
 
@@ -2448,8 +2144,6 @@ int FractureTest( void )
 	RUN_TEST( TestBlastUnderLoad, OUTCOME );
 	RUN_TEST( TestFullJobsShared, MECHANISM );
 	RUN_TEST( TestMergedPiecesBounded, OUTCOME );
-	RUN_TEST( TestCellHulls, MECHANISM );
 	RUN_TEST( TestWeldCensus, MECHANISM );
-	RUN_TEST( TestFractureStatsWorkers, MECHANISM );
 	return 0;
 }

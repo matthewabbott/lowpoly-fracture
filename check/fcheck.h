@@ -159,7 +159,8 @@ typedef struct lpFractureCheck
 	int hullsWelded;	// of those, with vertices welded
 	int hullsReduced;	// from fewer of its vertices: expected none (tools/check-fractures.py --strict fails on one)
 	int hullsNone;		// no hull: a violation
-	int hullsInvalid;	// a hull the physics engine's validator refuses: a violation
+	int hullsInvalid;	// a hull the physics engine's validator refuses, or one from the faces that is not the cell
+						// (lpFractureCheck_Hull's bounds): a violation
 	int hullMaxEdges;
 	double hullReducedLoss;	 // m^3 the reduced hulls leave out
 	double hullMaxOffPlane;	 // a face's vertex off that face's plane, m
