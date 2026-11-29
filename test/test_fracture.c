@@ -128,26 +128,166 @@ static int TestGrainPattern( void )
 	return 0;
 }
 
+// A crack on a pane's face: an edge of a cell's face lying on it, inside the pane's outline, in the face's two
+// coordinates
+typedef struct Crack
+{
+	float a[2], b[2];
+} Crack;
+
+// The cracks of one face of a cell on the pane's face (u and v its coordinates, h the pane's half extents)
+static int FaceCracks( const lpPoly* poly, const lpFace* face, const float* h, int u, int v, Crack* cracks, int capacity )
+{
+	int n = 0;
+	for ( int k = 0; k < face->count && n < capacity; ++k )
+	{
+		const float* from = &poly->vertices[poly->indices[face->first + k]].x;
+		const float* next = &poly->vertices[poly->indices[face->first + ( k + 1 ) % face->count]].x;
+		bool outline = ( fabsf( fabsf( from[u] ) - h[u] ) < 1e-4f && fabsf( fabsf( next[u] ) - h[u] ) < 1e-4f ) ||
+					   ( fabsf( fabsf( from[v] ) - h[v] ) < 1e-4f && fabsf( fabsf( next[v] ) - h[v] ) < 1e-4f );
+		if ( outline == false )
+		{
+			cracks[n++] = (Crack){ { from[u], from[v] }, { next[u], next[v] } };
+		}
+	}
+	return n;
+}
+
+// The cracks on the face of a box pane (half extents half, about the origin) whose outward normal is +axis `normal`, of
+// the cells; returns how many (at most capacity). Each crack between two cells comes twice.
+static int PaneCracks( lpShape* const* cells, int count, lpVec3 half, int normal, Crack* cracks, int capacity )
+{
+	const float* h = &half.x;
+	int u = ( normal + 1 ) % 3, v = ( normal + 2 ) % 3, n = 0;
+	static lpPoly poly;
+	for ( int i = 0; i < count; ++i )
+	{
+		lpShape_ToPoly( cells[i], &poly );
+		for ( int f = 0; f < poly.faceCount; ++f )
+		{
+			const lpFace* face = poly.faces + f;
+			const float* faceNormal = &face->plane.normal.x;
+			if ( faceNormal[normal] > 0.9999f && fabsf( face->plane.offset - h[normal] ) < 1e-4f )
+			{
+				n += FaceCracks( &poly, face, h, u, v, cracks + n, capacity - n );
+			}
+		}
+	}
+	return n;
+}
+
+static int CompareFloats( const void* a, const void* b )
+{
+	float x = *(const float*)a, y = *(const float*)b;
+	return x < y ? -1 : ( x > y ? 1 : 0 );
+}
+
+// The distinct rays among the cracks that point back at `at`: a crack whose line passes within `near` of it gives the
+// angle about it of each of its ends farther than `near` from it (one crack through it gives two); angles within `apart`
+// radians of each other are one ray. Rays, not planes: six spokes on three lines through the point are six.
+static int CrackRays( const Crack* cracks, int count, const float point[2], float near, float apart )
+{
+	static float angles[2 * 4096];
+	int n = 0;
+	for ( int i = 0; i < count && n + 2 <= 2 * 4096; ++i )
+	{
+		const Crack* crack = cracks + i;
+		float runX = crack->b[0] - crack->a[0], runY = crack->b[1] - crack->a[1];
+		float length = sqrtf( runX * runX + runY * runY );
+		float off = fabsf( runX * ( point[1] - crack->a[1] ) - runY * ( point[0] - crack->a[0] ) );
+		if ( length < near || off > near * length )
+		{
+			continue;
+		}
+		const float* ends[2] = { crack->a, crack->b };
+		for ( int k = 0; k < 2; ++k )
+		{
+			float endX = ends[k][0] - point[0], endY = ends[k][1] - point[1];
+			if ( endX * endX + endY * endY > near * near )
+			{
+				angles[n++] = atan2f( endY, endX );
+			}
+		}
+	}
+	if ( n == 0 )
+	{
+		return 0;
+	}
+	qsort( angles, (size_t)n, sizeof( float ), CompareFloats );
+	int rays = 0;
+	for ( int i = 0; i < n; ++i )
+	{
+		float gap = i + 1 < n ? angles[i + 1] - angles[i] : angles[0] + 2.0f * LP_PI - angles[i];
+		rays += gap > apart ? 1 : 0;
+	}
+	return rays > 0 ? rays : 1;
+}
+
+// F3: glass shatters radially. On the struck face of the pane the cracks run out from the impact: at least six distinct
+// rays of crack point back at it (within a millimetre), on panes facing along each axis, struck at three points; the
+// cells tile the pane. Calibrated: a fan of six spokes on three lines through a point counts six (rays, not planes),
+// three spokes three; the pattern makes six to ten wedges and counts as many, while the impact pattern's Voronoi cells,
+// on the same panes and hits, give at most two at this tolerance (six at 5 mm), so it must fail the gauge.
 static int TestRadialPattern( void )
 {
-	lpPoly pane;
-	lpPoly_MakeBox( &pane, (lpVec3){ 1.0f, 0.8f, 0.02f }, lpTransform_identity, 0 );
-	lpFractureInput input = { 0 };
-	input.parent = &pane;
-	input.impact = (lpVec3){ 0.2f, -0.1f, 0.02f };
-	input.radius = 0.9f;
-	input.fragmentSize = 0.07f;
-	input.maxCells = 128;
-	input.pattern = lp_breakRadial;
-	input.axis = (lpVec3){ 0.0f, 0.0f, 1.0f };
-	input.seed = 5;
+	const float near = 1e-3f, apart = 0.035f; // a millimetre; two degrees
+	// The fan: six spokes from a point, each in three pieces and each piece twice (two cells share it)
+	static Crack fan[36];
+	const float at0[2] = { 0.3f, -0.2f };
+	for ( int k = 0; k < 6; ++k )
+	{
+		lpCosSin cs = lpComputeCosSin( (float)k * LP_PI / 3.0f + 0.1f );
+		for ( int j = 0; j < 3; ++j )
+		{
+			float inner = 0.1f + 0.2f * (float)j, outer = inner + 0.2f;
+			Crack spoke = { { at0[0] + inner * cs.cosine, at0[1] + inner * cs.sine },
+							{ at0[0] + outer * cs.cosine, at0[1] + outer * cs.sine } };
+			fan[6 * k + 2 * j] = spoke;
+			fan[6 * k + 2 * j + 1] = (Crack){ { spoke.b[0], spoke.b[1] }, { spoke.a[0], spoke.a[1] } };
+		}
+	}
+	ENSURE( CrackRays( fan, 36, at0, near, apart ) == 6 );
+	ENSURE( CrackRays( fan, 18, at0, near, apart ) == 3 );
 
-	lpShape* cells[LP_MAX_SITES];
-	lpPoly made;
-	int count = PatternCells( &input, cells, NULL, NULL, &made );
-	ENSURE( count >= 12 );
-	ENSURE( CheckTiling( &made, cells, count, 1e-5f ) == 0 );
-	FreeCells( cells, count );
+	int radial = 0, voronoi = 0;
+	for ( int run = 0; run < 18; ++run )
+	{
+		int pattern = run / 9, normal = ( run / 3 ) % 3, hit = run % 3;
+		lpVec3 half = { 0.0f, 0.0f, 0.0f };
+		float* h = &half.x;
+		int u = ( normal + 1 ) % 3, v = ( normal + 2 ) % 3;
+		h[normal] = 0.02f;
+		h[u] = 1.0f;
+		h[v] = 0.8f;
+		lpPoly pane;
+		lpPoly_MakeBox( &pane, half, lpTransform_identity, 0 );
+		lpFractureInput input = { 0 };
+		input.parent = &pane;
+		float* struck = &input.impact.x;
+		struck[normal] = 0.02f;
+		struck[u] = 0.2f - 0.35f * (float)hit;
+		struck[v] = -0.1f + 0.3f * (float)hit;
+		input.radius = 0.9f;
+		input.fragmentSize = 0.07f;
+		input.maxCells = 128;
+		input.pattern = pattern == 0 ? lp_breakRadial : lp_breakImpact;
+		float* axis = &input.axis.x;
+		axis[normal] = 1.0f;
+		input.seed = 5 + (uint64_t)( 3 * normal + hit );
+		lpShape* cells[LP_MAX_SITES];
+		lpPoly made;
+		int count = PatternCells( &input, cells, NULL, NULL, &made );
+		ENSURE( count >= 2 );
+		ENSURE( CheckTiling( &made, cells, count, 1e-5f ) == 0 );
+		static Crack cracks[4096];
+		int n = PaneCracks( cells, count, half, normal, cracks, 4096 );
+		const float atFace[2] = { struck[u], struck[v] };
+		int rays = CrackRays( cracks, n, atFace, near, apart );
+		radial += pattern == 0 && rays >= 6 ? 1 : 0;
+		voronoi += pattern == 1 && rays >= 6 ? 1 : 0;
+		FreeCells( cells, count );
+	}
+	ENSURE( radial == 9 && voronoi == 0 );
 	return 0;
 }
 
