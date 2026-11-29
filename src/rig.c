@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
-// Rigs: bodies that stand and walk on limbs.
+// Rigs: bodies that stand and walk on limbs (lpf.h says what a rig is).
 //
-// A rig makes no physics. Its limbs are chains of motorised hinge links from the torso outward, made by the game; the
-// rig only steers their servos (targets and a feedforward speed). A link's inner end is on the body the link before it
-// turns, and its hinge angle turns the outer end's frame about the inner end's z. A piece's body frame never changes,
-// so the chain's kinematics (the end frames, composed with the measured angles) hold through splits and joint rebuilds.
+// The rig only steers its limbs' servos (targets and a feedforward speed). A link's inner end is on the body the link
+// before it turns, and its hinge angle turns the outer end's frame about the inner end's z. A piece's body frame never
+// changes, so the chain's kinematics (the end frames, composed with the measured angles) hold through splits and joint
+// rebuilds.
 //
 // Each step, after the supply update and before the servos are driven (lpStepRigs):
 // - capability: which links of each limb are still on in a chain from the torso, the weakest servo's share of its

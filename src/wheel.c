@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: MIT
-// Vehicles: bodies on wheels.
+// Vehicles: bodies on wheels (lpf.h says what a wheel does as a link).
 //
-// A wheel is a link (link.c) with no joint: end 0 on the piece at its mount, end 1 on nothing. So it follows its piece
-// through splits and fractures, takes blast damage, strains under its own load and tears off a chip, like any link;
-// when it breaks it comes off as a wheel object at the start of the next step. A vehicle holds its controls and its
-// wheels' links, never a body: a chassis cut in two keeps on each half the wheels mounted there.
+// A wheel is a link (link.c) with no joint: end 0 on the piece at its mount, end 1 on nothing. One that breaks comes off
+// as a wheel object at the start of the next step. A vehicle holds its controls and its wheels' links, never a body.
 //
 // Each step, before the physics step:
 // - steering turns toward the control at a limited rate;
@@ -273,14 +271,20 @@ static bool lpWheelAccept( int piece, float fraction, void* context )
 	return piece < 0 || skip->world->pieces.data[piece].body != skip->chassis;
 }
 
+// Where the tyre rolls, world (the chassis turned by q), steered
+static lpVec3 lpWheelHeading( const lpVehicle* v, const lpWheel* wh, lpQuat q )
+{
+	lpCosSin steer = lpComputeCosSin( wh->steer );
+	lpVec3 left = lpCross( v->up, v->forward );
+	return lpRotateVector( q, lpSub( lpMulSV( steer.cosine, v->forward ), lpMulSV( steer.sine, left ) ) );
+}
+
 // Casts the tyre from the mount (the hub at full compression) down to full droop
 static void lpCastWheel( lpWorld* w, lpWheel* wh, int chassis, lpWorldTransform xf )
 {
 	const lpVehicle* v = w->vehicles.data + wh->vehicle;
 	const lpLink* l = w->links.data + wh->link;
-	lpCosSin steer = lpComputeCosSin( wh->steer );
-	lpVec3 left = lpCross( v->up, v->forward );
-	lpVec3 heading = lpRotateVector( xf.q, lpSub( lpMulSV( steer.cosine, v->forward ), lpMulSV( steer.sine, left ) ) );
+	lpVec3 heading = lpWheelHeading( v, wh, xf.q );
 	lpVec3 down = lpRotateVector( xf.q, lpNeg( v->up ) );
 
 	// A disc in the tyre's plane: rim points (one straight down) wrapped in half the width
@@ -435,9 +439,7 @@ static void lpSolveTyres( lpWorld* w, int bodyIndex, const lpBodyWheel* list, in
 		lpApplyImpulse( &v, &omega, invMass, invI, wh->r, lpMulSV( timeStep, wh->suspension ) );
 
 		// Along and across the tyre, in the ground's plane
-		lpCosSin steer = lpComputeCosSin( wh->steer );
-		lpVec3 left = lpCross( vehicle->up, vehicle->forward );
-		lpVec3 heading = lpRotateVector( xf.q, lpSub( lpMulSV( steer.cosine, vehicle->forward ), lpMulSV( steer.sine, left ) ) );
+		lpVec3 heading = lpWheelHeading( vehicle, wh, xf.q );
 		lpVec3 along = lpSub( heading, lpMulSV( lpDot( heading, n ), n ) );
 		float length = lpLength( along );
 		wh->dirF = length > 1e-4f ? lpMulSV( 1.0f / length, along ) : lpVec3_zero;

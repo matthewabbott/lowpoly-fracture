@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: MIT
-// Supply: which pieces the sources of each channel reach.
+// Supply: which pieces the sources of each channel reach (lpf.h, lpPartSystem, says what carries what).
 //
-// A part carries channels, feeds some of them (a source) and may need others fed first (lpPartSystem). A bond between
-// two pieces that both carry a channel carries it, and so does a link that carries it between two pieces that do. The
-// pieces a channel's carriers connect form a group; the group's supply is the sum of its sources' shares (each a
+// The pieces a channel's carriers connect form a group; the group's supply is the sum of its sources' shares (each a
 // share of its object's sources of that channel, by volume), capped at 1. A source feeds in proportion to how well
 // what it needs is fed: needs are on lower channels than sources, so the channels are settled in order, 0 to 7.
 //
@@ -11,11 +9,9 @@
 // carrier freed or made), at most once per step, in piece index order. Integer groups and a fixed summation order: it
 // does not depend on anything but the simulation state.
 //
-// Pools: a source part may hold one (lpPartSystem.pool). Each update measures the carrier volume its lowest channel's
-// group reaches; when that drops, a leak opens in proportion to the share lost (a severed leg, chips shot out of a
-// line; a fracture that keeps every cell loses nothing), draining that share of the pool per second and closing over
-// the part's seal time. A source feeds fully while its pool holds 30% or more, then less. Draining happens before the
-// update each step; a pool that crosses a sixteenth of its capacity asks for one.
+// Pools (lpPartSystem.pool): each update measures the carrier volume a pool's lowest channel's group reaches, and a
+// drop opens a leak (a fracture that keeps every cell loses nothing). Draining happens before the update each step; a
+// pool that crosses a sixteenth of its capacity asks for one.
 
 #include "world.h"
 
@@ -52,12 +48,13 @@ static float lpSourceFeed( const lpWorld* w, const lpPiece* p )
 	return feed;
 }
 
-// The k-th neighbour of a carrier over what carries a channel both share: its bonds, then its links (-1: none there)
-static int lpCarrierNeighbour( const lpWorld* w, int pi, int k )
+// The k-th neighbour of a carrier over what carries one of `channels` both share: its bonds, then its links (-1: none
+// there)
+static int lpCarrierNeighbour( const lpWorld* w, int pi, int k, uint8_t channels )
 {
 	const lpPiece* p = w->pieces.data + pi;
 	int other = -1;
-	uint8_t carried = p->carries;
+	uint8_t carried = p->carries & channels;
 	if ( k < p->bonds.count )
 	{
 		const lpBond* bond = w->bonds.data + p->bonds.data[k];
@@ -88,7 +85,7 @@ static void lpCarrierSearch( const lpWorld* w, int* queue, int tail, int* dist, 
 		const lpPiece* p = w->pieces.data + pi;
 		for ( int k = 0; k < p->bonds.count + p->links.count; ++k )
 		{
-			int other = lpCarrierNeighbour( w, pi, k );
+			int other = lpCarrierNeighbour( w, pi, k, 0xFF );
 			if ( other >= 0 && dist[other] < 0 )
 			{
 				dist[other] = dist[pi] + 1;
@@ -329,29 +326,12 @@ void lpUpdateSupply( lpWorld* w )
 					strength += lpSourceFeed( w, p );
 					pooled = pooled || p->pool != 0;
 				}
-				for ( int k = 0; k < p->bonds.count; ++k )
+				for ( int k = 0; k < p->bonds.count + p->links.count; ++k )
 				{
-					const lpBond* bond = w->bonds.data + p->bonds.data[k];
-					int other = lpBondOther( bond, pi );
-					lpPiece* q = w->pieces.data + other;
-					if ( ( q->carries & bit ) && q->mark != stamp )
+					int other = lpCarrierNeighbour( w, pi, k, bit );
+					if ( other >= 0 && w->pieces.data[other].mark != stamp )
 					{
-						q->mark = stamp;
-						queue[tail++] = other;
-					}
-				}
-				for ( int k = 0; k < p->links.count; ++k )
-				{
-					const lpLink* l = w->links.data + p->links.data[k];
-					int other = l->ends[0].piece == pi ? l->ends[1].piece : l->ends[0].piece;
-					if ( ( l->def.carries & bit ) == 0 || other < 0 )
-					{
-						continue;
-					}
-					lpPiece* q = w->pieces.data + other;
-					if ( ( q->carries & bit ) && q->mark != stamp )
-					{
-						q->mark = stamp;
+						w->pieces.data[other].mark = stamp;
 						queue[tail++] = other;
 					}
 				}
