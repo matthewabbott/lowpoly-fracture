@@ -13,12 +13,6 @@
 
 // ---- snapshots ----
 
-static uint64_t lpChecksum( const uint8_t* data, int size )
-{
-	return lpMix64( lpHashBytes( LP_HASH_INIT, data, (size_t)size ) );
-}
-
-
 typedef struct lpReader
 {
 	const uint8_t* data;
@@ -114,7 +108,7 @@ bool lpFractureJob_Read( lpFractureJob* job, const uint8_t* bytes, int size )
 	{
 		stored |= (uint64_t)bytes[size - 8 + k] << ( 8 * k );
 	}
-	if ( stored != lpChecksum( bytes, size - 8 ) )
+	if ( stored != lpMix64( lpHashBytes( LP_HASH_INIT, bytes, (size_t)( size - 8 ) ) ) ) // the checksum Write puts
 	{
 		return false;
 	}
