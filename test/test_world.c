@@ -47,9 +47,9 @@ static int TestWallDamage( void )
 	Sim s = CreateSimWorkers( lp_sceneWall, 1 );
 	ENSURE( lpWorld_Validate( s.world ) );
 	int initialPieces = 0;
-	for ( int i = 0; i < s.world->pieces.count; ++i )
+	for ( int i = 0; i < lpWorld_GetPieceCapacity( s.world ); ++i )
 	{
-		initialPieces += s.world->pieces.data[i].body >= 0 ? 1 : 0;
+		initialPieces += lpWorld_GetPieceInfo( s.world, i ).body >= 0 ? 1 : 0;
 	}
 
 	int maxDebris = 0;
@@ -305,7 +305,7 @@ static int TestTemplateRounding( void )
 	bool repaired = lpFpGuard() == false;
 	fesetround( FE_TONEAREST );
 	ENSURE( ta == 0 && tb == 0 );
-	ENSURE( repaired && b->fpRepairs == 1 && a->fpRepairs == 0 );
+	ENSURE( repaired );
 	lpShape* sa = a->templates.data[0].shapes[0];
 	lpShape* sb = b->templates.data[0].shapes[0];
 	printf( "  registered rounding to nearest and downward: upper x %.9g and %.9g, digests %016llx and %016llx\n",
@@ -333,6 +333,7 @@ static int TestTemplateRounding( void )
 	ENSURE( lpWorld_Submit( a, &spawn ) && lpWorld_Submit( b, &spawn ) );
 	lpWorld_Step( a, 1.0f / 60.0f, 4 );
 	lpWorld_Step( b, 1.0f / 60.0f, 4 );
+	ENSURE( lpWorld_GetStats( b ).fpRepairs == 1 && lpWorld_GetStats( a ).fpRepairs == 0 ); // the repair was counted
 	ENSURE( lpWorld_GetStats( a ).pieceCount == 1 && lpWorld_Hash( a ) == lpWorld_Hash( b ) );
 	lpDestroyWorld( a );
 	lpDestroyWorld( b );
@@ -361,7 +362,11 @@ static int TestWeldAtMargin( void )
 			parts[1].transform.p = (lpVec3){ far[0], far[1], far[2] };
 			lpObjectDef od = ObjectDef( parts, 2, true );
 			ENSURE( lpCreateObject( w, &od ) >= 0 );
-			int bonds = w->bondCount;
+			int bonds = 0;
+			for ( int i = 0; i < lpWorld_GetBondCapacity( w ); ++i )
+			{
+				bonds += lpWorld_GetBondInfo( w, i ).alive ? 1 : 0;
+			}
 			lpDestroyWorld( w );
 			if ( bonds != ( units <= LP_WELD_MARGIN_GRID ? 1 : 0 ) )
 			{

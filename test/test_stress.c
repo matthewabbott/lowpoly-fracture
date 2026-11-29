@@ -534,11 +534,11 @@ static int TestScenesSettle( void )
 	{
 		Sim s = CreateSim( scene );
 		lpStats loaded = lpWorld_GetStats( s.world );
-		int solving = 0;
-		for ( int i = 0; i < s.world->bodies.count; ++i )
+		int solving = 0; // structures still solving or straining (lpBodyInfo.unsettled)
+		for ( int i = 0; i < lpWorld_GetBodyCapacity( s.world ); ++i )
 		{
-			const lpBody* b = s.world->bodies.data + i;
-			solving += b->alive && b->kind == lp_kindStructure && ( b->solving || b->unsettled ) ? 1 : 0;
+			lpBodyInfo b = lpWorld_GetBodyInfo( s.world, i );
+			solving += b.alive && b.kind == lp_kindStructure && b.unsettled ? 1 : 0;
 		}
 		Run( &s, 1 );
 		lpStats first = lpWorld_GetStats( s.world );
