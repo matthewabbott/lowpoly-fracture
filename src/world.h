@@ -291,6 +291,10 @@ typedef struct lpLinkMove
 	int cell; // the cell that holds the anchor
 } lpLinkMove;
 
+// A piece's load changed by more than this share of its own weight, since the last sample or (region solves, the drift
+// guard) since what its structure's last judgement solved for, is a change the next solve takes in (stress.c)
+#define LP_STRESS_CHANGE_SHARE 0.02f
+
 typedef struct lpPiece
 {
 	lpShape* shape;	  // body frame; NULL for a free slot

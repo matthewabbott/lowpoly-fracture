@@ -1522,8 +1522,9 @@ static int TestStressCone( void )
 }
 
 // The drift guard: a load that crept away from what its structure's last judgement solved for, by less than the
-// threshold at each look but past it in all, is a change: when the structure solves again (a joint breaks at its far
-// end), the region takes in that piece too. Below the threshold it is left alone.
+// threshold (LP_STRESS_CHANGE_SHARE of the piece's weight) at each look but past it in all, is a change: when the
+// structure solves again (a joint breaks at its far end), the region takes in that piece too. Below the threshold it
+// is left alone.
 static int TestStressDriftGuard( void )
 {
 	for ( int run = 0; run < 2; ++run )
@@ -1542,8 +1543,9 @@ static int TestStressDriftGuard( void )
 		ENSURE( far >= 0 && near >= 0 && body->solving == false );
 		lpPiece* p = s.world->pieces.data + far;
 		float weight = p->shape->volume * lpMaterial( s.world, p->material )->density * lpLength( s.world->def.gravity );
-		// What the last judgement solved for differs from the load now by 3% of the piece's weight (drift), or by 1%
-		p->acceptedLoad.f.y = p->stressLoad.f.y + ( run == 0 ? 0.03f : 0.01f ) * weight;
+		// What the last judgement solved for differs from the load now by half as much again as the threshold (drift), or
+		// by half of it
+		p->acceptedLoad.f.y = p->stressLoad.f.y + ( run == 0 ? 1.5f : 0.5f ) * LP_STRESS_CHANGE_SHARE * weight;
 		uint32_t accepted = p->accepted;
 		const lpPiece* n = s.world->pieces.data + near;
 		lpBreakBond( s.world, n->bonds.data[n->bonds.count - 1] );
@@ -1554,7 +1556,8 @@ static int TestStressDriftGuard( void )
 		}
 		ENSURE( body->solving == false );
 		bool seeded = p->accepted != accepted;
-		printf( "  drift of %s of its weight: %s\n", run == 0 ? "3%" : "1%", seeded ? "a change, solved" : "not a change" );
+		printf( "  drift of %s the threshold: %s\n", run == 0 ? "1.5 times" : "half",
+				seeded ? "a change, solved" : "not a change" );
 		ENSURE( seeded == ( run == 0 ) );
 		ENSURE( run == 1 || SameVec6( p->acceptedLoad, p->stressLoad ) );
 		DestroySim( &s );

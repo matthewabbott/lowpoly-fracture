@@ -172,8 +172,8 @@ static void lpComputeRelief( lpWorld* w, lpBody* body, lpVec3 gravity )
 // (rubble on a floor, a stone on a plank, a cart on a bridge), and what hangs on it by links, into each piece's
 // stressLoad. Sampled when a solve starts and kept, so the solve can continue across steps while the contacts jitter.
 // Returns how much the loads changed (forces, and torques over each piece's size), relative to the structure's own
-// weight; a piece whose load changed by more than 2% of its own weight is stamped. With region solves a change also
-// counts from the load the last judgement solved for (the drift guard).
+// weight; a piece whose load changed by more than LP_STRESS_CHANGE_SHARE of its own weight is stamped. With region
+// solves a change also counts from the load the last judgement solved for (the drift guard).
 static float lpSampleLoads( lpWorld* w, int bodyIndex )
 {
 	lpBody* body = w->bodies.data + bodyIndex;
@@ -248,7 +248,7 @@ static float lpSampleLoads( lpWorld* w, int bodyIndex )
 								  lpLength( lpSub( p->stressLoad.t, p->acceptedLoad.t ) ) / size
 							: 0.0f;
 		change += lpMaxFloat( moved, drift );
-		float limit = 0.02f * p->shape->volume * lpMaterial( w, p->material )->density * g;
+		float limit = LP_STRESS_CHANGE_SHARE * p->shape->volume * lpMaterial( w, p->material )->density * g;
 		if ( moved > limit || drift > limit )
 		{
 			lpTouchPiece( w, pi );
