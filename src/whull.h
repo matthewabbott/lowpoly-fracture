@@ -29,6 +29,7 @@
 #include "poly.h"
 #include "xhull.h"
 
+// LP_HULL_WELD is 0.1 mm: the render mesh's LP_FACET_WELD (facet.h), a fiftieth of Box3D's linear slop (5 mm).
 #define LP_HULL_WELD 1e-4f		   // metres: loop edges shorter than this are welded
 #define LP_HULL_WELD_REACH 3.0f	   // weld widths: the farthest a vertex may be from the one that stands for it
 #define LP_HULL_WELD_PLANE 1e-5f   // metres: and the farthest it may be from the planes of the faces that vertex is on

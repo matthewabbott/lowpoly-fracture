@@ -130,8 +130,9 @@ several agents can each play one player with `coop.py turn pK N`.
   own order, no side effects inside one call's arguments or one initializer, `lpFloatToInt` for unbounded
   conversions, pure parallel jobs, nothing reads the camera or the clock. A refactor that is meant to be
   behaviour-preserving must keep the `lpf_bench` hashes identical, the stress solver's too (`tools/check.py` checks
-  them). The `determinism` CI (GitHub Actions; its legs and branches in docs/determinism-rules.md, "How it is
-  checked") checks every OS, CPU and compiler; read a run with `gh run list` / `gh run view`.
+  them). The `determinism` CI (GitHub Actions, on every push to `sandbox`, `master` and `m*-wip`; its legs in
+  docs/determinism-rules.md, "How it is checked") checks every OS, CPU and compiler; read a run with `gh run list` /
+  `gh run view`.
 - Performance: every per-step cap is a count, never a time budget. Log before and after numbers in docs/perf-log.md.
 - Stress solver changes: the oracle tests (`lpf_test stress TestKeepLocalHit`, `TestDriftSmallStructures`,
   `TestKeepBreach`, `TestKeepHole`) check every judgement on a reduced system against an exact solve.
