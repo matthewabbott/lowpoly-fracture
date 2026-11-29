@@ -1519,6 +1519,44 @@ static int TestPushSpeedCap( void )
 	return 0;
 }
 
+// With one fracture job a step (lpWorldDef.maxFractureJobsPerStep), an impact over three stone blocks breaks the
+// nearest first, though it is the last part (the blocks are made far first, so their order is not their distance), and
+// the other two wait
+static int TestNearestFracturesFirst( void )
+{
+	lpWorldDef ld = lpDefaultWorldDef();
+	ld.maxFractureJobsPerStep = 1;
+	Sim s = CreateSimDef( ld, -1 );
+	lpPartDef parts[3];
+	for ( int i = 0; i < 3; ++i )
+	{
+		parts[i] = lpDefaultPartDef();
+		parts[i].halfExtents = (lpVec3){ 0.4f, 0.4f, 0.4f };
+		parts[i].transform.p = (lpVec3){ 2.0f - 1.0f * (float)i, 0.4f, 0.0f }; // x 2, 1, 0
+		parts[i].material = lp_stone;
+		parts[i].anchored = true;
+	}
+	lpObjectDef def = ObjectDef( parts, 3, true );
+	def.userId = 7;
+	lpCreateObject( s.world, &def );
+	lpImpactDef im = { .point = { -0.4f, 0.4f, 0.0f }, .direction = { 1.0f, 0.0f, 0.0f }, .radius = 3.5f,
+					   .energy = 2000000.0f }; // enough to break all three in one step
+	lpWorld_AddImpact( s.world, &im );
+	Run( &s, 1 );
+	int pieces[3] = { 0 };
+	for ( int i = 0; i < lpWorld_GetPieceCapacity( s.world ); ++i )
+	{
+		lpPieceInfo info = lpWorld_GetPieceInfo( s.world, i );
+		pieces[info.part % 3] += info.body >= 0 && info.userId == 7 ? 1 : 0;
+	}
+	printf( "  pieces of the blocks at 2, 1 and 0 m: %d, %d, %d; %d jobs wait\n", pieces[0], pieces[1], pieces[2],
+			lpWorld_GetStats( s.world ).deferredJobs );
+	ENSURE( pieces[2] > 1 && pieces[1] == 1 && pieces[0] == 1 );
+	ENSURE( lpWorld_GetStats( s.world ).deferredJobs == 2 ); // the rest wait for the next step
+	DestroySim( &s );
+	return 0;
+}
+
 // How far one step's queries reach: an impact or a flask's blast asking for 10 m acts within maxImpactRadius, the
 // block past it is untouched, bit for bit; a collision hit asking for 10 m is the hit at the cap, bit for bit; and a
 // command's ray finds a wall 200 m away but not one 300 m away (past
@@ -1966,6 +2004,7 @@ int WorldTest( void )
 	RUN_TEST( TestWorldTables, MECHANISM );
 	RUN_TEST( TestQueryBounds, MECHANISM );
 	RUN_TEST( TestPushSpeedCap, MECHANISM );
+	RUN_TEST( TestNearestFracturesFirst, MECHANISM );
 	RUN_TEST( TestScriptRoundTrip, MECHANISM );
 	RUN_TEST( TestScriptReplay, DETERMINISM );
 	RUN_TEST( TestInspection, MECHANISM );
