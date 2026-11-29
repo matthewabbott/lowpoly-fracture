@@ -55,23 +55,10 @@ static void lpPrepareFractureJob( lpWorld* w, lpFractureJob* job, int pieceIndex
 	job->piece = pieceIndex;
 	job->underLoad = underLoad;
 	job->leftWhole = false;
-	job->localImpact = localImpact;
 	job->impact = *impact;
-	job->center = piece->shape->centroid;
-	lpShape_ToPoly( piece->shape, &job->poly );
-	// The exact form beside it (the poly's faces and vertices are the shape's, in order): every piece has one
-	LP_ASSERT( piece->shape->planes != NULL );
-	memcpy( job->grain, piece->grain, sizeof( job->grain ) );
-	memcpy( job->planes, piece->shape->planes, sizeof( lpIPlane ) * (size_t)piece->shape->faceCount );
-	memcpy( job->triples, piece->shape->triples, 3 * (size_t)piece->shape->vertexCount );
-	for ( int f = 0; f < job->poly.faceCount; ++f )
-	{
-		if ( job->poly.faces[f].tag >= 0 )
-		{
-			job->poly.faces[f].tag = LP_TAG_CUT; // cut faces of an earlier fracture
-		}
-	}
-	lpPoly_Translate( &job->poly, lpNeg( job->center ) );
+	lpFractureInput* input = &job->input;
+	memset( input, 0, sizeof( *input ) );
+	lpFractureJob_SetPiece( job, piece->shape, piece->grain, localImpact ); // the frame, the impact in it, the grid
 	job->particleVolume = lpParticleVolume( w, piece->material );
 	job->ghostVolume = lpGhostVolume( w, piece->material );
 	job->lightVolume = lpLightVolume( w, piece->material );
@@ -81,20 +68,14 @@ static void lpPrepareFractureJob( lpWorld* w, lpFractureJob* job, int pieceIndex
 	job->bondCount = 0;
 	memset( &job->stats, 0, sizeof( job->stats ) );
 
-	lpFractureInput* input = &job->input;
-	memset( input, 0, sizeof( *input ) );
-	input->parent = &job->poly;
-	input->impact = lpSub( localImpact, job->center );
 	input->radius = breakRadius;
 	input->fragmentSize = fragment;
 	input->maxCells = m->maxCells;
 	input->plateSize = m->plateSize * w->def.fragmentScale;
 	input->courseHeight = m->courseHeight * w->def.fragmentScale;
 	input->brickLength = m->brickLength * w->def.fragmentScale;
-	input->gridOrigin = lpNeg( job->center ); // the object frame's origin, in the job frame
-	// The masonry plan comes from the impact alone, so every piece it refractures follows it: its point in the grid's
-	// frame (the body frame), the radius it damages bonds out to, and a seed from its own fields
-	input->gridImpact = localImpact;
+	// The masonry plan comes from the impact alone (its point set with the piece): the radius it damages bonds out to,
+	// and a seed from its own fields
 	input->outerRadius = impact->radius;
 	uint32_t bits[5];
 	memcpy( bits + 0, &impact->point.x, sizeof( float ) );

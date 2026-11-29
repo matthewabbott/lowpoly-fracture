@@ -2,7 +2,7 @@
 // The pattern stage of a fracture job on a polyhedron of the test's own. The engine has one fracture path (fracture.h:
 // exact, from a piece's exact shape), so a test that wants the cells of a pattern makes the job a piece would give:
 // the parent made exact as an authored part of its corners is, the cut in a frame at its centroid as impact.c sets it
-// up, and the cells out in the parent's own frame.
+// up (lpFractureJob_SetPiece, both), and the cells out in the parent's own frame.
 #pragma once
 
 #include "fcheck.h"
@@ -40,32 +40,20 @@ static inline lpFractureJob* PatternJob( const lpFractureInput* input, lpPoly* m
 	{
 		return NULL;
 	}
-	lpFractureJob* job = lpFractureJob_Create();
-	job->center = shape->centroid;
-	lpShape_ToPoly( shape, &job->poly );
 	if ( made != NULL )
 	{
-		*made = job->poly;
+		lpShape_ToPoly( shape, made );
 	}
-	memcpy( job->planes, shape->planes, sizeof( lpIPlane ) * (size_t)shape->faceCount );
-	memcpy( job->triples, shape->triples, 3 * (size_t)shape->vertexCount );
-	lpShape_Destroy( shape );
 	int32_t g[3] = { 1, 0, 0 };
 	if ( lpLengthSquared( input->axis ) > 0.0f )
 	{
 		lpGeom_SnapAxis( lpNormalize( input->axis ), g );
 	}
-	for ( int i = 0; i < 3; ++i )
-	{
-		job->grain[i] = (int8_t)g[i];
-	}
-	lpPoly_Translate( &job->poly, lpNeg( job->center ) );
-	job->localImpact = input->impact;
+	const int8_t grain[3] = { (int8_t)g[0], (int8_t)g[1], (int8_t)g[2] };
+	lpFractureJob* job = lpFractureJob_Create();
 	job->input = *input;
-	job->input.parent = &job->poly;
-	job->input.impact = lpSub( input->impact, job->center );
-	job->input.gridOrigin = lpNeg( job->center );
-	job->input.gridImpact = input->impact;
+	lpFractureJob_SetPiece( job, shape, grain, input->impact ); // as impact.c sets a piece's job up
+	lpShape_Destroy( shape );
 	return job;
 }
 

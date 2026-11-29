@@ -780,6 +780,32 @@ bool lpFracture_HasCheapForm( int pattern, bool snap )
 	return snap == false && ( pattern == lp_breakImpact || pattern == lp_breakGrain );
 }
 
+void lpFractureJob_SetPiece( lpFractureJob* job, const lpShape* shape, const int8_t grain[3], lpVec3 localImpact )
+{
+	// The exact form beside the poly (its faces and vertices are the shape's, in order): every piece has one
+	LP_ASSERT( shape->planes != NULL );
+	job->localImpact = localImpact;
+	job->center = shape->centroid;
+	lpShape_ToPoly( shape, &job->poly );
+	memcpy( job->grain, grain, sizeof( job->grain ) );
+	memcpy( job->planes, shape->planes, sizeof( lpIPlane ) * (size_t)shape->faceCount );
+	memcpy( job->triples, shape->triples, 3 * (size_t)shape->vertexCount );
+	for ( int f = 0; f < job->poly.faceCount; ++f )
+	{
+		if ( job->poly.faces[f].tag >= 0 )
+		{
+			job->poly.faces[f].tag = LP_TAG_CUT; // cut faces of an earlier fracture
+		}
+	}
+	lpPoly_Translate( &job->poly, lpNeg( job->center ) );
+	job->input.parent = &job->poly;
+	job->input.impact = lpSub( localImpact, job->center );
+	job->input.gridOrigin = lpNeg( job->center ); // the object frame's origin, in the job frame
+	// The masonry plan comes from the impact alone, so every piece it refractures follows it: its point in the grid's
+	// frame (the body frame)
+	job->input.gridImpact = localImpact;
+}
+
 bool lpFracture_CellEjected( const lpFractureJob* job, const lpShape* cell, int site )
 {
 	if ( site == LP_SITE_LOOSE )

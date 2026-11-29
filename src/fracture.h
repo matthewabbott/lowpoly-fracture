@@ -238,6 +238,12 @@ void lpFractureWork_Destroy( lpFractureWork* work );
 void lpFracture_RunJob( lpFractureJob* job );
 void lpFracture_RunJobIn( lpFractureJob* job, lpFractureWork* work );
 
+// A job's piece, world-free: its exact shape copied into the job's frame (at the shape's centroid; faces cut by an
+// earlier fracture tagged LP_TAG_CUT), its grain, and the impact, in the piece's body frame, moved into the job's
+// frame with the masonry grid's origin and the plan's point (the input's other fields are the caller's). impact.c
+// sets a piece's job up with it, and the tests a polyhedron's (test_pattern.h).
+void lpFractureJob_SetPiece( lpFractureJob* job, const lpShape* shape, const int8_t grain[3], lpVec3 localImpact );
+
 // The job's pattern alone, as lpFracture_RunJob runs it: the cells in the body frame and their sites; returns the
 // count. *xcells (or NULL) gets a Voronoi pattern's exact cells, inside work, or NULL for another pattern.
 struct lpXPoly;
