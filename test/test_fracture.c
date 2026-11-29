@@ -735,10 +735,27 @@ static int TestFractureHookChangesNothing( void )
 	return 0;
 }
 
+// No two of the sites closer than `apart`
+static bool SitesApart( const lpVec3* sites, int count, float apart )
+{
+	for ( int i = 0; i < count; ++i )
+	{
+		for ( int k = i + 1; k < count; ++k )
+		{
+			if ( lpDistanceSquared( sites[i], sites[k] ) < apart * apart )
+			{
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
 // A loop of site draws that places no site in its first LP_SITE_FIRST_DRAWS draws gives up. A piece that cannot take a
 // site (a pane too thin for the sites' margin) stays whole for a tenth of the draws; where no loop gives up, the draws
 // and the sites are the same to the bit. The margin itself shrinks with a thin piece (lpGenerateImpactSites): a plank
-// thinner than the sites' spacing still takes sites, all of them well inside it.
+// thinner than the sites' spacing still takes sites, all of them well inside it. And no two sites of a pattern lie
+// closer than half the fragment size, whichever loop placed them (each keeps a spacing from all the sites before it).
 static int TestSiteDrawsGiveUp( void )
 {
 	// The pane: 2 m by 1 m and 4 cm thick, tilted, struck on its face
@@ -805,12 +822,14 @@ static int TestSiteDrawsGiveUp( void )
 			same = same && memcmp( with, without, sizeof( lpVec3 ) * (size_t)countWith ) == 0;
 			// where no loop gave up nothing may differ
 			ENSURE( b[1] > 0 || same );
+			ENSURE( SitesApart( with, countWith, 0.5f * input.fragmentSize ) );
 		}
 	}
 	ENSURE( sites > 8 * jobs );
 
 	// A plank 2 cm thick, far thinner than the sites' spacing, struck on its face: the margin that keeps sites off the
 	// surface shrinks with the piece, so it still takes sites, every one inside it by a good part of its half thickness
+	// and none closer to another than half the fragment size
 	lpPoly plank;
 	lpPoly_MakeBox( &plank, (lpVec3){ 1.0f, 0.5f, 0.01f }, lpTransform_identity, 0 );
 	int planks = 0, taken = 0;
@@ -828,6 +847,7 @@ static int TestSiteDrawsGiveUp( void )
 		int count = lpFracture_VoronoiSites( &input, with, NULL );
 		planks += 1;
 		taken += count >= 2 ? 1 : 0;
+		ENSURE( SitesApart( with, count, 0.5f * input.fragmentSize ) );
 		for ( int i = 0; i < count; ++i )
 		{
 			for ( int f = 0; f < plank.faceCount; ++f )
