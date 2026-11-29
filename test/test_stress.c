@@ -72,10 +72,41 @@ static int TestCantileverRoot( void )
 	return 0;
 }
 
-// Knock out a wedge of more than half the ring from the tower's second and third courses, like a felling cut. The
-// part above has its centre of mass past the remaining support, so the dry joints on the far side open and it
-// topples toward the cut instead of standing or crumbling straight down.
-static int TowerWedge( int workers, int maxStressWork, float* drift, uint64_t* hash, int* peakWork )
+// A felling cut in the tower: the pieces of the courses between lo and hi (m up the tower) within halfWidth (radians)
+// either side of facing (0 toward +z, the camera) are freed of their bonds and removed
+typedef struct TowerCut
+{
+	float facing, halfWidth, lo, hi;
+} TowerCut;
+
+static const TowerCut lp_towerCut = { 0.0f, 1.95f, 1.4f, 4.2f }; // over half the ring of the second and third courses
+
+// Where the courses above a cut are: the volume-weighted centre of the stone pieces from their parts, wherever they
+// went (a fragment keeps the part it came from)
+static lpVec3 UpperCentroid( const lpWorld* w, const bool* upper )
+{
+	lpVec3 sum = lpVec3_zero;
+	float total = 0.0f;
+	for ( int i = 0; i < lpWorld_GetPieceCapacity( w ); ++i )
+	{
+		lpPieceInfo info = lpWorld_GetPieceInfo( w, i );
+		lpWorldTransform xf;
+		if ( info.body >= 0 && info.material == lp_stone && info.part >= 0 && info.part < 256 && upper[info.part] &&
+			 lpWorld_GetBodyTransform( w, info.body, &xf ) )
+		{
+			sum = lpMulAdd( sum, info.volume, lpToVec3( lpTransformWorldPoint( xf, info.centroid ) ) );
+			total += info.volume;
+		}
+	}
+	return total > 0.0f ? lpMulSV( 1.0f / total, sum ) : lpVec3_zero;
+}
+
+// Knock out a wedge of more than half the ring from the tower, like a felling cut. The part above has its centre of
+// mass past the remaining support, so the dry joints on the far side open and it topples toward the cut instead of
+// standing or crumbling straight down. How far the courses above the cut went toward it (toward, m, signed) and down
+// (drop, m), from just after the wedge is gone to 8 s later.
+static int TowerWedge( int workers, int maxStressWork, TowerCut cut, float* toward, float* drop, uint64_t* hash,
+					   int* peakWork )
 {
 	lpWorldDef ld = lpDefaultWorldDef();
 	ld.workerCount = workers;
@@ -85,7 +116,6 @@ static int TowerWedge( int workers, int maxStressWork, float* drift, uint64_t* h
 	}
 	Sim s = CreateSimDef( ld, lp_sceneTower );
 	Run( &s, 2 );
-	lpVec3 start = MaterialCentroid( s.world, lp_stone );
 
 	// Free the wedge's pieces from their bonds; they split off as debris and are then removed
 	lpBody* tower = NULL;
@@ -100,13 +130,18 @@ static int TowerWedge( int workers, int maxStressWork, float* drift, uint64_t* h
 		}
 	}
 	ENSURE( tower != NULL );
+	lpCosSin facing = lpComputeCosSin( cut.facing );
+	bool upper[256] = { false };
 	int removed = 0;
 	for ( int k = 0; k < tower->pieces.count; ++k )
 	{
 		lpPiece* p = s.world->pieces.data + tower->pieces.data[k];
 		lpVec3 c = p->shape->centroid; // the tower's body frame is the world frame shifted to (0, 0, -8)
-		float angle = lpAtan2( c.x, c.z ); // 0 toward the camera (+z)
-		if ( c.y > 1.4f && c.y < 4.2f && lpAbsFloat( angle ) < 1.95f )
+		// The angle from the cut's middle: c turned by -facing about y
+		float angle = lpAtan2( c.x * facing.cosine - c.z * facing.sine, c.x * facing.sine + c.z * facing.cosine );
+		ENSURE( p->part >= 0 && p->part < 256 );
+		upper[p->part] = c.y > cut.hi;
+		if ( c.y > cut.lo && c.y < cut.hi && lpAbsFloat( angle ) < cut.halfWidth )
 		{
 			while ( p->bonds.count > 0 )
 			{
@@ -125,6 +160,7 @@ static int TowerWedge( int workers, int maxStressWork, float* drift, uint64_t* h
 			lpDestroyBody( s.world, i, false );
 		}
 	}
+	lpVec3 start = UpperCentroid( s.world, upper );
 
 	*peakWork = 0;
 	for ( int tick = 0; tick < 480; ++tick )
@@ -132,36 +168,46 @@ static int TowerWedge( int workers, int maxStressWork, float* drift, uint64_t* h
 		Run( &s, 1 );
 		*peakWork = s.world->stressWork > *peakWork ? s.world->stressWork : *peakWork;
 	}
-	lpVec3 end = MaterialCentroid( s.world, lp_stone );
-	*drift = sqrtf( ( end.x - start.x ) * ( end.x - start.x ) + ( end.z - start.z ) * ( end.z - start.z ) );
+	lpVec3 moved = lpSub( UpperCentroid( s.world, upper ), start );
+	*toward = moved.x * facing.sine + moved.z * facing.cosine;
+	*drop = -moved.y;
 	*hash = lpWorld_Hash( s.world );
-	printf( "  %d workers, stress work %d: removed %d blocks, stone centroid drifted %.2f m, peak work %d\n", workers,
-			maxStressWork, removed, (double)*drift, *peakWork );
+	printf( "  %d workers, stress work %d, cut at %.2f rad: removed %d blocks, the courses above went %.2f m toward the "
+			"cut and %.2f m down, peak work %d\n",
+			workers, maxStressWork, (double)cut.facing, removed, (double)*toward, (double)*drop, *peakWork );
 	DestroySim( &s );
 	return 0;
 }
 
+// The cut as it is and mirrored (facing -z): each time the courses above go over 2.5 m toward the cut and over 4 m
+// down. Nine neighbours, each removing another set of blocks and leaving the top unsupported (the cut turned by 0.15,
+// -0.2, 0.31, 0.6 and -0.6 rad, narrower or wider, a course higher, three courses deep), go 3.8 to 7.8 m toward it and
+// 6.9 to 8.3 m down; today 6.1 and 7.1, mirrored 6.3 and 6.9. A stress check that breaks nothing leaves it standing.
 static int TestTowerTopples( void )
 {
-	float drift1, drift4;
-	uint64_t hash1, hash4;
-	int work1, work4;
-	ENSURE( TowerWedge( 1, 0, &drift1, &hash1, &work1 ) == 0 );
-	ENSURE( TowerWedge( 4, 0, &drift4, &hash4, &work4 ) == 0 );
-	ENSURE( drift1 > 1.5f );
-	ENSURE( hash1 == hash4 );
+	float toward[3], drop[3];
+	uint64_t hash[3];
+	int work[3];
+	TowerCut mirrored = lp_towerCut;
+	mirrored.facing = LP_PI;
+	ENSURE( TowerWedge( 1, 0, lp_towerCut, toward + 0, drop + 0, hash + 0, work + 0 ) == 0 );
+	ENSURE( TowerWedge( 4, 0, lp_towerCut, toward + 1, drop + 1, hash + 1, work + 1 ) == 0 );
+	ENSURE( TowerWedge( 1, 0, mirrored, toward + 2, drop + 2, hash + 2, work + 2 ) == 0 );
+	ENSURE( toward[0] > 2.5f && drop[0] > 4.0f );
+	ENSURE( toward[2] > 2.5f && drop[2] > 4.0f );
+	ENSURE( hash[0] == hash[1] );
 	return 0;
 }
 
 // With a tiny work budget the solve is spread over many steps, the budget holds, and the tower still falls
 static int TestStressBudget( void )
 {
-	float drift;
+	float toward, drop;
 	uint64_t hash;
 	int peak;
 	const int budget = 3000;
-	ENSURE( TowerWedge( 1, budget, &drift, &hash, &peak ) == 0 );
-	ENSURE( drift > 1.5f );
+	ENSURE( TowerWedge( 1, budget, lp_towerCut, &toward, &drop, &hash, &peak ) == 0 );
+	ENSURE( toward > 1.5f );
 	ENSURE( peak <= budget ); // structures reserve their share before anything is built
 	return 0;
 }
