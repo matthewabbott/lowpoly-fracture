@@ -291,8 +291,11 @@ uint64_t lpFractureJob_InputDigest( const lpFractureJob* job );
 // What sees each finished job (lpWorld_SetFractureHook, world.h)
 typedef void lpFractureHook( void* context, const lpFractureJob* job );
 
+// Whether a cell leaves its piece (ejecta): a loose brick or a chip of one, or a cell with no masonry role whose
+// centroid lies inside the break radius. One rule: the classification, the under-load test and the dust count ask it.
+bool lpFracture_CellEjected( const lpFractureJob* job, const lpShape* cell, int site );
 // Stages of lpFracture_RunJob the validators (check/fcheck.h) run again: a pattern cell's fate before the merge, in the
-// body frame (ejecta inside the break radius go by volume, slivers outside it turn to dust, the rest stay);
+// body frame (ejecta go by volume, slivers that stay turn to dust, the rest stay);
 uint8_t lpFracture_ClassifyCell( const lpFractureJob* job, const lpShape* cell, int site );
 // and the chips of ghost cell `cell` while the job has `cellCount` cells (0: left whole; chips holds at most 4).
 int lpFracture_ChipGhost( const lpFractureJob* job, int cell, int cellCount, lpShape** chips, lpFractureStats* stats );

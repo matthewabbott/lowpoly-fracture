@@ -780,22 +780,32 @@ bool lpFracture_HasCheapForm( int pattern, bool snap )
 	return snap == false && ( pattern == lp_breakImpact || pattern == lp_breakGrain );
 }
 
-uint8_t lpFracture_ClassifyCell( const lpFractureJob* job, const lpShape* cell, int site )
+bool lpFracture_CellEjected( const lpFractureJob* job, const lpShape* cell, int site )
 {
-	float r2 = job->input.radius * job->input.radius;
-	float volume = cell->volume;
 	if ( site == LP_SITE_LOOSE )
 	{
-		return lpLooseClass( volume, job->particleVolume, job->ghostVolume, job->lightVolume );
+		return true;
 	}
+	if ( site == LP_SITE_KEEP || site == LP_SITE_REFRACTURE )
+	{
+		return false;
+	}
+	return lpDistanceSquared( cell->centroid, job->localImpact ) < job->input.radius * job->input.radius;
+}
+
+uint8_t lpFracture_ClassifyCell( const lpFractureJob* job, const lpShape* cell, int site )
+{
+	float volume = cell->volume;
 	if ( site == LP_SITE_KEEP || site == LP_SITE_REFRACTURE )
 	{
 		return lp_cellKeep;
 	}
-	bool ejecta = lpDistanceSquared( cell->centroid, job->localImpact ) < r2;
 	// Flying ejecta are real geometry down to the tiny particle volume; a sliver left on the piece turns to dust
-	return ejecta ? lpLooseClass( volume, job->particleVolume, job->ghostVolume, job->lightVolume )
-				  : ( volume < job->input.absorbVolume ? lp_cellPuff : lp_cellKeep );
+	if ( lpFracture_CellEjected( job, cell, site ) )
+	{
+		return lpLooseClass( volume, job->particleVolume, job->ghostVolume, job->lightVolume );
+	}
+	return volume < job->input.absorbVolume ? lp_cellPuff : lp_cellKeep;
 }
 
 int lpFracture_ChipGhost( const lpFractureJob* job, int cell, int cellCount, lpShape** chips, lpFractureStats* stats )
@@ -878,17 +888,16 @@ void lpFracture_RunJobIn( lpFractureJob* job, lpFractureWork* work )
 		job->cellClass[i] = lpFracture_ClassifyCell( job, job->cells[i], job->cellSites[i] );
 	}
 
-	// Under load, a blast that throws nothing out of the piece leaves it whole: every
-	// cell has its centroid beyond the break radius, so all would stay on the piece, merged back into one or as plates
+	// Under load, a blast that throws nothing out of the piece leaves it whole: no cell is ejected
+	// (lpFracture_CellEjected), so all would stay on the piece, merged back into one or as plates
 	// with damaged bonds between them. The merge, the hulls and the bonds are most of such a job's cost. No cells: the
 	// piece is as it was, and impact.c marks it as weakened.
 	if ( job->underLoad && lpFracture_HasCheapForm( job->input.pattern, job->input.snap ) )
 	{
-		float r2 = job->input.radius * job->input.radius;
 		bool ejects = false;
 		for ( int i = 0; i < job->cellCount && ejects == false; ++i )
 		{
-			ejects = lpDistanceSquared( job->cells[i]->centroid, job->localImpact ) < r2;
+			ejects = lpFracture_CellEjected( job, job->cells[i], job->cellSites[i] );
 		}
 		if ( ejects == false )
 		{
@@ -981,8 +990,7 @@ void lpFracture_RunJobIn( lpFractureJob* job, lpFractureWork* work )
 		{
 			// Dust by its rule: ejecta under the particle volume, or a sliver left on the piece
 			const lpShape* cell = job->cells[i];
-			bool ejecta = job->cellSites[i] == LP_SITE_LOOSE ||
-						  lpDistanceSquared( cell->centroid, job->localImpact ) < job->input.radius * job->input.radius;
+			bool ejecta = lpFracture_CellEjected( job, cell, job->cellSites[i] );
 			job->stats.dustVolume += ejecta ? cell->volume : 0.0f;
 			job->stats.sliverVolume += ejecta ? 0.0f : cell->volume;
 		}
