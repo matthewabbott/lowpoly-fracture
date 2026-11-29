@@ -1103,11 +1103,59 @@ lpXBuild lpXPoly_FromPoints( const lpVec3* points, int count, uint8_t material, 
 	return built;
 }
 
+#if !defined( NDEBUG ) || defined( LP_FORCE_ASSERT )
+// A part made exact keeps the shape it was authored with: its volume against the part as given (a box's 8 h_x h_y
+// h_z; points: the exact hull of the points' nearest grid points, computed here again) within 1e-4, or within what
+// moving every point up to 0.87 u (half a grid cell's diagonal) can do over its surface; and no more faces than that
+// hull (a box: six)
+static bool lpPartKeepsShape( const lpPartDef* part, const lpXPoly* exact )
+{
+	double volume, centroid[3], reference;
+	lpXPoly_ComputeMassPrecise( exact, &volume, centroid );
+	bool faces = true;
+	if ( part->pointCount == 0 )
+	{
+		lpVec3 h = part->halfExtents;
+		reference = 8.0 * (double)h.x * (double)h.y * (double)h.z;
+		faces = exact->faceCount == 6;
+	}
+	else
+	{
+		lpPartWork* w = lpAlloc( sizeof( lpPartWork ) );
+		for ( int i = 0; i < part->pointCount; ++i )
+		{
+			lpVec3 p = part->points[i];
+			faces = faces && lpGeom_GridPoint( (double)p.x, (double)p.y, (double)p.z, w->grid[i] );
+		}
+		faces = faces && lpGeom_Hull( (const int32_t( * )[3])w->grid, part->pointCount, &w->hull ) == lp_hullSolid &&
+				exact->faceCount <= w->hull.faceCount;
+		reference = lpI128_ToDouble( lpGeomHull_Volume6( &w->hull ) ) / ( 6.0 * 281474976710656.0 ); // u^3 = 2^-48 m^3
+		lpFree( w );
+	}
+	lpShape* shape = lpShape_CreateExact( exact );
+	bool made = shape != NULL;
+	double area = 0.0;
+	for ( int f = 0; made && f < shape->faceCount; ++f )
+	{
+		area += (double)lpShape_FaceArea( shape, f, NULL );
+	}
+	lpShape_Destroy( shape );
+	double off = fabs( volume - reference );
+	return faces && made && ( off <= 1e-4 * reference || off <= 0.5 * sqrt( 3.0 ) / 65536.0 * area );
+}
+#endif
+
 lpXBuild lpXPoly_FromPart( const lpPartDef* part, lpXPoly* out, lpXWork* work )
 {
+	lpXBuild built;
 	if ( part->pointCount > 0 )
 	{
-		return lpXPoly_FromPoints( part->points, part->pointCount, part->material, out, work );
+		built = lpXPoly_FromPoints( part->points, part->pointCount, part->material, out, work );
 	}
-	return lpXPoly_MakeBox( part->halfExtents, part->transform, part->material, out, work );
+	else
+	{
+		built = lpXPoly_MakeBox( part->halfExtents, part->transform, part->material, out, work );
+	}
+	LP_ASSERT( built != lp_xBuilt || lpPartKeepsShape( part, out ) );
+	return built;
 }
