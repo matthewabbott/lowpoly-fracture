@@ -352,6 +352,41 @@ static int TestMasonryGrid( void )
 	return 0;
 }
 
+// lpRandomUnitVector: unit vectors spread evenly over the sphere (a draw inside the ball, scaled out), the same for the
+// same seed. Evenly: on a sphere each coordinate is uniform on [-1, 1] (Archimedes), so |x| > 0.9 for a tenth of the
+// draws; vectors drawn in the cube and scaled out would crowd its corners (|x| > 0.9 for about 2%).
+static int TestRandomUnitVector( void )
+{
+	enum
+	{
+		draws = 4096
+	};
+	lpRandom a, b;
+	lpRandom_Seed( &a, 0x5EEDull, 9 );
+	lpRandom_Seed( &b, 0x5EEDull, 9 );
+	int nearPole[3] = { 0, 0, 0 }, negative[3] = { 0, 0, 0 };
+	for ( int i = 0; i < draws; ++i )
+	{
+		lpVec3 v = lpRandomUnitVector( &a );
+		lpVec3 w = lpRandomUnitVector( &b );
+		ENSURE( memcmp( &v, &w, sizeof( v ) ) == 0 );
+		ENSURE_NEAR( lpLength( v ), 1.0f, 1e-6f );
+		const float c[3] = { v.x, v.y, v.z };
+		for ( int k = 0; k < 3; ++k )
+		{
+			nearPole[k] += fabsf( c[k] ) > 0.9f ? 1 : 0;
+			negative[k] += c[k] < 0.0f ? 1 : 0;
+		}
+	}
+	for ( int k = 0; k < 3; ++k )
+	{
+		// a tenth and a half, each well inside six standard deviations (0.005 and 0.008 of the draws)
+		ENSURE_NEAR( (float)nearPole[k] / (float)draws, 0.1f, 0.03f );
+		ENSURE_NEAR( (float)negative[k] / (float)draws, 0.5f, 0.05f );
+	}
+	return 0;
+}
+
 // Chips tile the cell they came from, and with a grain axis every chip cut contains the axis (splinters stay long)
 static int TestChipCell( void )
 {
@@ -2151,6 +2186,7 @@ int FractureTest( void )
 	RUN_TEST( TestFractureDeterminism, DETERMINISM );
 	RUN_TEST( TestFractureFuzz, MECHANISM );
 	RUN_TEST( TestChipCell, MECHANISM );
+	RUN_TEST( TestRandomUnitVector, MECHANISM );
 	RUN_TEST( TestMasonryGrid, OUTCOME );
 	RUN_TEST( TestFaceBondIsNear, MECHANISM );
 	RUN_TEST( TestOneBondPerPair, MECHANISM );
