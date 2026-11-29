@@ -480,11 +480,12 @@ static bool SpannedBySimplex( const lpPhysHull* hull, const lpShape* shape )
 
 // lpShape_CreateHullWelded. From its own faces when they fit: a box as it is, and a box with a corner cut 4 um deep
 // (three vertices where one was) with those welded into one, and a corner cut by a sliver whose welded face goes and
-// takes the vertex it leaves on two faces. The reduced hull when they do not: cells that once had no
-// hull (hull_cells.h) each get one of at most 128 edges holding all but a thousandth of the cell, and a prism of 43
-// sides too. And the reduced hull keeps what a fixed set of directions would miss: the apex of a low pyramid, and of a
-// shallow cap on a block, which none of a cube's 26 directions reaches. With room for four points only, the reduced
-// hull is its starting simplex, which spans the vertices (SpannedBySimplex) of clouds of every aspect, turn and place
+// takes the vertex it leaves on two faces; a needle within the losses allowed, and a flat box no shape. The reduced
+// hull when they do not: cells that once had no hull (hull_cells.h) each get one of at most 128 edges holding all but
+// a thousandth of the cell, and a prism of 43 sides too. And the reduced hull keeps what a fixed set of directions
+// would miss: the apex of a low pyramid, and of a shallow cap on a block, which none of a cube's 26 directions reaches.
+// With room for four points only, the reduced hull is its starting simplex, which spans the vertices
+// (SpannedBySimplex) of clouds of every aspect, turn and place
 static int TestWeldedHull( void )
 {
 	lpXPoly* exact = malloc( sizeof( lpXPoly ) + sizeof( lpXWork ) );
@@ -544,6 +545,31 @@ static int TestWeldedHull( void )
 	ENSURE_REL( r.volume, shape->volume, 1e-5 );
 	lpPhys_DestroyHull( hull );
 	lpShape_Destroy( shape );
+
+	// A needle of 12 sides, 0.4 mm across and half a metre long, turned: a hull within LP_HULL_WELD_LOSS of it, and its
+	// reduced hull within LP_HULL_REDUCED_LOSS (where welding its ends, or joining faces, would cost more)
+	lpVec3 needle[24];
+	for ( int i = 0; i < 12; ++i )
+	{
+		lpCosSin cs = lpComputeCosSin( 2.0f * LP_PI * (float)i / 12.0f );
+		needle[2 * i] = lpRotateVector( t.q, (lpVec3){ 2e-4f * cs.cosine, -0.25f, 2e-4f * cs.sine } );
+		needle[2 * i + 1] = lpRotateVector( t.q, (lpVec3){ 2e-4f * cs.cosine, 0.25f, 2e-4f * cs.sine } );
+	}
+	shape = ExactShape( needle, 24, 0 );
+	ENSURE( shape != NULL && lpShape_IsThin( shape ) == false );
+	hull = lpShape_CreateHullWelded( shape, &r );
+	ENSURE( hull != NULL && lpPhys_IsValidHull( hull ) );
+	ENSURE( fabsf( r.volume - shape->volume ) <= LP_HULL_WELD_LOSS * shape->volume );
+	lpPhys_DestroyHull( hull );
+	hull = lpShape_CreateHullReduced( shape, LP_HULL_MAX_POINTS );
+	ENSURE( hull != NULL && lpPhys_IsValidHull( hull ) );
+	ENSURE( fabsf( lpPhys_GetHullVolume( hull, NULL ) - shape->volume ) <= LP_HULL_REDUCED_LOSS * shape->volume );
+	lpPhys_DestroyHull( hull );
+	lpShape_Destroy( shape );
+
+	// A flat box has no volume: no shape
+	lpPoly_MakeBox( poly, (lpVec3){ 0.5f, 0.4f, 0.0f }, lpTransform_identity, 0 );
+	ENSURE( lpShape_Create( poly ) == NULL );
 
 	// The five cells that had no hull
 	for ( int k = 0; k < (int)( sizeof( s_hullCells ) / sizeof( s_hullCells[0] ) ); ++k )
