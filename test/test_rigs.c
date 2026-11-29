@@ -1176,7 +1176,8 @@ static int TestRigCrackedFemurSnaps( void )
 	return 0;
 }
 
-// Walking swings its legs' loads every stride: the torso's stress is solved at most twice a second, and it is cheap
+// Walking swings its legs' loads every stride, and its bones outlast its servos: in 10 s nothing breaks and the worst
+// joint stays under 60% (what the checks cost is the bench's mech rung)
 static int TestRigWalkingBones( void )
 {
 	Sim s = CreateSim( -1 );
@@ -1187,8 +1188,76 @@ static int TestRigWalkingBones( void )
 	BoneReport r = RunBones( &s, rig, 600 );
 	printf( "  walking 10 s: %d stress solves (%d of the torso), the worst joint at %.2f of its limit, %d broke\n", r.solves,
 			r.torsoSolves, r.peak, r.breaks );
-	ENSURE( r.torsoSolves <= 20 && r.breaks == 0 && r.peak < 0.6f ); // its bones outlast its servos
+	ENSURE( r.solves > 0 ); // the case: its bones were checked
+	ENSURE( r.breaks == 0 && r.peak < 0.6f );
 	ENSURE( lpWorld_GetRigState( s.world, rig ).able == 6 );
+	DestroySim( &s );
+	return 0;
+}
+
+// Whether a stress solve of `body` started this step
+static bool SolveStarted( const Sim* s, int body )
+{
+	for ( int j = 0; j < s->world->stressJobCount && lpWorld_GetStats( s->world ).stressSolves > 0; ++j )
+	{
+		if ( s->world->stressJobs[j].body == body && s->world->stressJobs[j].continuing == false )
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+// The links' load recheck (link.c, lpRecheckStructures): a walking mech's legs swing their loads every stride, and its
+// torso is solved again for them, but no more often than every LP_LOAD_RECHECK_STEPS; a hard hit opens the throttle,
+// and the torso is checked within LP_JOLT_STEPS of it
+static int TestLoadRecheckThrottle( void )
+{
+	Sim s = CreateSim( -1 );
+	int rig = Mech( &s, -18.0f, 30 );
+	lpRigControl go = { 1.0f, 0.0f, 0.0f, 0.0f };
+	lpWorld_SetRigControl( s.world, rig, &go );
+	Run( &s, 120 );
+	int torso = lpWorld_GetRigState( s.world, rig ).body;
+	int solves = 0, last = -1, closest = 1 << 30;
+	for ( int t = 0; t < 600; ++t )
+	{
+		Run( &s, 1 );
+		if ( SolveStarted( &s, torso ) )
+		{
+			closest = last >= 0 ? lpMinInt( closest, t - last ) : closest;
+			last = t;
+			solves += 1;
+		}
+	}
+	// Then a 40 kg block dropped onto the deck at 8 m/s, right after a solve: the throttle is shut when it lands
+	bool solved = false;
+	for ( int t = 0; t < 2 * LP_LOAD_RECHECK_STEPS && solved == false; ++t )
+	{
+		Run( &s, 1 );
+		solved = SolveStarted( &s, torso );
+	}
+	ENSURE( solved );
+	lpRigState st = lpWorld_GetRigState( s.world, rig );
+	lpPartDef part = BoxPart( lpVec3_zero, (lpVec3){ 0.15f, 0.15f, 0.15f }, lp_metal );
+	lpObjectDef def = ObjectAt( (lpPos){ st.position.x, st.position.y + 1.2, st.position.z }, &part, 1, false );
+	def.linearVelocity = (lpVec3){ 0.0f, -8.0f, 0.0f };
+	def.linearVelocity.z += lpWorld_GetBodyInfo( s.world, torso ).linearVelocity.z; // keeping up with it
+	int block = lpCreateObject( s.world, &def );
+	int landed = -1, checked = -1;
+	for ( int t = 1; t <= 60 && checked < 0; ++t )
+	{
+		Run( &s, 1 );
+		landed = landed < 0 && lpWorld_GetBodyInfo( s.world, block ).linearVelocity.y > -4.0f ? t : landed;
+		checked = landed >= 0 && SolveStarted( &s, torso ) ? t : checked;
+	}
+	printf( "  walking 10 s: %d torso solves, at least %d steps apart; a block dropped on it landed %d steps after a solve, "
+			"the torso solved again %d steps later\n",
+			solves, closest, landed, checked - landed );
+	ENSURE( solves >= 600 / ( 2 * LP_LOAD_RECHECK_STEPS ) ); // swinging loads are checked again, not never
+	ENSURE( closest >= LP_LOAD_RECHECK_STEPS );
+	ENSURE( landed > 0 && landed < LP_LOAD_RECHECK_STEPS ); // the case: it landed with the throttle shut
+	ENSURE( checked >= landed && checked <= landed + LP_JOLT_STEPS );
 	DestroySim( &s );
 	return 0;
 }
@@ -1306,5 +1375,6 @@ int RigTest( void )
 	RUN_TEST( TestRigLandsWhole, OUTCOME );
 	RUN_TEST( TestRigCrackedFemurSnaps, OUTCOME );
 	RUN_TEST( TestRigWalkingBones, OUTCOME );
+	RUN_TEST( TestLoadRecheckThrottle, MECHANISM );
 	return 0;
 }

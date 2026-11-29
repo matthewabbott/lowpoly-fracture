@@ -197,7 +197,7 @@ Serves: "Creatures and machines. They adapt on their own" and "Bodies taken down
 | R16 | A claw grabs a crate, lifts it, and drops it when the claw goes | `TestRigGrabs` | lifted over 0.4 m; dropped |
 | R17 | Dropped on its feet, nothing breaks | `TestRigLandsWhole` | no breaks; rebound under 3.5 m/s (tight: the physics engine's contact push-out) |
 | R18 | A cracked femur holds standing and snaps on landing, alone | `TestRigCrackedFemurSnaps` | cracked, not broken; standing, nothing breaks; dropped 1.5 m, one break, in that femur, within a quarter second of landing (within 5 steps today); whole, the same drop breaks nothing (R17) |
-| R19 | Walking does not break its bones, and their check is cheap | `TestRigWalkingBones` | no breaks in 10 s, the worst joint under 60%, at most 20 torso solves |
+| R19 | Walking does not break its bones | `TestRigWalkingBones` | no breaks in 10 s, the worst joint under 60% |
 | R20 | The look of the gait, and of a crawl on three legs | sheets [R20-gait](catalogue/R20-gait.png) and [R20-crawl](catalogue/R20-crawl.png) (`scripts/mech_crawl.txt`: three legs shot through) | judged by eye: the legs swing in turn, the feet plant where they land, the body level; maimed, it drops onto its belly and drags itself on |
 | R21 | A rig a game walks itself (no built-in walker) stands on its foot targets, lifts a foot where it is sent, and its legs push the torso after its pose | `TestRigNoWalker` | sinks under 3 cm with feet within 3 cm of their targets; a foot sent 0.25 m up gets within 4 cm while the others hold within 3 cm; pushed 0.1 m, the torso follows 0.07 to 0.13 m; the same at 1 and 8 workers |
 
