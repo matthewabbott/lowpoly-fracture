@@ -1672,9 +1672,10 @@ static int TestLongPieceSites( void )
 }
 
 // An object's largest piece struck on a face drawn from rng, `count` times over (hits of 0.6 m and 14 kJ and of 1.3 m
-// and 70 kJ by turns, three steps after each), the world's bonds validated after every shot. Returns the shots made
-// (fewer when nothing is left to strike), -1 when the bonds were not valid.
-static int StrikeLargest( lpWorld* w, lpRandom* rng, uint32_t userId, int count )
+// and 70 kJ by turns, three steps after each), the world's bonds validated after every shot (`checked`, may be NULL,
+// gains the bonds each validation saw). Returns the shots made (fewer when nothing is left to strike), -1 when the bonds
+// were not valid.
+static int StrikeLargest( lpWorld* w, lpRandom* rng, uint32_t userId, int count, int* checked )
 {
 	int shots = 0;
 	for ( int shot = 0; shot < count; ++shot )
@@ -1715,39 +1716,12 @@ static int StrikeLargest( lpWorld* w, lpRandom* rng, uint32_t userId, int count 
 		{
 			return -1;
 		}
+		if ( checked != NULL )
+		{
+			*checked += w->bondCount;
+		}
 	}
 	return shots;
-}
-
-// A bond by a shared face joins pieces that touch: a wood block 2 m from its object's origin, its largest piece struck
-// on a face fourteen times, passes lpWorld_ValidateBondGeometry (every bond's pieces within 3.5 cm, exactly).
-static int TestFaceBondIsNear( void )
-{
-	lpRandom rng;
-	lpRandom_Seed( &rng, 0xED6Eull + 822u, 5 );
-	lpWorldDef wd = lpDefaultWorldDef();
-	wd.workerCount = 1;
-	wd.maxDepth = 64;
-	wd.fullFractureJobsPerStep = wd.maxFractureJobsPerStep;
-	lpWorld* w = lpCreateWorld( &wd );
-	lpPartDef part = lpDefaultPartDef();
-	part.material = lp_wood;
-	float hx = lpRandom_Range( &rng, 0.3f, 1.6f ); // one draw per statement
-	float hy = lpRandom_Range( &rng, 0.1f, 1.2f );
-	float hz = lpRandom_Range( &rng, 0.05f, 1.4f );
-	part.halfExtents = (lpVec3){ hx, hy, hz };
-	part.transform.p = (lpVec3){ -2.0f, 2.0f, 2.0f };
-	part.anchored = true;
-	lpObjectDef od = lpDefaultObjectDef();
-	od.isStatic = true;
-	od.parts = &part;
-	od.partCount = 1;
-	od.userId = 9u;
-	ENSURE( lpCreateObject( w, &od ) >= 0 );
-	int shots = StrikeLargest( w, &rng, 9u, 14 );
-	ENSURE( shots >= 10 && w->bondCount > 20 && lpWorld_Validate( w ) );
-	lpDestroyWorld( w );
-	return 0;
 }
 
 // What a run's jobs bonded: pairs of cells bonded more than once in one job, the facets joined into one bond, and pairs
@@ -1826,6 +1800,46 @@ static void PairBondsHook( void* context, const lpFractureJob* job )
 	}
 }
 
+// A bond by a shared face joins pieces that touch: wood blocks 2 m from their object's origin, each one's largest piece
+// struck on a face again and again, pass lpWorld_ValidateBondGeometry after every shot (every bond's pieces within
+// 3.5 cm, exactly). Blocks are struck until enough was checked, so how a block happens to break does not decide it.
+static int TestFaceBondIsNear( void )
+{
+	lpRandom rng;
+	lpRandom_Seed( &rng, 0xED6Eull + 822u, 5 );
+	int shots = 0, bonds = 0;
+	// Enough checked: 14 fractures, and 200 bonds seen by the validations after them, so that bonds of refractured and
+	// merged pieces are among them (a block that falls apart early gives few of either); at most eight blocks
+	for ( int block = 0; block < 8 && ( shots < 14 || bonds < 200 ); ++block )
+	{
+		lpWorldDef wd = lpDefaultWorldDef();
+		wd.workerCount = 1;
+		wd.maxDepth = 64;
+		wd.fullFractureJobsPerStep = wd.maxFractureJobsPerStep;
+		lpWorld* w = lpCreateWorld( &wd );
+		lpPartDef part = lpDefaultPartDef();
+		part.material = lp_wood;
+		float hx = lpRandom_Range( &rng, 0.3f, 1.6f ); // one draw per statement
+		float hy = lpRandom_Range( &rng, 0.1f, 1.2f );
+		float hz = lpRandom_Range( &rng, 0.05f, 1.4f );
+		part.halfExtents = (lpVec3){ hx, hy, hz };
+		part.transform.p = (lpVec3){ -2.0f, 2.0f, 2.0f };
+		part.anchored = true;
+		lpObjectDef od = lpDefaultObjectDef();
+		od.isStatic = true;
+		od.parts = &part;
+		od.partCount = 1;
+		od.userId = 9u;
+		ENSURE( lpCreateObject( w, &od ) >= 0 );
+		int made = StrikeLargest( w, &rng, 9u, 14, &bonds );
+		ENSURE( made >= 0 && lpWorld_Validate( w ) ); // -1: a bond whose pieces do not touch
+		shots += made;
+		lpDestroyWorld( w );
+	}
+	ENSURE( shots >= 14 && bonds >= 200 );
+	return 0;
+}
+
 // Two kept cells that share a face have one bond, though a merged piece has a facet from each of its cells against a
 // neighbour, and though after the merge only one of the two may still have the face: a stone block struck again and
 // again on its largest piece, no job bonds a pair twice or leaves a pair that shares a face unbonded, and the world's
@@ -1852,7 +1866,7 @@ static int TestOneBondPerPair( void )
 	od.partCount = 1;
 	od.userId = 9u;
 	ENSURE( lpCreateObject( w, &od ) >= 0 );
-	int shots = StrikeLargest( w, &rng, 9u, 12 );
+	int shots = StrikeLargest( w, &rng, 9u, 12, NULL );
 	ENSURE( shots >= 8 && lpWorld_Validate( w ) );
 	ENSURE( run.merges > 0 && run.facetsJoined > 0 ); // the case is there
 	ENSURE( run.repeated == 0 );
