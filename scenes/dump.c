@@ -4,6 +4,7 @@
 #include "dump.h"
 
 #include <math.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -23,15 +24,20 @@ static void Num( FILE* f, float x )
 	}
 }
 
-static void Vec( FILE* f, const char* name, lpVec3 v )
+static void Floats( FILE* f, const char* name, const float* x, int count )
 {
 	fprintf( f, ", \"%s\": [", name );
-	Num( f, v.x );
-	fprintf( f, ", " );
-	Num( f, v.y );
-	fprintf( f, ", " );
-	Num( f, v.z );
+	for ( int i = 0; i < count; ++i )
+	{
+		fprintf( f, i > 0 ? ", " : "" );
+		Num( f, x[i] );
+	}
 	fprintf( f, "]" );
+}
+
+static void Vec( FILE* f, const char* name, lpVec3 v )
+{
+	Floats( f, name, (const float[]){ v.x, v.y, v.z }, 3 );
 }
 
 static void Field( FILE* f, const char* name, float x )
@@ -45,30 +51,33 @@ static const char* Name( const char** names, int count, int i )
 	return i >= 0 && i < count ? names[i] : "?";
 }
 
+// The counters (the timings depend on the machine)
+#define C( name ) { #name, offsetof( lpStats, name ) }
+static const struct
+{
+	const char* name;
+	size_t at;
+} s_counters[] = {
+		C( pieceCount ), C( bondCount ), C( linkCount ), C( linkBreaks ), C( linkRebuilds ), C( structureBodies ),
+		C( debrisBodies ), C( awakeDebris ), C( rubbleBodies ), C( fullDebris ), C( lightDebris ), C( ghostBodies ),
+		C( scrapBodies ), C( demotionsThisStep ), C( deferredJobs ), C( ghostCasts ), C( impactsThisStep ),
+		C( fracturesThisStep ), C( cellsThisStep ), C( splitsThisStep ), C( clipFailures ), C( stressIterations ),
+		C( stressBreaks ), C( stressSolves ), C( stressJudged ), C( stressReduced ), C( stressDissolved ),
+		C( clusteredPieces ), C( stressAudits ), C( provisionalStructures ), C( auditBacklog ), C( stressWaiting ),
+		C( unsettledStructures ), C( settleIterations ), C( wheelCasts ), C( supplyUpdates ), C( motorSets ),
+		C( leakingPools ), C( footCasts ), C( fpRepairs ), C( shapes ), C( contacts ), C( awakeContacts )
+};
+#undef C
+
 static void Stats( FILE* f, const lpStats* s )
 {
-	// Counters only: the timings depend on the machine
-	fprintf( f, "  \"stats\": {\"pieceCount\": %d, \"bondCount\": %d, \"linkCount\": %d, \"linkBreaks\": %d, \"linkRebuilds\": %d,\n",
-			 s->pieceCount, s->bondCount, s->linkCount, s->linkBreaks, s->linkRebuilds );
-	fprintf( f, "    \"structureBodies\": %d, \"debrisBodies\": %d, \"awakeDebris\": %d, \"rubbleBodies\": %d, \"fullDebris\": %d, "
-				"\"lightDebris\": %d, \"ghostBodies\": %d, \"scrapBodies\": %d,\n",
-			 s->structureBodies, s->debrisBodies, s->awakeDebris, s->rubbleBodies, s->fullDebris, s->lightDebris, s->ghostBodies,
-			 s->scrapBodies );
-	fprintf( f, "    \"demotionsThisStep\": %d, \"deferredJobs\": %d, \"ghostCasts\": %d, \"impactsThisStep\": %d, "
-				"\"fracturesThisStep\": %d, \"cellsThisStep\": %d, \"splitsThisStep\": %d, \"clipFailures\": %d,\n",
-			 s->demotionsThisStep, s->deferredJobs, s->ghostCasts, s->impactsThisStep, s->fracturesThisStep, s->cellsThisStep,
-			 s->splitsThisStep, s->clipFailures );
-	fprintf( f, "    \"stressIterations\": %d, \"stressBreaks\": %d, \"stressSolves\": %d, \"stressJudged\": %d, \"stressReduced\": %d, "
-				"\"stressDissolved\": %d, \"clusteredPieces\": %d, \"stressAudits\": %d,\n",
-			 s->stressIterations, s->stressBreaks, s->stressSolves, s->stressJudged, s->stressReduced, s->stressDissolved,
-			 s->clusteredPieces, s->stressAudits );
-	fprintf( f, "    \"provisionalStructures\": %d, \"auditBacklog\": %d, \"stressWaiting\": %d, \"unsettledStructures\": %d, "
-				"\"settleIterations\": %d,\n",
-			 s->provisionalStructures, s->auditBacklog, s->stressWaiting, s->unsettledStructures, s->settleIterations );
-	fprintf( f, "    \"wheelCasts\": %d, \"supplyUpdates\": %d, \"motorSets\": %d, \"leakingPools\": %d, \"footCasts\": %d, "
-				"\"fpRepairs\": %d, \"shapes\": %d, \"contacts\": %d, \"awakeContacts\": %d},\n",
-			 s->wheelCasts, s->supplyUpdates, s->motorSets, s->leakingPools, s->footCasts, s->fpRepairs, s->shapes, s->contacts,
-			 s->awakeContacts );
+	fprintf( f, "  \"stats\": {" );
+	for ( int i = 0; i < (int)( sizeof( s_counters ) / sizeof( s_counters[0] ) ); ++i )
+	{
+		fprintf( f, "%s\"%s\": %d", i == 0 ? "" : ( i % 8 == 0 ? ",\n    " : ", " ), s_counters[i].name,
+				 *(const int*)( (const char*)s + s_counters[i].at ) );
+	}
+	fprintf( f, "},\n" );
 }
 
 static void Bodies( FILE* f, const lpWorld* world )
@@ -88,15 +97,8 @@ static void Bodies( FILE* f, const lpWorld* world )
 				 b.awake ? "true" : "false", b.unsettled ? "true" : "false", b.pieceCount );
 		Field( f, "volume", b.volume );
 		Vec( f, "position", b.transform.p );
-		fprintf( f, ", \"rotation\": [" );
-		Num( f, b.transform.q.v.x );
-		fprintf( f, ", " );
-		Num( f, b.transform.q.v.y );
-		fprintf( f, ", " );
-		Num( f, b.transform.q.v.z );
-		fprintf( f, ", " );
-		Num( f, b.transform.q.s );
-		fprintf( f, "]" );
+		lpQuat q = b.transform.q;
+		Floats( f, "rotation", (const float[]){ q.v.x, q.v.y, q.v.z, q.s }, 4 );
 		Vec( f, "velocity", b.linearVelocity );
 		Vec( f, "angularVelocity", b.angularVelocity );
 		fprintf( f, "}" );

@@ -57,31 +57,16 @@ lpCommand lpScriptToolCommand( int tool, lpVec3 origin, lpVec3 dir )
 	c.impact.origin = origin;
 	c.impact.range = tool == lp_toolHammer ? 4.0f : 250.0f;
 	c.impact.def.direction = d;
-	switch ( tool )
-	{
-		case lp_toolRifle:
-			c.impact.def.radius = 0.35f;
-			c.impact.def.energy = 4000.0f;
-			c.impact.def.impulse = 20.0f;
-			break;
-		case lp_toolGrenade:
-			c.impact.def.radius = 1.4f;
-			c.impact.def.energy = 80000.0f;
-			c.impact.def.impulse = 12.0f;
-			c.impact.def.explosion = true;
-			break;
-		case lp_toolCannon:
-			c.impact.def.radius = 2.3f;
-			c.impact.def.energy = 350000.0f;
-			c.impact.def.impulse = 18.0f;
-			c.impact.def.explosion = true;
-			break;
-		default: // the hammer
-			c.impact.def.radius = 0.6f;
-			c.impact.def.energy = 14000.0f;
-			c.impact.def.impulse = 60.0f;
-			break;
-	}
+	// radius, energy, impulse, explosion: the rifle, the grenade, the cannon, the hammer
+	static const float tools[4][4] = { { 0.35f, 4000.0f, 20.0f, 0.0f },
+									   { 1.4f, 80000.0f, 12.0f, 1.0f },
+									   { 2.3f, 350000.0f, 18.0f, 1.0f },
+									   { 0.6f, 14000.0f, 60.0f, 0.0f } };
+	const float* k = tools[tool >= 0 && tool < lp_toolHammer ? tool : lp_toolHammer];
+	c.impact.def.radius = k[0];
+	c.impact.def.energy = k[1];
+	c.impact.def.impulse = k[2];
+	c.impact.def.explosion = k[3] != 0.0f;
 	return c;
 }
 

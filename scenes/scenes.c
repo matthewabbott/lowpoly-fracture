@@ -87,16 +87,23 @@ static int lpCommitDef( lpWorld* world, lpVec3 position, lpQuat q, lpObjectDef d
 	return lpCreateObject( world, &def );
 }
 
+static lpQuat lpYaw( float angle )
+{
+	return lpMakeQuatFromAxisAngle( (lpVec3){ 0.0f, 1.0f, 0.0f }, angle );
+}
+
+static lpObjectDef lpDynamicDef( void )
+{
+	lpObjectDef def = lpDefaultObjectDef();
+	def.isStatic = false;
+	return def;
+}
+
 static int lpCommit( lpWorld* world, lpVec3 position, float yaw, bool isStatic )
 {
 	lpObjectDef def = lpDefaultObjectDef();
 	def.isStatic = isStatic;
-	return lpCommitDef( world, position, lpMakeQuatFromAxisAngle( (lpVec3){ 0.0f, 1.0f, 0.0f }, yaw ), def );
-}
-
-static lpQuat lpYaw( float angle )
-{
-	return lpMakeQuatFromAxisAngle( (lpVec3){ 0.0f, 1.0f, 0.0f }, angle );
+	return lpCommitDef( world, position, lpYaw( yaw ), def );
 }
 
 // Deterministic per-scene variation (splitmix64)
@@ -856,13 +863,6 @@ int lpAddKeep( lpWorld* world, lpVec3 base, int floors )
 
 // ---- the yard: things joined by links ----
 
-static lpObjectDef lpDynamicDef( void )
-{
-	lpObjectDef def = lpDefaultObjectDef();
-	def.isStatic = false;
-	return def;
-}
-
 static lpLinkDef lpLinkBetween( int type, int bodyA, int bodyB, lpVec3 anchorA, lpVec3 anchorB )
 {
 	lpLinkDef def = lpDefaultLinkDef( type );
@@ -1551,8 +1551,7 @@ static lpVec3 lpDomino( lpWorld* world, lpVec3 at, lpVec3 travel, float height, 
 	}
 	lpBegin();
 	lpBox( lpVec3_zero, half, lp_wood, color, false );
-	lpObjectDef def = lpDefaultObjectDef();
-	def.isStatic = false;
+	lpObjectDef def = lpDynamicDef();
 	lpCommitDef( world, (lpVec3){ at.x, half.y + ( lean ? 0.01f : 0.0f ), at.z }, q, def );
 	return at;
 }
@@ -1598,8 +1597,7 @@ static void lpAddContraption( lpWorld* world )
 	vial->detonator.radius = 1.8f;
 	vial->detonator.energy = 120000.0f;
 	vial->detonator.speed = 12.0f;
-	lpObjectDef vialDef = lpDefaultObjectDef();
-	vialDef.isStatic = false;
+	lpObjectDef vialDef = lpDynamicDef();
 	vialDef.userId = lp_userContraptionVial;
 	lpVec3 vialAt = lpMulAdd( pivot, 0.9f * height, travel );
 	lpCommitDef( world, (lpVec3){ vialAt.x, 0.09f, vialAt.z }, facing, vialDef );
