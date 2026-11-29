@@ -714,7 +714,8 @@ static void RunChecked( int ticks, CheckRun* run, uint64_t* hashes, uint64_t* st
 	DestroySim( &s );
 }
 
-// A hook that validates and snapshots every job changes nothing: the state hashes match a run without one, every tick
+// A hook that validates and snapshots every job changes nothing: the state hashes match a run without one, every tick;
+// and every job it validated fractures exactly (fcheck.h)
 static int TestFractureHookChangesNothing( void )
 {
 	enum
@@ -730,6 +731,7 @@ static int TestFractureHookChangesNothing( void )
 		ENSURE( a[i] == b[i] && sa[i] == sb[i] );
 	}
 	ENSURE( run.jobs > 20 && run.check.jobs > 10 );
+	ENSURE( lpFractureCheck_Violations( &run.check ) == 0 );
 	return 0;
 }
 
