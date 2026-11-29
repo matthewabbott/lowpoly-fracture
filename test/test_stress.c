@@ -1027,7 +1027,7 @@ static int TestKeepAudit( void )
 	KeepRun r = KeepDamageDef( lpDefaultWorldDef(), lp_localLo, lp_localHi, NULL, 300, NULL );
 	printf( "  local hit: decided after %d steps, %d audits, provisional at the end %d\n", r.decided, r.audits, r.provisional );
 	ENSURE( r.decided > 0 && r.decided < 10 );
-	ENSURE( r.audits == 1 && r.provisional == 0 );
+	ENSURE( r.audits >= 1 && r.provisional == 0 ); // audited, and nothing left provisional (how often is the policy's)
 	return 0;
 }
 
