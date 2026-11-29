@@ -90,7 +90,11 @@ Open, to research later:
 ## Priorities
 
 1. **Agent-friendliness:** code that agents can build, test, verify and prune headlessly, kept small and plain (the
-   whole repo well under about 600k tokens, so an agent can hold most of it).
+   whole repo well under about 600k tokens, so an agent can hold most of it). Density is the measure: a sleek
+   codebase is the best onboarding, and reading all of it is the worst case (`tools/size.py --all`). Docs say what the
+   code cannot and stay short: long docs go stale, and a doc can fix a one-off decision in place as if it were a rule.
+   Tooling and its metrics stay small; if they grow into a project of their own, they move to a repository of their
+   own.
 2. **Performance:** every shortcut we can find, in every operation, down to the hardware floor above. Big events
    (buildings falling onto buildings, a barrage, a race full of wrecks, crowded city scenes, hordes, masses of explosive
    debris) are the point, not an edge case. Performance outranks simplicity: complexity that buys speed is worth it,
