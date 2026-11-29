@@ -513,7 +513,10 @@ static int TestRubbleLingers( void )
 	printf( "  loose after the fight %.1f m^3, after a minute's calm %.1f m^3; %d settled (rubble and scrap), %d debris (%d awake)\n",
 			(double)fought, (double)calm, settled, st.debrisBodies, st.awakeDebris );
 	ENSURE( fought > 10.0f && calm > 0.9f * fought );
-	ENSURE( settled > 1000 && st.awakeDebris * 100 < settled );
+	// Enough settled that "under 1% awake" says something (with a hundred, one awake body would be 1%): a precondition,
+	// not a count of the town's rubble
+	ENSURE( settled > 1000 );
+	ENSURE( st.awakeDebris * 100 < settled );
 	DestroySim( &s );
 	return 0;
 }
