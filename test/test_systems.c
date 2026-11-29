@@ -493,24 +493,25 @@ static int TestSupplyDeterminism( void )
 	return 0;
 }
 
-// 1000 carriers of all 8 channels in one object, sources in a corner: every channel reaches the far corner
+// All 8 channels are channels (bit 7 too): in a row of carriers of every channel, parts 0 to 7 the sources of channels
+// 0 to 7, every channel reaches all eight; part 8 carries only the low four, so it and part 9 past it get only those
 static int TestSupplyAllChannels( void )
 {
 	Sim s = CreateSim( -1 );
-	static lpPartDef parts[1000];
-	for ( int k = 0; k < 1000; ++k )
+	lpPartSystem row[10] = { 0 };
+	for ( int k = 0; k < 10; ++k )
 	{
-		parts[k] = BoxPart( (lpVec3){ 0.2f * (float)( k % 10 ), 0.2f * (float)( ( k / 10 ) % 10 ), 0.2f * (float)( k / 100 ) },
-							(lpVec3){ 0.1f, 0.1f, 0.1f }, lp_metal );
-		parts[k].system.carries = 0xFF;
-		parts[k].system.sources = k == 0 ? 0xFF : 0;
+		row[k].carries = k == 8 ? 0x0F : 0xFF;
+		row[k].sources = k < 8 ? (uint8_t)( 1u << k ) : 0;
 	}
-	lpObjectDef def = ObjectAt( (lpPos){ 0.0f, 0.1f, 0.0f }, parts, 1000, false );
-	lpCreateObject( s.world, &def );
+	AddRow( &s, (lpVec3){ 0.0f, 0.2f, 0.0f }, row, 10, 9u );
 	Run( &s, 1 );
 	for ( int c = 0; c < 8; ++c )
 	{
-		ENSURE( lpWorld_GetPieceSupply( s.world, s.world->bodies.data[1].pieces.data[999], c ) == 1.0f );
+		for ( int k = 0; k < 10; ++k )
+		{
+			ENSURE( SupplyAt( &s, 9u, k, c ) == ( k < 8 || c < 4 ? 1.0f : 0.0f ) );
+		}
 	}
 	DestroySim( &s );
 	return 0;
