@@ -1026,29 +1026,72 @@ typedef struct FireRun
 {
 	int judged, audits; // over the fire and the calm after
 	int judgedUnderFire;
+	int gap; // the most steps in a row under fire without a judgement, from the first shot to the end of the fire
 	int provisionalAfterFire, provisionalAtEnd, backlogAtEnd;
 	float volume; // of the keep at the end
 	uint64_t hash;
 } FireRun;
 
-// The keep under the bench's bombardment (a shot every 12 ticks) for 120 ticks, then 240 calm ones
-static FireRun KeepUnderFire( lpWorldDef def )
+// What is fired at the keep: the bench's bombardment across the front (a shot every period ticks, rounds and every
+// fourth a grenade), or grenades alone at the lower front of one side (x side * 1.5 to 6.5 m, 0.3 to 3.5 m up); for
+// fireTicks ticks, shifted by offset ticks, then 240 calm ones
+typedef struct KeepFire
+{
+	int period, offset, fireTicks;
+	float side; // 0: the bench's bombardment
+} KeepFire;
+
+static const KeepFire lp_benchFire = { 12, 0, 120, 0.0f };
+static const KeepFire lp_heavyFire = { 12, 0, 360, -1.0f }; // 30 grenades
+
+static void FireGrenadeAt( lpWorld* w, int shot, float side )
+{
+	uint64_t h = lpMix64( 0x5EC7ull + (uint64_t)shot );
+	float u0 = (float)( h & 0xFFFF ) / 65535.0f, u1 = (float)( ( h >> 16 ) & 0xFFFF ) / 65535.0f;
+	float u2 = (float)( ( h >> 32 ) & 0xFFFF ) / 65535.0f;
+	lpVec3 origin = { 8.0f * ( u0 - 0.5f ), 1.8f, 14.0f };
+	lpVec3 target = { side * ( 1.5f + 5.0f * u1 ), 0.3f + 3.2f * u2, -2.5f };
+	lpCommand c = { 0 };
+	c.kind = lp_commandImpact;
+	c.tick = (int64_t)lpWorld_GetTick( w );
+	c.impact.origin = origin;
+	c.impact.range = 60.0f;
+	c.impact.piecesOnly = true;
+	c.impact.def = (lpImpactDef){ .direction = lpNormalize( lpSub( target, origin ) ), .radius = 2.0f,
+								  .energy = 250000.0f, .impulse = 18.0f, .explosion = true };
+	lpWorld_Submit( w, &c );
+}
+
+static FireRun KeepUnderFire( lpWorldDef def, KeepFire fire )
 {
 	FireRun r = { 0 };
 	Sim s = CreateSimDef( def, lp_sceneKeep );
 	int keep = BiggestStructure( s.world );
-	for ( int tick = 0; tick < 360; ++tick )
+	int firstShot = -1, quiet = 0;
+	for ( int tick = 0; tick < fire.fireTicks + 240; ++tick )
 	{
-		if ( tick < 120 )
+		bool shot = false;
+		if ( tick < fire.fireTicks && fire.side == 0.0f )
 		{
-			lpSceneBombard( s.world, lp_sceneKeep, tick, 12 );
+			shot = lpSceneBombard( s.world, lp_sceneKeep, tick + fire.offset, fire.period );
 		}
+		else if ( tick < fire.fireTicks && ( tick + fire.offset ) % fire.period == fire.period / 2 )
+		{
+			FireGrenadeAt( s.world, ( tick + fire.offset ) / fire.period, fire.side );
+			shot = true;
+		}
+		firstShot = shot && firstShot < 0 ? tick : firstShot;
 		Run( &s, 1 );
 		lpStats st = lpWorld_GetStats( s.world );
 		r.judged += st.stressJudged;
-		r.judgedUnderFire += tick < 120 ? st.stressJudged : 0;
+		if ( tick < fire.fireTicks )
+		{
+			r.judgedUnderFire += st.stressJudged;
+			quiet = st.stressJudged > 0 || firstShot < 0 ? 0 : quiet + 1;
+			r.gap = lpMaxInt( r.gap, quiet );
+		}
 		r.audits += st.stressAudits;
-		if ( tick == 119 )
+		if ( tick == fire.fireTicks - 1 )
 		{
 			r.provisionalAfterFire = st.provisionalStructures;
 		}
@@ -1061,24 +1104,42 @@ static FireRun KeepUnderFire( lpWorldDef def )
 	return r;
 }
 
+static void PrintFireRun( const char* name, FireRun r )
+{
+	printf( "  %s: %d judged (%d under fire, at most %d steps apart), %d audits; provisional %d after the fire, %d at "
+			"the end; keep %.1f m^3\n",
+			name, r.judged, r.judgedUnderFire, r.gap, r.audits, r.provisionalAfterFire, r.provisionalAtEnd,
+			(double)r.volume );
+}
+
 // Under sustained fire the keep is judged (each shot restarts its solve), on its reduced system with the whole step's
-// budget when it solves alone, also with a quarter of the budget, and the same at 1 and 4 workers
+// budget when it solves alone, also with a quarter of the budget, and the same at 1 and 4 workers. Judgements keep
+// coming: under the bench's fire never more than 70 steps apart at the full budget. Nine neighbours (the fire shifted
+// by 1 to 9 ticks, a shot every 10, 11, 13 or 14 ticks) are 24 to 46 apart (today 33), judged 4 to 14 times under fire
+// (today 10; the one at 4, shifted 9 ticks, is under the bound of 5, kept as it was). A quarter of the budget is judged
+// 1 to 3 times in the fire's 114 steps, 72 to 107 apart: a bound four times the full budget's would not bind, so it
+// keeps its "at least once". Under 30 grenades at one side, at the full budget: judged 4 to 16 times in nine
+// neighbours (sides, shifts, periods), 78 to 291 steps apart, today 11 and 191. At a quarter it is not judged at all
+// while they last (an engine gap, catalogue S11). A restart that drops the solution it had (x from zero) is judged
+// never under fire, at either budget, and fails the bound.
 static int TestKeepUnderFire( void )
 {
 	lpWorldDef def = lpDefaultWorldDef();
-	FireRun full = KeepUnderFire( def );
-	def.maxStressWork /= 4;
-	def.maxStressStructureWork /= 4;
-	FireRun pressed = KeepUnderFire( def );
-	printf( "  full budget: %d judged (%d under fire), %d audits; provisional %d after the fire, %d at the end; keep %.1f m^3\n",
-			full.judged, full.judgedUnderFire, full.audits, full.provisionalAfterFire, full.provisionalAtEnd, (double)full.volume );
-	printf( "  a quarter:   %d judged (%d under fire), %d audits; provisional %d after the fire, %d at the end; keep %.1f m^3\n",
-			pressed.judged, pressed.judgedUnderFire, pressed.audits, pressed.provisionalAfterFire, pressed.provisionalAtEnd,
-			(double)pressed.volume );
+	lpWorldDef quarter = def;
+	quarter.maxStressWork /= 4;
+	quarter.maxStressStructureWork /= 4;
+	FireRun full = KeepUnderFire( def, lp_benchFire );
+	FireRun pressed = KeepUnderFire( quarter, lp_benchFire );
+	FireRun heavy = KeepUnderFire( def, lp_heavyFire );
+	PrintFireRun( "full budget", full );
+	PrintFireRun( "a quarter  ", pressed );
+	PrintFireRun( "30 grenades", heavy );
+	ENSURE( full.gap <= 70 );
 	ENSURE( full.judgedUnderFire >= 5 && pressed.judgedUnderFire > 0 );
+	ENSURE( heavy.judgedUnderFire >= 2 );
 
-	def.workerCount = 4;
-	FireRun parallel = KeepUnderFire( def );
+	quarter.workerCount = 4;
+	FireRun parallel = KeepUnderFire( quarter, lp_benchFire );
 	ENSURE( parallel.hash == pressed.hash );
 	return 0;
 }
