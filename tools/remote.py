@@ -2,37 +2,32 @@
 """Windows x64 builds made here, run on Windows machines over ssh (stdlib only).
 
 Cross-builds lpf_bench.exe, lpf_test.exe and the D3D11 sandbox.exe with clang-cl and lld-link against the MSVC CRT and
-Windows SDK that xwin splats (cmake/windows-clangcl-xwin.cmake), from a clean snapshot of a commit (never the working
-tree), deploys them to C:\\lpf\\<commit>\\ on a host, runs them there and brings the results back to
+Windows SDK that xwin splats (cmake/windows-clangcl-xwin.cmake), from a git archive of a commit (never the working
+tree); deploys them to C:\\lpf\\<commit>\\ on a host, runs them there and brings the results back to
 build/remote/<host>/<commit>/.
 
   python3 tools/remote.py setup                      # once: xwin, the CRT and SDK splat, lld-link if missing
   python3 tools/remote.py build [-c REV]             # build/wincross/<commit>/out/ (what a deploy copies)
-  python3 tools/remote.py deploy potato-pc [-c REV]  # builds if needed; C:\\lpf\\<commit>\\ on the host
   python3 tools/remote.py test potato-pc [-c REV] [-- suite [test]]   # lpf_test (all suites, then the catalogue)
   python3 tools/remote.py bench potato-pc [-c REV] [--workers 1,2,4] [--repeat 3] [--scenes walls,keep]
   python3 tools/remote.py run potato-pc [-c REV] -- '.\\bin\\lpf_bench.exe --scene keep --workers 4'
   python3 tools/remote.py fetch potato-pc [-c REV] out\\x                # C:\\lpf\\<commit>\\out\\x -> build/remote/...
   python3 tools/remote.py shot potato-pc [-c REV] [--scene town] [--frames 120] [-- sandbox args]
-  python3 tools/remote.py info potato-pc             # hardware, driver, Vulkan, power plan, what is running
+  python3 tools/remote.py info potato-pc             # hardware, driver, Vulkan, power plan, logged-on user
   python3 tools/remote.py quiet potato-pc [--status | --undo] [--only services,apps,display,wu]   # test-box mode
-  python3 tools/remote.py hosts                      # the names below; any user@host works too
 
-Test-box mode (quiet; tools/remote-quiet.ps1, copied to C:\\lpf\\quiet\\ on the host) makes the machine as headless as
-a desktop can be for unattended runs and none of it outlives a restart: services stopped without touching their start
-types, tray apps ended, the display asleep (class A, runtime only); and two Windows Update settings that keep it from
-restarting itself while a user is logged on, their originals saved first and put back by a one-shot task at the next
-startup or by --undo (class B). bench and shot say when it is off; bench records it with the OS build.
+Test-box mode (tools/remote-quiet.ps1, copied to the host) makes it as headless as a desktop can be for unattended
+runs, and nothing of it outlives a restart: services stopped, tray apps ended, the display asleep (runtime only); two
+Windows Update settings that keep it from restarting while a user is logged on, their originals saved first and put
+back at the next startup or by --undo. bench and shot say when it is off; bench records it with the OS build.
 
-A host is a name from HOSTS or any ssh destination (user@host). The remote shell is Windows PowerShell 5.1: `run`
-takes a PowerShell command, run in the commit's directory. REV defaults to HEAD; every result names its commit.
+A host is a name from HOSTS or user@host; its shell is Windows PowerShell 5.1 (run takes a PowerShell command, run in
+the commit's directory). On one host a ladder waits for the test, run and shot started from here and they for it
+(lpftools.timing_lock, build/locks/host-<name>.lock).
 
-On one host, a ladder (bench) waits for the test, run and shot started from here and they for it (a lock per host,
-build/locks/host-<name>.lock).
-
-Exit codes: 0 ok; the remote program's own code for run/test (lpf_test: 1 on a failure); bench: 2 when worker counts
-disagree, 3 when a hash differs from bench/hashes.json (tools/bench.py, which compares here); 10 build failed;
-11 ssh, copy or remote setup failed; 12 the toolchain is missing (run setup).
+Exit codes: 0 ok; the remote program's own for run and test; bench: 2 when worker counts disagree, 3 when a hash
+differs from bench/hashes.json (tools/bench.py compares here); 10 build failed; 11 ssh, copy or remote setup failed;
+12 the toolchain is missing (run setup).
 """
 import argparse
 import base64
@@ -47,7 +42,7 @@ import subprocess
 import sys
 import tarfile
 import threading
-from typing import Any, NoReturn
+from typing import NoReturn
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lpftools  # noqa: E402
@@ -351,10 +346,6 @@ def deploy(name, sha, args):
     return short, host, rdir
 
 
-def cmd_deploy(args):
-    deploy(args.host, resolve(args.commit), args)
-
-
 def local_results(short, sha):
     path = os.path.join(ROOT, 'build', 'remote', short, tag(sha))
     os.makedirs(path, exist_ok=True)
@@ -444,23 +435,31 @@ def cmd_test(args):
     sys.exit(code)
 
 
+# The host's state before a ladder or a screenshot. In quiet mode a service it stopped that Windows started again (on a
+# trigger, or another program asking for it) is stopped again first.
 HOST_PS = r"""
-$cpu = Get-CimInstance Win32_Processor
 $top = Get-Process | Sort-Object CPU -Descending | Select-Object -First 8 Name, Id, @{n='cpuS';e={[math]::Round($_.CPU,1)}}, @{n='wsMB';e={[math]::Round($_.WorkingSet64/1MB)}}
 $plan = (powercfg /getactivescheme) -join ' '
-$s1 = Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'"
 $v = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
 $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().ToString('s')
 $q = 'C:\lpf\quiet\runtime.json'
 $quiet = 'off'
+$again = @()
 if (Test-Path $q) {
   $rt = Get-Content -Raw $q | ConvertFrom-Json
   if ($rt.boot -eq $boot) { $quiet = if ($rt.items -eq 'all') { 'on' } else { "partial ($($rt.items))" } }
+  if ($quiet -eq 'on' -and (Test-Path 'C:\lpf\quiet\quiet.ps1')) {
+    $again = @($rt.services | Where-Object { $_ -and (Get-Service $_ -ErrorAction SilentlyContinue).Status -eq 'Running' })
+    if ($again.Count) {
+      try { Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; & 'C:\lpf\quiet\quiet.ps1' -Mode apply -Items services | Out-Null } catch { }
+    }
+  }
 }
+$s1 = Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'"
 # Windows' own background work that can share the machine with a run: servicing, scans, telemetry, indexing
 $bg = @(Get-Process TiWorker, TrustedInstaller, MpCmdRun, CompatTelRunner, MoUsoCoreWorker, SearchProtocolHost, defrag, WerFault, MusNotification -ErrorAction SilentlyContinue | ForEach-Object { $_.Name } | Sort-Object -Unique)
 [ordered]@{ loadPercent = $s1.PercentProcessorTime; powerPlan = $plan.Trim(); topByCpuTime = $top
-  os = "$($v.ProductName) $($v.DisplayVersion) (build $($v.CurrentBuild).$($v.UBR))"; quiet = $quiet
+  os = "$($v.ProductName) $($v.DisplayVersion) (build $($v.CurrentBuild).$($v.UBR))"; quiet = $quiet; stoppedAgain = $again
   rebootPending = (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired')
   background = $bg } | ConvertTo-Json -Depth 3 -Compress
 """
@@ -475,72 +474,40 @@ def not_busy(host):
                 'never share the machine)')
 
 
-def host_state(host):
-    """CPU load now (percent), the processes by CPU time, the OS build, whether test-box mode is on (remote.py quiet),
-    a Windows Update restart pending, and Windows' own background work running now."""
-    out = ps(host, HOST_PS, capture=True).stdout
+def host_ready(host, max_load=101):
+    """Refused while one of ours runs there or the CPU is busier than max_load percent; else the host's state (HOST_PS:
+    the load, the processes by CPU time, the OS build, quiet mode, a pending restart, Windows' background work)."""
+    not_busy(host)
+    out = ps(host, HOST_PS, capture=True, timeout=180).stdout
     try:
         state = json.loads(out)
     except json.JSONDecodeError:
         die(11, f'unreadable host state from {host["ssh"]}: {out.strip()[:400]}')
-    say(f'host: {state["os"]}; load {state.get("loadPercent") or 0}%; power plan: {state["powerPlan"]}'
+    if state.get('stoppedAgain'):
+        say(f'quiet mode: stopped again what had come back: {", ".join(state["stoppedAgain"])}')
+    load = state.get('loadPercent') or 0
+    say(f'host: {state["os"]}; load {load}%; power plan: {state["powerPlan"]}'
         + (f'; running: {" ".join(state["background"])}' if state.get('background') else '')
         + ('; a Windows Update restart is pending' if state.get('rebootPending') else ''))
     if state.get('quiet') != 'on':
         say(f'quiet mode is {state.get("quiet", "off").upper()} on {host["ssh"]} (python3 tools/remote.py quiet HOST): '
             'timings taken in and out of it are not comparable')
-    return state
-
-
-REASSERT_PS = r"""
-$q = 'C:\lpf\quiet\runtime.json'
-if (-not (Test-Path $q) -or -not (Test-Path 'C:\lpf\quiet\quiet.ps1')) { exit 0 }
-$boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().ToString('s')
-$rt = Get-Content -Raw $q | ConvertFrom-Json
-if ($rt.boot -ne $boot -or $rt.items -ne 'all') { exit 0 }
-$back = @($rt.services | Where-Object { $_ -and (Get-Service $_ -ErrorAction SilentlyContinue).Status -eq 'Running' })
-if ($back.Count -eq 0) { exit 0 }
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
-& 'C:\lpf\quiet\quiet.ps1' -Mode apply -Items services | Out-Null
-"quiet mode: stopped again what had come back: $($back -join ', ')"
-"""
-
-
-def quiet_reassert(host):
-    """In quiet mode, a service it stopped that Windows started again (on a trigger, or another program asking for it)
-    is stopped again before a run."""
-    r = ps(host, REASSERT_PS, capture=True, check=False, timeout=120)
-    if r.stdout.strip():
-        say(r.stdout.strip())
-
-
-def quiet_check(host, limit):
-    """host_state, refused when the CPU is busier than limit (percent) or one of ours runs there."""
-    not_busy(host)
-    quiet_reassert(host)
-    state = host_state(host)
-    load = state.get('loadPercent') or 0
-    if load > limit:
+    if load > max_load:
         top = ', '.join(f'{p["Name"]} {p["cpuS"]}s' for p in state['topByCpuTime'][:5])
-        die(11, f'the host is busy ({load}% CPU > {limit}%; by CPU time: {top}): --max-load to override')
+        die(11, f'the host is busy ({load}% CPU > {max_load}%; by CPU time: {top}): --max-load to override')
     return state
-
-
-def bench_module() -> Any:
-    """tools/bench.py (the ladder, bench/hashes.json, bench/timings/<machine>.json) as a module."""
-    return lpftools.tool('bench')
 
 
 def cmd_bench(args):
     """The ladder of tools/bench.py on the host: every rung run --repeat times one after another, the --json files
     fetched, then bench.py's own comparison (hashes against bench/hashes.json, timings against
     bench/timings/<host>.json), and with --update this host's timings recorded."""
-    bench = bench_module()
+    bench = lpftools.tool('bench')
     sha = resolve(args.commit)
     short, host, rdir = deploy(args.host, sha, args)
     res = local_results(short, sha)
     scenes = args.scenes.split(',') if args.scenes else bench.SCENES
-    state = quiet_check(host, args.max_load)
+    state = host_ready(host, args.max_load)
     label = args.label
     ps(host, f"Set-Location {psq(rdir)}\nRemove-Item -Recurse -Force -ErrorAction SilentlyContinue out\\{label}\n"
              f"New-Item -ItemType Directory -Force out\\{label} | Out-Null")
@@ -615,9 +582,7 @@ def cmd_shot(args):
     session (no desktop) it dies with an access violation. Needs someone logged on (auto-logon on an unattended box)."""
     sha = resolve(args.commit)
     short, host, rdir = deploy(args.host, sha, args)
-    not_busy(host)
-    quiet_reassert(host)
-    host_state(host)
+    host_ready(host)
     extra = ' '.join(args.args)
     sandbox = (f'bin\\sandbox.exe --scene {args.scene} --frames {args.frames} --screenshot out\\shot\\shot.png '
                f'--hide-ui {extra}')
@@ -702,11 +667,6 @@ def cmd_quiet(args):
         say(f'{short} is in test-box mode until it restarts or: python3 tools/remote.py quiet {args.host} --undo')
 
 
-def cmd_hosts(args):
-    for name, h in HOSTS.items():
-        say(f'{name:12} {h["ssh"]:28} {h["root"]:10} {h.get("note", "")}')
-
-
 def main():
     doc = __doc__ or ''
     ap = argparse.ArgumentParser(description=doc.split('\n\n')[0], epilog=doc.split('\n\n', 1)[-1],
@@ -715,7 +675,7 @@ def main():
 
     def with_commit(p, host=True):
         if host:
-            p.add_argument('host', help='a name from HOSTS (remote.py hosts) or user@host')
+            p.add_argument('host', help='a name from HOSTS or user@host')
         p.add_argument('-c', '--commit', default='HEAD', help='the commit to build (default HEAD)')
         p.add_argument('--rebuild', action='store_true', help='build again even if build/wincross/<commit>/out exists')
         p.add_argument('--no-sandbox', action='store_true', help='skip sandbox.exe')
@@ -726,7 +686,6 @@ def main():
     p.add_argument('--no-werror', action='store_true')
     p.add_argument('--fresh', action='store_true', help='remove build/wincross/<commit> first')
     p.set_defaults(fn=cmd_build)
-    with_commit(sub.add_parser('deploy', help='copy a build to the host')).set_defaults(fn=cmd_deploy)
     p = with_commit(sub.add_parser('run', help='a PowerShell command (after --) in the commit\'s directory on the host'))
     p.add_argument('--timeout', type=int, help='seconds before the run is cut off and its programs ended')
     p.set_defaults(fn=cmd_run)
@@ -765,7 +724,6 @@ def main():
     p = sub.add_parser('info', help='hardware facts of the host')
     p.add_argument('host')
     p.set_defaults(fn=cmd_info)
-    sub.add_parser('hosts', help='known hosts').set_defaults(fn=cmd_hosts)
     # Everything after -- goes to the far side untouched: run's command, lpf_test's or the sandbox's arguments
     argv = sys.argv[1:]
     rest = argv[argv.index('--') + 1:] if '--' in argv else []
