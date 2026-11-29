@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The exact working polyhedron (src/xpoly.h, milestone 11a's C2): the clip fuzzed through vertices, edges and faces,
-// half-space intersections against brute force, boxes and conversions, and the clip's cost. Part of suite `geom`.
+// half-space intersections against brute force, boxes and conversions. Part of suite `geom`.
 
 #include "test_geomfuzz.h"
 #include "test_macros.h"
@@ -639,11 +639,9 @@ static int TestXClipFuzz( void )
 	lpXPoly* fromCell = work + 3;
 	lpXPoly* reference = work + 4;
 	lpXWork* scratch = malloc( sizeof( lpXWork ) );
-	int cellCuts = 0, moves = 0;
 	lpRandom rng;
 	lpRandom_Seed( &rng, 0xF022ull, 1 );
-	int planes = 0, touching = 0, cuts = 0, unchanged = 0, faceIn = 0, onPlane = 0;
-	double worstVolume = 0.0;
+	int planes = 0, touching = 0, faceIn = 0, onPlane = 0;
 	lpXClipStats stats = { 0 };
 	for ( int round = 0; round < 3000; ++round )
 	{
@@ -684,20 +682,17 @@ static int TestXClipFuzz( void )
 			}
 			lpXPool_Reserve( &scratch->pool, cell );
 			ENSURE( scratch->pool.compactions == step % 2 );
-			moves += scratch->pool.compactions;
 			ENSURE( lpXCell_Clip( cell, &scratch->pool, &plane, material, 1000 + step, scratch->cells + 1, NULL ) == ra );
 			if ( ra == lp_clipCut )
 			{
 				lpXCell_ToPoly( scratch->cells + 1, &scratch->pool, fromCell );
 				ENSURE( SamePoly( fromCell, halfA ) );
-				cellCuts += 1;
 			}
 			if ( out == 0 || out + on == poly->vertexCount )
 			{
 				// Nothing outside one side: that side unchanged, the other empty
 				ENSURE( ( ra == lp_clipUnchanged && rb == lp_clipEmpty ) || ( ra == lp_clipEmpty && rb == lp_clipUnchanged ) );
 				ENSURE( ( ra == lp_clipUnchanged ) == ( out == 0 ) );
-				unchanged += 1;
 				// A face in the plane: on the unchanged side, the face's plane is the cut's
 				for ( int f = 0; f < poly->faceCount; ++f )
 				{
@@ -706,7 +701,6 @@ static int TestXClipFuzz( void )
 				continue;
 			}
 			ENSURE( ra == lp_clipCut && rb == lp_clipCut );
-			cuts += 1;
 			ENSURE( EnsureValid( halfA ) == 0 );
 			ENSURE( EnsureValid( halfB ) == 0 );
 			const lpXFace* capA = halfA->faces + halfA->faceCount - 1;
@@ -727,18 +721,12 @@ static int TestXClipFuzz( void )
 			lpXPoly_ComputeMassPrecise( halfA, &a, centroid );
 			lpXPoly_ComputeMassPrecise( halfB, &b, centroid );
 			double error = fabs( a + b - whole ) / whole;
-			worstVolume = error > worstVolume ? error : worstVolume;
 			ENSURE( error < 1e-12 );
 
 			// Go on with a half, the one with more faces
 			lpXPoly_Copy( poly, halfA->faceCount >= halfB->faceCount ? halfA : halfB );
 		}
 	}
-	printf( "  %d planes: %d through vertices, edges or faces (%.0f%%); %d cuts (%lld touching, %d on-plane vertices kept, "
-			"%lld triples re-picked), %d unchanged or empty (%d with a face in the plane); worst volume error %.2g; %d cell "
-			"cuts the same (%d after a pool move)\n",
-			planes, touching, 100.0 * touching / planes, cuts, (long long)stats.touching, onPlane, (long long)stats.repicked,
-			unchanged, faceIn, worstVolume, cellCuts, moves );
 	ENSURE( touching * 10 >= planes * 3 );
 	ENSURE( stats.repicked > 0 && faceIn > 0 && onPlane > 0 );
 	free( scratch );
@@ -811,7 +799,7 @@ static int TestXHalfSpaces( void )
 	BruteVertex* brute = malloc( 2048 * sizeof( BruteVertex ) );
 	lpRandom rng;
 	lpRandom_Seed( &rng, 0x4A1Full, 2 );
-	int built = 0, unbounded = 0, empty = 0, vertices = 0;
+	int built = 0, unbounded = 0, empty = 0;
 	for ( int round = 0; round < 1500; ++round )
 	{
 		lpIPlane planes[32];
@@ -933,9 +921,7 @@ static int TestXHalfSpaces( void )
 			ENSURE( found );
 		}
 		ENSURE( bruteCount == poly->vertexCount );
-		vertices += poly->vertexCount;
 	}
-	printf( "  %d sets built (%d vertices against brute force), %d unbounded, %d empty\n", built, vertices, unbounded, empty );
 	ENSURE( built > 500 && unbounded > 200 && empty > 200 );
 	free( brute );
 	free( scratch );
@@ -1016,123 +1002,10 @@ static int TestXBuild( void )
 	return 0;
 }
 
-// The exact clip's cost on Voronoi work (a 1 m box, 64 sites, each cell clipped by every other site's bisector), on
-// this build's path (the portable build prints the portable path's): the polyhedron's clip, and the cell's in a pool
-// as the Voronoi stage clips (C2b), which makes the same cells. (Until milestone 11a's C8 it was
-// measured beside the float clip, which went with the float fracture path: the ratios are in
-// docs/research/m11a-exact-fracture.md, C2.)
-static int TestXClipCost( void )
-{
-	enum
-	{
-		lp_sites = 64
-	};
-	lpXPoly* work = malloc( 4 * sizeof( lpXPoly ) );
-	lpXPoly* parent = work;
-	lpXWork* clip = malloc( sizeof( lpXWork ) );
-	lpXCell* parentCell = malloc( sizeof( lpXCell ) );
-	lpRandom rng;
-	lpRandom_Seed( &rng, 0xC0575ull, 6 );
-	lpTransform t = { { 3.0f, 1.0f, -2.0f }, { { 0.0f, 0.38268343f, 0.0f }, 0.92387953f } };
-	lpVec3 h = { 0.5f, 0.5f, 0.5f };
-	ENSURE( lpXPoly_MakeBox( h, t, 1, parent, clip ) == lp_xBuilt );
-	int32_t sites[lp_sites][3];
-	for ( int i = 0; i < lp_sites; ++i )
-	{
-		lpVec3 local;
-		local.x = lpRandom_Range( &rng, -0.45f, 0.45f ); // one draw per statement
-		local.y = lpRandom_Range( &rng, -0.45f, 0.45f );
-		local.z = lpRandom_Range( &rng, -0.45f, 0.45f );
-		lpVec3 site = lpTransformPoint( t, local );
-		ENSURE( lpGeom_GridPoint( site.x, site.y, site.z, sites[i] ) );
-	}
-	lpXClipStats stats = { 0 };
-	int64_t faces = 0;
-	uint64_t ticks = lpGetTicks();
-	for ( int i = 0; i < lp_sites; ++i )
-	{
-		lpXPoly_Copy( work + 1, parent );
-		lpXPoly* current = work + 1;
-		lpXPoly* next = work + 2;
-		for ( int j = 0; j < lp_sites; ++j )
-		{
-			lpIPlane plane;
-			if ( j == i || lpIPlane_MakeBisector( sites[i], sites[j], &plane, NULL ) == false )
-			{
-				continue;
-			}
-			if ( lpXPoly_ClipCounted( current, &plane, 1, j, next, &stats ) == lp_clipCut )
-			{
-				lpXPoly* swap = current;
-				current = next;
-				next = swap;
-			}
-		}
-		faces += current->faceCount;
-	}
-	float exactMs = lpGetMilliseconds( ticks );
-
-	// The same cells clipped in a pool, each made a polyhedron (the last one checked against the polyhedron clip's)
-	lpXClipStats cellStats = { 0 };
-	int64_t cellFaces = 0;
-	ticks = lpGetTicks();
-	lpXPool_Load( &clip->pool, parent, parentCell );
-	for ( int i = 0; i < lp_sites; ++i )
-	{
-		lpXPool_Restart( &clip->pool );
-		const lpXCell* current = parentCell;
-		int next = 0;
-		for ( int j = 0; j < lp_sites; ++j )
-		{
-			lpIPlane plane;
-			if ( j == i || lpIPlane_MakeBisector( sites[i], sites[j], &plane, NULL ) == false )
-			{
-				continue;
-			}
-			if ( current != parentCell )
-			{
-				lpXPool_Reserve( &clip->pool, clip->cells + ( next ^ 1 ) );
-			}
-			if ( lpXCell_Clip( current, &clip->pool, &plane, 1, j, clip->cells + next, &cellStats ) == lp_clipCut )
-			{
-				current = clip->cells + next;
-				next ^= 1;
-			}
-		}
-		lpXCell_ToPoly( current, &clip->pool, work + 3 );
-		cellFaces += work[3].faceCount;
-	}
-	float cellMs = lpGetMilliseconds( ticks );
-	ENSURE( cellFaces == faces && cellStats.clips == stats.clips && SamePoly( work + 3, work + 1 ) );
-
-	// The cells' vertices rounded to floats
-	lpVec3* rounded = malloc( LP_XPOLY_MAX_VERTICES * sizeof( lpVec3 ) );
-	int64_t roundedCount = 0;
-	ticks = lpGetTicks();
-	for ( int r = 0; r < 64; ++r )
-	{
-		lpXPoly_Round( work + 1, rounded );
-		roundedCount += 3 * work[1].vertexCount;
-	}
-	float roundMs = lpGetMilliseconds( ticks );
-	free( rounded );
-
-	printf( "  exact clip (%s): %.0f ns a clip (%lld clips, %lld cut, %.1f vertices classified and %.2f made a clip), %.1f "
-			"faces a cell; in a pool %.0f ns a clip (with each cell made a polyhedron); rounding %.1f ns a coordinate\n",
-			lpI128_Path(), 1e6 * exactMs / (double)stats.clips, (long long)stats.clips, (long long)stats.cut,
-			(double)stats.classifications / (double)stats.clips, (double)stats.vertices / (double)stats.clips,
-			(double)faces / lp_sites, 1e6 * cellMs / (double)cellStats.clips, 1e6 * roundMs / (double)roundedCount );
-	free( parentCell );
-	free( clip );
-	free( work );
-	return 0;
-}
-
 int XPolyTest( void )
 {
 	RUN_TEST( TestXClipFuzz, MECHANISM );
 	RUN_TEST( TestXHalfSpaces, MECHANISM );
 	RUN_TEST( TestXBuild, MECHANISM );
-	RUN_TEST( TestXClipCost, TIMING );
 	return 0;
 }

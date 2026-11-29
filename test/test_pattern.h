@@ -14,6 +14,19 @@
 #include <stdlib.h>
 #include <string.h>
 
+// The exact shape of some points, made as an authored part is (clusters and all); NULL when it makes none
+static inline lpShape* ExactShape( const lpVec3* points, int count, uint8_t material )
+{
+	lpXPoly* exact = malloc( sizeof( lpXPoly ) + sizeof( lpXWork ) );
+	lpShape* shape = NULL;
+	if ( lpXPoly_FromPoints( points, count, material, exact, (lpXWork*)( exact + 1 ) ) == lp_xBuilt )
+	{
+		shape = lpShape_CreateExact( exact );
+	}
+	free( exact );
+	return shape;
+}
+
 // The job of input, which is in the parent's own frame (its parent's corners and its impact), the frame of a piece's
 // body: the job's copy is in the job's frame, and the masonry grid starts at the parent frame's origin with the
 // plan about the impact, as for a piece (input's gridOrigin and gridImpact are not read). NULL when the corners make
@@ -22,15 +35,7 @@
 static inline lpFractureJob* PatternJob( const lpFractureInput* input, lpPoly* made )
 {
 	const lpPoly* parent = input->parent;
-	lpXPoly* exact = malloc( sizeof( lpXPoly ) + sizeof( lpXWork ) );
-	lpShape* shape = NULL;
-	lpXWork* work = (lpXWork*)( exact + 1 );
-	lpXBuild built = lpXPoly_FromPoints( parent->vertices, parent->vertexCount, parent->faces[0].material, exact, work );
-	if ( built == lp_xBuilt )
-	{
-		shape = lpShape_CreateExact( exact );
-	}
-	free( exact );
+	lpShape* shape = ExactShape( parent->vertices, parent->vertexCount, parent->faces[0].material );
 	if ( shape == NULL )
 	{
 		return NULL;

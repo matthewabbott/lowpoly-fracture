@@ -77,7 +77,8 @@ static int lpGrowthLargest( const lpWorld* w, int depth )
 	for ( int i = 0; i < w->pieces.count; ++i )
 	{
 		const lpPiece* p = w->pieces.data + i;
-		if ( p->shape == NULL || p->body < 0 || p->userId != LP_GROWTH_USER || p->depth != depth || LP_PHYS_NULL( p->shapeId ) )
+		if ( p->shape == NULL || p->body < 0 || p->userId != LP_GROWTH_USER || p->depth != depth ||
+			 LP_PHYS_NULL( p->shapeId ) )
 		{
 			continue;
 		}

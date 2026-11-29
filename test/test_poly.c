@@ -5,6 +5,7 @@
 #include "poly.h"
 #include "test_geomfuzz.h"
 #include "test_macros.h"
+#include "test_pattern.h"
 #include "test_sim.h"
 #include "whull.h"
 #include "xhull.h"
@@ -109,19 +110,6 @@ static int TestShapeDigest( void )
 }
 
 // ---- physics hulls ----
-
-// The exact shape of some points, made as an authored part is (clusters and all); NULL when it makes none
-static lpShape* ExactShape( const lpVec3* points, int count )
-{
-	lpXPoly* exact = malloc( sizeof( lpXPoly ) + sizeof( lpXWork ) );
-	lpShape* shape = NULL;
-	if ( lpXPoly_FromPoints( points, count, 0, exact, (lpXWork*)( exact + 1 ) ) == lp_xBuilt )
-	{
-		shape = lpShape_CreateExact( exact );
-	}
-	free( exact );
-	return shape;
-}
 
 typedef struct HullTally
 {
@@ -327,7 +315,7 @@ static int TestHullFromFaces( void )
 			points[i].y = scale * lpRandom_Range( &rng, -0.5f, 0.5f );
 			points[i].z = scale * lpRandom_Range( &rng, -0.8f, 0.8f );
 		}
-		lpShape* shape = ExactShape( points, count );
+		lpShape* shape = ExactShape( points, count, 0 );
 		ENSURE( shape == NULL || CheckHullFromFaces( shape, &tally ) == 0 );
 		if ( shape != NULL )
 		{
@@ -866,7 +854,7 @@ static int TestWeldedHull( void )
 		int apex = count;
 		points[count++] = lpAdd( centre, lpMulSV( 0.01f, normal ) );
 		ENSURE( SupportsOf( points, count, apex ) == 0 ); // no fixed direction finds it
-		shape = ExactShape( points, count );
+		shape = ExactShape( points, count, 0 );
 		ENSURE( shape != NULL && lpShape_IsThin( shape ) == false );
 		hull = lpShape_CreateHullReduced( shape, LP_HULL_MAX_POINTS );
 		ENSURE( hull != NULL && lpPhys_IsValidHull( hull ) );
@@ -927,7 +915,7 @@ static int TestWeldedHullThin( void )
 				points[count++] = lpAdd( (lpVec3){ px, py, pz }, lpRotateVector( q, b ) );
 			}
 		}
-		lpShape* shape = count > 0 ? ExactShape( points, count ) : NULL;
+		lpShape* shape = count > 0 ? ExactShape( points, count, 0 ) : NULL;
 		if ( shape == NULL )
 		{
 			continue;

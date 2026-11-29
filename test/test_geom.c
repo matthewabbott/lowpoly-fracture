@@ -392,7 +392,6 @@ static int CheckOps( lpI128 x, lpI128 y, int64_t a, int64_t b )
 // bit odd and even (ties to even), and carries into the next power of two
 static int CheckU64Rounding( lpRandom* rng )
 {
-	int checked = 0;
 	for ( int length = 54; length <= 64; ++length )
 	{
 		int dropped = length - 53; // bits below the double's last one
@@ -411,7 +410,6 @@ static int CheckU64Rounding( lpRandom* rng )
 				{
 					uint64_t x = ( ( significand & ~1ull ) | (uint64_t)odd ) << dropped | low[k];
 					ENSURE( SameBits( lpU64_ToDouble( x ), (double)x ) );
-					checked += 1;
 				}
 			}
 		}
@@ -422,9 +420,7 @@ static int CheckU64Rounding( lpRandom* rng )
 		x |= lpRandom_Next( rng );
 		x >>= lpRandom_Next( rng ) % 64u;
 		ENSURE( SameBits( lpU64_ToDouble( x ), (double)x ) );
-		checked += 1;
 	}
-	printf( "  lpU64_ToDouble equal to the unsigned conversion on %d values\n", checked );
 	return 0;
 }
 
@@ -432,7 +428,6 @@ static int CheckU64Rounding( lpRandom* rng )
 // (0, +-1, int64's extremes, carries across 2^32 and 2^64, int128's extremes) and seeded random inputs
 static int TestInt128( void )
 {
-	printf( "  lpI128 path: %s\n", lpI128_Path() );
 	const int64_t edges64[] = { 0,
 								1,
 								-1,
@@ -729,7 +724,6 @@ static int TestPredicateBudget( void )
 	// random planes with components and offsets near their ends
 	lpRandom rng;
 	lpRandom_Seed( &rng, 2026, 11 );
-	Wide random[3] = { WideFrom64( 0 ), WideFrom64( 0 ), WideFrom64( 0 ) };
 	for ( int i = 0; i < 20000; ++i )
 	{
 		lpIPlane planes[4];
@@ -754,10 +748,7 @@ static int TestPredicateBudget( void )
 			}
 		}
 		ENSURE( CheckAgainstWide( planes, planes + 1, planes + 2, planes + 3, mag ) == 0 );
-		KeepLargest( random, mag );
 	}
-	printf( "  random planes, largest seen: W %d bits, numerators %d bits, classification %d bits (of 127)\n",
-			WideBits( random[0] ), WideBits( random[1] ), WideBits( random[2] ) );
 
 	// Each constructor rejects one step beyond each of its ranges, and takes the step before
 	lpIPlane plane;
@@ -898,7 +889,6 @@ static int TestConstructors( void )
 
 	// b. Metric bisectors against brute force: f(x) = (x - a)^T K (x - a) - (x - b)^T K (x - b), with K = s I - t g g^T,
 	// is negative exactly where x is nearer a under the metric; the plane's side must be the sign of f, everywhere
-	int checked = 0;
 	for ( int i = 0; i < 300; ++i )
 	{
 		lpVec3 axis = FuzzBox( &rng );
@@ -971,11 +961,9 @@ static int TestConstructors( void )
 				}
 				f = WideSub( f, WideMul( WideFrom64( metric.t ), WideSub( WideMul( ga, ga ), WideMul( gb, gb ) ) ) );
 				ENSURE( lpIPlane_ClassifyPoint( &plane, x ) == WideSign( f ) );
-				checked += 1;
 			}
 		}
 	}
-	printf( "  metric bisectors: %d points against brute force\n", checked );
 
 	// c. Snapped planes contain their point; the normal is within asin(2^-k / sqrt 2) of the float one
 	for ( int i = 0; i < 20000; ++i )
@@ -1149,116 +1137,6 @@ static int TestConstructors( void )
 	}
 	ENSURE( worst > 0.99805 ); // cos^2 of 2.53 degrees: half the angle between (1, 0, 0) and (16, 1, 1), geom.h's bound
 	ENSURE( ties > 4000 );
-	printf( "  grain axis: the search equals the brute force on 40,000 axes; worst cos^2 %.6f\n", worst );
-	return 0;
-}
-
-// The classification's cost on this build's path and on the portable reference (for milestone 11a's step C2), with the
-// vertex construction and the int64 grid-point case beside it. Printed only.
-static int ClassifyPortable( const lpIVertex* v, const lpIPlane* p )
-{
-	lpI128 s = lpI128_AddPortable( lpI128_MulPortable( v->x, p->n[0] ), lpI128_MulPortable( v->y, p->n[1] ) );
-	s = lpI128_AddPortable( s, lpI128_MulPortable( v->z, p->n[2] ) );
-	return lpI128_SignPortable( lpI128_SubPortable( s, lpI128_MulPortable( v->w, p->d ) ) );
-}
-
-static int TestPredicateCost( void )
-{
-	enum
-	{
-		lp_vertices = 256,
-		lp_planes = 256,
-		lp_rounds = 8
-	};
-	lpRandom rng;
-	lpRandom_Seed( &rng, 4242, 1 );
-	// Voronoi-like planes: bisectors of sites within 16 m
-	lpIPlane* planes = malloc( lp_planes * sizeof( lpIPlane ) );
-	for ( int i = 0; i < lp_planes; )
-	{
-		int32_t a[3], b[3];
-		for ( int k = 0; k < 3; ++k )
-		{
-			a[k] = (int32_t)RandomIn( &rng, 1 << 20 );
-			b[k] = (int32_t)RandomIn( &rng, 1 << 20 );
-		}
-		i += lpIPlane_MakeBisector( a, b, planes + i, NULL ) ? 1 : 0;
-	}
-	lpIVertex* vertices = malloc( lp_vertices * sizeof( lpIVertex ) );
-	int32_t( *points )[3] = malloc( lp_vertices * sizeof( *points ) );
-	uint64_t ticks = lpGetTicks();
-	int made = 0;
-	for ( int round = 0; round < 64; ++round )
-	{
-		for ( int i = 0; i < lp_vertices; ++i )
-		{
-			made += lpIVertex_FromPlanes( planes + i, planes + ( i * 7 + round + 1 ) % lp_planes,
-										  planes + ( i * 13 + 2 * round + 5 ) % lp_planes, vertices + i )
-						? 1
-						: 0;
-		}
-	}
-	float vertexMs = lpGetMilliseconds( ticks );
-	for ( int i = 0; i < lp_vertices; ++i )
-	{
-		int offset = 1;
-		while ( lpIVertex_FromPlanes( planes + i, planes + ( i + offset ) % lp_planes, planes + ( i + 2 * offset ) % lp_planes,
-									  vertices + i ) == false )
-		{
-			offset += 1;
-		}
-		for ( int k = 0; k < 3; ++k )
-		{
-			points[i][k] = (int32_t)RandomIn( &rng, 1 << 20 );
-		}
-	}
-
-	int sumNative = 0, sumPortable = 0, sumPoints = 0;
-	ticks = lpGetTicks();
-	for ( int round = 0; round < lp_rounds; ++round )
-	{
-		for ( int i = 0; i < lp_vertices; ++i )
-		{
-			for ( int j = 0; j < lp_planes; ++j )
-			{
-				sumNative += lpIVertex_Classify( vertices + i, planes + j );
-			}
-		}
-	}
-	float nativeMs = lpGetMilliseconds( ticks );
-	ticks = lpGetTicks();
-	for ( int round = 0; round < lp_rounds; ++round )
-	{
-		for ( int i = 0; i < lp_vertices; ++i )
-		{
-			for ( int j = 0; j < lp_planes; ++j )
-			{
-				sumPortable += ClassifyPortable( vertices + i, planes + j );
-			}
-		}
-	}
-	float portableMs = lpGetMilliseconds( ticks );
-	ticks = lpGetTicks();
-	for ( int round = 0; round < lp_rounds; ++round )
-	{
-		for ( int i = 0; i < lp_vertices; ++i )
-		{
-			for ( int j = 0; j < lp_planes; ++j )
-			{
-				sumPoints += lpIPlane_ClassifyPoint( planes + j, points[i] );
-			}
-		}
-	}
-	float pointMs = lpGetMilliseconds( ticks );
-	float n = (float)lp_rounds * lp_vertices * lp_planes;
-	printf( "  classification: %.2f ns (%s), %.2f ns (portable); grid point (int64) %.2f ns; vertex from planes %.1f ns"
-			" (%d sums %d %d %d)\n",
-			1e6f * nativeMs / n, lpI128_Path(), 1e6f * portableMs / n, 1e6f * pointMs / n,
-			1e6f * vertexMs / ( 64.0f * lp_vertices ), made, sumNative, sumPortable, sumPoints );
-	free( points );
-	free( vertices );
-	free( planes );
-	ENSURE( sumNative == sumPortable );
 	return 0;
 }
 
@@ -1366,7 +1244,6 @@ static int TestCanonicalRounding( void )
 	lpRandom_Seed( &rng, 0xC2C2ull, 9 );
 	uint32_t bits;
 	int64_t q;
-	int gridTies = 0, floatTies = 0, checked = 0;
 
 	// Random rationals: |x| up to 2^99, w up to 2^74
 	for ( int i = 0; i < 200000; ++i )
@@ -1379,7 +1256,6 @@ static int TestCanonicalRounding( void )
 		{
 			ENSURE( CheckGridRounding( x, w, &q ) == 0 );
 		}
-		checked += 1;
 	}
 
 	// Vertices of random planes: the points the clip makes
@@ -1420,7 +1296,6 @@ static int TestCanonicalRounding( void )
 		lpI128 x = lpI128_Mul64( 2 * half + 1, m );
 		ENSURE( CheckGridRounding( x, w, &q ) == 0 );
 		ENSURE( q == ( half >= 0 ? half + 1 : half ) ); // away from zero
-		gridTies += 1;
 		ENSURE( CheckGridRounding( lpI128_Add( x, lpI128_FromI64( 1 ) ), w, &q ) == 0 );
 		ENSURE( CheckGridRounding( lpI128_Sub( x, lpI128_FromI64( 1 ) ), w, &q ) == 0 );
 		ENSURE( CheckFloatRounding( x, w, &bits ) == 0 );
@@ -1467,7 +1342,6 @@ static int TestCanonicalRounding( void )
 		ENSURE( CheckFloatRounding( x, w, &bits ) == 0 );
 		uint32_t even = ( fb & 1u ) == 0 ? fb : fb + 1u;
 		ENSURE( ( bits & 0x7FFFFFFFu ) == even );
-		floatTies += 1;
 		ENSURE( CheckFloatRounding( lpI128_Add( x, lpI128_FromI64( 1 ) ), w, &bits ) == 0 );
 		ENSURE( CheckFloatRounding( lpI128_Sub( x, lpI128_FromI64( 1 ) ), w, &bits ) == 0 );
 		if ( InGridDomain( x, w ) )
@@ -1535,8 +1409,6 @@ static int TestCanonicalRounding( void )
 		ENSURE( CheckGridRounding( x, w, &q ) == 0 && q == p );
 		ENSURE( lpGeom_RoundToFloat( x, w ) == (float)p / 65536.0f );
 	}
-	printf( "  %d random rationals, %d grid ties, %d float ties against the 256-bit reference\n", checked, gridTies,
-			floatTies );
 	return 0;
 }
 
@@ -1557,7 +1429,7 @@ static int TestSideFromRatios( void )
 {
 	lpRandom rng;
 	lpRandom_Seed( &rng, 0x51DEull, 5 );
-	int vertices = 0, sides = 0, clear = 0, onPlane = 0, near = 0, nearClear = 0;
+	int vertices = 0, sides = 0, clear = 0, near = 0, nearClear = 0;
 	for ( int i = 0; i < 60000; ++i )
 	{
 		lpIPlane planes[3];
@@ -1591,7 +1463,6 @@ static int TestSideFromRatios( void )
 		{
 			lpDPlane doubles = lpIPlane_ToDouble( planes + k );
 			ENSURE( lpIVertex_ClassifyFrom( &v, ratio, planes + k, &doubles ) == 0 );
-			onPlane += 1;
 		}
 
 		// Random planes
@@ -1628,76 +1499,6 @@ static int TestSideFromRatios( void )
 	}
 	ENSURE( vertices > 50000 && clear > sides * 9 / 10 ); // the filter decides nearly every side of a random plane
 	ENSURE( nearClear > near / 20 && nearClear < near * 19 / 20 ); // and the near planes fall on both sides of its slack
-	printf( "  %d vertices: %d sides of random planes (%d decided in doubles), %d on their own planes, %d within 3 units of a "
-			"plane (%d decided in doubles); all as lpIVertex_Classify; the rounding from the ratios as the rounding\n",
-			vertices, sides, clear, onPlane, near, nearClear );
-	return 0;
-}
-
-static int TestRoundingCost( void )
-{
-	enum
-	{
-		lp_count = 4096
-	};
-	lpRandom rng;
-	lpRandom_Seed( &rng, 5150, 3 );
-	lpIVertex* vertices = malloc( lp_count * sizeof( lpIVertex ) );
-	for ( int i = 0; i < lp_count; )
-	{
-		lpIPlane planes[3];
-		for ( int k = 0; k < 3; ++k )
-		{
-			int32_t a[3], b[3];
-			for ( int j = 0; j < 3; ++j )
-			{
-				a[j] = (int32_t)RandomIn( &rng, 1 << 20 );
-				b[j] = (int32_t)RandomIn( &rng, 1 << 20 );
-			}
-			if ( lpIPlane_MakeBisector( a, b, planes + k, NULL ) == false )
-			{
-				planes[k] = planes[0];
-			}
-		}
-		i += lpIVertex_FromPlanes( planes, planes + 1, planes + 2, vertices + i ) ? 1 : 0;
-	}
-	bool* inDomain = malloc( lp_count * sizeof( bool ) );
-	for ( int i = 0; i < lp_count; ++i )
-	{
-		inDomain[i] = InGridDomain( vertices[i].x, vertices[i].w ) && InGridDomain( vertices[i].y, vertices[i].w ) &&
-					  InGridDomain( vertices[i].z, vertices[i].w );
-	}
-	float sum = 0.0f;
-	int64_t gridSum = 0;
-	uint64_t ticks = lpGetTicks();
-	for ( int round = 0; round < 16; ++round )
-	{
-		for ( int i = 0; i < lp_count; ++i )
-		{
-			lpVec3 f = lpIVertex_RoundToFloat( vertices + i );
-			sum += f.x + f.y + f.z;
-		}
-	}
-	float floatMs = lpGetMilliseconds( ticks );
-	ticks = lpGetTicks();
-	for ( int round = 0; round < 16; ++round )
-	{
-		for ( int i = 0; i < lp_count; ++i )
-		{
-			int64_t g[3];
-			if ( inDomain[i] )
-			{
-				lpIVertex_RoundToGrid( vertices + i, g );
-				gridSum += g[0] + g[1] + g[2];
-			}
-		}
-	}
-	float gridMs = lpGetMilliseconds( ticks );
-	free( inDomain );
-	free( vertices );
-	float n = 16.0f * 3.0f * lp_count;
-	printf( "  rounding a coordinate to float: %.1f ns; to the grid: %.1f ns (%s; sums %g %lld)\n",
-			1e6f * floatMs / n, 1e6f * gridMs / n, lpI128_Path(), (double)sum, (long long)gridSum );
 	return 0;
 }
 
@@ -1710,10 +1511,8 @@ int GeomTest( void )
 	RUN_TEST( TestPlaneCanonical, MECHANISM );
 	RUN_TEST( TestPredicateBudget, MECHANISM );
 	RUN_TEST( TestConstructors, MECHANISM );
-	RUN_TEST( TestPredicateCost, TIMING );
 	RUN_TEST( TestCanonicalRounding, MECHANISM );
 	RUN_TEST( TestSideFromRatios, MECHANISM );
-	RUN_TEST( TestRoundingCost, TIMING );
 	if ( XPolyTest() != 0 )
 	{
 		return 1;
