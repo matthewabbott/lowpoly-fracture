@@ -508,8 +508,8 @@ static int TestRandomUnitVector( void )
 	for ( int i = 0; i < draws; ++i )
 	{
 		lpVec3 v = lpRandomUnitVector( &a );
-		lpVec3 w = lpRandomUnitVector( &b );
-		ENSURE( memcmp( &v, &w, sizeof( v ) ) == 0 );
+		lpVec3 again = lpRandomUnitVector( &b );
+		ENSURE( memcmp( &v, &again, sizeof( v ) ) == 0 );
 		ENSURE_NEAR( lpLength( v ), 1.0f, 1e-6f );
 		const float c[3] = { v.x, v.y, v.z };
 		for ( int k = 0; k < 3; ++k )
@@ -576,9 +576,9 @@ static int TestMasonryChipsNearCentre( void )
 				{
 					continue;
 				}
-				float du = ( (float)j + 0.5f ) * l + ( ( k & 1 ) != 0 ? 0.5f * l : 0.0f ) - input.impact.x;
-				float dy = ( (float)k + 0.5f ) * h - input.impact.y;
-				float d = sqrtf( du * du + dy * dy );
+				float alongRun = ( (float)j + 0.5f ) * l + ( ( k & 1 ) != 0 ? 0.5f * l : 0.0f ) - input.impact.x;
+				float upWall = ( (float)k + 0.5f ) * h - input.impact.y;
+				float d = sqrtf( alongRun * alongRun + upWall * upWall );
 				bool chips = loose[k][j + 1] >= 2;
 				chipped += chips ? 1 : 0;
 				whole += chips ? 0 : 1;
