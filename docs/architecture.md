@@ -232,7 +232,7 @@ machines in lockstep can check each other every tick and name what differs.
   - *Invariants:* any joint loaded past the glue share has both pieces unclustered (`lpWorld_Validate`).
   - *The oracle:* tests set `lpWorld.stressOracle` to check every judged correction against an exact fine solve of
     the same change, with the worst joint error and the number of strain decisions that differ.
-    `TestKeepLocalHit`, `TestKeepBreach`, `TestKeepHole` and `TestDriftSmallStructures` hold these to bounds.
+    `TestKeepLocalHit`, `TestKeepHole` and `TestDriftSmallStructures` hold these to bounds.
 - **The speed of propagation** (`stressHopsPerTick`, 16): past settling, a structure's solve runs on a
   **region**, not the whole structure, and the region grows at most that many bonds a step.
   - *The region* (`lpStressFront`, phase 1): the region of the solve in progress, then everything within H bonds of

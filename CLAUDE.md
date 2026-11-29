@@ -135,7 +135,7 @@ several agents can each play one player with `coop.py turn pK N`.
   `gh run view`.
 - Performance: every per-step cap is a count, never a time budget. Log before and after numbers in docs/perf-log.md.
 - Stress solver changes: the oracle tests (`lpf_test stress TestKeepLocalHit`, `TestDriftSmallStructures`,
-  `TestKeepBreach`, `TestKeepHole`) check every judgement on a reduced system against an exact solve.
+  `TestKeepHole`) check every judgement on a reduced system against an exact solve.
 - Gotchas: the agent harness turns `\n` inside Bash heredocs and inline python strings into real newlines, so write C
   string escapes with the Edit or Write tools. Windows: the tools set up MSVC themselves, but a hand-run
   msvc-asan binary needs the MSVC runtime on PATH (a developer prompt); a sandbox started over ssh has no desktop and

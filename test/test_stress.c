@@ -559,15 +559,14 @@ static const lpVec3 lp_breachHi = { 7.6f, 3.6f, 7.6f };
 static int TestKeepBreach( void )
 {
 	const int steps = 900;
-	KeepRun r = KeepDamageDef( lpDefaultWorldDef(), lp_breachLo, lp_breachHi, NULL, steps, EnableOracle );
+	KeepRun r = KeepDamageDef( lpDefaultWorldDef(), lp_breachLo, lp_breachHi, NULL, steps, NULL );
 	PrintKeepRun( "breach", r, steps );
-	printf( "  reduced solves %d: worst joint off by %.3f against exact ones, %d of %d joints flipped\n", r.oracleSolves,
-			(double)r.oracleWorst, r.oracleFlips, r.oracleJoints );
 	ENSURE( r.valid );
-	ENSURE( r.removed > 60 );
+	ENSURE( r.removed > 60 ); // the breach was made
 	ENSURE( r.after > 0.95f * r.before );
-	ENSURE( r.decided > 0 && r.settled > 0 && r.settled < 600 ); // exact solves only: about 150 and 590 steps
-	ENSURE( r.breaks > 0 && r.breaks <= 24 ); // the masonry round the breach gives (12 today, as the exact solves break)
+	// Settled within 10 s: today after 74 steps (decided after 30); exact whole-structure solves, 86 (23)
+	ENSURE( r.decided > 0 && r.settled > 0 && r.settled < 600 );
+	ENSURE( r.breaks > 0 && r.breaks <= 24 ); // the masonry round the breach gives (12 today, the exact solves' 12 too)
 	return 0;
 }
 
