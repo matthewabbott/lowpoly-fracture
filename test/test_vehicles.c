@@ -603,26 +603,72 @@ static int TestCarEngineShot( void )
 	return 0;
 }
 
-// Every wheel of a chassis that is awake is cast every step (four cars driving: under the step's count of casts)
-static int TestWheelCastsEveryStep( void )
+typedef struct CastRun
 {
-	Sim s = CreateSim( -1 );
+	int mostCasts;	 // in one step
+	float slowest;	 // the least distance a car went, m
+	float worstTilt; // the most a chassis tilted (1 - up.y)
+	int attached;	 // wheels still on, of 16
+	bool valid;
+} CastRun;
+
+// Four cars driving on flat ground, `cap` wheel casts a step
+static CastRun DriveFourCars( int cap )
+{
+	lpWorldDef ld = lpDefaultWorldDef();
+	ld.maxWheelCastsPerStep = cap;
+	Sim s = CreateSimDef( ld, -1 );
 	AddStrip( &s, 60.0f, -60.0f, 260.0f );
+	Car cars[4];
+	lpWorldTransform start[4];
 	for ( int i = 0; i < 4; ++i )
 	{
 		lpVec3 at = { -42.0f + 12.0f * (float)i, 0.0f, 0.0f };
-		Car car = AddCar( &s, at, lpQuat_identity, 0.75f, 0.4f, 1, (lpVec3){ 0.0f, 0.0f, 10.0f } );
-		Drive( &s, car.vehicle, 0.5f, 0.0f, 0.0f, false );
+		cars[i] = AddCar( &s, at, lpQuat_identity, 0.75f, 0.4f, 1, (lpVec3){ 0.0f, 0.0f, 10.0f } );
+		Drive( &s, cars[i].vehicle, 0.5f, 0.0f, 0.0f, false );
+		lpWorld_GetBodyTransform( s.world, cars[i].body, start + i );
 	}
-	Run( &s, 30 );
-	int casts = 0;
-	for ( int t = 0; t < 120; ++t )
+	CastRun r = { 0 };
+	for ( int t = 0; t < 150; ++t )
 	{
 		Run( &s, 1 );
-		casts += lpWorld_GetStats( s.world ).wheelCasts;
+		r.mostCasts = lpMaxInt( r.mostCasts, lpWorld_GetStats( s.world ).wheelCasts );
+		for ( int i = 0; i < 4; ++i )
+		{
+			lpWorldTransform xf;
+			lpWorld_GetBodyTransform( s.world, cars[i].body, &xf );
+			r.worstTilt = fmaxf( r.worstTilt, 1.0f - lpRotateVector( xf.q, (lpVec3){ 0.0f, 1.0f, 0.0f } ).y );
+		}
 	}
-	ENSURE( casts == 120 * 16 );
+	r.slowest = 1e9f;
+	for ( int i = 0; i < 4; ++i )
+	{
+		lpWorldTransform xf;
+		lpWorld_GetBodyTransform( s.world, cars[i].body, &xf );
+		r.slowest = fminf( r.slowest, lpLength( lpSubPos( xf.p, start[i].p ) ) );
+		r.attached += lpWorld_GetVehicleState( s.world, cars[i].vehicle ).attached;
+	}
+	r.valid = lpWorld_Validate( s.world );
 	DestroySim( &s );
+	return r;
+}
+
+// maxWheelCastsPerStep caps a step's suspension casts; a wheel not cast keeps its last contact, and over the cap every
+// wheel still gets its turn (lpf.h, wheel.c): four cars on 6 casts a step for 16 wheels never cast more, and still
+// drive about as far as on the default cap, upright and whole
+static int TestWheelCastsCapped( void )
+{
+	int cap = lpDefaultWorldDef().maxWheelCastsPerStep;
+	CastRun uncapped = DriveFourCars( cap );
+	CastRun capped = DriveFourCars( 6 );
+	printf( "  default cap: up to %d casts a step, slowest car %.1f m; 6 a step: up to %d, slowest %.1f m, tilt %.3f, %d wheels on\n",
+			uncapped.mostCasts, (double)uncapped.slowest, capped.mostCasts, (double)capped.slowest, (double)capped.worstTilt,
+			capped.attached );
+	ENSURE( uncapped.valid && capped.valid );
+	ENSURE( uncapped.mostCasts > 6 && uncapped.mostCasts <= cap ); // the case: uncapped, the cars cast more than 6 a step
+	ENSURE( capped.mostCasts <= 6 );
+	ENSURE( capped.attached == 16 && capped.worstTilt < 0.05f );
+	ENSURE( capped.slowest > 0.8f * uncapped.slowest );
 	return 0;
 }
 
@@ -642,6 +688,6 @@ int VehicleTest( void )
 	RUN_TEST( TestCarWallCrash, OUTCOME );
 	RUN_TEST( TestCarTankShot, OUTCOME );
 	RUN_TEST( TestCarEngineShot, OUTCOME );
-	RUN_TEST( TestWheelCastsEveryStep, MECHANISM );
+	RUN_TEST( TestWheelCastsCapped, MECHANISM );
 	return 0;
 }
