@@ -136,6 +136,12 @@ typedef struct lpLink
 
 #define LP_MAX_VEHICLE_WHEELS 16
 #define LP_CHANNELS 8 // supply channels (lpPartSystem)
+// A link's changed load asks for its structures' stress check at most every LP_LOAD_RECHECK_STEPS steps, and a moving
+// body that solves its stress is checked for its links' loads at most that often (link.c, lpRecheckStructures): a
+// walker's torso is solved at most twice a second while it walks. Jolted by a hard hit, a body's links are checked as
+// their loads come for LP_JOLT_STEPS steps.
+#define LP_LOAD_RECHECK_STEPS 30
+#define LP_JOLT_STEPS 10
 
 // A vehicle's wheel (wheel.c): a link with no joint, end 0 on the mount piece, end 1 on nothing. Its axes are the
 // vehicle's, in the chassis body frame, which every body split off the chassis shares.
@@ -440,9 +446,10 @@ typedef struct lpBody
 	double solveRz;
 	uint64_t hitCheckTick; // last tick a hit asked for a stress check (hits re-check a structure at most every 30)
 	uint64_t loadCheckTick; // moving, solving its stress: tick + 1 a link's load last asked for a check (links ask one at
-							// most every 30 steps: a walker's legs swing their loads every stride)
-	uint64_t joltTick;		// moving, solving its stress: tick + 1 it or a body linked to it was hit hard; for 10 steps
-							// its links' loads are checked as they come (a landing's peak comes a step or two after it)
+							// most every LP_LOAD_RECHECK_STEPS: a walker's legs swing their loads every stride)
+	uint64_t joltTick;		// moving, solving its stress: tick + 1 it or a body linked to it was hit hard; for
+							// LP_JOLT_STEPS its links' loads are checked as they come (a landing's peak comes a step or two
+							// after it)
 	// A moving body whose stress is solved (lpObjectDef.solveStress): on request only, exactly, pinned at one piece
 	// (stressPin, the nearest its centre of mass) with its loads balanced by its own acceleration (inertia relief: a,
 	// alpha and omega in its frame, about reliefCenter), sampled with its loads

@@ -699,9 +699,10 @@ bool lpTouchesLinked( lpWorld* w, const lpBody* b )
 
 // A structure at either end carries the link's pull in its stress solve (sampled with its loads): check it again when
 // its force or torque has changed by a quarter since (in direction too: a sign swung round pulls the other way), at
-// most every 30 steps (a swinging load pulls back and forth). A moving body that solves its stress is checked this way
-// at most every 30 steps whatever pulls on it (a walker's torso holds six legs); a link held back keeps asking, so a
-// landing is checked with the loads it has then. Jolted by a hard hit, it is checked as the loads come, for 10 steps.
+// most every LP_LOAD_RECHECK_STEPS (a swinging load pulls back and forth). A moving body that solves its stress is
+// checked this way at most every LP_LOAD_RECHECK_STEPS whatever pulls on it (a walker's torso holds six legs); a link
+// held back keeps asking, so a landing is checked with the loads it has then. Jolted by a hard hit, it is checked as
+// the loads come, for LP_JOLT_STEPS.
 static void lpRecheckStructures( lpWorld* w, lpLink* l )
 {
 	float force = lpLength( lpSub( l->force, l->stressForce ) );
@@ -713,9 +714,10 @@ static void lpRecheckStructures( lpWorld* w, lpLink* l )
 	{
 		int piece = l->ends[k].piece;
 		const lpBody* b = piece >= 0 ? w->bodies.data + w->pieces.data[piece].body : NULL;
-		jolted[k] = b != NULL && b->solveStress && b->joltTick != 0 && w->tick + 1 < b->joltTick + 10;
+		jolted[k] = b != NULL && b->solveStress && b->joltTick != 0 && w->tick + 1 < b->joltTick + LP_JOLT_STEPS;
 	}
-	if ( changed == false || ( l->recheckTick != 0 && w->tick + 1 < l->recheckTick + 30 && jolted[0] == false && jolted[1] == false ) )
+	bool recent = l->recheckTick != 0 && w->tick + 1 < l->recheckTick + LP_LOAD_RECHECK_STEPS;
+	if ( changed == false || ( recent && jolted[0] == false && jolted[1] == false ) )
 	{
 		return;
 	}
@@ -726,7 +728,8 @@ static void lpRecheckStructures( lpWorld* w, lpLink* l )
 		int bodyIndex = piece >= 0 ? w->pieces.data[piece].body : -1;
 		lpBody* b = bodyIndex >= 0 ? w->bodies.data + bodyIndex : NULL;
 		bool moving = b != NULL && b->solveStress && b->kind == lp_kindDebris;
-		if ( moving && jolted[k] == false && b->loadCheckTick != 0 && w->tick + 1 < b->loadCheckTick + 30 )
+		bool asked = b != NULL && b->loadCheckTick != 0 && w->tick + 1 < b->loadCheckTick + LP_LOAD_RECHECK_STEPS;
+		if ( moving && jolted[k] == false && asked )
 		{
 			heldBack = true;
 		}
