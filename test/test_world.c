@@ -1198,14 +1198,30 @@ static void PairStep( void* context, lpLockstep* lockstep, int64_t tick )
 	}
 }
 
+// A weightless stone block gliding at 5 m/s far from the walls, the body a test nudges: nothing touches it and nothing
+// slows it, so a nudge to its velocity stays in the state (debris that lands has its velocity made again by contacts)
+static int AddGlider( lpWorld* world )
+{
+	lpPartDef part = lpDefaultPartDef();
+	part.halfExtents = (lpVec3){ 0.3f, 0.3f, 0.3f };
+	part.material = lp_stone;
+	lpObjectDef def = ObjectDef( &part, 1, false );
+	def.transform.p = (lpPos){ 40.0f, 10.0f, 40.0f };
+	def.linearVelocity = (lpVec3){ 5.0f, 0.0f, 0.0f };
+	def.gravityScale = 0.0f;
+	return lpCreateObject( world, &def );
+}
+
 // Runs a host and a peer of the bombarded walls over an in-memory link until the host has sent `ticks` ticks and both
-// have stepped them (or the session stops); the peer's world nudged at injectTick (-1: never). Returns the peer's body
+// have stepped them (or the session stops); the peer's glider nudged at injectTick (-1: never). Returns the peer's body
 // nudged (-1: none; -2: nudged, and the two worlds were the same again a step later, so there is nothing to find).
 static int RunPair( int ticks, int injectTick, lpLockstep** hostOut, lpLockstep** peerOut, Sim* host, Sim* peer, lpMemoryLink** linkOut,
 					int* applied )
 {
 	*host = CreateSim( lp_sceneWall );
 	*peer = CreateSim( lp_sceneWall );
+	int glider = AddGlider( host->world );
+	AddGlider( peer->world );
 	char sessionHost[4096], sessionPeer[4096];
 	lpSceneDescribeSession( host->world, lp_sceneWall, 12, 1.0f / 60.0f, 4, sessionHost, (int)sizeof( sessionHost ) );
 	lpSceneDescribeSession( peer->world, lp_sceneWall, 12, 1.0f / 60.0f, 4, sessionPeer, (int)sizeof( sessionPeer ) );
@@ -1224,26 +1240,7 @@ static int RunPair( int ticks, int injectTick, lpLockstep** hostOut, lpLockstep*
 		lpLockstep_Pump( h, PairStep, &machineHost, sending ? 1 : 0, 8 );
 		if ( (int)lpWorld_GetTick( peer->world ) == injectTick && nudged < 0 )
 		{
-			// The fastest piece of debris: one in flight, whose velocity the next step carries on. (The first one moving
-			// would do as well as it is lucky: one sliding to rest on the ground has its velocity made again by the
-			// contact solver, and an ulp of it can round away in a step, leaving the two worlds the same.)
-			float fastest = 0.01f;
-			for ( int i = 0; i < lpWorld_GetBodyCapacity( peer->world ); ++i )
-			{
-				lpBodyInfo info = lpWorld_GetBodyInfo( peer->world, i );
-				lpVec3 v = info.linearVelocity;
-				float speed = v.x * v.x + v.y * v.y + v.z * v.z;
-				if ( info.alive && info.kind == lp_kindDebris && info.awake && speed > fastest )
-				{
-					nudged = i;
-					fastest = speed;
-				}
-			}
-			if ( nudged < 0 )
-			{
-				printf( "  no debris in flight to nudge at tick %d\n", injectTick );
-				break;
-			}
+			nudged = glider;
 			lpLab_NudgeVelocity( peer->world, nudged, 1 );
 		}
 		lpLockstep_Pump( p, PairStep, &machinePeer, 0, 8 );
