@@ -1,17 +1,16 @@
 # The outcome catalogue
 
 What the engine owes its games ([goals.md](goals.md)), written down as outcomes, each pinned by a test with a tolerance
-or by reference frames. This is the contract a redesign or a new physics core must meet (milestone 12 replaces Box3D
-with an integer core whose numbers will differ): the outcomes, not the bench hashes. The bench hashes still pin exact
-behaviour for refactors that mean to change nothing.
+or by reference frames. This is the contract a redesign or a new physics core must meet (milestone 12's integer core
+will not give Box3D's numbers): the outcomes, not the bench hashes. The bench hashes still pin exact behaviour for
+refactors that mean to change nothing.
 
-**An outcome must hold under small perturbation.** What follows a blast or a crash is chaotic: positions moved by a
-few centimetres, or sizes by 1e-5, change which bond breaks first. An outcome that holds for one such run and not for
-its neighbours is luck, and a new physics core will not have the same luck. So when a contract test flips, it is run
-about nine times with such changes before anything is tuned; an outcome that does not hold in nearly all of them is
-reworded to what does, and a number set from perturbed runs says so in its entry (`tools/perturb-script.py` makes a
-script's neighbours, by seed). (The rule dates from 11a's C5, which
-moved every authored box by micrometres; it is applied to tests as they flip, not swept over the catalogue.)
+**An outcome must hold under small perturbation.** What follows a blast or a crash is chaotic: positions moved by a few
+centimetres, or sizes by 1e-5, change which bond breaks first. An outcome that holds for one such run and not for its
+neighbours is luck, and a new physics core will not have the same luck. So when a contract test flips, it is run about
+nine times with such changes before anything is tuned; an outcome that does not hold in nearly all of them is reworded
+to what does, and a number set from perturbed runs says so in its entry (`tools/perturb-script.py` makes a script's
+neighbours, by seed). The rule is applied to tests as they flip, not swept over the catalogue.
 
 **The words are the contract; the tests are its gauge.** A test's tolerance is what a different but plausible
 simulation should also meet. Where today's number is tighter than the outcome needs, the entry says so ("tight"), and
@@ -128,7 +127,7 @@ Serves: "Vehicles. They crumple rather than shatter, and have innards" (the rigg
 | V7 | A grenade at a wheel's mount: the wheel follows its piece or comes off | `TestWheelFollowsFracture` | at least 2 wheels still on; the world valid |
 | V8 | A chassis cut in two: each half keeps its two wheels | `TestWheelSplitHalfRolls` | as stated |
 | V9 | Wheels load what they stand on: a truck breaks a plank bridge a light car crosses | `TestWheelLoadsBridge` | the car breaks nothing; the truck breaks it |
-| V10 | The track's drivers lap the ring, upright and whole | `TestTrackLap` | at least two of the three cars lap within 30 s, upright and on four wheels. Set from perturbed runs (11a's C6b, when the one run flipped): with the cars' velocities moved by parts in ten thousand at the start, all three do in 18 runs of 25 before that change and in 18 of 25 after it, and two of three in all 50. What stops a car is the wreckage of the crates in the road, which the first car through scatters: a later pass over it at 14 m/s tears a wheel or two off (14 cars of 150); not tuned |
+| V10 | The track's drivers lap the ring, upright and whole | `TestTrackLap` | at least two of the three cars lap within 30 s, upright and on four wheels. Set from perturbed runs: with the cars' velocities moved by parts in ten thousand at the start, all three do in 36 runs of 50 and two of three in all 50. What stops a car is the wreckage of the crates in the road, which the first car through scatters: a later pass over it at 14 m/s tears a wheel or two off (14 cars of 150); not tuned |
 | V11 | The harder a car hits a wall, the worse for both; at 20 m/s most of the car stays one piece, at 30 m/s it is torn up | `TestCarWallCrash` | the car's largest part shrinks with speed: over 60% of it at 20 m/s, over 25% at 30 m/s; power drops; at 30 m/s the wall is breached (over 0.3 m³) |
 | V12 | A shot fuel tank goes off and the engine stops | `TestCarTankShot` | the tank goes off; power 0 |
 | V13 | A blow knocks an engine block loose; the rest still drives the car at its share | `TestCarEngineShot` | power 0.5 to 0.9 |

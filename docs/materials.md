@@ -6,7 +6,7 @@ nothing much. The built-in table lives in `src/world.c` (`lp_materials`, returne
 is `lpMaterialDef` in `include/lpf/lpf.h`. Every world holds its own copy: a game passes its table in
 `lpWorldDef.materials` (and its joints in `.joints`).
 
-## Properties the engine uses today
+## Properties the engine uses
 
 | group | property | meaning |
 |---|---|---|
@@ -16,10 +16,10 @@ is `lpMaterialDef` in `include/lpf/lpf.h`. Every world holds its own copy: a gam
 | | `fractureEnergy` | J/m² that refractures a piece (how easily a chunk itself shatters) |
 | | `tensileStrength`, `compressiveStrength`, `shearStrength` | Pa limits of the solid material in the stress solve |
 | | `crush` | share of a collision's energy its crumpling soaks up before anything breaks (the more crushable of the two decides); a crushable hit is also centred on the contact face, not its first corner |
-| joints | `lpPartDef.joint` | how a part meets its neighbours: mortar, dry, nails, bolts (a few bolts: 3 MPa), mounts (an engine's: 1.5 MPa), weld (a thin shell's seam: 40 MPa) or solid (table in `world.c`) |
+| | `breakable` | false for ground and metal: never fractures, and its own shapes raise no hit events |
+| joints | `lpPartDef.joint` | how a part meets its neighbours: mortar, dry, nails, bolts (a few bolts: 3 MPa), mounts (an engine's: 1.5 MPa), weld (a thin shell's seam: 40 MPa) or solid (`lpJointId`; their limits are `lp_joints` in `world.c`, returned by `lpDefaultJoints`) |
 | links | `lpLinkDef` | joints between objects (weld, hinge, ball, rope): limits per link, see "Links" below |
-| | `breakable` | false for ground and metal today |
-| fracture shape | `pattern` | impact Voronoi, grain Voronoi (wood), radial (glass) |
+| fracture shape | `pattern` | `lpPatternId`: impact Voronoi, grain Voronoi (wood), radial (glass), masonry (brick) |
 | | `grainStretch` | wood: splinters this many times longer along the grain |
 | | `fragmentSize` | smallest fragments at the impact, metres |
 | | `plateSize`, `maxCells` | how few, how big the remaining chunks are; cells per fracture |
@@ -32,7 +32,7 @@ is `lpMaterialDef` in `include/lpf/lpf.h`. Every world holds its own copy: a gam
 
 Each is listed with the problem it solves. Add one when a scene or game needs it, not before.
 
-**Hardness vs toughness.** Today one number per level (`fractureEnergy`, `bondStrength`) decides both whether a hit
+**Hardness vs toughness.** One number per level (`fractureEnergy`, `bondStrength`) decides both whether a hit
 does anything and how much it breaks. Real materials separate the two:
 
 - `hardness`: energy density below which a hit does nothing at all: no chips, no bond damage. High for glass,
@@ -55,7 +55,7 @@ does anything and how much it breaks. Real materials separate the two:
 **Deformation.**
 
 - `ductility`: bends and crumples instead of breaking (metal sheet, car panels). Needs the vehicle crumple lattice
-  (roadmap item 5, vehicles).
+  (roadmap milestone 20, dents).
 - `brittleness`: whether a bend turns into a snap past a limit (cast iron vs steel).
 
 **Sound and effects.**
@@ -82,7 +82,7 @@ toughness are 0 to 5.
 | material | density | strength (rel.) | hardness | toughness | pattern | feel |
 |---|---|---|---|---|---|---|
 | stone (now) | 2400 | 7 | 4 | 3 | impact | heavy, slow to tumble; chips at the rim, big blocks |
-| brick (now) | 1900 | 2.5 | 3 | 2 | impact | chunky, dusty; walls open in rough holes |
+| brick (now) | 1900 | 2.5 | 3 | 2 | masonry | chunky, dusty; walls open along the mortar |
 | concrete (now) | 2400 | 8 | 4 | 3 | impact | like stone, greyer dust; rebar later (ductile core) |
 | plaster (now) | 1200 | 1 | 1 | 1 | impact | crumbles into dust and flakes |
 | hardwood | 750 | 2.5 | 2 | 5 | grain | dents, long tough splinters, rarely snaps clean |
