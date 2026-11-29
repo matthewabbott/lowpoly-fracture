@@ -36,7 +36,8 @@ static int TestStructuresStand( void )
 
 // A stone block mortared to the side of an anchored cube: the root joint's tension is 3M/(A h) = 120 kPa L^2 against
 // mortar's 300 kPa, so 0.8 m stands and 2 m snaps off. Gravity scale ("fairy dust") lightens what the joint carries.
-static bool CantileverFalls( float length, float gravityScale )
+// rootLast: the parts given the other way round (the arm first), which changes nothing
+static bool CantileverFalls( float length, float gravityScale, bool rootLast )
 {
 	Sim s = CreateSim( -1 );
 	lpPartDef parts[2];
@@ -49,6 +50,12 @@ static bool CantileverFalls( float length, float gravityScale )
 	parts[1].halfExtents = (lpVec3){ 0.5f * length, 0.3f, 0.2f };
 	parts[1].transform.p = (lpVec3){ 0.5f + 0.5f * length, 0.6f, 0.0f };
 	parts[1].joint = lp_jointMortar;
+	if ( rootLast )
+	{
+		lpPartDef root = parts[0];
+		parts[0] = parts[1];
+		parts[1] = root;
+	}
 	lpObjectDef def = ObjectDef( parts, 2, true );
 	def.gravityScale = gravityScale;
 	lpCreateObject( s.world, &def );
@@ -61,9 +68,9 @@ static bool CantileverFalls( float length, float gravityScale )
 
 static int TestCantileverRoot( void )
 {
-	bool shortFalls = CantileverFalls( 0.8f, 1.0f );
-	bool longFalls = CantileverFalls( 2.0f, 1.0f );
-	bool dustedFalls = CantileverFalls( 2.0f, 0.1f );
+	bool shortFalls = CantileverFalls( 0.8f, 1.0f, false ) || CantileverFalls( 0.8f, 1.0f, true );
+	bool longFalls = CantileverFalls( 2.0f, 1.0f, false ) && CantileverFalls( 2.0f, 1.0f, true );
+	bool dustedFalls = CantileverFalls( 2.0f, 0.1f, false ) || CantileverFalls( 2.0f, 0.1f, true );
 	printf( "  0.8 m cantilever %s, 2.0 m cantilever %s, 2.0 m at a tenth of its weight %s\n", shortFalls ? "fell" : "stands",
 			longFalls ? "fell" : "stands", dustedFalls ? "fell" : "stands" );
 	ENSURE( shortFalls == false );
