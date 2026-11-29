@@ -1017,7 +1017,6 @@ static int lpStressMeter( lpWorld* w, lpStressJob* job, const lpVec6* x )
 	{
 		clusters += part->members.data[g] > 1 ? 1 : 0;
 		dissolved += worst[g] > 1.0f ? 1 : 0;
-		job->meterWorst = lpMaxFloat( job->meterWorst, worst[g] );
 	}
 	if ( 2 * dissolved > clusters || ( dissolved > 0 && body->meterRounds + 1 >= LP_METER_ROUNDS ) )
 	{
@@ -1248,7 +1247,6 @@ static void lpRunStressJob( int index, void* context )
 	job->slender.count = 0;
 	job->dissolved = 0;
 	job->oracleWorst = -1.0f;
-	job->meterWorst = 0.0f;
 	if ( ( red != NULL || job->front ) && job->solve.converged && w->stressOracle )
 	{
 		lpStressOracle( w, job, x );
@@ -1458,11 +1456,7 @@ static void lpStressJudge( lpWorld* w, const lpStressJob* job )
 		w->oracleSolves += 1;
 		w->oracleFlips += job->oracleFlips;
 		w->oracleJoints += job->system->edges.count;
-		if ( job->oracleWorst > w->oracleWorst )
-		{
-			w->oracleWorst = job->oracleWorst;
-			w->oracleMeter = job->meterWorst;
-		}
+		w->oracleWorst = lpMaxFloat( w->oracleWorst, job->oracleWorst );
 	}
 	if ( job->dissolved > 0 )
 	{

@@ -81,7 +81,6 @@ typedef struct lpStressJob
 	lpSolveState solve;
 	int dissolved;					  // clusters the residual meter dissolved (then it is solved again)
 	float oracleWorst;				  // tests (lpWorld.stressOracle): the worst utilization difference from the exact solve
-	float meterWorst;				  // the meter's worst reading
 	int oracleFlips;
 	float peak;						  // converged: the highest joint utilization (in the system's rho)
 	LP_ARRAY( lpSlenderCut ) slender; // converged: the slender pieces' worst sections
@@ -658,7 +657,6 @@ struct lpWorld
 	// Tests: every reduced solve checked against an exact solve of the same change (lpStressOracle)
 	bool stressOracle;
 	float oracleWorst;	// over the solves since it was reset
-	float oracleMeter;	// what the meter read at that solve
 	int oracleSolves;
 	int oracleFlips; // joints the exact solve would strain and the reduced one not, or the other way round
 	int oracleJoints; // joints checked

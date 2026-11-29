@@ -437,7 +437,6 @@ typedef struct KeepRun
 	bool valid;
 	int oracleSolves; // with lpWorld.stressOracle: clustered solves checked, and the worst joint error among them
 	float oracleWorst;
-	float oracleMeter;
 	int oracleFlips, oracleJoints;
 	int audits;		 // exact audits judged
 	int provisional; // structures provisional at the end
@@ -491,7 +490,6 @@ static KeepRun KeepDamageDef( lpWorldDef def, lpVec3 lo, lpVec3 hi, const lpImpa
 	r.valid = lpWorld_Validate( s.world );
 	r.oracleSolves = s.world->oracleSolves;
 	r.oracleWorst = s.world->oracleWorst;
-	r.oracleMeter = s.world->oracleMeter;
 	r.oracleFlips = s.world->oracleFlips;
 	r.oracleJoints = s.world->oracleJoints;
 	r.hash = lpWorld_Hash( s.world );
@@ -919,8 +917,8 @@ static int TestKeepLocalHit( void )
 	KeepRun clustered = KeepDamageDef( def, lp_localLo, lp_localHi, NULL, 300, EnableOracle );
 	PrintKeepRun( "local hit, exact", fine, 300 );
 	PrintKeepRun( "local hit, clustered", clustered, 300 );
-	printf( "  clustered solves %d, worst joint off by %.3f against the exact solve (the meter read %.3f)\n", clustered.oracleSolves,
-			(double)clustered.oracleWorst, (double)clustered.oracleMeter );
+	printf( "  clustered solves %d, worst joint off by %.3f against the exact solve\n", clustered.oracleSolves,
+			(double)clustered.oracleWorst );
 	ENSURE( fine.valid && clustered.valid );
 	ENSURE( clustered.oracleSolves > 0 );
 	ENSURE( clustered.decided > 0 && 2 * clustered.decided < fine.decided );
