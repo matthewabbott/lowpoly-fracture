@@ -589,9 +589,9 @@ static void lpHashContactState( void* shapeA, void* shapeB, void* bodyA, void* b
 	}
 }
 
-void lpPhys_HashContacts( lpPhys* p, const uint8_t* only, uint8_t onlyBits, uint64_t* sums, int bodyCount )
+void lpPhys_HashContacts( lpPhys* p, uint64_t* sums, int bodyCount )
 {
-	lpContactSums out = { only, onlyBits, sums, NULL, 0, bodyCount };
+	lpContactSums out = { NULL, 0, sums, NULL, 0, bodyCount };
 	b3World_VisitContactState( p->world, false, lpHashContactState, &out );
 }
 

@@ -142,11 +142,12 @@ int lpPhys_CopyContacts( lpPhys* dst, const lpPhys* src, const uint8_t* bodies, 
 // The engine's hidden contact state (warm starts, the feature ids matching them, recycling caches): adds one hash per
 // touching contact, sleeping ones too (they wake with their warm starts), to the sums of its non-static bodies (by body
 // index; bodyCount entries), so the sums do not depend on the order contacts are kept in, and a static body's never
-// changes. only (NULL: every body): the bodies to sum for, those with a bit of onlyBits set; the others' contacts are
-// skipped before they are hashed, so a walk for a few marked bodies costs little more than the walk.
-void lpPhys_HashContacts( lpPhys* p, const uint8_t* only, uint8_t onlyBits, uint64_t* sums, int bodyCount );
+// changes.
+void lpPhys_HashContacts( lpPhys* p, uint64_t* sums, int bodyCount );
 // The same contact hashes over a range of the engine's contact slots, one record per slot (bodies -1 where none),
-// so they can be made in parallel and added up after
+// so they can be made in parallel and added up after. only (NULL: every body): the bodies to hash for, those with a
+// bit of onlyBits set; the others' contacts are skipped before they are hashed, so a walk for a few marked bodies
+// costs little more than the walk.
 typedef struct lpPhysContactHash
 {
 	int a, b; // its bodies wanted (non-static, and in only), or -1

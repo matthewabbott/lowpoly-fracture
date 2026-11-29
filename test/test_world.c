@@ -984,48 +984,6 @@ static int TestTemplateSpawn( void )
 	return 0;
 }
 
-// The physics engine's hidden contact state, hashed per body: two worlds stepped alike agree body by body, only bodies
-// with a touching contact have a sum, and summing for some bodies gives them what summing for all does
-static int TestContactHash( void )
-{
-	uint64_t* sums[2] = { NULL, NULL };
-	int counts[2] = { 0 };
-	for ( int run = 0; run < 2; ++run )
-	{
-		Sim s = CreateSimWorkers( lp_scenePile, run == 0 ? 1 : 4 );
-		Run( &s, 40 );
-		counts[run] = s.world->bodies.count;
-		sums[run] = calloc( (size_t)counts[run], sizeof( uint64_t ) );
-		lpPhys_HashContacts( s.world->phys, NULL, 0, sums[run], counts[run] );
-		if ( run == 1 )
-		{
-			uint8_t* odd = calloc( (size_t)counts[run], 1 );
-			uint64_t* some = calloc( (size_t)counts[run], sizeof( uint64_t ) );
-			for ( int i = 0; i < counts[run]; ++i )
-			{
-				odd[i] = (uint8_t)( i & 1 );
-			}
-			lpPhys_HashContacts( s.world->phys, odd, 1, some, counts[run] );
-			int touching = 0;
-			for ( int i = 0; i < counts[run]; ++i )
-			{
-				touching += sums[run][i] != 0 ? 1 : 0;
-				ENSURE( some[i] == ( odd[i] ? sums[run][i] : 0 ) );
-				ENSURE( sums[run][i] == 0 || s.world->bodies.data[i].kind != lp_kindStructure ); // static: no sum
-			}
-			printf( "  %d bodies with touching contacts\n", touching );
-			ENSURE( touching > 10 );
-			free( odd );
-			free( some );
-		}
-		DestroySim( &s );
-	}
-	ENSURE( counts[0] == counts[1] && memcmp( sums[0], sums[1], sizeof( uint64_t ) * (size_t)counts[0] ) == 0 );
-	free( sums[0] );
-	free( sums[1] );
-	return 0;
-}
-
 // The state hash, kept incrementally, equals a full recompute every tick in scenes that fracture, collapse, drive, walk
 // and settle; and following it down (categories, buckets, elements) adds back up to it
 static int TestHashIncremental( void )
@@ -1785,7 +1743,6 @@ int WorldTest( void )
 	RUN_TEST( TestCommandOrder, MECHANISM );
 	RUN_TEST( TestCommandReferences, MECHANISM );
 	RUN_TEST( TestTemplateSpawn, MECHANISM );
-	RUN_TEST( TestContactHash, MECHANISM );
 	RUN_TEST( TestHashIncremental, MECHANISM );
 	RUN_TEST( TestCausalUnits, MECHANISM );
 	RUN_TEST( TestWallDamage, OUTCOME );

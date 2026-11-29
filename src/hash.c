@@ -589,7 +589,7 @@ void lpHashCategories( const lpWorld* w, uint64_t sums[lp_hashCategoryCount] )
 	int bodies = w->bodies.count;
 	uint64_t* contacts = lpAlloc( sizeof( uint64_t ) * (size_t)( bodies > 0 ? bodies : 1 ) );
 	memset( contacts, 0, sizeof( uint64_t ) * (size_t)( bodies > 0 ? bodies : 1 ) );
-	lpPhys_HashContacts( w->phys, NULL, 0, contacts, bodies );
+	lpPhys_HashContacts( w->phys, contacts, bodies );
 	for ( int i = 0; i < bodies; ++i )
 	{
 		uint64_t slot[3];
@@ -734,7 +734,7 @@ static void lpHashFlush( const lpWorld* w )
 	if ( c->valid == false )
 	{
 		memset( c->contacts.data, 0, sizeof( uint64_t ) * (size_t)n );
-		lpPhys_HashContacts( w->phys, NULL, 0, c->contacts.data, n );
+		lpPhys_HashContacts( w->phys, c->contacts.data, n );
 		memset( c->sums, 0, sizeof( c->sums ) );
 		for ( int i = 0; i < n; ++i )
 		{
@@ -955,7 +955,7 @@ bool lpWorld_CheckHash( const lpWorld* w, char* message, int size )
 	// whole each time, so they cannot go stale)
 	uint64_t* contacts = lpAlloc( sizeof( uint64_t ) * (size_t)( w->bodies.count > 0 ? w->bodies.count : 1 ) );
 	memset( contacts, 0, sizeof( uint64_t ) * (size_t)( w->bodies.count > 0 ? w->bodies.count : 1 ) );
-	lpPhys_HashContacts( w->phys, NULL, 0, contacts, w->bodies.count );
+	lpPhys_HashContacts( w->phys, contacts, w->bodies.count );
 	snprintf( message, (size_t)size, "a category differs, no body or piece slot does" );
 	for ( int i = 0; i < w->pieces.count; ++i )
 	{
