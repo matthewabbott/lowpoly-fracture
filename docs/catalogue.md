@@ -179,7 +179,7 @@ Serves: "Creatures and machines. They adapt on their own" and "Bodies taken down
 
 | id | outcome | pinned by | tolerance |
 |---|---|---|---|
-| R1 | A mech stands on its servos, level, and sleeps | `TestKitStands` | settles within 3 cm, tilt under 1 degree, speed under 1 mm/s, asleep within 4 s (tight: the sleep timer), servos under 70%, no joint gapes over 1 cm |
+| R1 | A mech stands on its servos, level, and sleeps | `TestKitStands` | settles within 3 cm, tilt under 1 degree, speed under 1 mm/s, asleep within 4 s (tight: the sleep timer), servos under 70%, no joint gapes over 1 cm; built facing +z or turned, its reported up and forward within 1 degree of its torso's |
 | R2 | A crouch lowers the torso without moving the feet, then it settles | `TestRigCrouch` | drop as asked (±3 cm); feet still; then asleep |
 | R3 | It walks straight at most of its top speed, level, its feet gripping | `TestRigWalksStraight` | at least 85% of top speed; under 0.4 m sideways off its heading over 10 s (about 22 m); tilt rms under 2 degrees; worst planted-foot slip under 12 cm over 84 strides (tight) |
 | R4 | It turns in place | `TestRigTurns` | at least 0.5 rad/s, moving under 1 m |

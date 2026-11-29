@@ -26,17 +26,18 @@ typedef struct StandReport
 	float tilt;		   // worst tilt over the last half, radians
 	float torqueShare; // peak motor torque over its cap after the first second (the landing)
 	float gap;		   // worst distance between a hinge's two ends after the first second, m
+	float frameError;  // worst angle between the rig state's up or forward and the torso body's, after the first second
 	int worstJoint;
 	int asleepTick;	   // first tick the torso slept (-1: never)
 	float speed;	   // of the torso at the end
 	bool valid;
 } StandReport;
 
-// The kit dropped 5 cm onto flat ground and left standing for `ticks` steps
-static StandReport Stand( int subSteps, int ticks, float drop )
+// The kit dropped `drop` onto flat ground, turned by yaw, and left standing for `ticks` steps
+static StandReport Stand( int subSteps, int ticks, float drop, float yaw )
 {
 	Sim s = CreateSim( -1 );
-	int rig = lpAddHexapod( s.world, (lpVec3){ 0.0f, drop, 0.0f }, 0.0f, 0 );
+	int rig = lpAddHexapod( s.world, (lpVec3){ 0.0f, drop, 0.0f }, yaw, 0 );
 	lpPhysBody id = s.world->bodies.data[TorsoOf( &s, rig )].id;
 	float built = (float)lpPhys_GetWorldCenter( s.world->phys, id ).y;
 	StandReport r = { 0 };
@@ -46,10 +47,19 @@ static StandReport Stand( int subSteps, int ticks, float drop )
 	{
 		lpWorld_Step( s.world, 1.0f / 60.0f, subSteps );
 		bool sleeping = lpPhys_IsAwake( s.world->phys, id ) == false;
-		lpVec3 up = lpRotateVector( lpPhys_GetTransform( s.world->phys, id ).q, (lpVec3){ 0.0f, 1.0f, 0.0f } );
+		lpQuat q = lpPhys_GetTransform( s.world->phys, id ).q;
+		lpVec3 up = lpRotateVector( q, (lpVec3){ 0.0f, 1.0f, 0.0f } );
 		if ( t >= ticks / 2 )
 		{
 			r.tilt = fmaxf( r.tilt, Tilt( up ) );
+		}
+		if ( t >= 60 )
+		{
+			// lpRigState's up and forward are the torso's world directions (lpf.h): its body's +y and +z
+			lpRigState rs = lpWorld_GetRigState( s.world, rig );
+			lpVec3 forward = lpRotateVector( q, (lpVec3){ 0.0f, 0.0f, 1.0f } );
+			r.frameError = fmaxf( r.frameError, lpAtan2( lpLength( lpCross( rs.up, up ) ), lpDot( rs.up, up ) ) );
+			r.frameError = fmaxf( r.frameError, lpAtan2( lpLength( lpCross( rs.forward, forward ) ), lpDot( rs.forward, forward ) ) );
 		}
 		for ( int i = 0; i < lpWorld_GetLinkCapacity( s.world ); ++i )
 		{
@@ -78,22 +88,28 @@ static StandReport Stand( int subSteps, int ticks, float drop )
 	return r;
 }
 
-// Box3D holds a 3.6 t mech on 18 servos at 4 substeps: built resting on the ground or dropped 5 cm, it settles within
-// 3 cm, level, its servos under 70%, no joint gaping over 1 cm, and falls asleep (R1's words)
+// Box3D holds a 3.6 t mech on 18 servos at 4 substeps: built resting on the ground (facing +z or turned) or dropped 5 cm,
+// it settles within
+// 3 cm, level, its servos under 70%, no joint gaping over 1 cm, and falls asleep (R1's words). And the state it reports is
+// the torso's: lpRigState's up and forward within a degree of its body's (a rig's model turned from its body shows here,
+// while the body itself stands level)
 static int TestKitStands( void )
 {
-	int subSteps[3] = { 4, 4, 8 };
-	float drops[3] = { 0.0f, 0.05f, 0.05f };
-	for ( int k = 0; k < 3; ++k )
+	int subSteps[4] = { 4, 4, 8, 4 };
+	float drops[4] = { 0.0f, 0.05f, 0.05f, 0.0f };
+	float yaws[4] = { 0.0f, 0.0f, 0.0f, 0.3f }; // turned: its forward off the world's axes
+	for ( int k = 0; k < 4; ++k )
 	{
-		StandReport r = Stand( subSteps[k], 600, drops[k] );
-		printf( "  %d substeps, dropped %.2f m: sag %.3f m, tilt %.2f deg, torque/cap %.2f (joint %d), worst gap %.4f m after 1 s, "
-				"asleep at tick %d\n",
-				subSteps[k], drops[k], r.sink - drops[k], r.tilt * 57.29578f, r.torqueShare, r.worstJoint, r.gap, r.asleepTick );
+		StandReport r = Stand( subSteps[k], 600, drops[k], yaws[k] );
+		printf( "  %d substeps, dropped %.2f m, turned %.1f rad: sag %.3f m, tilt %.2f deg, torque/cap %.2f (joint %d), worst gap %.4f m after 1 s, "
+				"asleep at tick %d; reported up and forward off the torso's by %.3f deg at worst\n",
+				subSteps[k], drops[k], yaws[k], r.sink - drops[k], r.tilt * 57.29578f, r.torqueShare, r.worstJoint, r.gap, r.asleepTick,
+				r.frameError * 57.29578f );
 		ENSURE( r.valid );
 		ENSURE( r.sink - drops[k] < 0.03f && r.tilt < 0.0175f && r.speed < 0.001f );
 		ENSURE( r.asleepTick >= 0 && r.asleepTick < 240 );
 		ENSURE( r.torqueShare < 0.7f && r.gap < 0.01f );
+		ENSURE( r.frameError < 0.0175f );
 	}
 	return 0;
 }
