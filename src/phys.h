@@ -163,7 +163,6 @@ int lpPhys_GetTouched( const lpPhys* p, const int** bodies );
 void lpPhys_ClearTouched( lpPhys* p );
 void lpPhys_SetAwake( lpPhys* p, lpPhysBody body, bool awake );
 void lpPhys_SetSleepThreshold( lpPhys* p, lpPhysBody body, float speed );
-float lpPhys_GetGravityScale( const lpPhys* p, lpPhysBody body );
 void lpPhys_SetGravityScale( lpPhys* p, lpPhysBody body, float scale );
 
 lpAABB lpPhys_GetBounds( const lpPhys* p, lpPhysBody body ); // of its shapes

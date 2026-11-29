@@ -628,11 +628,6 @@ void lpPhys_SetSleepThreshold( lpPhys* p, lpPhysBody body, float speed )
 	lpTouch( p, lpB3Body( body ) );
 }
 
-float lpPhys_GetGravityScale( const lpPhys* p, lpPhysBody body )
-{
-	return b3Body_GetGravityScale( lpB3Body( body ) );
-}
-
 void lpPhys_SetGravityScale( lpPhys* p, lpPhysBody body, float scale )
 {
 	b3Body_SetGravityScale( lpB3Body( body ), scale );

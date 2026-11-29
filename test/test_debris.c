@@ -78,16 +78,7 @@ static int TestGravityScale( void )
 			(double)dropDusted, (double)ghostY );
 	ENSURE( dropNormal > 1.0f );
 	ENSURE_NEAR( dropDusted / dropNormal, 0.25f, 0.02f );
-	ENSURE( s.world->bodies.data[floating].kind == lp_kindGhost );
-	ENSURE_NEAR( ghostY, 5.0f, 1e-3f );
-
-	// Promoted back to full physics, it still floats
-	lpWorld_PromoteBody( s.world, floating );
-	ENSURE( lpPhys_GetGravityScale( s.world->phys, s.world->bodies.data[floating].id ) == 0.0f );
-	Run( &s, 30 );
-	ENSURE_NEAR( BodyY( &s, floating ), 5.0f, 1e-2f );
-
-	// The plank split in two; both halves keep its scale
+	// The plank split in two; both halves kept its scale: they fell half as far as the box (they started at 8 m)
 	int halves = 0;
 	for ( int i = 0; i < s.world->bodies.count; ++i )
 	{
@@ -95,11 +86,18 @@ static int TestGravityScale( void )
 		if ( b->alive && b->pieces.count > 0 && s.world->pieces.data[b->pieces.data[0]].material == lp_wood )
 		{
 			halves += 1;
-			ENSURE( b->gravityScale == 0.5f );
-			ENSURE( LP_PHYS_NULL( b->id ) || lpPhys_GetGravityScale( s.world->phys, b->id ) == 0.5f );
+			ENSURE_NEAR( ( 8.0f - BodyY( &s, i ) ) / dropNormal, 0.5f, 0.02f );
 		}
 	}
 	ENSURE( halves == 2 );
+	ENSURE( s.world->bodies.data[floating].kind == lp_kindGhost );
+	ENSURE_NEAR( ghostY, 5.0f, 1e-3f );
+
+	// Promoted back to full physics, it still floats
+	lpWorld_PromoteBody( s.world, floating );
+	Run( &s, 30 );
+	ENSURE_NEAR( BodyY( &s, floating ), 5.0f, 1e-2f );
+
 	ENSURE( lpWorld_Validate( s.world ) );
 	DestroySim( &s );
 	return 0;
