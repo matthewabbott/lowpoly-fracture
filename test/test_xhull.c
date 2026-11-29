@@ -595,18 +595,27 @@ static int TestHullFuzz( void )
 	points[0][0] = LP_GRID_RANGE + 1;
 	ENSURE( lpGeom_Hull( (const int32_t( * )[3])points, 4, hull ) == lp_hullOffGrid );
 
-	// The int64 orientation at its bound (xhull.h), at the grid's edge: the corner pattern's determinant is 2 S^3
+	// The int64 orientation at its bound (xhull.h), at the grid's edge: the corner pattern's determinant is 2 S^3, and in
+	// both orders (b and c swapped: the sign flipped) the int64 path agrees with the int128 one
 	const int32_t span = LP_HULL_SPAN64, low = LP_GRID_RANGE - LP_HULL_SPAN64, high = LP_GRID_RANGE;
 	const int32_t corner[4][3] = { { low, low, low }, { high, high, low }, { low, high, high }, { high, low, high } };
-	ENSURE( lpGeom_Orient( corner[0], corner[1], corner[2], corner[3], false ) ==
-			lpGeom_Orient( corner[0], corner[1], corner[2], corner[3], true ) );
-	int64_t edges[3][3], normal[3];
-	Sub3( corner[1], corner[0], edges[0] );
-	Sub3( corner[2], corner[0], edges[1] );
-	Sub3( corner[3], corner[0], edges[2] );
-	Cross64( edges[0], edges[1], normal );
-	lpI128 det = Dot128( normal, edges[2] ), bound = lpI128_Mul64( 2 * (int64_t)span * span, span );
-	ENSURE( lpI128_Equal( det, bound ) || lpI128_Equal( lpI128_Neg( det ), bound ) );
+	lpI128 bound = lpI128_Mul64( 2 * (int64_t)span * span, span ), det[2];
+	int sides[2];
+	for ( int swap = 0; swap < 2; ++swap )
+	{
+		const int32_t* b = corner[1 + swap];
+		const int32_t* c = corner[2 - swap];
+		sides[swap] = lpGeom_Orient( corner[0], b, c, corner[3], false );
+		ENSURE( sides[swap] == lpGeom_Orient( corner[0], b, c, corner[3], true ) );
+		int64_t edges[3][3], normal[3];
+		Sub3( b, corner[0], edges[0] );
+		Sub3( c, corner[0], edges[1] );
+		Sub3( corner[3], corner[0], edges[2] );
+		Cross64( edges[0], edges[1], normal );
+		det[swap] = Dot128( normal, edges[2] );
+	}
+	ENSURE( lpI128_Equal( det[0], bound ) || lpI128_Equal( lpI128_Neg( det[0] ), bound ) );
+	ENSURE( lpI128_Equal( det[1], lpI128_Neg( det[0] ) ) && sides[0] == -sides[1] && sides[0] != 0 );
 	free( br );
 	free( tri );
 	free( again );

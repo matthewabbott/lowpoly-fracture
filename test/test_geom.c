@@ -738,6 +738,18 @@ static double AngleBetween( const double u[3], const double v[3] )
 	return atan2( sqrt( cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2] ), dot );
 }
 
+// Euclid's gcd by division, the reference for lpGcd64's binary one
+static uint64_t EuclidGcd( uint64_t x, uint64_t y )
+{
+	while ( y != 0 )
+	{
+		uint64_t rest = x % y;
+		x = y;
+		y = rest;
+	}
+	return x;
+}
+
 // Each constructor's plane is the one it promises: sites on their sides, midpoints on it, the metric bisector against
 // a brute-force rational check, axial planes through their whole axis, snapped planes through their point
 static int TestConstructors( void )
@@ -763,6 +775,13 @@ static int TestConstructors( void )
 		}
 		ENSURE( lpIPlane_IsValid( &plane ) );
 		ENSURE( lpIPlane_ClassifyPoint( &plane, a ) == -1 && lpIPlane_ClassifyPoint( &plane, b ) == 1 );
+		// Canonical: the normal along b - a (primitive, by validity) and the midpoint on it, n.(a + b) = 2 d
+		int64_t towards[3] = { (int64_t)b[0] - a[0], (int64_t)b[1] - a[1], (int64_t)b[2] - a[2] };
+		ENSURE( plane.n[1] * towards[2] == plane.n[2] * towards[1] && plane.n[2] * towards[0] == plane.n[0] * towards[2] &&
+				plane.n[0] * towards[1] == plane.n[1] * towards[0] );
+		ENSURE( plane.n[0] * ( (int64_t)a[0] + b[0] ) + plane.n[1] * ( (int64_t)a[1] + b[1] ) +
+					plane.n[2] * ( (int64_t)a[2] + b[2] ) ==
+				2 * plane.d );
 		if ( ( a[0] + b[0] ) % 2 == 0 && ( a[1] + b[1] ) % 2 == 0 && ( a[2] + b[2] ) % 2 == 0 )
 		{
 			int32_t mid[3] = { ( a[0] + b[0] ) / 2, ( a[1] + b[1] ) / 2, ( a[2] + b[2] ) / 2 };
@@ -820,14 +839,6 @@ static int TestConstructors( void )
 			ENSURE( lpIPlane_MakeMetricBisector( &metric, b, a, &back, NULL ) );
 			lpIPlane negated = lpIPlane_Negate( plane );
 			ENSURE( lpIPlane_Equal( &back, &negated ) ); // neighbours share the plane exactly
-			for ( int k = 0; k < 4; ++k )
-			{
-				// The header's equality: false when any one field differs
-				lpIPlane other = plane;
-				other.n[k % 3] += k < 3 ? 1 : 0;
-				other.d += k < 3 ? 0 : 1;
-				ENSURE( lpIPlane_Equal( &plane, &other ) == false && lpIPlane_Equal( &plane, &plane ) );
-			}
 			for ( int q = 0; q < 16; ++q )
 			{
 				int32_t x[3];
@@ -1028,6 +1039,7 @@ static int TestConstructors( void )
 	}
 	ENSURE( worst > 0.99805 ); // cos^2 of 2.53 degrees: half the angle between (1, 0, 0) and (16, 1, 1), geom.h's bound
 	ENSURE( ties > 4000 );
+
 	return 0;
 }
 
@@ -1124,6 +1136,55 @@ static lpI128 RandomPositive128( lpRandom* rng, int maxBits )
 		r.hi |= 1ull << ( bits - 65 );
 	}
 	return r;
+}
+
+// Canonical planes: one half-space gives one plane whichever constructor makes it, validity refuses what is not
+// canonical or in range, and the gcd that makes them primitive is Euclid's
+static int TestCanonicalPlanes( void )
+{
+	// One half-space, one plane: a bisector and snapped planes through other points of it are equal field by field
+	// (plane de-duplication relies on the canonical form)
+	lpIPlane plane, other;
+	ENSURE( lpIPlane_MakeBisector( (int32_t[3]){ 0, 5, 1 }, (int32_t[3]){ 2, 5, 1 }, &plane, NULL ) );
+	ENSURE( lpIPlane_MakeSnapped( (lpVec3){ 0.25f, 0.0f, 0.0f }, 9, (int32_t[3]){ 1, -70, 3 }, &other, NULL ) );
+	ENSURE( lpIPlane_Equal( &plane, &other ) );
+	ENSURE( lpIPlane_MakeSnapped( (lpVec3){ 3.0f, 0.0f, 0.0f }, 1, (int32_t[3]){ 1, 8, 8 }, &other, NULL ) );
+	ENSURE( lpIPlane_Equal( &plane, &other ) );
+	for ( int k = 0; k < 4; ++k )
+	{
+		// and equality is field by field: false when any one field differs
+		other = plane;
+		other.n[k % 3] += k < 3 ? 1 : 0;
+		other.d += k < 3 ? 0 : 1;
+		ENSURE( lpIPlane_Equal( &plane, &other ) == false );
+	}
+
+	// Validity refuses what is not canonical or not in range: a normal not primitive with its offset (and takes one
+	// that is, with it), a zero normal, a component past A on either side, an offset past the L1 norm times P
+	ENSURE( lpIPlane_IsValid( &(lpIPlane){ { 2, 0, 0 }, 2 } ) == false );
+	ENSURE( lpIPlane_IsValid( &(lpIPlane){ { 2, 4, 0 }, 3 } ) );
+	ENSURE( lpIPlane_IsValid( &(lpIPlane){ { 0, 0, 0 }, 1 } ) == false );
+	ENSURE( lpIPlane_IsValid( &(lpIPlane){ { A_MAX, 1, 0 }, 0 } ) );
+	ENSURE( lpIPlane_IsValid( &(lpIPlane){ { 1, -A_MAX, 0 }, 0 } ) );
+	ENSURE( lpIPlane_IsValid( &(lpIPlane){ { A_MAX + 1, 1, 0 }, 0 } ) == false );
+	ENSURE( lpIPlane_IsValid( &(lpIPlane){ { 1, -A_MAX - 1, 0 }, 0 } ) == false );
+	ENSURE( lpIPlane_IsValid( &(lpIPlane){ { 1, 2, 0 }, 3ll * P_MAX } ) );
+	ENSURE( lpIPlane_IsValid( &(lpIPlane){ { 1, 2, 0 }, 3ll * P_MAX + 1 } ) == false );
+
+	// The binary gcd is Euclid's: random pairs of every size, and zeros, ones, powers of two and equal pairs
+	lpRandom rng;
+	lpRandom_Seed( &rng, 0x6CDull, 3 );
+	for ( int i = 0; i < 20000; ++i )
+	{
+		uint64_t x = FuzzNext64( &rng ); // one draw per statement
+		x >>= lpRandom_Next( &rng ) % 64u;
+		uint64_t y = FuzzNext64( &rng );
+		y >>= lpRandom_Next( &rng ) % 64u;
+		uint64_t special[6] = { 0, 1, 1ull << ( i % 64 ), x, x << ( i % 8 ), x * ( i % 5 ) };
+		y = i % 4 == 0 ? special[i / 4 % 6] : y;
+		ENSURE( lpGcd64( x, y ) == EuclidGcd( x, y ) && lpGcd64( y, x ) == EuclidGcd( x, y ) );
+	}
+	return 0;
 }
 
 // Rounding to the grid (half away from zero) and to floats (to nearest, ties to even) against an exact reference: random
@@ -1334,6 +1395,7 @@ int GeomTest( void )
 	RUN_TEST( TestInt128, MECHANISM );
 	RUN_TEST( TestPredicateBudget, MECHANISM );
 	RUN_TEST( TestConstructors, MECHANISM );
+	RUN_TEST( TestCanonicalPlanes, MECHANISM );
 	RUN_TEST( TestCanonicalRounding, MECHANISM );
 	if ( XPolyTest() != 0 )
 	{
