@@ -1750,11 +1750,25 @@ static int TestFaceBondIsNear( void )
 	return 0;
 }
 
-// What a run's jobs bonded: pairs of cells bonded more than once in one job, and the facets joined into one bond
+// What a run's jobs bonded: pairs of cells bonded more than once in one job, the facets joined into one bond, and pairs
+// of keepers that share a face (lpShape_ContactExact: one plane and its negation, the exact test) left without a bond
 typedef struct PairBonds
 {
-	int jobs, bonds, repeated, facetsJoined, merges;
+	int jobs, bonds, repeated, facetsJoined, merges, touching, faced, unbonded;
 } PairBonds;
+
+static bool CellsBonded( const lpFractureJob* job, int a, int b )
+{
+	for ( int i = 0; i < job->bondCount; ++i )
+	{
+		const lpCellBond* bond = job->bonds + i;
+		if ( ( bond->a == a && bond->b == b ) || ( bond->a == b && bond->b == a ) )
+		{
+			return true;
+		}
+	}
+	return false;
+}
 
 static void PairBondsHook( void* context, const lpFractureJob* job )
 {
@@ -1770,11 +1784,52 @@ static void PairBondsHook( void* context, const lpFractureJob* job )
 			run->repeated += job->bonds[i].a == job->bonds[k].a && job->bonds[i].b == job->bonds[k].b ? 1 : 0;
 		}
 	}
+	// Keepers only: ejecta are not held by their bonds, and ghosts are chipped after the bonds are made
+	for ( int a = 0; a < job->cellCount; ++a )
+	{
+		for ( int b = a + 1; b < job->cellCount; ++b )
+		{
+			if ( job->cellClass[a] != lp_cellKeep || job->cellClass[b] != lp_cellKeep ||
+				 lpBoxesTouch( job->cells[a]->bounds, job->cells[b]->bounds, LP_BOND_BOUNDS ) == false )
+			{
+				continue;
+			}
+			lpContact contact;
+			if ( lpShape_ContactExact( job->cells[a], job->cells[b], &contact ) && contact.area > LP_BOND_MIN_AREA )
+			{
+				run->touching += 1;
+				run->unbonded += CellsBonded( job, a, b ) ? 0 : 1;
+			}
+		}
+	}
+	// and a Voronoi keeper's face cut against a site (its tag) whose cell is a keeper too: the face is the pair's
+	// (fracture.h), so the pair holds a bond, whichever of the two still has the face after the merge
+	for ( int a = 0; a < job->cellCount; ++a )
+	{
+		const lpShape* shape = job->cells[a];
+		for ( int f = 0; f < shape->faceCount && job->cellClass[a] == lp_cellKeep && job->cellSites[a] >= 0; ++f )
+		{
+			int b = -1;
+			for ( int k = 0; k < job->cellCount && shape->faces[f].tag >= 0; ++k )
+			{
+				b = job->cellSites[k] == shape->faces[f].tag ? k : b;
+			}
+			lpContact contact;
+			if ( b < 0 || b == a || job->cellClass[b] != lp_cellKeep )
+			{
+				continue;
+			}
+			lpShape_FaceContact( shape, f, &contact );
+			run->faced += contact.area > LP_BOND_MIN_AREA ? 1 : 0;
+			run->unbonded += contact.area > LP_BOND_MIN_AREA && CellsBonded( job, a, b ) == false ? 1 : 0;
+		}
+	}
 }
 
-// Two pieces have one bond, though a merged piece has a facet from each of its cells against a neighbour: a stone block
-// struck again and again on its largest piece, no job bonds a pair twice and the world's validator (one live bond a
-// pair) holds after every shot.
+// Two kept cells that share a face have one bond, though a merged piece has a facet from each of its cells against a
+// neighbour, and though after the merge only one of the two may still have the face: a stone block struck again and
+// again on its largest piece, no job bonds a pair twice or leaves a pair that shares a face unbonded, and the world's
+// validator (one live bond a pair) holds after every shot.
 static int TestOneBondPerPair( void )
 {
 	lpRandom rng;
@@ -1801,6 +1856,7 @@ static int TestOneBondPerPair( void )
 	ENSURE( shots >= 8 && lpWorld_Validate( w ) );
 	ENSURE( run.merges > 0 && run.facetsJoined > 0 ); // the case is there
 	ENSURE( run.repeated == 0 );
+	ENSURE( run.touching > 0 && run.faced > 0 && run.unbonded == 0 ); // the cases are there, and every pair is bonded
 	lpDestroyWorld( w );
 	return 0;
 }
