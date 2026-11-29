@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Five fracture cells that had no physics hull (milestone 11a): keeper cells of stone of more than 128 edges, on
+// Five fracture cells that had no physics hull: keeper cells of stone of more than 128 edges, on
 // which quickhull kept more than Box3D's 256 half-edges after its own welding, so that the stone turned to dust by no
 // rule. Each is its faces' integer planes (lpIPlane, grid units in its object's frame), as the fracture job made them
 // before the keeper merge was bounded (LP_MERGE_MAX_EDGES); TestWeldedHull builds them again and gives each a hull.

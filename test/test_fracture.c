@@ -140,11 +140,9 @@ static int TestRadialPattern( void )
 	return 0;
 }
 
-// Glass struck on its edge. The sides of the radial pattern all hold one line through the impact, and when that line lies
-// a grid unit inside an edge face, the wedges that face out of the pane are slivers under a unit thick: cells with a
-// volume and none once rounded to floats, which the pattern once dropped (a gap in the tiling, and faces of their
-// neighbours with no twin; the milestone 11a review). The pattern loses nothing now: every cell tiles, twins and can be
-// made, near the origin and 100 m from it.
+// Glass struck on its edge: the radial pattern's line through the impact a grid unit inside an edge face makes wedges
+// under a unit thick, with a volume and none once rounded to floats. Every cell still tiles, twins and can be made, near
+// the origin and 100 m from it.
 static int TestRadialOnEdge( void )
 {
 	int trees = 0, dropped = 0;
@@ -529,7 +527,7 @@ static int TestCheckCatchesFaults( void )
 	ENSURE( census.closePairs == 1 && census.gridCollisions == 1 && census.minEdge == 1.0 / 262144.0 );
 	lpShape_Destroy( close );
 
-	// A check that could not be made is a violation (the review of 11a), and the overlap of two many-sided cells is
+	// A check that could not be made is a violation, and the overlap of two many-sided cells is
 	// one that can: two prisms of 36 sides, one turned half a side. What they share, a prism of 72 sides, has more
 	// vertices than a polyhedron holds, so the measure cuts one in two and measures the halves.
 	enum
@@ -605,8 +603,8 @@ static void RoundTripHook( void* context, const lpFractureJob* job )
 		uint64_t digest = lpFractureJob_Digest( rt->copy );
 		ok = digest == lpFractureJob_Digest( job );
 		ok = ok && lpFractureJob_Write( rt->copy, again, (int)sizeof( again ) ) == size && memcmp( bytes, again, (size_t)size ) == 0;
-		// The two digests cover what the integration reads beside the cells' floats (the review of 11a): what the job
-		// was given, and each cell's exact form
+		// The two digests cover what the integration reads beside the cells' floats: what the job was given, and each
+		// cell's exact form
 		uint64_t given = lpFractureJob_InputDigest( rt->copy );
 		ok = ok && given == lpFractureJob_InputDigest( job );
 		float was = rt->copy->localImpact.x;
@@ -724,11 +722,9 @@ static int TestFractureHookChangesNothing( void )
 	return 0;
 }
 
-// Option 3 of milestone 11a's C5 (LP_SITE_FIRST_DRAWS): a loop of site draws that has placed no site in its first 64
-// draws gives up. Two promises. A piece that cannot take a site (a pane too thin for the sites' margin, as glass and
-// planks are to a blast beside them) stays whole as it did, for a tenth of the draws. And a job that is doing well is
-// not touched: where no loop gives up, the generator made the same draws and the same sites to the bit, and the rest of
-// the job is a function of those (the cells, their order, the generator's state for the patterns after it).
+// A loop of site draws that places no site in its first LP_SITE_FIRST_DRAWS draws gives up. A piece that cannot take a
+// site (a pane too thin for the sites' margin) stays whole for a tenth of the draws; where no loop gives up, the draws
+// and the sites are the same to the bit.
 static int TestSiteDrawsGiveUp( void )
 {
 	// The pane: 2 m by 1 m and 4 cm thick, tilted, struck on its face
@@ -801,7 +797,7 @@ static int TestSiteDrawsGiveUp( void )
 	return 0;
 }
 
-// ---- fracture under load (milestone 11a, C5: lpWorldDef.fullFractureJobsPerStep) ----
+// ---- fracture under load (lpWorldDef.fullFractureJobsPerStep) ----
 
 // A wall of stone blocks, 9 by 6, its bottom course anchored; fullJobs: the def's fullFractureJobsPerStep
 static Sim BlockWall( int fullJobs, int workers, float x )
@@ -899,11 +895,9 @@ static const LoadJob* FindLoadJob( const LoadRun* run, int piece )
 }
 
 // Under load a blast throws out exactly what it throws out in full, and the pieces it would only crack stay whole and
-// are marked. One blast on a wall of stone blocks, in a world that is never under load and in one that always is: every
-// job that throws anything out is the same job to the bit in both; the jobs that throw nothing out make plates in the
-// first (or one piece again, by the merge) and leave their piece whole in the second, where the blocks just beyond the
-// break radius get no job at all. The pieces left whole count one blast each (lpPieceInfo.weakened), and when a second
-// blast breaks one, its fragments carry the count on.
+// are marked. One blast on a stone wall, never and always under load: every job that throws anything out is the same
+// to the bit in both; the others leave their piece whole under load, counted in lpPieceInfo.weakened, a count a second
+// blast's fragments carry on.
 static int TestBlastUnderLoad( void )
 {
 	Sim full = BlockWall( 1000, 1, 0.0f );
@@ -1076,10 +1070,8 @@ static int TestFullJobsShared( void )
 	return 0;
 }
 
-// A stone block broken generation after generation: its largest piece is hit again, eight times over. The keeper merge
-// would let the pieces grow without end (a merged piece's vertex clusters go to its cells, whose merges add more),
-// past what a physics hull holds, and such a piece turned to dust: stone lost by no rule. The merge refuses a piece of
-// more than LP_MERGE_MAX_EDGES edges, so none is made and none is lost (check/grower.h; lpf_bench --growth on more
+// A stone block broken generation after generation, its largest piece hit again eight times: no piece past
+// LP_MERGE_MAX_EDGES edges is made and none is lost, every job validated (check/grower.h; lpf_bench --growth on more
 // lineages).
 static int TestMergedPiecesBounded( void )
 {
@@ -1096,7 +1088,7 @@ static int TestMergedPiecesBounded( void )
 	return 0;
 }
 
-// The weld census of milestone 11a's C7 (lpf_bench --check-welds): a world with one steps as a world without; on the
+// The weld census (lpf_bench --check-welds): a world with one steps as a world without; on the
 // keep under bombardment the weld test takes every pair that is within the margin by its true distance (Box3D's GJK,
 // which only the census asks), and none beyond 6 cm
 static int TestWeldCensus( void )
@@ -1165,10 +1157,8 @@ static void RangeBlast( lpWorld* w, lpVec3 p, float radius, float energy )
 	lpWorld_AddImpact( w, &im );
 }
 
-// Exact fracture holds to the edge of its range: pieces 120 m from their body's origin (the grid ends at 128 m) break
-// by every pattern into cells that tile exactly. Past the range there is no second path (milestone 11a, C8: every
-// piece is exact): an object with a part that cannot be made exact is refused whole, and nothing of it is made. Ground
-// larger than the range is several objects (TestGroundOfTwoObjects).
+// Pieces 120 m from their body's origin (the grid ends at 128 m) break by every pattern into cells that tile exactly; an
+// object with a part past the range is refused whole, and nothing of it is made (larger ground: TestGroundOfTwoObjects).
 static int TestFractureAtRange( void )
 {
 	const lpVec3 at[4] = { { 120.0f, 1.5f, 120.0f }, { 120.0f, 1.5f, -120.0f }, { -120.0f, 1.5f, 120.0f }, { -120.0f, 1.5f, -120.0f } };
@@ -1258,11 +1248,9 @@ static int TestFractureAtRange( void )
 	return 0;
 }
 
-// Ground wider than an object may be (+-128 m in its own frame) is several objects: two static slabs of 60 m by
-// 200 m, each its own object with its own transform, end to end along z, 400 m of ground in all. A crate dropped
-// across their seam comes to rest on both as its twin does on one slab, and a car driven over the seam at full
-// throttle goes as its twin does over plain ground (its wheels are shape casts). What slides over the seam on its
-// hull is TestSeamLikeParts's.
+// Ground wider than an object may be is several objects: two static 60 x 200 m slabs end to end along z. A crate dropped
+// across their seam rests as its twin does on one slab, and a car driven over it at full throttle goes as its twin does
+// over plain ground (sliding hulls: TestSeamLikeParts).
 static int TestGroundOfTwoObjects( void )
 {
 	lpWorldDef ld = lpDefaultWorldDef();
@@ -1351,10 +1339,9 @@ static int TestGroundOfTwoObjects( void )
 	return 0;
 }
 
-// A kept cell stays anchored exactly when it keeps a face on the plane its piece was anchored through (milestone 11a's
-// C8c: the piece carries that plane as an integer plane, and the cell has it or has it not, with no tolerance). Three
-// anchored stone blocks of 1.6 x 2 x 1 m side by side, blasted five times at mid height: on the structure, after every
-// step, a piece of stone is anchored exactly when it has a face on y = 0 facing down.
+// A kept cell stays anchored exactly when it keeps a face on its piece's anchor plane (an integer plane, no tolerance).
+// Three anchored stone blocks blasted five times at mid height: after every step, a piece is anchored exactly when it
+// has a face on y = 0 facing down.
 static int TestAnchorFollowsFace( void )
 {
 	lpWorldDef ld = lpDefaultWorldDef();
@@ -1511,10 +1498,9 @@ static SeamSlide SlideOverSeam( int layout, int kind, float speed, float pitch, 
 	return slide;
 }
 
-// A seam between two ground objects is a seam between two parts of one object, no more: a crate or a chunk of stone
-// pushed across it at 3 and at 8 m/s, flat, pitched and yawed, with its leading edge reaching the seam at every stage
-// of the slide (24 starts each), goes as the same body does across the seam of two parts of one object. Either seam
-// catches some slides against the same body on one slab (the ghost edge of the catalogue's S15, the physics core's).
+// A seam between two ground objects is no worse than one between two parts of one object: a crate or a stone chunk
+// pushed across at 3 and 8 m/s, flat, pitched and yawed, from 24 starts each, goes as across the parts' seam (either
+// seam catches some slides: the physics core's ghost edge, the catalogue's S15).
 static int TestSeamLikeParts( void )
 {
 	// kind, speed, pitch, yaw
@@ -1617,16 +1603,11 @@ static int MissingFarWall( const lpWorld* w )
 	return missing;
 }
 
-// A blast's effects stay local. A grenade at one end of a long brick wall breaks it in its zone (loose bricks, cracked
-// bands) and cuts nothing far from it. A second grenade at the other end leaves everything near the first exactly as
-// it was without it: the pieces bit for bit and the bonds between them (their contact, joint and health), half a
-// second on. Two seconds on, when the stress checks have judged what the blasts left, every cut face of the wall still
-// lies within 4 m of a blast along it, and the wall beyond stands whole. It promises nothing about the load the wall
-// carries.
-// Two Voronoi sites more than 128 m apart on an axis can have a bisector past a plane's range. The review of 11a: a
-// box 254 m long, two sites, and the cut skipped on both sides, so the job made two cells that were each the whole box
-// (seed 3). Now the later site of such a pair goes before any cell is made, so whatever the sites, the cells tile the
-// box and share no volume; with one site left the box stays whole.
+// A blast's effects stay local. A grenade at the far end of a long brick wall leaves everything near one at the near
+// end bit for bit (pieces and bonds) half a second on; two seconds on, every cut face lies within 4 m of a blast along
+// the wall, which stands whole beyond. Nothing is promised about the load the wall carries.
+// Two Voronoi sites more than 128 m apart on an axis can have a bisector past a plane's range: the later site goes
+// before any cell is made, so on a box 254 m long the cells tile it and share no volume; one site left, it stays whole.
 static int TestLongPieceSites( void )
 {
 	lpPoly box;
@@ -1667,7 +1648,7 @@ static int TestLongPieceSites( void )
 		}
 		if ( seed == 3 )
 		{
-			ENSURE( stats.sitesUnbisected == 1 && count < 2 ); // the reviewer's job: two sites, one left
+			ENSURE( stats.sitesUnbisected == 1 && count < 2 ); // two sites, one left
 		}
 		FreeCells( cells, count );
 	}
@@ -1725,10 +1706,8 @@ static int StrikeLargest( lpWorld* w, lpRandom* rng, uint32_t userId, int count 
 	return shots;
 }
 
-// A bond by a shared face joins pieces that touch (the review of 11a). The reviewer's world: a wood block 2 m from its
-// object's origin, broken fourteen times, each time its largest piece struck on a face. With the face test measuring
-// at the origin, two faces 2.2 degrees from opposite were bonded across 6 cm of air there and the engine's own
-// validator failed (lpWorld_ValidateBondGeometry: every bond's pieces within 3.5 cm by the exact test).
+// A bond by a shared face joins pieces that touch: a wood block 2 m from its object's origin, its largest piece struck
+// on a face fourteen times, passes lpWorld_ValidateBondGeometry (every bond's pieces within 3.5 cm, exactly).
 static int TestFaceBondIsNear( void )
 {
 	lpRandom rng;
@@ -1780,13 +1759,9 @@ static void PairBondsHook( void* context, const lpFractureJob* job )
 	}
 }
 
-// Two pieces have one bond (the review of 11a). A piece the keeper merge made of several cells has a facet from each
-// against a neighbour of them all, and the job bonded the pair once per facet; when one of the two broke again, each
-// of its cells was tried against the other once per bond and bonded each time over the same patch: joints several
-// times as strong and as stiff as their contact (435 of the tower rung's 1,983 bonds were such copies). A job joins a
-// pair's facets into one bond now, and a broken piece's neighbours are each tried once. A stone block struck again
-// and again on its largest piece: no job bonds a pair twice, and the world's validator (one live bond a pair) holds
-// after every shot.
+// Two pieces have one bond, though a merged piece has a facet from each of its cells against a neighbour: a stone block
+// struck again and again on its largest piece, no job bonds a pair twice and the world's validator (one live bond a
+// pair) holds after every shot.
 static int TestOneBondPerPair( void )
 {
 	lpRandom rng;
@@ -1817,9 +1792,9 @@ static int TestOneBondPerPair( void )
 	return 0;
 }
 
-// The plan counts courses and bricks in integers, so it checks its ranges first (the review of 11a): a grid, an impact
-// or a radius past them gets the impact pattern (-1), with no integer overflowing on the way (the sanitizer builds
-// fail on one). The first case is the reviewer's: a course height of 1e-8 m on a piece 100 m below its grid's origin.
+// The plan counts courses and bricks in integers, so it checks its ranges first: a grid, an impact or a radius past them
+// gets the impact pattern (-1), with no integer overflowing on the way (the sanitizer builds fail on one), down to a
+// course height of 1e-8 m on a piece 100 m below its grid's origin.
 static int TestMasonryPlanBounds( void )
 {
 	lpPoly box;
@@ -1875,11 +1850,9 @@ static int TestMasonryPlanBounds( void )
 	return 0;
 }
 
-// A joint across a diagonal run crosses the grid's cube where its own point nearest the origin lies outside it (the
-// review of 11a: 165 bricks along (0.8, 0, 0.6) is the point (132, 0, 99)). The joint is then made through another of
-// its points, and a wall there is cut as the same wall at the origin is: no joint refused, the same bonded cells (the
-// blocks, plates and bands, by count and volume) and as much come loose (a loose brick's chips are drawn by the
-// brick's own index, which is another 165 bricks out, so their number may differ).
+// A masonry joint whose point nearest the origin lies outside the grid (165 bricks along (0.8, 0, 0.6): (132, 0, 99)) is
+// made through another of its points: the wall there is cut as at the origin, no joint refused, the same bonded cells by
+// count and volume, as much loose (chips drawn by the brick's index may differ in number).
 static int TestMasonryFarJoint( void )
 {
 	int counts[2] = { 0, 0 }, rejects[2] = { 0, 0 }, kept[2] = { 0, 0 };

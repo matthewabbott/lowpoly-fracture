@@ -322,7 +322,7 @@ static lpIPlane RandomPlane( lpRandom* rng, int32_t maxNormal )
 
 // ---- tests ----
 
-// C2's conversion as it was written, with the compiler's own unsigned conversions (C2b replaced them by lpU64_ToDouble)
+// The conversion with the compiler's own unsigned conversions, which lpU64_ToDouble must match bit for bit
 static double ToDoubleByCasts( lpI128 a )
 {
 	bool negative = ( a.hi >> 63 ) != 0;
@@ -360,7 +360,7 @@ static int CheckOps( lpI128 x, lpI128 y, int64_t a, int64_t b )
 	ENSURE( lpI128_Compare( x, y ) == WideSign( difference ) );
 	ENSURE( lpI128_Sign( x ) == WideSign( WideFrom128( x ) ) );
 
-	// C2's: the left shift (modulo 2^128, every k), and the conversion to double within 2^-51 of the value, exactly
+	// The left shift (modulo 2^128, every k), and the conversion to double within 2^-51 of the value, exactly
 	int k = (int)( (uint64_t)a % 128u );
 	ENSURE( lpI128_Equal( lpI128_Shl( x, k ), lpI128_ShlPortable( x, k ) ) );
 	ENSURE( memcmp( WideFrom128( lpI128_Shl( x, k ) ).l, WideShl( WideFrom128( x ), k ).l, 4 * sizeof( uint32_t ) ) == 0 );
@@ -381,7 +381,7 @@ static int CheckOps( lpI128 x, lpI128 y, int64_t a, int64_t b )
 	ENSURE( WideCompare( WideShl( error, 51 ), WideAbs( WideFrom128( x ) ) ) <= 0 );
 	ENSURE( ( d < 0.0 ) == ( lpI128_Sign( x ) < 0 ) && ( d == 0.0 ) == lpI128_IsZero( x ) );
 
-	// C2b's: the conversion bit for bit as the compiler's unsigned conversions gave it
+	// The conversion bit for bit as the compiler's unsigned conversions give it
 	ENSURE( SameBits( d, ToDoubleByCasts( x ) ) );
 	ENSURE( SameBits( lpU64_ToDouble( x.lo ), (double)x.lo ) && SameBits( lpU64_ToDouble( x.hi ), (double)x.hi ) );
 	return 0;
@@ -1150,7 +1150,7 @@ static int TestConstructors( void )
 	return 0;
 }
 
-// ---- canonical rounding (C2) ----
+// ---- canonical rounding ----
 
 // The reference's sign of |x| / (w 2^16) - m for a positive double m, from the 256-bit reference alone
 static int RefCompareMetres( Wide ax, Wide w, double m )

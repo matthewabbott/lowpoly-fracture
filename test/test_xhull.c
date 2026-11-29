@@ -474,7 +474,7 @@ static int FuzzSet( lpRandom* rng, int32_t ( *out )[3], int* kind )
 	return count;
 }
 
-// A grid point strictly inside a solid hull by its faces (n.p < d), as C3's merge tested its keep-out points
+// A grid point strictly inside a solid hull by its faces (n.p < d)
 static bool FacesHoldStrictly( const lpGeomHull* hull, const int32_t p[3] )
 {
 	for ( int f = 0; f < hull->faceCount; ++f )
@@ -490,8 +490,8 @@ static bool FacesHoldStrictly( const lpGeomHull* hull, const int32_t p[3] )
 	return true;
 }
 
-// C2b: the triangulation decides as the faces do, on probes made without a draw (the fuzz's sets stay C3's): each
-// point, the points a unit off it on each axis, the midpoints of consecutive points, and the mean
+// The triangulation decides as the faces do, on probes made without a draw: each point, the points a unit off it on
+// each axis, the midpoints of consecutive points, and the mean
 static int CheckTriangulation( const int32_t ( *points )[3], int count, const lpGeomHull* hull, lpHullTriangulation* tri,
 							   int* probes, int* inside )
 {
@@ -898,7 +898,7 @@ static int TestGrownFuzz( void )
 	return 0;
 }
 
-// ---- the weld test's check on vertices against its clip (milestone 11a, C7) ----
+// ---- the weld test's check on vertices against its clip ----
 
 typedef struct WeldFuzz
 {

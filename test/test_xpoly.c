@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The exact working polyhedron (src/xpoly.h, milestone 11a's C2): the clip fuzzed through vertices, edges and faces,
+// The exact working polyhedron (src/xpoly.h): the clip fuzzed through vertices, edges and faces,
 // half-space intersections against brute force, boxes and conversions. Part of suite `geom`.
 
 #include "test_geomfuzz.h"
@@ -289,9 +289,8 @@ static int EnsureValid( const lpXPoly* poly )
 	return 0;
 }
 
-// C2's exact clip as it was written (src/xpoly.c at milestone 11a's C4), kept as the reference C2b's clip is checked
-// against: one face loop with a branch a vertex, every vertex copied into the output. C2b's clip must make the same
-// polyhedra, value for value.
+// The reference the exact clip is checked against: one face loop with a branch a vertex, every vertex copied into the
+// output. lpXPoly_Clip must make the same polyhedra, value for value.
 static void ReferenceApprox( const lpIVertex* v, double out[3] )
 {
 	double w = lpI128_ToDouble( v->w ); // as lpGeom_Ratio, bit for bit
@@ -627,8 +626,8 @@ static bool SamePoly( const lpXPoly* a, const lpXPoly* b )
 // Seeded random exact polyhedra clipped by a plane and by its exact negation, a third of the planes or more through
 // existing vertices, along edges or in faces: both halves valid, their caps the same vertices, on-plane vertices in
 // both caps, the volumes summing to the whole; a plane with nothing outside leaves it unchanged and its negation
-// empties it. The halves are clipped again, so the polyhedra grow faces and coincidences. Both halves are C2's reference
-// clip's, value for value, and the cell clip in a pool (C2b) gives the same every time, every other time from a pool
+// empties it. The halves are clipped again, so the polyhedra grow faces and coincidences. Both halves are the reference
+// clip's, value for value, and the cell clip in a pool gives the same every time, every other time from a pool
 // that lpXPool_Reserve has to move.
 static int TestXClipFuzz( void )
 {
