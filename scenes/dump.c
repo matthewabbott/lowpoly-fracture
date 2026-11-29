@@ -52,22 +52,42 @@ static const char* Name( const char** names, int count, int i )
 }
 
 // The counters (the timings depend on the machine)
-#define C( name ) { #name, offsetof( lpStats, name ) }
 static const struct
 {
 	const char* name;
-	size_t at;
+	size_t offset;
 } s_counters[] = {
-		C( pieceCount ), C( bondCount ), C( linkCount ), C( linkBreaks ), C( linkRebuilds ), C( structureBodies ),
-		C( debrisBodies ), C( awakeDebris ), C( rubbleBodies ), C( fullDebris ), C( lightDebris ), C( ghostBodies ),
-		C( scrapBodies ), C( demotionsThisStep ), C( deferredJobs ), C( ghostCasts ), C( impactsThisStep ),
-		C( fracturesThisStep ), C( cellsThisStep ), C( splitsThisStep ), C( clipFailures ), C( stressIterations ),
-		C( stressBreaks ), C( stressSolves ), C( stressJudged ), C( stressReduced ), C( stressDissolved ),
-		C( clusteredPieces ), C( stressAudits ), C( provisionalStructures ), C( auditBacklog ), C( stressWaiting ),
-		C( unsettledStructures ), C( settleIterations ), C( wheelCasts ), C( supplyUpdates ), C( motorSets ),
-		C( leakingPools ), C( footCasts ), C( fpRepairs ), C( shapes ), C( contacts ), C( awakeContacts )
+		{ "pieceCount", offsetof( lpStats, pieceCount ) }, { "bondCount", offsetof( lpStats, bondCount ) },
+		{ "linkCount", offsetof( lpStats, linkCount ) }, { "linkBreaks", offsetof( lpStats, linkBreaks ) },
+		{ "linkRebuilds", offsetof( lpStats, linkRebuilds ) },
+		{ "structureBodies", offsetof( lpStats, structureBodies ) },
+		{ "debrisBodies", offsetof( lpStats, debrisBodies ) }, { "awakeDebris", offsetof( lpStats, awakeDebris ) },
+		{ "rubbleBodies", offsetof( lpStats, rubbleBodies ) }, { "fullDebris", offsetof( lpStats, fullDebris ) },
+		{ "lightDebris", offsetof( lpStats, lightDebris ) }, { "ghostBodies", offsetof( lpStats, ghostBodies ) },
+		{ "scrapBodies", offsetof( lpStats, scrapBodies ) },
+		{ "demotionsThisStep", offsetof( lpStats, demotionsThisStep ) },
+		{ "deferredJobs", offsetof( lpStats, deferredJobs ) }, { "ghostCasts", offsetof( lpStats, ghostCasts ) },
+		{ "impactsThisStep", offsetof( lpStats, impactsThisStep ) },
+		{ "fracturesThisStep", offsetof( lpStats, fracturesThisStep ) },
+		{ "cellsThisStep", offsetof( lpStats, cellsThisStep ) },
+		{ "splitsThisStep", offsetof( lpStats, splitsThisStep ) },
+		{ "clipFailures", offsetof( lpStats, clipFailures ) },
+		{ "stressIterations", offsetof( lpStats, stressIterations ) },
+		{ "stressBreaks", offsetof( lpStats, stressBreaks ) }, { "stressSolves", offsetof( lpStats, stressSolves ) },
+		{ "stressJudged", offsetof( lpStats, stressJudged ) }, { "stressReduced", offsetof( lpStats, stressReduced ) },
+		{ "stressDissolved", offsetof( lpStats, stressDissolved ) },
+		{ "clusteredPieces", offsetof( lpStats, clusteredPieces ) },
+		{ "stressAudits", offsetof( lpStats, stressAudits ) },
+		{ "provisionalStructures", offsetof( lpStats, provisionalStructures ) },
+		{ "auditBacklog", offsetof( lpStats, auditBacklog ) }, { "stressWaiting", offsetof( lpStats, stressWaiting ) },
+		{ "unsettledStructures", offsetof( lpStats, unsettledStructures ) },
+		{ "settleIterations", offsetof( lpStats, settleIterations ) },
+		{ "wheelCasts", offsetof( lpStats, wheelCasts ) }, { "supplyUpdates", offsetof( lpStats, supplyUpdates ) },
+		{ "motorSets", offsetof( lpStats, motorSets ) }, { "leakingPools", offsetof( lpStats, leakingPools ) },
+		{ "footCasts", offsetof( lpStats, footCasts ) }, { "fpRepairs", offsetof( lpStats, fpRepairs ) },
+		{ "shapes", offsetof( lpStats, shapes ) }, { "contacts", offsetof( lpStats, contacts ) },
+		{ "awakeContacts", offsetof( lpStats, awakeContacts ) }
 };
-#undef C
 
 static void Stats( FILE* f, const lpStats* s )
 {
@@ -75,7 +95,7 @@ static void Stats( FILE* f, const lpStats* s )
 	for ( int i = 0; i < (int)( sizeof( s_counters ) / sizeof( s_counters[0] ) ); ++i )
 	{
 		fprintf( f, "%s\"%s\": %d", i == 0 ? "" : ( i % 8 == 0 ? ",\n    " : ", " ), s_counters[i].name,
-				 *(const int*)( (const char*)s + s_counters[i].at ) );
+				 *(const int*)( (const char*)s + s_counters[i].offset ) );
 	}
 	fprintf( f, "},\n" );
 }

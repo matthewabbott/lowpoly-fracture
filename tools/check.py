@@ -29,7 +29,6 @@ holds TEXT (the check's own test).
 import argparse
 import contextlib
 import datetime
-import io
 import json
 import os
 import re
@@ -39,6 +38,7 @@ import statistics
 import subprocess
 import sys
 import time
+from io import StringIO
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lpftools  # noqa: E402
@@ -206,7 +206,7 @@ class Check:
         """The rungs' 24 state and solver hashes against bench/hashes.json (tools/bench.py's comparison), from the
         fracture check's own runs: its hook cannot change the simulation."""
         def check():
-            text = io.StringIO()
+            text = StringIO()
             try:
                 with contextlib.redirect_stdout(text):
                     bench.compare(bench.load_results(out), 'none', 600, 12, strict_solver=True, hashes_only=True)
@@ -416,6 +416,22 @@ def fracture_tables(out, rungs, growth, workers):
     for rung in rungs:
         with contextlib.suppress(OSError, ValueError, KeyError), open(os.path.join(out, f'{rung}.json')) as f:
             results.append((rung, json.load(f)['runs']))
+    jobs_table(results)
+    checks_table(results)
+    hulls_table(results)
+    for k in growth:
+        text = read_text(os.path.join(out, f'w{workers.split(",")[0]}', f'growth{k}.txt')) or ''
+        found = growth_lines(text)
+        forms = re.search(r'(\d+) of more than (\d+) edges in their exact form.*the largest physics hull (\d+) edges',
+                          text)
+        edges = (f'{forms.group(1)} exact forms of more than {forms.group(2)} edges, the largest hull '
+                 f'{forms.group(3)} edges') if forms else 'no edge counts'
+        print(f"  growth {GROWTH[k][0]} hit {GROWTH[k][1]}: {found[1] if found else 'nothing checked'}; {edges}; "
+              f"digest {found[0] if found else '-'}")
+    print(f"\nJSON and lpf_bench's own output: {out}/<rung>.json, <rung>.txt, w<workers>/growth<case>.txt")
+
+
+def jobs_table(results):
     print()
     print('what the jobs did (clips: every one exact; fails: clips or planes not made; merges: tried/accepted; hulls: '
           "the merge's exact")
@@ -434,6 +450,9 @@ def fracture_tables(out, rungs, growth, workers):
                              f"{f['bondsByTag']}/{f['bondsByContact']}",
                              f"{f['hullFailsOther']} ({f.get('hullFailVolume', 0.0):.3g}) {thin}",
                              f"{f['ghostsChipped']}->{f['chipsMade']}", run['hash']))
+
+
+def checks_table(results):
     print()
     print('what the checks found (violations; siblings: exact/covered/near/unmatched; census of the cells out)')
     row = '{:<8} {:>2} | {:>6} | {:<16} {:<18} {:<23} {:<14} {:<14} {:<9} | {:<8} {:<9} {}'
@@ -451,6 +470,9 @@ def fracture_tables(out, rungs, growth, workers):
                              f"{f['containViolations']} {f['maxContainExcess']:.2g}",
                              f"{f['chipViolations']}/{f['chipSets']}", f"{c['maxCoordinate']:.2f}",
                              f"{c['minEdge']:.3g}", c['closePairs']))
+
+
+def hulls_table(results):
     print()
     print("the jobs' physics hulls (cells that need one: from their faces/of them welded/reduced/none/invalid;")
     print(' red. m^3: what the reduced hulls leave out (expected 0, --strict fails on one); mm: a face\'s vertex off '
@@ -469,16 +491,6 @@ def fracture_tables(out, rungs, growth, workers):
                              f"{h.get('reducedLoss', 0.0):.3g}", h['maxEdges'],
                              f"{1000.0 * h['maxOffPlane']:.4f}", f"{1000.0 * h['maxOutside']:.4f}",
                              f"{1000.0 * h['maxCut']:.4f}", f"{h['maxVolumeOff']:.2g}"))
-    for k in growth:
-        text = read_text(os.path.join(out, f'w{workers.split(",")[0]}', f'growth{k}.txt')) or ''
-        found = growth_lines(text)
-        forms = re.search(r'(\d+) of more than (\d+) edges in their exact form.*the largest physics hull (\d+) edges',
-                          text)
-        edges = (f'{forms.group(1)} exact forms of more than {forms.group(2)} edges, the largest hull '
-                 f'{forms.group(3)} edges') if forms else 'no edge counts'
-        print(f"  growth {GROWTH[k][0]} hit {GROWTH[k][1]}: {found[1] if found else 'nothing checked'}; {edges}; "
-              f"digest {found[0] if found else '-'}")
-    print(f"\nJSON and lpf_bench's own output: {out}/<rung>.json, <rung>.txt, w<workers>/growth<case>.txt")
 
 
 # --- records --------------------------------------------------------------------------------------------------------
@@ -600,7 +612,7 @@ def in_worktree(a):
     return subprocess.run([sys.executable, tool, *args], cwd=WORKTREE).returncode
 
 
-def main():
+def arguments():
     p = argparse.ArgumentParser(description='The check (see the file header).')
     p.add_argument('--full', action='store_true', help='the gate before a commit')
     p.add_argument('--commit', metavar='REV', help='check REV in the kept worktree build/check/wt')
@@ -620,7 +632,25 @@ def main():
     f.add_argument('--workers', default='1,8')
     f.add_argument('--ticks', type=int, default=600)
     f.add_argument('--preset', default=lpftools.default_preset())
-    a = p.parse_args()
+    return p.parse_args()
+
+
+def fracture_arguments(a):
+    """--fractures: its rungs and growth cases as lists, the output an absolute path."""
+    lpftools.need_binary(a.preset, 'lpf_bench')
+    a.out = os.path.abspath(a.out)
+    a.rungs = list(RUNGS) if a.all else [r for r in a.rungs.split(',') if r]
+    try:
+        all_cases = a.all or a.growth == 'all'
+        a.growth = range(len(GROWTH)) if all_cases else [int(k) for k in a.growth.split(',') if k]
+    except ValueError:
+        a.growth = [-1]
+    if any(not 0 <= k < len(GROWTH) for k in a.growth):
+        sys.exit(f"--growth: 'all' or cases 0 to {len(GROWTH) - 1}")
+
+
+def main():
+    a = arguments()
     if a.stats:
         return stats(a.runs)
     if lpftools.WINDOWS:
@@ -630,16 +660,7 @@ def main():
     if a.pool < 1:
         sys.exit('--pool must be at least 1')
     if a.fractures:
-        lpftools.need_binary(a.preset, 'lpf_bench')
-        a.out = os.path.abspath(a.out)
-        a.rungs = list(RUNGS) if a.all else [r for r in a.rungs.split(',') if r]
-        try:
-            all_cases = a.all or a.growth == 'all'
-            a.growth = range(len(GROWTH)) if all_cases else [int(k) for k in a.growth.split(',') if k]
-        except ValueError:
-            a.growth = [-1]
-        if any(not 0 <= k < len(GROWTH) for k in a.growth):
-            sys.exit(f"--growth: 'all' or cases 0 to {len(GROWTH) - 1}")
+        fracture_arguments(a)
 
     sha = lpftools.git('rev-parse', '--short', 'HEAD').strip()
     dirty = bool(lpftools.git('status', '--porcelain', '--untracked-files=no').strip())

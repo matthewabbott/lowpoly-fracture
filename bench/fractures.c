@@ -167,60 +167,60 @@ void lpBenchFractures_Free( lpBenchFractures* bf )
 
 // One struct's fields as JSON members, their keys the table's (a dotted key is one inside an object), the times left
 // out (they differ from run to run)
-static void lpAppendFields( lpCheckText* t, const lpCountField* fields, int count, const void* s )
+static void lpAppendFields( lpCheckText* text, const lpCountField* fields, int count, const void* counts )
 {
 	const char* object = NULL; // the open object's key, its length below
 	int objectLength = 0;
 	const char* separator = "";
 	for ( int k = 0; k < count; ++k )
 	{
-		const lpCountField* f = fields + k;
-		const char* dot = strchr( f->name, '.' );
-		int length = dot != NULL ? (int)( dot - f->name ) : 0;
-		if ( object != NULL && ( length != objectLength || strncmp( f->name, object, (size_t)length ) != 0 ) )
+		const lpCountField* field = fields + k;
+		const char* dot = strchr( field->name, '.' );
+		int length = dot != NULL ? (int)( dot - field->name ) : 0;
+		if ( object != NULL && ( length != objectLength || strncmp( field->name, object, (size_t)length ) != 0 ) )
 		{
-			lpCheckText_Append( t, "}" );
+			lpCheckText_Append( text, "}" );
 			object = NULL;
 		}
-		if ( f->kind == lp_countMs )
+		if ( field->kind == lp_countMs )
 		{
 			continue;
 		}
 		if ( dot != NULL && object == NULL )
 		{
-			lpCheckText_Append( t, "%s\"%.*s\": {", separator, length, f->name );
-			object = f->name;
+			lpCheckText_Append( text, "%s\"%.*s\": {", separator, length, field->name );
+			object = field->name;
 			objectLength = length;
 			separator = "";
 		}
-		const char* at = (const char*)s + f->offset;
-		lpCheckText_Append( t, "%s\"%s\": ", separator, dot != NULL ? dot + 1 : f->name );
+		const char* place = (const char*)counts + field->offset;
+		lpCheckText_Append( text, "%s\"%s\": ", separator, dot != NULL ? dot + 1 : field->name );
 		separator = ", ";
-		switch ( f->kind )
+		switch ( field->kind )
 		{
 			case lp_countInt:
 			case lp_countIntMax:
-				lpCheckText_Append( t, "%d", *(const int*)at );
+				lpCheckText_Append( text, "%d", *(const int*)place );
 				break;
 			case lp_countBins:
 				for ( int b = 0; b < LP_CELL_BINS; ++b )
 				{
-					lpCheckText_Append( t, "%s%d", b == 0 ? "[" : ", ", ( (const int*)at )[b] );
+					lpCheckText_Append( text, "%s%d", b == 0 ? "[" : ", ", ( (const int*)place )[b] );
 				}
-				lpCheckText_Append( t, "]" );
+				lpCheckText_Append( text, "]" );
 				break;
 			case lp_countFloat:
-				lpCheckText_Append( t, "%.9g", (double)*(const float*)at );
+				lpCheckText_Append( text, "%.9g", (double)*(const float*)place );
 				break;
 			case lp_countDoubleMin: // DBL_MAX: none
-				lpCheckText_Append( t, "%.9g", *(const double*)at == DBL_MAX ? 0.0 : *(const double*)at );
+				lpCheckText_Append( text, "%.9g", *(const double*)place == DBL_MAX ? 0.0 : *(const double*)place );
 				break;
 			default:
-				lpCheckText_Append( t, "%.9g", *(const double*)at );
+				lpCheckText_Append( text, "%.9g", *(const double*)place );
 				break;
 		}
 	}
-	lpCheckText_Append( t, "%s", object != NULL ? "}" : "" );
+	lpCheckText_Append( text, "%s", object != NULL ? "}" : "" );
 }
 
 static void lpAppendCensus( lpCheckText* t, const char* name, const lpShapeCensus* c )
@@ -281,7 +281,12 @@ void lpBenchFractures_Print( const lpBenchFractures* bf )
 	{
 		printf( " %d/%d", lpCellBinLimit( true, k ), lpCellBinLimit( false, k ) );
 	}
-	printf( ", more; merges refused past %d edges; beyondRange: past %.0f m)\n", LP_MERGE_MAX_EDGES, LP_CHECK_RANGE );
+	printf( ", more; merges refused past %d edges; beyondRange: past %.0f m;\n        volumes m^3, lengths m; "
+			"thinVolume, hullFailsThin: cells thinner than 0.1 mm; tilingGaps: jobs whose tiling is off by more "
+			"than 1e-3 relative; overlapMaxRelative: of the smaller cell; float*, maxConvexExcess, maxPlanarity: the "
+			"cells' floats, rounding, not violations; worstJobs: job indices, for --replay-fractures path --job k; "
+			"checks: the validators' ms)\n",
+			LP_MERGE_MAX_EDGES, LP_CHECK_RANGE );
 	lpBenchFractures_Counts( bf, text, (int)sizeof( text ) );
 	lpCheckText_Print( text );
 	const lpFractureStats* s = &bf->stats;

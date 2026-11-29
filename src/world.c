@@ -1013,12 +1013,12 @@ static lpMadePart* lpMakeParts( const lpObjectDef* def, const lpTemplate* from, 
 	int count = 0;
 	while ( count < def->partCount && wrong == NULL )
 	{
-		lpMadePart* m = made + count;
-		*m = (lpMadePart){ NULL, NULL, { 0.5f, 0.5f, 0.5f }, lp_hullPathNone };
+		lpMadePart* part = made + count;
+		*part = (lpMadePart){ NULL, NULL, { 0.5f, 0.5f, 0.5f }, lp_hullPathNone };
 		if ( from != NULL )
 		{
-			m->shape = lpShape_Clone( from->shapes[count] );
-			m->extents = from->extents[count];
+			part->shape = lpShape_Clone( from->shapes[count] );
+			part->extents = from->extents[count];
 		}
 		else
 		{
@@ -1026,12 +1026,12 @@ static lpMadePart* lpMakeParts( const lpObjectDef* def, const lpTemplate* from, 
 			{
 				exact = lpAlloc( sizeof( lpXPoly ) + sizeof( lpXWork ) );
 			}
-			wrong = lpMakePartShape( def->parts + count, exact, &m->extents, &m->shape );
+			wrong = lpMakePartShape( def->parts + count, exact, &part->extents, &part->shape );
 		}
 		if ( wrong == NULL )
 		{
 			uint64_t t0 = lpGetTicks();
-			m->hull = lpMakePartHull( m->shape, &m->path, &wrong );
+			part->hull = lpMakePartHull( part->shape, &part->path, &wrong );
 			*hullTicks += lpGetTicks() - t0;
 		}
 		if ( wrong != NULL )

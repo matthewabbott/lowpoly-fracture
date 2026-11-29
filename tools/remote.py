@@ -450,9 +450,13 @@ if (Test-Path $q) {
   $rt = Get-Content -Raw $q | ConvertFrom-Json
   if ($rt.boot -eq $boot) { $quiet = if ($rt.items -eq 'all') { 'on' } else { "partial ($($rt.items))" } }
   if ($quiet -eq 'on' -and (Test-Path 'C:\lpf\quiet\quiet.ps1')) {
-    $again = @($rt.services | Where-Object { $_ -and (Get-Service $_ -ErrorAction SilentlyContinue).Status -eq 'Running' })
+    $again = @($rt.services |
+      Where-Object { $_ -and (Get-Service $_ -ErrorAction SilentlyContinue).Status -eq 'Running' })
     if ($again.Count) {
-      try { Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; & 'C:\lpf\quiet\quiet.ps1' -Mode apply -Items services | Out-Null } catch { }
+      try {
+        Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+        & 'C:\lpf\quiet\quiet.ps1' -Mode apply -Items services | Out-Null
+      } catch { }
     }
   }
 }
@@ -460,7 +464,8 @@ $s1 = Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_T
 # Windows' own background work that can share the machine with a run: servicing, scans, telemetry, indexing
 $bg = @(Get-Process TiWorker, TrustedInstaller, MpCmdRun, CompatTelRunner, MoUsoCoreWorker, SearchProtocolHost, defrag, WerFault, MusNotification -ErrorAction SilentlyContinue | ForEach-Object { $_.Name } | Sort-Object -Unique)
 [ordered]@{ loadPercent = $s1.PercentProcessorTime; powerPlan = $plan.Trim(); topByCpuTime = $top
-  os = "$($v.ProductName) $($v.DisplayVersion) (build $($v.CurrentBuild).$($v.UBR))"; quiet = $quiet; stoppedAgain = $again
+  os = "$($v.ProductName) $($v.DisplayVersion) (build $($v.CurrentBuild).$($v.UBR))"
+  quiet = $quiet; stoppedAgain = $again
   rebootPending = (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired')
   background = $bg } | ConvertTo-Json -Depth 3 -Compress
 """

@@ -174,8 +174,9 @@ static int TestDamagedWallSettles( void )
 	{
 		if ( tick < 100 && tick % 5 == 0 )
 		{
-			lpImpactDef im = { .point = { -2.0f + 0.2f * (float)( tick / 5 ), 1.0f + 0.1f * (float)( tick % 3 ), -3.85f },
-					.direction = { 0.0f, 0.0f, -1.0f }, .radius = 0.35f, .energy = 4000.0f, .impulse = 20.0f };
+			lpImpactDef im = { .radius = 0.35f, .energy = 4000.0f, .impulse = 20.0f };
+			im.point = (lpPos){ -2.0f + 0.2f * (float)( tick / 5 ), 1.0f + 0.1f * (float)( tick % 3 ), -3.85f };
+			im.direction = (lpVec3){ 0.0f, 0.0f, -1.0f };
 			lpWorld_AddImpact( s.world, &im );
 		}
 		Run( &s, 1 );

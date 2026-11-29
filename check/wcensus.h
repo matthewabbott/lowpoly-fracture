@@ -108,7 +108,7 @@ typedef struct lpCheckText
 	int length;
 } lpCheckText;
 
-void lpCheckText_Append( lpCheckText* t, const char* format, ... );
+void lpCheckText_Append( lpCheckText* text, const char* format, ... );
 // Prints JSON members (a counts text) a few to a line (an object of them broken too), each line indented
 void lpCheckText_Print( const char* members );
 
