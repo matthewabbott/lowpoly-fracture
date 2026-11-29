@@ -446,11 +446,7 @@ static uint64_t SupplyUnderFire( int workers )
 
 static int TestSupplyDeterminism( void )
 {
-	uint64_t a = SupplyUnderFire( 1 );
-	uint64_t b = SupplyUnderFire( 4 );
-	uint64_t c = SupplyUnderFire( 8 );
-	printf( "  hashes %016llx %016llx %016llx\n", (unsigned long long)a, (unsigned long long)b, (unsigned long long)c );
-	ENSURE( a == b && a == c );
+	ENSURE( SameAtWorkers( SupplyUnderFire ) );
 	return 0;
 }
 
@@ -584,26 +580,27 @@ static int TestPoolChippedLineLeaksALittle( void )
 	return 0;
 }
 
-// Pools in the hash: the same cut at 1 and 4 workers leaks the same
+// Pools in the hash: the same cut at any worker count leaks the same
+static uint64_t CutPool( int workers )
+{
+	Sim s = CreateSimWorkers( -1, workers );
+	lpPartSystem row[5] = { { 0, 0, Fuel, 0, 50.0f, 1.5f } };
+	for ( int j = 1; j < 5; ++j )
+	{
+		row[j] = (lpPartSystem){ 0, Fuel, 0, 0 };
+	}
+	AddRow( &s, (lpVec3){ 0.0f, 0.2f, 0.0f }, row, 5, 11u );
+	Run( &s, 2 );
+	CutBetween( &s, 11u, 2, 3 );
+	Run( &s, 120 );
+	uint64_t h = lpWorld_Hash( s.world );
+	DestroySim( &s );
+	return h;
+}
+
 static int TestPoolDeterminism( void )
 {
-	uint64_t hashes[2];
-	for ( int k = 0; k < 2; ++k )
-	{
-		Sim s = CreateSimWorkers( -1, k == 0 ? 1 : 4 );
-		lpPartSystem row[5] = { { 0, 0, Fuel, 0, 50.0f, 1.5f } };
-		for ( int j = 1; j < 5; ++j )
-		{
-			row[j] = (lpPartSystem){ 0, Fuel, 0, 0 };
-		}
-		AddRow( &s, (lpVec3){ 0.0f, 0.2f, 0.0f }, row, 5, 11u );
-		Run( &s, 2 );
-		CutBetween( &s, 11u, 2, 3 );
-		Run( &s, 120 );
-		hashes[k] = lpWorld_Hash( s.world );
-		DestroySim( &s );
-	}
-	ENSURE( hashes[0] == hashes[1] );
+	ENSURE( SameAtWorkers( CutPool ) );
 	return 0;
 }
 

@@ -98,3 +98,11 @@ static inline float Tilt( lpVec3 up )
 {
 	return lpAtan2( sqrtf( up.x * up.x + up.z * up.z ), up.y );
 }
+
+// A scenario's final hash at 1, 4 and 8 workers: true when they agree (printed)
+static inline bool SameAtWorkers( uint64_t ( *run )( int workers ) )
+{
+	uint64_t h[3] = { run( 1 ), run( 4 ), run( 8 ) };
+	printf( "  hashes %016llx %016llx %016llx\n", (unsigned long long)h[0], (unsigned long long)h[1], (unsigned long long)h[2] );
+	return h[0] == h[1] && h[0] == h[2];
+}

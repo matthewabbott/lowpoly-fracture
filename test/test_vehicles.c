@@ -380,14 +380,14 @@ static int TestWheelLoadsBridge( void )
 }
 
 // Driving, steering and a grenade under it give the same hash at 1, 4 and 8 workers
-static uint64_t DriveUnderFire( int workers, int ticks )
+static uint64_t DriveUnderFire( int workers )
 {
 	Sim s = CreateSimWorkers( -1, workers );
 	AddStrip( &s, 20.0f, -40.0f, 200.0f );
 	Car car = AddCar( &s, (lpVec3){ 0.0f, 0.0f, 0.0f }, lpQuat_identity, 0.75f, 0.4f, 2, lpVec3_zero );
 	Car other = AddCar( &s, (lpVec3){ 4.0f, 0.0f, 30.0f }, lpQuat_identity, 0.75f, 0.4f, 1, lpVec3_zero );
 	(void)other;
-	for ( int t = 0; t < ticks; ++t )
+	for ( int t = 0; t < 240; ++t )
 	{
 		if ( t == 10 )
 		{
@@ -415,11 +415,7 @@ static uint64_t DriveUnderFire( int workers, int ticks )
 
 static int TestVehicleDeterminism( void )
 {
-	uint64_t a = DriveUnderFire( 1, 240 );
-	uint64_t b = DriveUnderFire( 4, 240 );
-	uint64_t c = DriveUnderFire( 8, 240 );
-	printf( "  hashes %016llx %016llx %016llx\n", (unsigned long long)a, (unsigned long long)b, (unsigned long long)c );
-	ENSURE( a == b && a == c );
+	ENSURE( SameAtWorkers( DriveUnderFire ) );
 	return 0;
 }
 

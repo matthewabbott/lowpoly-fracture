@@ -23,8 +23,6 @@ typedef struct StandReport
 	int worstLink;
 	int asleepTick;	   // first tick the torso slept (-1: never)
 	float speed;	   // of the torso at the end
-	float awakeMs;	   // rig time per step while awake, and asleep
-	float asleepMs;
 	bool valid;
 } StandReport;
 
@@ -38,16 +36,10 @@ static StandReport Stand( int subSteps, int ticks, float drop )
 	StandReport r = { 0 };
 	r.asleepTick = -1;
 	r.worstJoint = -1;
-	int awake = 0, asleep = 0;
 	for ( int t = 0; t < ticks; ++t )
 	{
 		lpWorld_Step( s.world, 1.0f / 60.0f, subSteps );
 		bool sleeping = lpPhys_IsAwake( s.world->phys, id ) == false;
-		float ms = lpWorld_GetStats( s.world ).rigMs;
-		r.awakeMs += sleeping ? 0.0f : ms;
-		r.asleepMs += sleeping ? ms : 0.0f;
-		awake += sleeping ? 0 : 1;
-		asleep += sleeping ? 1 : 0;
 		lpVec3 up = lpRotateVector( lpPhys_GetTransform( s.world->phys, id ).q, (lpVec3){ 0.0f, 1.0f, 0.0f } );
 		if ( t >= ticks / 2 )
 		{
@@ -81,8 +73,6 @@ static StandReport Stand( int subSteps, int ticks, float drop )
 			r.asleepTick = t;
 		}
 	}
-	r.awakeMs /= (float)( awake > 0 ? awake : 1 );
-	r.asleepMs /= (float)( asleep > 0 ? asleep : 1 );
 	r.speed = lpLength( lpPhys_GetLinearVelocity( s.world->phys, id ) );
 	r.sink = built - (float)lpPhys_GetWorldCenter( s.world->phys, id ).y;
 	r.valid = lpWorld_Validate( s.world );
@@ -100,9 +90,9 @@ static int TestKitStands( void )
 	{
 		StandReport r = Stand( subSteps[k], 600, drops[k] );
 		printf( "  %d substeps, dropped %.2f m: sag %.3f m, tilt %.2f deg, separation %.4f m, torque/cap %.2f (joint %d) after 1 s, "
-				"utilization %.2f (joint %d), asleep at tick %d; rig %.4f ms awake, %.4f asleep\n",
+				"utilization %.2f (joint %d), asleep at tick %d\n",
 				subSteps[k], drops[k], r.sink - drops[k], r.tilt * 57.29578f, r.separation, r.torqueShare, r.worstJoint, r.utilization,
-				r.worstLink, r.asleepTick, r.awakeMs, r.asleepMs );
+				r.worstLink, r.asleepTick );
 		ENSURE( r.valid );
 		ENSURE( r.sink - drops[k] < 0.03f && r.tilt < 0.0175f && r.separation < 0.01f && r.speed < 0.001f );
 		ENSURE( r.asleepTick >= 0 && r.asleepTick < 240 );
@@ -265,28 +255,27 @@ static int TestRigCrouch( void )
 }
 
 // The same controls at the same ticks give the same world, whatever the worker count
+static uint64_t Crouches( int workers )
+{
+	Sim s = CreateSimWorkers( -1, workers );
+	int rig = lpAddHexapod( s.world, (lpVec3){ 0.0f, 0.05f, 0.0f }, 0.4f, 1 );
+	for ( int t = 0; t < 240; ++t )
+	{
+		if ( t == 60 || t == 150 )
+		{
+			lpRigControl c = { 0.0f, 0.0f, 0.0f, t == 60 ? 0.8f : 0.2f };
+			lpWorld_SetRigControl( s.world, rig, &c );
+		}
+		Run( &s, 1 );
+	}
+	uint64_t h = lpWorld_Hash( s.world );
+	DestroySim( &s );
+	return h;
+}
+
 static int TestRigDeterminism( void )
 {
-	uint64_t hashes[3];
-	int workers[3] = { 1, 4, 8 };
-	for ( int k = 0; k < 3; ++k )
-	{
-		Sim s = CreateSimWorkers( -1, workers[k] );
-		int rig = lpAddHexapod( s.world, (lpVec3){ 0.0f, 0.05f, 0.0f }, 0.4f, 1 );
-		for ( int t = 0; t < 240; ++t )
-		{
-			if ( t == 60 || t == 150 )
-			{
-				lpRigControl c = { 0.0f, 0.0f, 0.0f, t == 60 ? 0.8f : 0.2f };
-				lpWorld_SetRigControl( s.world, rig, &c );
-			}
-			Run( &s, 1 );
-		}
-		hashes[k] = lpWorld_Hash( s.world );
-		DestroySim( &s );
-	}
-	printf( "  hashes %016llx %016llx %016llx\n", (unsigned long long)hashes[0], (unsigned long long)hashes[1], (unsigned long long)hashes[2] );
-	ENSURE( hashes[0] == hashes[1] && hashes[0] == hashes[2] );
+	ENSURE( SameAtWorkers( Crouches ) );
 	return 0;
 }
 
@@ -553,23 +542,21 @@ static int TestRigStops( void )
 }
 
 // Walking and turning: the same world at 1, 4 and 8 workers
+static uint64_t WalksAndTurns( int workers )
+{
+	Sim s = CreateSimWorkers( -1, workers );
+	int rig = lpAddHexapod( s.world, (lpVec3){ 0.0f, 0.0f, -5.0f }, 0.3f, 2 );
+	lpRigControl a = { 1.0f, 0.0f, 0.3f, 0.0f }, b = { 0.4f, 0.5f, -0.6f, 0.3f };
+	Walk( &s, rig, a, 150 );
+	Walk( &s, rig, b, 150 );
+	uint64_t h = lpWorld_Hash( s.world );
+	DestroySim( &s );
+	return h;
+}
+
 static int TestRigWalkDeterminism( void )
 {
-	uint64_t hashes[3];
-	int workers[3] = { 1, 4, 8 };
-	for ( int k = 0; k < 3; ++k )
-	{
-		Sim s = CreateSimWorkers( -1, workers[k] );
-		int rig = lpAddHexapod( s.world, (lpVec3){ 0.0f, 0.0f, -5.0f }, 0.3f, 2 );
-		lpRigControl a = { 1.0f, 0.0f, 0.3f, 0.0f }, b = { 0.4f, 0.5f, -0.6f, 0.3f };
-		Walk( &s, rig, a, 150 );
-		Walk( &s, rig, b, 150 );
-		hashes[k] = lpWorld_Hash( s.world );
-		DestroySim( &s );
-	}
-	printf( "  hashes %016llx %016llx %016llx\n", (unsigned long long)hashes[0], (unsigned long long)hashes[1],
-			(unsigned long long)hashes[2] );
-	ENSURE( hashes[0] == hashes[1] && hashes[0] == hashes[2] );
+	ENSURE( SameAtWorkers( WalksAndTurns ) );
 	return 0;
 }
 
@@ -869,12 +856,10 @@ static int TestRigReaches( void )
 	lpPos target = Offset( lpWorld_GetLimbState( s.world, rig, 0 ).foot, -0.4f, 0.8f, 0.5f );
 	lpWorld_SetLimbTarget( s.world, rig, 0, true, target );
 	int reachingAt = -1;
-	float rigMs = 0.0f;
 	for ( int t = 0; t < 60; ++t )
 	{
 		Run( &s, 1 );
 		reachingAt = reachingAt < 0 && lpWorld_GetLimbState( s.world, rig, 0 ).reaching ? t : reachingAt;
-		rigMs += lpWorld_GetStats( s.world ).rigMs;
 	}
 	float off = lpLength( lpSubPos( lpWorld_GetLimbState( s.world, rig, 0 ).foot, target ) );
 	lpRigState st = lpWorld_GetRigState( s.world, rig );
@@ -882,8 +867,8 @@ static int TestRigReaches( void )
 	lpWorld_SetLimbTarget( s.world, rig, 0, false, target );
 	Run( &s, 120 );
 	lpRigState after = lpWorld_GetRigState( s.world, rig );
-	printf( "  reaching from step %d, the foot %.3f m from its target after 1 s, tilt %.1f deg, rig %.4f ms a step; let go: %d planted\n",
-			reachingAt, off, 57.29578f * tilt, rigMs / 60.0f, after.planted );
+	printf( "  reaching from step %d, the foot %.3f m from its target after 1 s, tilt %.1f deg; let go: %d planted\n", reachingAt,
+			off, 57.29578f * tilt, after.planted );
 	ENSURE( reachingAt >= 0 && reachingAt < 10 && off < 0.05f && tilt < 0.05f && after.planted == 6 );
 	DestroySim( &s );
 	return 0;
@@ -1034,13 +1019,13 @@ static int WholeFemurs( const Sim* s, int rig )
 typedef struct BoneReport
 {
 	int solves, torsoSolves, breaks, firstBreak, landed;
-	float peak, stressMs;
+	float peak;
 	float impact, rebound; // the torso's speed down as it landed, and up after
 } BoneReport;
 
 static BoneReport RunBones( Sim* s, int rig, int steps )
 {
-	BoneReport r = { 0, 0, 0, -1, -1, 0.0f, 0.0f, 0.0f, 0.0f };
+	BoneReport r = { 0, 0, 0, -1, -1, 0.0f, 0.0f, 0.0f };
 	float falling = 0.0f;
 	for ( int t = 0; t < steps; ++t )
 	{
@@ -1050,7 +1035,6 @@ static BoneReport RunBones( Sim* s, int rig, int steps )
 		r.solves += st.stressSolves;
 		r.breaks += st.stressBreaks;
 		r.firstBreak = r.firstBreak < 0 && st.stressBreaks > 0 ? t : r.firstBreak;
-		r.stressMs += st.stressMs;
 		for ( int j = 0; j < s->world->stressJobCount && st.stressSolves > 0; ++j )
 		{
 			r.torsoSolves += s->world->stressJobs[j].body == rs.body ? 1 : 0;
@@ -1141,9 +1125,9 @@ static int TestRigWalkingBones( void )
 	lpWorld_SetRigControl( s.world, rig, &go );
 	Run( &s, 120 );
 	BoneReport r = RunBones( &s, rig, 600 );
-	printf( "  walking 10 s: %d stress solves (%d of the torso), the worst joint at %.2f of its limit, %d broke; stress %.4f ms a step\n",
-			r.solves, r.torsoSolves, r.peak, r.breaks, r.stressMs / 600.0f );
-	ENSURE( r.torsoSolves <= 20 && r.breaks == 0 && r.peak < 0.6f ); // its bones outlast its servos (the cost is printed)
+	printf( "  walking 10 s: %d stress solves (%d of the torso), the worst joint at %.2f of its limit, %d broke\n", r.solves,
+			r.torsoSolves, r.peak, r.breaks );
+	ENSURE( r.torsoSolves <= 20 && r.breaks == 0 && r.peak < 0.6f ); // its bones outlast its servos
 	ENSURE( lpWorld_GetRigState( s.world, rig ).able == 6 );
 	DestroySim( &s );
 	return 0;
