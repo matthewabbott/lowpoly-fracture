@@ -710,9 +710,6 @@ struct lpWorld
 	uint64_t tick;
 	float lastTimeStep; // of the last physics step, to turn contact impulses into forces
 	uint64_t pieceSerial;
-	int reducedHulls; // pieces whose physics hull was built from fewer of their vertices (whull.h), and the volume
-					  // those hulls leave out, m^3; none expected (TestExactShapes)
-	float reducedHullVolume;
 	uint32_t impactSerial;
 	uint32_t changeSerial; // stamps pieces whose bonds or loads change (lpPiece.changed)
 	int stamp;

@@ -544,17 +544,10 @@ bool lpCreatePieceShape( lpWorld* w, int pieceIndex, int bodyIndex )
 	uint64_t t0 = lpGetTicks();
 	if ( p->hull == NULL )
 	{
-		lpHullPath path;
-		p->hull = lpShape_CreateHull( p->shape, &path, NULL );
+		p->hull = lpShape_CreateHull( p->shape, NULL, NULL );
 		if ( p->hull == NULL )
 		{
 			return false;
-		}
-		if ( path == lp_hullPathReduced )
-		{
-			float kept = lpPhys_GetHullVolume( p->hull, NULL );
-			w->reducedHulls += 1;
-			w->reducedHullVolume += kept < p->shape->volume ? p->shape->volume - kept : 0.0f;
 		}
 	}
 	w->stats.hullMs += lpGetMilliseconds( t0 );
@@ -967,10 +960,10 @@ static const char* lpMakePartShape( const lpPartDef* part, lpXPoly* exact, lpVec
 	return NULL;
 }
 
-// A part's physics hull, with how it was made; NULL and what is wrong with the part when it gets none
-static lpPhysHull* lpMakePartHull( const lpShape* shape, lpHullPath* path, const char** wrong )
+// A part's physics hull; NULL and what is wrong with the part when it gets none
+static lpPhysHull* lpMakePartHull( const lpShape* shape, const char** wrong )
 {
-	lpPhysHull* hull = lpShape_CreateHull( shape, path, NULL );
+	lpPhysHull* hull = lpShape_CreateHull( shape, NULL, NULL );
 	if ( hull == NULL )
 	{
 		*wrong = lpShape_IsThin( shape ) ? "it is thinner than 0.1 mm, which gets no physics hull"
@@ -984,7 +977,6 @@ typedef struct lpMadePart
 	lpShape* shape;
 	lpPhysHull* hull;
 	lpVec3 extents;
-	lpHullPath path;
 } lpMadePart;
 
 static void lpFreeMadeParts( lpMadePart* made, int count )
@@ -1014,7 +1006,7 @@ static lpMadePart* lpMakeParts( const lpObjectDef* def, const lpTemplate* from, 
 	while ( count < def->partCount && wrong == NULL )
 	{
 		lpMadePart* part = made + count;
-		*part = (lpMadePart){ NULL, NULL, { 0.5f, 0.5f, 0.5f }, lp_hullPathNone };
+		*part = (lpMadePart){ NULL, NULL, { 0.5f, 0.5f, 0.5f } };
 		if ( from != NULL )
 		{
 			part->shape = lpShape_Clone( from->shapes[count] );
@@ -1031,7 +1023,7 @@ static lpMadePart* lpMakeParts( const lpObjectDef* def, const lpTemplate* from, 
 		if ( wrong == NULL )
 		{
 			uint64_t t0 = lpGetTicks();
-			part->hull = lpMakePartHull( part->shape, &part->path, &wrong );
+			part->hull = lpMakePartHull( part->shape, &wrong );
 			*hullTicks += lpGetTicks() - t0;
 		}
 		if ( wrong != NULL )
@@ -1099,12 +1091,6 @@ int lpCreateObjectFrom( lpWorld* w, const lpObjectDef* def, const lpTemplate* fr
 		const lpPartDef* part = def->parts + i;
 		lpVec3 extents = made[i].extents;
 		lpShape* shape = made[i].shape;
-		if ( made[i].path == lp_hullPathReduced )
-		{
-			float kept = lpPhys_GetHullVolume( made[i].hull, NULL );
-			w->reducedHulls += 1;
-			w->reducedHullVolume += kept < shape->volume ? shape->volume - kept : 0.0f;
-		}
 
 		int pieceIndex = lpAllocPiece( w );
 		lpPiece* p = w->pieces.data + pieceIndex;

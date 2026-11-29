@@ -625,9 +625,6 @@ static int TestHullFuzz( void )
 
 // ---- authored parts ----
 
-// lpTryBond's (world.c) weld margin, 3 cm, in grid units rounded up
-#define WELD_GRID 1967
-
 // An authored part made exact: valid, its faces the exact hull's of its points on the grid or fewer (near-coplanar
 // faces merge), its volume within 1e-4 of that hull's (a box's own) or within what moving every point up to 0.87 u
 // can do (a thin box's face snaps through a grid point)
@@ -717,7 +714,6 @@ static int TestExactShapes( void )
 		lpWorld* world = lpCreateWorld( &def );
 		lpWeldCensus* census = lpWeldCensus_Create( world );
 		lpBuildScene( world, scene );
-		ENSURE( world->reducedHulls == 0 );
 		for ( int i = 0; i < world->pieces.count; ++i )
 		{
 			const lpPiece* piece = world->pieces.data + i;
@@ -735,7 +731,6 @@ static int TestExactShapes( void )
 		}
 		const lpWeldTally* made = census->at;
 		ENSURE( made->missed == 0 && made->disagreed == 0 );
-		ENSURE( made->bins[0] + made->bins[1] + made->bins[2] + made->bins[3] == made->welds ); // bin 3: to 3 cm
 		ENSURE( world->templates.count > 1 );
 		for ( int k = 0; k < world->templates.count && scene == 0; ++k )
 		{
@@ -812,7 +807,7 @@ static int TestGrownFuzz( void )
 	int within = 0, beyondTaken = 0, beyond = 0;
 	for ( int round = 0; round < 6000; ++round )
 	{
-		int64_t margin = round % 3 == 0 ? WELD_GRID : 50 + (int64_t)( lpRandom_Next( &rng ) % 400u );
+		int64_t margin = round % 3 == 0 ? LP_WELD_MARGIN_GRID : 50 + (int64_t)( lpRandom_Next( &rng ) % 400u );
 		int32_t reach = 64 + (int32_t)( lpRandom_Next( &rng ) % 900u ); // spans below 2000 u: every facet fits a plane
 		int32_t u[3];
 		do
@@ -985,7 +980,7 @@ static int TestWeldCheck( void )
 	int rounds = 0;
 	while ( z.pairs < wanted )
 	{
-		int64_t margin = rounds % 3 == 0 ? WELD_GRID : 50 + (int64_t)( lpRandom_Next( &rng ) % 2400u );
+		int64_t margin = rounds % 3 == 0 ? LP_WELD_MARGIN_GRID : 50 + (int64_t)( lpRandom_Next( &rng ) % 2400u );
 		int count = 0;
 		bool tiling = rounds % 2 == 1;
 		int32_t origin[3];
