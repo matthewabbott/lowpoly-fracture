@@ -1511,6 +1511,28 @@ static int TestContraptionOnTime( void )
 	return 0;
 }
 
+// A script's tool line is the command lpScriptToolCommand makes of that tool, origin and aim
+static bool SameAsTool( const lpCommand* c, int tool, lpVec3 origin, lpVec3 dir )
+{
+	lpCommand t = lpScriptToolCommand( tool, origin, dir );
+	if ( c->kind != t.kind )
+	{
+		return false;
+	}
+	if ( c->kind == lp_commandSpawn )
+	{
+		return c->spawn.templateIndex == t.spawn.templateIndex &&
+			   memcmp( &c->spawn.transform, &t.spawn.transform, sizeof( lpTransform ) ) == 0 &&
+			   memcmp( &c->spawn.linearVelocity, &t.spawn.linearVelocity, sizeof( lpVec3 ) ) == 0 &&
+			   memcmp( &c->spawn.angularVelocity, &t.spawn.angularVelocity, sizeof( lpVec3 ) ) == 0;
+	}
+	const lpImpactDef* a = &c->impact.def;
+	const lpImpactDef* b = &t.impact.def;
+	return memcmp( &c->impact.origin, &t.impact.origin, sizeof( lpPos ) ) == 0 && c->impact.range == t.impact.range &&
+		   memcmp( &a->direction, &b->direction, sizeof( lpVec3 ) ) == 0 && a->radius == b->radius &&
+		   a->energy == b->energy && a->impulse == b->impulse && a->explosion == b->explosion;
+}
+
 // A replay script read, written and read again gives the same commands, bit for bit: a recording replays the session
 // it came from. The tools expand to the ray and spawn commands they stand for.
 static int TestScriptRoundTrip( void )
@@ -1538,7 +1560,10 @@ static int TestScriptRoundTrip( void )
 	}
 	ENSURE( lpScriptParseLine( &a, "80 laser 0 0 0 0 0 1\n" ) == false );
 	ENSURE( a.count == 12 );
-	ENSURE( a.commands[0].kind == lp_commandImpact && a.commands[0].impact.range == 250.0f && a.commands[0].impact.def.energy == 4000.0f );
+	ENSURE( SameAsTool( a.commands + 0, lp_toolRifle, (lpVec3){ 0.0f, 2.2f, 8.0f }, (lpVec3){ -1.5f, -0.4f, -11.0f } ) );
+	lpVec3 grenadeFrom = { 0.0f, 0.333333343f, 1e-3f };
+	ENSURE( SameAsTool( a.commands + 6, lp_toolGrenade, grenadeFrom, (lpVec3){ 0.0f, 0.0f, -1.0f } ) );
+	ENSURE( SameAsTool( a.commands + 9, lp_toolFlask, (lpVec3){ 0.0f, 2.2f, 8.0f }, (lpVec3){ 0.0f, -0.1f, -1.0f } ) );
 	ENSURE( a.commands[1].kind == lp_commandPull && a.commands[1].pull.piece == 7 && a.commands[1].pull.generation == LP_ANY_GENERATION );
 	ENSURE( a.commands[5].kind == lp_commandClaw && a.commands[5].claw.mode == lp_clawToggle );
 	ENSURE( a.commands[7].kind == lp_commandClaw && a.commands[7].seq == 7 && a.commands[8].seq == 8 );
