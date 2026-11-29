@@ -1127,13 +1127,9 @@ static int TestSiteDrawsGiveUp( void )
 
 // ---- fracture under load (lpWorldDef.fullFractureJobsPerStep) ----
 
-// A wall of stone blocks, 9 by 6, its bottom course anchored; fullJobs: the def's fullFractureJobsPerStep
-static Sim BlockWall( int fullJobs, int workers, float x )
+// A wall of stone blocks, 9 by 6, centred at x, its bottom course anchored, settled
+static void AddBlockWall( Sim* s, float x )
 {
-	lpWorldDef ld = lpDefaultWorldDef();
-	ld.fullFractureJobsPerStep = fullJobs;
-	ld.workerCount = workers;
-	Sim s = CreateSimDef( ld, -1 );
 	enum
 	{
 		columns = 9,
@@ -1156,8 +1152,18 @@ static Sim BlockWall( int fullJobs, int workers, float x )
 	def.isStatic = true;
 	def.parts = parts;
 	def.partCount = columns * rows;
-	lpCreateObject( s.world, &def );
-	lpWorld_SettleStructures( s.world );
+	lpCreateObject( s->world, &def );
+	lpWorld_SettleStructures( s->world );
+}
+
+// A world of one such wall; fullJobs: the def's fullFractureJobsPerStep
+static Sim BlockWall( int fullJobs, int workers, float x )
+{
+	lpWorldDef ld = lpDefaultWorldDef();
+	ld.fullFractureJobsPerStep = fullJobs;
+	ld.workerCount = workers;
+	Sim s = CreateSimDef( ld, -1 );
+	AddBlockWall( &s, x );
 	return s;
 }
 
@@ -1468,30 +1474,7 @@ static int TestFullJobsShared( void )
 	{
 		// Two walls 40 m apart in one world (pass 2: at 8 workers); a blast on each, or (pass 1) on the first only
 		Sim s = BlockWall( 6, pass == 2 ? 8 : 1, -20.0f );
-		enum
-		{
-			columns = 9,
-			rows = 6
-		};
-		static lpPartDef parts[columns * rows];
-		for ( int r = 0; r < rows; ++r )
-		{
-			for ( int c = 0; c < columns; ++c )
-			{
-				lpPartDef* d = parts + r * columns + c;
-				*d = lpDefaultPartDef();
-				d->halfExtents = (lpVec3){ 0.4f, 0.2f, 0.2f };
-				d->transform.p = (lpVec3){ 20.0f + 0.8f * (float)( c - columns / 2 ), 0.2f + 0.4f * (float)r, 0.0f };
-				d->material = lp_stone;
-				d->anchored = r == 0;
-			}
-		}
-		lpObjectDef def = lpDefaultObjectDef();
-		def.isStatic = true;
-		def.parts = parts;
-		def.partCount = columns * rows;
-		lpCreateObject( s.world, &def );
-		lpWorld_SettleStructures( s.world );
+		AddBlockWall( &s, 20.0f );
 
 		static LoadRun run;
 		run.count = 0;
