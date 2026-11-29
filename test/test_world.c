@@ -23,32 +23,20 @@ static void Bombard( Sim* s, int tick )
 	if ( tick < 200 && tick % 10 == 3 )
 	{
 		int k = tick / 10;
-		lpImpactDef im = { 0 };
-		im.point = (lpPos){ -2.5f + 0.25f * (float)k, 0.6f + 0.1f * (float)( k % 7 ), -3.85f };
-		im.direction = (lpVec3){ 0.0f, 0.0f, -1.0f };
-		im.radius = 0.35f;
-		im.energy = 4000.0f;
-		im.impulse = 20.0f;
+		lpImpactDef im = { .point = { -2.5f + 0.25f * (float)k, 0.6f + 0.1f * (float)( k % 7 ), -3.85f },
+				.direction = { 0.0f, 0.0f, -1.0f }, .radius = 0.35f, .energy = 4000.0f, .impulse = 20.0f };
 		lpWorld_AddImpact( s->world, &im );
 	}
 	if ( tick == 120 )
 	{
-		lpImpactDef im = { 0 };
-		im.point = (lpPos){ 2.0f, 1.2f, -3.6f };
-		im.radius = 1.4f;
-		im.energy = 80000.0f;
-		im.impulse = 12.0f;
-		im.explosion = true;
+		lpImpactDef im = { .point = { 2.0f, 1.2f, -3.6f }, .radius = 1.4f, .energy = 80000.0f, .impulse = 12.0f,
+				.explosion = true };
 		lpWorld_AddImpact( s->world, &im );
 	}
 	if ( tick == 150 )
 	{
-		lpImpactDef im = { 0 };
-		im.point = (lpPos){ 0.0f, 2.0f, -8.6f };
-		im.radius = 1.8f;
-		im.energy = 300000.0f;
-		im.impulse = 18.0f;
-		im.explosion = true;
+		lpImpactDef im = { .point = { 0.0f, 2.0f, -8.6f }, .radius = 1.8f, .energy = 300000.0f, .impulse = 18.0f,
+				.explosion = true };
 		lpWorld_AddImpact( s->world, &im );
 	}
 }
@@ -221,8 +209,8 @@ static int TestDesyncNamed( void )
 	return 0;
 }
 
-// A library that turns flush-to-zero on behind our back (milestone 7's E9: it changed the stress solver) changes
-// nothing: the step puts the control word back first, and counts it
+// A library that turns flush-to-zero on behind our back (it changes the stress solver) changes nothing: the step
+// puts the control word back first, and counts it
 static int TestFpGuard( void )
 {
 	enum
@@ -295,12 +283,9 @@ static char* Describe( const lpWorld* world )
 	return text;
 }
 
-// Two machines' sessions agree only when every setting, material, joint and template does: a peer whose world differs
-// in one is refused by the key that names it
 // A template registered while the thread rounds downward (a library's doing) is the template every other machine
-// has: lpWorld_AddTemplate puts the control word back before it makes the parts' shapes, and the session's description
-// covers those shapes. The review of 11a: one face of this box came out a grid unit away, the two descriptions agreed,
-// and the first spawn's hashes did not.
+// has: lpWorld_AddTemplate puts the control word back before it makes the parts' shapes (this box's face lies where
+// rounding moves it a grid unit), and the session's description covers those shapes
 static int TestTemplateRounding( void )
 {
 	lpWorldDef wd = lpDefaultWorldDef();
@@ -357,8 +342,7 @@ static int TestTemplateRounding( void )
 }
 
 // The weld margin is the exact test's (LP_WELD_MARGIN_GRID): two boxes of one object that many grid units apart are
-// welded and one unit more are not. The review of 11a: the bounds filter in front of the test stopped at 0.03f, a
-// fraction of a unit under the margin, so at 1,967 units the filter decided and no bond was made.
+// welded and one unit more are not (the bounds filter in front of the test must not decide at the margin)
 static int TestWeldAtMargin( void )
 {
 	for ( int units = LP_WELD_MARGIN_GRID - 2; units <= LP_WELD_MARGIN_GRID + 3; ++units )
@@ -394,6 +378,8 @@ static int TestWeldAtMargin( void )
 	return 0;
 }
 
+// Two machines' sessions agree only when every setting, material, joint and template does: a peer whose world differs
+// in one is refused by the key that names it
 static int TestSessionHandshake( void )
 {
 	lpWorldDef def = lpDefaultWorldDef();
@@ -486,12 +472,8 @@ static int TestHouseCollapse( void )
 	{
 		if ( tick == 10 || tick == 40 )
 		{
-			lpImpactDef im = { 0 };
-			im.point = (lpPos){ tick == 10 ? -3.2f : 3.2f, 1.0f, -3.5f };
-			im.radius = 2.2f;
-			im.energy = 400000.0f;
-			im.impulse = 15.0f;
-			im.explosion = true;
+			lpImpactDef im = { .point = { tick == 10 ? -3.2f : 3.2f, 1.0f, -3.5f }, .radius = 2.2f, .energy = 400000.0f,
+					.impulse = 15.0f, .explosion = true };
 			lpWorld_AddImpact( s.world, &im );
 		}
 		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
@@ -606,11 +588,7 @@ static int TestDetonatorIndexReuse( void )
 	def.detonator = (lpDetonatorDef){ 4.5f, 1.8f, 120000.0f, 12.0f };
 	int armed = lpCreateObject( s.world, &def );
 
-	lpImpactDef im = { 0 };
-	im.point = (lpPos){ 0.5f, 0.2f, 0.0f };
-	im.radius = 1.4f;
-	im.energy = 80000.0f;
-	im.explosion = true;
+	lpImpactDef im = { .point = { 0.5f, 0.2f, 0.0f }, .radius = 1.4f, .energy = 80000.0f, .explosion = true };
 	lpWorld_AddImpact( s.world, &im );
 	Run( &s, 1 );
 	ENSURE( s.world->pendingDestroy.count == 1 );
@@ -679,11 +657,8 @@ static int TestRefractureBonds( void )
 	{
 		if ( tick % 8 == 1 )
 		{
-			lpImpactDef im = { 0 };
-			im.point = (lpPos){ -1.5f + 0.05f * (float)tick, 1.5f, -3.85f };
-			im.direction = (lpVec3){ 0.0f, 0.0f, -1.0f };
-			im.radius = 0.8f;
-			im.energy = 9000.0f;
+			lpImpactDef im = { .point = { -1.5f + 0.05f * (float)tick, 1.5f, -3.85f },
+					.direction = { 0.0f, 0.0f, -1.0f }, .radius = 0.8f, .energy = 9000.0f };
 			lpWorld_AddImpact( s.world, &im );
 		}
 		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
@@ -764,10 +739,8 @@ static int TestFragmentColours( void )
 }
 
 // A house that lost two corners slumps or gives out, then goes quiet: no joint breaks after it, no structure left
-// solving or straining, and its rubble at rest. "At rest" is at most 4 bodies over 0.5 m/s at the 20th and at the 30th
-// second, as S5 has it, and not "nothing over 5 cm/s from the 20th second on", which this test asked until 11a: with
-// the blasts moved by up to 4 cm that held in 139 runs of 156 (a block of the heap rocks on, or one that lay still
-// tips off it; docs/catalogue.md, S12), and what is asked now in 311 of 312.
+// solving or straining, and its rubble at rest: at most 4 bodies over 0.5 m/s at the 20th and at the 30th second, as
+// S5 has it (docs/catalogue.md, S12: a block of the heap may rock on)
 static int TestBuildingGoesQuiet( void )
 {
 	Sim s = CreateSimWorkers( lp_sceneHouse, 1 );
@@ -776,12 +749,8 @@ static int TestBuildingGoesQuiet( void )
 	{
 		if ( tick == 10 || tick == 40 )
 		{
-			lpImpactDef im = { 0 };
-			im.point = (lpPos){ tick == 10 ? -3.2f : 3.2f, 1.0f, -3.5f };
-			im.radius = 2.2f;
-			im.energy = 400000.0f;
-			im.impulse = 15.0f;
-			im.explosion = true;
+			lpImpactDef im = { .point = { tick == 10 ? -3.2f : 3.2f, 1.0f, -3.5f }, .radius = 2.2f, .energy = 400000.0f,
+					.impulse = 15.0f, .explosion = true };
 			lpWorld_AddImpact( s.world, &im );
 		}
 		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
@@ -841,11 +810,7 @@ static int TestPullSkipsReusedSlot( void )
 		ENSURE( piece >= 0 );
 		uint32_t generation = s.world->pieces.data[piece].generation;
 		lpPos at = lpWorld_ToWorldFrame( s.world, piece, s.world->pieces.data[piece].shape->centroid );
-		lpImpactDef blow = { 0 };
-		blow.point = at;
-		blow.direction = (lpVec3){ 0.0f, -1.0f, 0.0f };
-		blow.radius = 0.6f;
-		blow.energy = 60000.0f;
+		lpImpactDef blow = { .point = at, .direction = { 0.0f, -1.0f, 0.0f }, .radius = 0.6f, .energy = 60000.0f };
 		lpWorld_AddImpact( s.world, &blow );
 		if ( run == 0 )
 		{
@@ -1475,11 +1440,8 @@ static int TestLockstepLeave( void )
 static int TestQueryBounds( void )
 {
 	Sim s = CreateSim( -1 );
-	lpImpactDef wide = { 0 };
-	wide.point = (lpPos){ 0.0f, 0.5f, 0.0f };
-	wide.direction = (lpVec3){ 0.0f, -1.0f, 0.0f };
-	wide.radius = 10.0f;
-	wide.energy = 1.0f;
+	lpImpactDef wide = { .point = { 0.0f, 0.5f, 0.0f }, .direction = { 0.0f, -1.0f, 0.0f }, .radius = 10.0f,
+			.energy = 1.0f };
 	lpWorld_AddImpact( s.world, &wide );
 	ENSURE( s.world->impacts.data[s.world->impacts.count - 1].radius == s.world->def.maxImpactRadius );
 	DestroySim( &s );

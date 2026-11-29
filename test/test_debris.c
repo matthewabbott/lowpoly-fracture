@@ -175,11 +175,8 @@ static int TestLogEnds( void )
 	lpCreateObject( s.world, &def );
 	Run( &s, 30 );
 
-	lpImpactDef im = { 0 };
-	im.point = (lpPos){ 0.0f, 0.41f, 0.0f };
-	im.direction = (lpVec3){ 0.0f, -1.0f, 0.0f };
-	im.radius = 0.7f;
-	im.energy = 25000.0f;
+	lpImpactDef im = { .point = { 0.0f, 0.41f, 0.0f }, .direction = { 0.0f, -1.0f, 0.0f }, .radius = 0.7f,
+			.energy = 25000.0f };
 	lpWorld_AddImpact( s.world, &im );
 	for ( int i = 0; i < 180; ++i )
 	{
@@ -460,11 +457,9 @@ static float BreakSpinningSlab( bool crack, int* made )
 	lpPos center = BodyCenter( s.world, body );
 	if ( crack )
 	{
-		lpImpactDef im = { 0 };
-		im.point = lpTransformPoint( before.transform, (lpVec3){ 3.3f, 0.2f, 0.0f } );
-		im.direction = lpRotateVector( before.transform.q, (lpVec3){ 0.0f, -1.0f, 0.0f } );
-		im.radius = 0.25f;
-		im.energy = 3000.0f;
+		lpImpactDef im = { .point = lpTransformPoint( before.transform, (lpVec3){ 3.3f, 0.2f, 0.0f } ),
+				.direction = lpRotateVector( before.transform.q, (lpVec3){ 0.0f, -1.0f, 0.0f } ), .radius = 0.25f,
+				.energy = 3000.0f };
 		lpWorld_AddImpact( s.world, &im );
 	}
 	else

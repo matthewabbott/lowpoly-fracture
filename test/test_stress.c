@@ -177,12 +177,8 @@ static int TestDamagedWallSettles( void )
 	{
 		if ( tick < 100 && tick % 5 == 0 )
 		{
-			lpImpactDef im = { 0 };
-			im.point = (lpPos){ -2.0f + 0.2f * (float)( tick / 5 ), 1.0f + 0.1f * (float)( tick % 3 ), -3.85f };
-			im.direction = (lpVec3){ 0.0f, 0.0f, -1.0f };
-			im.radius = 0.35f;
-			im.energy = 4000.0f;
-			im.impulse = 20.0f;
+			lpImpactDef im = { .point = { -2.0f + 0.2f * (float)( tick / 5 ), 1.0f + 0.1f * (float)( tick % 3 ), -3.85f },
+					.direction = { 0.0f, 0.0f, -1.0f }, .radius = 0.35f, .energy = 4000.0f, .impulse = 20.0f };
 			lpWorld_AddImpact( s.world, &im );
 		}
 		lpWorld_Step( s.world, 1.0f / 60.0f, 4 );
@@ -273,13 +269,8 @@ static int TestBeamMidspan( void )
 static int TestMasonryWallHole( void )
 {
 	Sim s = CreateSim( lp_sceneWall );
-	lpImpactDef im = { 0 };
-	im.point = (lpPos){ 0.0f, 1.4f, -3.85f };
-	im.direction = (lpVec3){ 0.0f, 0.0f, -1.0f };
-	im.radius = 1.4f;
-	im.energy = 80000.0f;
-	im.impulse = 12.0f;
-	im.explosion = true;
+	lpImpactDef im = { .point = { 0.0f, 1.4f, -3.85f }, .direction = { 0.0f, 0.0f, -1.0f }, .radius = 1.4f,
+			.energy = 80000.0f, .impulse = 12.0f, .explosion = true };
 	lpWorld_AddImpact( s.world, &im );
 	Run( &s, 60 );
 	int brickBonds = 0, mortar = 0, brickPieces = 0;
@@ -523,13 +514,8 @@ static KeepRun KeepDamage( int workers, lpVec3 lo, lpVec3 hi, const lpImpactDef*
 
 static lpImpactDef KeepCannon( void )
 {
-	lpImpactDef impact = { 0 };
-	impact.point = (lpPos){ 2.0f, 6.0f, -2.5f };
-	impact.direction = (lpVec3){ 0.0f, 0.0f, -1.0f };
-	impact.radius = 2.0f;
-	impact.energy = 250000.0f;
-	impact.impulse = 18.0f;
-	impact.explosion = true;
+	lpImpactDef impact = { .point = { 2.0f, 6.0f, -2.5f }, .direction = { 0.0f, 0.0f, -1.0f }, .radius = 2.0f,
+			.energy = 250000.0f, .impulse = 18.0f, .explosion = true };
 	return impact;
 }
 
@@ -573,7 +559,7 @@ static int TestScenesSettle( void )
 }
 
 // The whole ground floor of the keep's front knocked out: the wall above hangs from the corners and the cross wall,
-// some joints give, and the keep stands. Prints how long the stress solve takes to decide (the milestone's target).
+// some joints give, and the keep stands
 static const lpVec3 lp_breachLo = { -7.6f, -1.0f, 6.2f };
 static const lpVec3 lp_breachHi = { 7.6f, 3.6f, 7.6f };
 
@@ -592,8 +578,7 @@ static int TestKeepBreach( void )
 	return 0;
 }
 
-// A cannon ball through the front wall: the cells around the hole crumble away and the keep holds. Today the solve
-// takes about 1600 steps to settle under its budget (61 with an unlimited one); milestone 4 brings that down.
+// A cannon ball through the front wall: the cells around the hole crumble away and the keep holds
 static int TestKeepHole( void )
 {
 	const int steps = 600;
@@ -1021,9 +1006,8 @@ static FireRun KeepUnderFire( lpWorldDef def )
 	return r;
 }
 
-// Under sustained fire the keep used to go unjudged: each shot restarted a solve too big to finish between shots. Now
-// it is judged, on its reduced system with the whole step's budget when it solves alone, and the same at 1 and 4
-// workers. (With a quarter of the budget it is judged less often, and what the judgements break comes down later.)
+// Under sustained fire the keep is judged (each shot restarts its solve), on its reduced system with the whole step's
+// budget when it solves alone, also with a quarter of the budget, and the same at 1 and 4 workers
 static int TestKeepUnderFire( void )
 {
 	lpWorldDef def = lpDefaultWorldDef();
@@ -1288,10 +1272,8 @@ static float StoneTop( const lpWorld* w )
 	return top;
 }
 
-// The fastest body above the ground (its centre no lower than 1 m under the ground's top: a fragment that leaves the
-// scene's ground slab falls until the kill depth takes it, 50 m down and past 30 m/s, and is nobody's concern), and
-// the largest gain in speed any body older than three ticks made since the step before (lastSpeed and lastSeen: the
-// caller's, a slot per body, zeroed at the start)
+// The fastest body above the ground (its centre no lower than 1 m under the ground's top), and the largest gain in
+// speed any body older than three ticks made since the step before (lastSpeed and lastSeen: a slot per body, zeroed)
 #define TOWER_BODIES 8192
 static float FastestAboveGround( const lpWorld* world, float* lastSpeed, uint32_t* lastSeen, int tick, float* kick, int* fell )
 {
@@ -1327,33 +1309,12 @@ static float FastestAboveGround( const lpWorld* world, float* lastSpeed, uint32_
 	return fastest;
 }
 
-// Struck with a felling cut (scripts/tower_topple.txt: ten cannon shots, a notch round the front half of its second
-// course and up the front to its fifth), the 13 m stone tower comes down: after 15 s no stone is left above 8 m, by
-// the 20th second the heap is quiet (a few fragments at most still roll), and no fragment above the ground went faster
-// than the cannon's blast can throw it, nor gained more in one step, once the shots are over, than a falling block's shove gives
-// (a spinning body's fragments once left at hundreds of m/s). Dry-laid, it falls as a shower of blocks rather than as
-// one column. Which way it goes is measured and not promised: ten dry-laid blocks to a ring do not hinge the same way
-// twice.
-// The limits are set from runs with each shot moved up to 4 cm (the catalogue's rule for an outcome a centimetre can
-// flip; seeds 0 to 107 of tools/perturb-script.py, run by tools/s5-neighbours.py). Every commit that changes the
-// tower's hash deals these runs anew, so they are run again when one does; the numbers here are from three sets of
-// 108: at the commit that took lpShove's spin term away, at 11a's C5c and at C5d:
-// - the highest stone at 15 s: 5.6, 7.0 and 6.1 m (over 5 m in 4, 7 and 6 runs). The limit is 8 m. In one run of the
-//   second set (seed 43) the tower stood on its cut, as it did in a quarter of the runs with six shots, and in one of
-//   the third (seed 56) a stump of 8.8 m was left: the outcome holds in 322 runs of 324, not in all.
-// - quiet by the 20th second: bodies still over 0.5 m/s as it ends, none in 318 runs, two at most in the rest. The
-//   limit is 4. (As the 15th second ends, one run had 11, a heap still settling.)
-// - the fastest body above the ground: 33.4, 35.7 and 36.0 m/s, and it is the cannon's own doing (a fragment in
-//   flight, or born in a blast, when the next shot lands: over 25 m/s in about half the runs). Nothing else passed
-//   24.1 m/s but one body in one run of the first set (seed 46), a 44 t arc of six blocks squeezed out from under the
-//   falling tower at 31 m/s (a defect of the contact solver, in the catalogue's row). The limit is 40 m/s: it covers
-//   blast debris.
-// - the largest gain in a step after the shots (from tick 125): 15.1, 15.9 and 16.8 m/s, where rubble shoved by a
-//   falling block got up to 37.5 while lpShove gave it the speed of the block's surface where the rubble lay. The
-//   limit is 25.
-// - bodies that left the ground slab and fell: 12 at most a run (a third of the runs had any), at up to 43 m/s before
-//   the kill depth took them, which is why the speed is taken above the ground.
-// LPF_TOWER_SCRIPT=path runs it on another script: a neighbour from tools/s5-neighbours.py (the perturbation rule)
+// Struck with a felling cut (scripts/tower_topple.txt: ten cannon shots), the 13 m stone tower comes down: after 15 s
+// no stone is left above 8 m, by the 20th second the heap is quiet, no fragment above the ground goes faster than the
+// cannon's blast throws one, and none gains more in a step after the shots than a falling block's shove gives. Which
+// way it falls is not promised. The limits come from runs with each shot moved up to 4 cm (docs/catalogue.md, S5,
+// has the record; tools/s5-neighbours.py runs them, setting LPF_TOWER_SCRIPT=path to a neighbour script). Speeds are
+// taken above the ground: a fragment that leaves the ground slab falls to the kill depth past 30 m/s.
 static int TestTowerFelled( void )
 {
 	Sim s = CreateSimWorkers( lp_sceneTower, 1 );
