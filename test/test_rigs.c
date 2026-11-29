@@ -699,7 +699,6 @@ static int TestRigModelBent( void )
 	return 0;
 }
 
-// Diagnostic: one leg through a few strides
 // The mech yard's patrol: round the loop over the step, the rubble and the hump, past the crates, the wall and the car,
 // and back, in order, with every leg on
 static int TestRigPatrols( void )
@@ -867,7 +866,7 @@ static void PrintHobble( const char* what, Hobble h, float intact )
 // It keeps walking on five legs, keeps going on four with two opposite legs off (walking, or on its belly when it
 // stalls), and drags itself on three. With two off one side one leg is left there and no foot lifts without tipping
 // it over: it stays up and keeps moving, forward on its belly or crabwise on its feet, and which of the two is not
-// promised (below; docs/catalogue.md, R9, has what was tried)
+// promised. The floors are set from perturbed runs (docs/catalogue.md, R9, has them and what was tried).
 static int TestRigLosesLegs( void )
 {
 	Hobble intact = WalkDamaged( HarmNone, 600 );
@@ -881,17 +880,7 @@ static int TestRigLosesLegs( void )
 	PrintHobble( "right front and rear off", side, intact.speed );
 	PrintHobble( "three off", three, intact.speed );
 	ENSURE( intact.valid && one.valid && opposite.valid && side.valid && three.valid );
-	// Fewer legs swing in more turns (on five, half its pace; on four, a third): five legs make 70% of what they are asked.
-	// The floors are set from 16 runs: the mech started at 8 places within a metre, in two builds whose contacts differ
-	// by micrometres (11a's C5 before and after). On five legs it made 30 to 41% of its pace and drifted 1.1 to 1.5 m;
-	// on the two pairs of four 0.04 to 0.25 m/s (a gait this lame stalls for seconds at a time); on three 0.10 to
-	// 0.14 m/s. The old floors (35%, 1.5 m, 0.2, 0.1 and 0.1 m/s) failed 9 of those 16.
-	// 11a's C6b (a box's physics hull has the same points and planes, in another order) and 32 runs more, 16 places
-	// before it and 16 after: on five legs 32 to 42% and 1.1 to 1.5 m; both middles off 0.21 to 0.25 m/s before and
-	// 0.04 to 0.27 after; three off 0.10 to 0.18. Right front and rear off: before, it stalls, takes to its belly and
-	// makes 0.09 to 0.20 m/s; after, it never stalls for long enough to, stays on its feet and goes crabwise, 2.0 to
-	// 2.6 m across in 10 s and 0.03 m/s backward, in all 16. So no headway is asked of that case: it is up (four able
-	// legs, never tilted 30 degrees) and it moves.
+	// Fewer legs swing in more turns (on five, half its pace; on four, a third): five legs make 70% of what they are asked
 	ENSURE( one.able == 5 && one.speed >= 0.25f * intact.speed && one.drift < 2.0f );
 	ENSURE( opposite.able == 4 && opposite.speed >= 0.02f );
 	ENSURE( side.able == 4 && side.worstTilt < 0.52f && ( side.speed >= 0.02f || side.drift >= 0.5f ) );
@@ -933,9 +922,8 @@ static int TestRigBleedsOut( void )
 	PrintHobble( "a leg off, bleeding", bleeding, intact.speed );
 	printf( "  fluid left: %.2f with its valves, %.2f bleeding\n", valved.fluid, bleeding.fluid );
 	ENSURE( valved.valid && bleeding.valid );
-	// On five legs it makes 70% of the half pace five legs are asked (as in TestRigLosesLegs), when the gait does not
-	// stall: 20 to 42% of its pace over 24 runs (8 starting places within a metre, in three builds whose contacts differ
-	// by micrometres)
+	// On five legs it makes 70% of the half pace five legs are asked (as in TestRigLosesLegs) when the gait does not
+	// stall; the floor is set from perturbed runs, as there
 	ENSURE( intact.fluid == 1.0f && valved.fluid > 0.6f && valved.fluid < 1.0f && valved.speed >= 0.15f * intact.speed );
 	ENSURE( bleeding.fluid < 0.05f && bleeding.height < intact.height - 0.3f && bleeding.speed < 0.5f * valved.speed );
 	return 0;
@@ -949,10 +937,7 @@ static int TestRigWeakAndLimpLegs( void )
 	Hobble limp = WalkDamaged( HarmLimpLeg, 600 );
 	PrintHobble( "a leg at 40%", weak, intact.speed );
 	PrintHobble( "a leg limp", limp, intact.speed );
-	// Over 24 runs (8 starting places within a metre, in three builds whose contacts differ by micrometres: 11a's C5
-	// before and after, and before with every box 1e-5 larger): the weak leg's mech made 19 to 39% of its pace and
-	// ended 0.06 to 0.40 m lower (the height at one instant of a limp), the limp leg's 31 to 34%. The old floors (25%,
-	// 0.1 m, 30%) failed 5 of those 24.
+	// Floors set from perturbed runs, as in TestRigLosesLegs (the height is at one instant of a limp)
 	ENSURE( weak.valid && weak.able == 6 && intact.height - weak.height >= 0.04f && weak.speed >= 0.12f * intact.speed );
 	ENSURE( limp.valid && limp.able == 5 && limp.speed >= 0.25f * intact.speed );
 	return 0;

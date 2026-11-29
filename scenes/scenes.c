@@ -951,9 +951,8 @@ static void lpAddCartOnRamp( lpWorld* world, float z )
 		lpBegin();
 		lpBox( lpVec3_zero, (lpVec3){ 0.2f, 0.2f, 0.2f }, lpQuat_identity, lp_wood, LP_PLANK, false );
 		lpObjectDef def = lpDynamicDef();
-		// The cart reaches the wall at 3.9 m/s and a crate slides a hand's width of the bed before it meets the boards,
-		// at 3.5 m/s: a trigger of 3 m/s leaves a margin, under the 4 m/s where collisions start to damage. Checked
-		// with the crates, the wall and the cart each moved a few centimetres: both crates go off in 9 runs of 9
+		// The cart reaches the wall at 3.9 m/s and a crate meets the boards at 3.5 m/s: a trigger of 3 m/s leaves a
+		// margin, under the 4 m/s where collisions start to damage
 		def.detonator = (lpDetonatorDef){ 3.0f, 1.6f, 70000.0f, 10.0f };
 		lpCommitDef( world, lpAdd( origin, lpRotateVector( tilt, (lpVec3){ k == 0 ? -0.35f : 0.3f, 0.26f, 0.0f } ) ), tilt, def );
 	}

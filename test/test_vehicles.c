@@ -362,9 +362,7 @@ static int TestWheelSplitHalfRolls( void )
 	return 0;
 }
 
-// Wheels load a structure they stand on: a heavy truck breaks a plank bridge a light car crosses. Checked over the
-// chassis's thickness in steps of 0.1 m: 864 to 1728 kg cross and break nothing, 2160 to 4752 kg (all that reach the
-// span in 7 s) break it, 8 of 8. Before a wheel asked for a check as it rolled along the span, 2 of those 8 did.
+// Wheels load a structure they stand on: a heavy truck breaks a plank bridge a light car crosses
 static int TestWheelLoadsBridge( void )
 {
 	float masses[2] = { 0.0f, 0.0f };
@@ -470,10 +468,7 @@ static int TestVehicleDeterminism( void )
 }
 
 // The track's scripted drivers take their cars round the ring (kerbs, crates, a hump, a plank bridge) in under half a
-// minute, upright and whole: at least two of the three. All three did in the one run this test is, until 11a's C6b
-// changed its last bits; with the cars' velocities moved by parts in ten thousand at the start, all three do in 18
-// runs of 25, before that change and after it alike, and two of three in all 50. What stops a car is the wreckage of
-// the crates the first one through scatters: a wheel or two torn off at 14 m/s (docs/catalogue.md, V10).
+// minute, upright and whole: at least two of the three (docs/catalogue.md, V10, says why not all three).
 static int TestTrackLap( void )
 {
 	Sim s = CreateSim( lp_sceneTrack );
@@ -588,9 +583,8 @@ static Crash CarIntoWall( float speed )
 
 // The harder the crash, the worse for both: at 10 m/s the wall is chipped and the bumper comes off; at 20 m/s most of
 // the car is still one piece; at 30 m/s the wall is breached and the car is torn up (engine blocks torn off: less
-// power), its largest part over a quarter of it. Checked from 24 to 35 m/s in two builds whose crashes differ (11a's
-// C5 before and after): up to 26 m/s the largest part is 79 to 83% of the car, from 27 m/s it is 72 to 76% in 12 runs
-// of 16 and 34 to 52% in 4 (the car comes apart in two), so 30 m/s promises a quarter and no more.
+// power), its largest part over a quarter of it (from 27 m/s the car sometimes comes apart in two: a quarter and no
+// more).
 static int TestCarWallCrash( void )
 {
 	float speeds[3] = { 10.0f, 20.0f, 30.0f };
