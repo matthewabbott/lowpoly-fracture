@@ -525,7 +525,8 @@ static int TestDetonatorTrigger( void )
 	lpAddGround( s.world, 40.0f );
 	float hitSpeed = s.world->def.hitSpeed;
 	float floor = lpMinFloat( hitSpeed, s.world->def.wakeSpeed );
-	ENSURE( hitSpeed == 4.0f && floor == 1.5f );
+	// The case: the crates land at 3 m/s, below where collisions start to damage; the floor is F20's 1.5 m/s
+	ENSURE( hitSpeed > 3.0f && floor == 1.5f );
 	lpPartDef part = lpDefaultPartDef();
 	part.halfExtents = (lpVec3){ 0.2f, 0.2f, 0.2f };
 	part.material = lp_metal; // does not fracture
