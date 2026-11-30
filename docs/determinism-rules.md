@@ -116,7 +116,10 @@ scenes and the app from breaking it. Milestone 7 measured it ([multiplayer-resea
 - Compilers miscompile too, and a leg that differs from the others is how the cross-compiler CI catches it: gcc 13's
   backprop pass folds a live comparison to false on x64 and ARM64 (`lab/gpu/repro/gcc13-backprop.c`), so gcc builds
   take `-fno-ssa-backprop` (top-level `CMakeLists.txt`), and every Linux and macOS leg runs that reproducer built with
-  the engine's own flags (it must answer right) and at plain `-O2` (reported, as the compiler's canary).
+  the engine's own flags (it must answer right) and at plain `-O2` (reported, as the compiler's canary). MSVC 19.52's
+  optimised ARM64 code gets `(int32_t)( x % (uint64_t)D )` wrong for D = 2^16 + 1 and 2^24 + 1 (2^k ± 1 checked for
+  k = 4 to 31; Debug and x64 are right): no engine code divides so, and the tests' fuzz draws read their divisor
+  through a volatile (`test/test_geomfuzz.h`). `TestHullFuzz` caught it on the ARM64 MSVC leg only.
 - `lpf_bench`: final hash per worker count; the run fails (exit 2) if they differ. `--check-hash` compares the kept
   hash with a full recompute every tick and fails (exit 4) naming the element; `TestHashIncremental` does the same on
   seven scenes.

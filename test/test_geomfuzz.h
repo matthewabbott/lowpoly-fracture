@@ -13,10 +13,18 @@ static inline uint64_t FuzzNext64( lpRandom* rng )
 	return high << 32 | low;
 }
 
-// An integer in [-limit, limit] (0 when limit <= 0)
+// An integer in [-limit, limit] (0 when limit <= 0). The divisor is read through a volatile so it is never a constant:
+// MSVC 19.52's optimised ARM64 code gets a 64-bit remainder by 2^24 + 1 narrowed to 32 bits wrong
+// (docs/determinism-rules.md, "How it is checked")
 static inline int32_t FuzzIn( lpRandom* rng, int32_t limit )
 {
-	return limit <= 0 ? 0 : (int32_t)( FuzzNext64( rng ) % (uint64_t)( 2 * (int64_t)limit + 1 ) ) - limit;
+	if ( limit <= 0 )
+	{
+		return 0;
+	}
+	volatile uint64_t span = (uint64_t)( 2 * (int64_t)limit + 1 );
+	uint64_t draw = FuzzNext64( rng );
+	return (int32_t)( draw % span ) - limit;
 }
 
 // A vector in [-1, 1]^3
