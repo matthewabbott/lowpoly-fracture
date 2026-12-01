@@ -214,6 +214,7 @@ struct App
 	double sumFrameMs = 0.0;
 	double sumStepMs = 0.0;
 	double sumRenderMs = 0.0;
+	double sumPrepareMs = 0.0;
 	float maxFrameMs = 0.0f;
 };
 
@@ -1903,6 +1904,7 @@ void Frame()
 	app.sumFrameMs += app.frameMs;
 	app.sumStepMs += app.stepMs;
 	app.sumRenderMs += app.renderMs;
+	app.sumPrepareMs += Renderer_GetStats().prepareMs;
 	app.maxFrameMs = app.frameMs > app.maxFrameMs ? app.frameMs : app.maxFrameMs;
 
 	if ( last )
@@ -1912,8 +1914,9 @@ void Frame()
 		double n = (double)app.frame;
 		printf( "done: %d frames, tick %lld, pieces %d, debris %d, rubble %d, hash %016llx\n", app.frame, (long long)app.tick,
 				st.pieceCount, st.debrisBodies, st.rubbleBodies, (unsigned long long)lpWorld_Hash( app.world ) );
-		printf( "timing: frame avg %.2f ms (max %.2f), step avg %.2f ms, render+sync avg %.2f ms; last frame %d triangles, %d draws\n",
-				app.sumFrameMs / n, app.maxFrameMs, app.sumStepMs / n, app.sumRenderMs / n, rs.triangles, rs.drawCalls );
+		printf( "timing: frame avg %.2f ms (max %.2f), step avg %.2f ms, render+sync avg %.2f ms (sync and uploads %.2f); last frame %d triangles, %d draws, %d vertices drawn\n",
+				app.sumFrameMs / n, app.maxFrameMs, app.sumStepMs / n, app.sumRenderMs / n, app.sumPrepareMs / n, rs.triangles,
+				rs.drawCalls, rs.drawnVertices );
 		app.quitting = true;
 		sapp_request_quit();
 	}

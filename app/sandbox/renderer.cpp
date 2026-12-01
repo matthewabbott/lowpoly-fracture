@@ -112,6 +112,8 @@ struct State
 	sg_sampler blitSampler = {};
 	int targetWidth = 0, targetHeight = 0;
 
+	bool mapChanged = true, xfChanged = true; // the piece map or a body's transform changed since the last upload
+
 	int particleCount = 0;
 	RenderStats stats;
 	int uploadBytes = 0;
@@ -119,11 +121,14 @@ struct State
 
 State s;
 
-void UploadStorage( StorageBuffer& sb, const void* data, int bytes, const char* label )
+// Writes the buffer when it changed or was made anew: an update rewrites it whole (sokol replaces a buffer's contents),
+// and one skipped keeps the last
+void UploadStorage( StorageBuffer& sb, const void* data, int bytes, const char* label, bool changed = true )
 {
 	bytes = bytes < 16 ? 16 : bytes;
 	if ( bytes > sb.capacityBytes )
 	{
+		changed = true;
 		if ( sb.buffer.id != SG_INVALID_ID )
 		{
 			sg_destroy_view( sb.view );
@@ -145,6 +150,10 @@ void UploadStorage( StorageBuffer& sb, const void* data, int bytes, const char* 
 		vd.storage_buffer.buffer = sb.buffer;
 		sb.view = sg_make_view( &vd );
 		sb.capacityBytes = capacity;
+	}
+	if ( changed == false )
+	{
+		return;
 	}
 	sg_update_buffer( sb.buffer, sg_range{ data, (size_t)bytes } );
 	s.uploadBytes += bytes;
@@ -474,7 +483,15 @@ void Renderer_Reset()
 	}
 	s.pieceMap.assign( 1 + kWheelSlots, 0u );
 	s.bodyXf.assign( 1 + kWheelSlots, BodyXf{} );
+	s.mapChanged = true;
+	s.xfChanged = true;
 	s.particleCount = 0;
+}
+
+void SetMap( size_t index, uint32_t body )
+{
+	s.mapChanged |= s.pieceMap[index] != body;
+	s.pieceMap[index] = body;
 }
 
 void SetBodyXf( BodyXf& dst, const lpWorldTransform& xf )
@@ -583,10 +600,11 @@ int SyncWheels( const lpWorld* world )
 	for ( int k = 0; k < kWheelSlots; ++k )
 	{
 		bool live = s.wheelLink[k] >= 0;
-		s.pieceMap[k + 1] = live ? (uint32_t)( k + 1 ) : 0u;
+		SetMap( k + 1, live ? (uint32_t)( k + 1 ) : 0u );
 		if ( live )
 		{
 			SetBodyXf( s.bodyXf[k + 1], lpWorld_GetWheelState( world, s.wheelLink[k] ).hub );
+			s.xfChanged = true; // wheels turn: a few slots, rewritten with the rest
 			triangles += kWheelVertices / 3;
 		}
 	}
@@ -595,6 +613,7 @@ int SyncWheels( const lpWorld* world )
 
 void Renderer_Sync( const lpWorld* world )
 {
+	uint64_t start = lpGetTicks();
 	s.uploadBytes = 0;
 
 	int capacity = lpWorld_GetPieceCapacity( world );
@@ -602,6 +621,7 @@ void Renderer_Sync( const lpWorld* world )
 	{
 		s.slots.resize( (size_t)capacity );
 	}
+	s.mapChanged |= s.pieceMap.size() != (size_t)capacity + 1 + kWheelSlots;
 	s.pieceMap.resize( (size_t)capacity + 1 + kWheelSlots );
 	s.pieceMap[0] = 0;
 	if ( s.scratch.empty() )
@@ -617,7 +637,7 @@ void Renderer_Sync( const lpWorld* world )
 		if ( info.body < 0 )
 		{
 			FreeSlot( i );
-			s.pieceMap[i + 1 + kWheelSlots] = 0;
+			SetMap( i + 1 + kWheelSlots, 0u );
 			continue;
 		}
 
@@ -644,24 +664,28 @@ void Renderer_Sync( const lpWorld* world )
 			}
 			slot.generation = info.generation;
 		}
-		s.pieceMap[i + 1 + kWheelSlots] = (uint32_t)( info.body + 1 + kWheelSlots );
+		SetMap( i + 1 + kWheelSlots, (uint32_t)( info.body + 1 + kWheelSlots ) );
 		triangles += slot.count / 3;
 	}
 
 	int bodyCapacity = lpWorld_GetBodyCapacity( world );
+	s.xfChanged |= s.bodyXf.size() != (size_t)bodyCapacity + 1 + kWheelSlots;
 	s.bodyXf.resize( (size_t)bodyCapacity + 1 + kWheelSlots );
 	s.bodyXf[0] = BodyXf{};
 	for ( int b = 0; b < bodyCapacity; ++b )
 	{
 		lpWorldTransform xf;
+		BodyXf next = {};
+		next.rot[3] = 1.0f;
 		if ( lpWorld_GetBodyTransform( world, b, &xf ) )
 		{
-			SetBodyXf( s.bodyXf[b + 1 + kWheelSlots], xf );
+			SetBodyXf( next, xf );
 		}
-		else
+		BodyXf& kept = s.bodyXf[b + 1 + kWheelSlots];
+		if ( memcmp( &kept, &next, sizeof( BodyXf ) ) != 0 )
 		{
-			s.bodyXf[b + 1 + kWheelSlots] = BodyXf{};
-			s.bodyXf[b + 1 + kWheelSlots].rot[3] = 1.0f;
+			kept = next;
+			s.xfChanged = true;
 		}
 	}
 	triangles += SyncWheels( world );
@@ -678,6 +702,7 @@ void Renderer_Sync( const lpWorld* world )
 
 	s.stats.triangles = triangles;
 	s.stats.pages = (int)s.pages.size();
+	s.stats.prepareMs = lpGetMilliseconds( start );
 }
 
 void Renderer_SetParticles( const Particle* particles, int count )
@@ -720,10 +745,15 @@ void Renderer_SetParticles( const Particle* particles, int count )
 void Renderer_BeginFrame( const lpMat4& view, const lpMat4& proj, V3 cameraPos, V3 cameraForward, int width, int height,
 						  const RenderSettings& settings )
 {
+	uint64_t start = lpGetTicks();
 	s.stats.drawCalls = 0;
+	s.stats.drawnVertices = 0;
 
-	UploadStorage( s.pieceBuffer, s.pieceMap.data(), (int)( sizeof( uint32_t ) * s.pieceMap.size() ), "piece-map" );
-	UploadStorage( s.bodyBuffer, s.bodyXf.data(), (int)( sizeof( BodyXf ) * s.bodyXf.size() ), "body-xf" );
+	UploadStorage( s.pieceBuffer, s.pieceMap.data(), (int)( sizeof( uint32_t ) * s.pieceMap.size() ), "piece-map",
+				   s.mapChanged );
+	UploadStorage( s.bodyBuffer, s.bodyXf.data(), (int)( sizeof( BodyXf ) * s.bodyXf.size() ), "body-xf", s.xfChanged );
+	s.mapChanged = false;
+	s.xfChanged = false;
 	if ( s.particleCount > 0 )
 	{
 		UploadStorage( s.particleBuffer, s.particleInst.data(), (int)( sizeof( ParticleInst ) * (size_t)s.particleCount ),
@@ -745,6 +775,7 @@ void Renderer_BeginFrame( const lpMat4& view, const lpMat4& proj, V3 cameraPos, 
 	lpMat4 lightView = LookAt( focus + 120.0f * sun, focus, V3{ 0.0f, 1.0f, 0.0f } );
 	lpMat4 lightProj = Ortho( -extent, extent, -extent, extent, 1.0f, 260.0f );
 	lpMat4 lightViewProj = Mul( lightProj, lightView );
+	s.stats.prepareMs += lpGetMilliseconds( start );
 
 	if ( settings.shadows )
 	{
@@ -771,6 +802,7 @@ void Renderer_BeginFrame( const lpMat4& view, const lpMat4& proj, V3 cameraPos, 
 			sg_apply_bindings( &b );
 			sg_draw( 0, page.used, 1 );
 			s.stats.drawCalls += 1;
+			s.stats.drawnVertices += page.used;
 		}
 		sg_end_pass();
 	}
@@ -837,6 +869,7 @@ void Renderer_BeginFrame( const lpMat4& view, const lpMat4& proj, V3 cameraPos, 
 		sg_apply_bindings( &b );
 		sg_draw( 0, page.used, 1 );
 		s.stats.drawCalls += 1;
+		s.stats.drawnVertices += page.used;
 	}
 
 	if ( s.particleCount > 0 )

@@ -39,6 +39,8 @@ struct RenderStats
 	int triangles = 0;
 	int pages = 0;
 	int drawCalls = 0;
+	int drawnVertices = 0; // both passes
+	float prepareMs = 0.0f; // the CPU's share of a frame before the draws: sync and uploads of the maps
 	int uploadKB = 0;
 };
 
