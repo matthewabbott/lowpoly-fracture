@@ -447,7 +447,9 @@ Candidates logged so far:
   the impact, supply and wheel-load adapters;
 - the sandbox's renderer: `Renderer_Sync` walks every piece and body transform each frame; a change feed from the
   core (pieces whose mesh changed, bodies that moved) would make it O(changes), and static scrap could be merged into
-  render chunks per grid cell;
+  render chunks per grid cell. Done in part (2026-12-01): it reads only the moving bodies (`lpWorld_GetMovingBodies`)
+  and each piece's body and generation (`lpWorld_GetPieceBody`), and a freed piece no longer rewrites its page
+  (potato-pc, 32k pieces: 7.7 to 1.3 ms a frame); the piece walk (0.7 ms) and chunks are left;
 - memory on the floor machine: 432-byte bodies and 296-byte pieces carrying stress and ghost fields everywhere, hulls
   held twice, the fracture scratch; vehicles and rigs that never die;
 - fracture's fidelity under load, past what milestone 11a built (`fullFractureJobsPerStep`). The owner accepts a
