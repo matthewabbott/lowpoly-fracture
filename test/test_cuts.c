@@ -148,6 +148,21 @@ static int TestSliceLog( void )
 		ENSURE( lpWorld_Validate( s.world ) );
 		DestroySim( &s );
 	}
+	// Two cuts in one step, the second through the half the first made: three pieces, a report each in call order
+	Sim s = CreateSim( -1 );
+	AddBox( &s, (lpVec3){ 0.0f, 0.075f, 0.0f }, (lpVec3){ 0.6f, 0.075f, 0.075f }, lp_wood, false );
+	Run( &s, 30 );
+	for ( int k = 0; k < 2; ++k )
+	{
+		lpCutDef cut = Stroke( (lpPos){ k == 0 ? 0.1f : -0.3f, 0.5f, -0.3f }, (lpVec3){ 0.0f, 0.0f, 0.6f },
+							   (lpVec3){ 0.0f, -0.6f, 0.0f }, 1000.0f, 5.5f );
+		lpWorld_AddCut( s.world, &cut );
+	}
+	Run( &s, 1 );
+	int count = 0, pieces[16];
+	const lpCutReport* r = lpWorld_GetCutReports( s.world, &count );
+	ENSURE( count == 2 && r[0].pieces == 1 && r[1].pieces == 1 && PiecesOf( &s, lp_wood, pieces ) == 3 );
+	DestroySim( &s );
 	return 0;
 }
 
