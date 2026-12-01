@@ -14,7 +14,8 @@ Large-scale destruction, in co-op, on low-end GPUs, feeling instant. Aim for wha
 written elsewhere:
 - **Large-scale destruction** is what the engine is for, and it must hold up in co-op multiplayer.
 - **Snappy:** under normal circumstances, walking around the woods or a town, nobody feels any latency, clients
-  included. The bar may relax while large-scale destruction is under way.
+  included. While large-scale destruction is under way, a player's own moves and hits still never wait (the owner,
+  2026-11-30); what may relax is how often the world from outside corrects their view.
 - **Determinism is for multiplayer sync, nothing more.** There are two consistencies. The engine's (every machine,
   host or client, computes the same bits) is mandatory. The physical model's (the same situation always plays out the
   same way, or the way the highest-fidelity computation would) is not required. A tree may fall differently because
@@ -33,7 +34,7 @@ What this means for design:
   contract tests stay the guardrail for what players must see.
 - Responsiveness comes from prediction, not from a smaller world: the world runs in delayed lockstep, and each
   player's own bubble is predicted ([roadmap.md](roadmap.md) sections 15 and 16, multiplayer-research.md section 10).
-  Destruction joins the bubble where that is cheap.
+  A player's own hits break at once in their bubble, and others' actions show on time.
 
 ## North star
 

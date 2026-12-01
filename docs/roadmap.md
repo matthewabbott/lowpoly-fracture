@@ -212,10 +212,9 @@ Decided 2026-10-04 by the owner on the GPU lab's evidence: **block-scaled intege
 the twins against Box3D; bit-exact on every device) passed for both dialects on every device to hand; the tree with
 both dialects is tagged `m11-dual-dialect`. The lab is `lab/gpu` (its README).
 
-**The gate before milestone 12, still open:** E11's binaries and the toy on the floor machine's GTX 780 Ti (Kepler:
-no full-rate int32 multiply; the floor is [goals.md](goals.md)'s, and the plan assumes no Pascal card). A Pascal-class
-card and an AMD GPU gate deleting Box3D at the end of milestone 13, not starting milestone 12 (the owner, 2026-11-28);
-both need hardware.
+**The gate before milestone 12 passed** (2026-11-30, research/m11-gpu-lab.md): E11 and the toy bit-exact on the floor
+machine's GTX 780 Ti, V4 at 1.20 times F. A Pascal-class card and an AMD GPU gate deleting Box3D at the end of
+milestone 13, not starting milestone 12 (the owner, 2026-11-28); both need hardware.
 
 ## 12. The core with its CPU twin
 
@@ -302,9 +301,13 @@ beat.
 
 Exit: a predicted avatar and vehicle at 12 ticks of delay whose corrections are rare and eased; the bubble's cost per
 tick measured. The owner's bar (2026-11-27): walking or driving through woods or a town has no latency a person can
-perceive, on a client as on the host and on the floor machine. During large-scale destruction the bar relaxes.
-Also measured here, for the deferred decision (§16): a player's own hits predicted inside their bubble (the struck
-pieces' fracture jobs stepped ahead), against hits that wait for the round trip. The feel test wants a
+perceive, on a client as on the host and on the floor machine. A player's own hits break at once (the owner,
+2026-11-30): the struck pieces' fracture jobs are stepped in the bubble, exact when nothing else touches them. During
+large-scale destruction your own moves and hits still never wait; what may relax is how often the world from outside
+corrects the bubble. The debris lab measured that (overpass collapse beside a mech, 4 and 12 ticks): the bubble's units
+swell to 240-330 bodies and something crosses into it on 66-81% of ticks, until full debris freezes by drift (then
+about 20 bodies, no crossings). So under a collapse the bubble shrinks to the avatar and what it holds (the count cap
+falls back to a smaller bubble, never to the delayed world) and takes eased corrections. The feel test wants a
 third-person humanoid stand-in to run around as (the owner, 2026-10-04: a first-person fly camera was confusing).
 
 ## 16. Networking
@@ -321,13 +324,12 @@ catch-up, host migration, repair by causal unit, desync reports that replay head
   jitter and deadline misses, raised at once and lowered a tick at a time. Explicit rules: a tick whose input is
   missing gets a host-finalised repeat that every peer applies; when a player's delay changes, inputs stamped for the
   same tick merge with the last one winning.
-- **Deferred, not dropped** (the owner, 2026-10-04; multiplayer-research.md §10): other players' actions shown on
-  time (the old causally scoped rollback: predict their inputs, re-simulate the cone of a wrong guess), a player's own
-  destruction inside their bubble (a sledgehammer blow that breaks the wall at once, not a round trip later), and
-  their union. Revisited after the bubble is measured: which destruction effects join a bubble, under what caps, and
-  how a wrong prediction feels.
+- **Others' actions on time** (the owner, 2026-11-30): another player's moves and hits shown when they happen, not a
+  round trip late. Their inputs are predicted (the last one held), the units a wrong guess reached are re-stepped from
+  the confirmed image, capped by count like the bubble; the previews above cover what the cap leaves out.
 
-Exit: a 4-player session across machines, two of them far apart (the owner plays with a friend in Finland).
+Exit: a 4-player session across machines, two of them far apart (the owner plays with a friend in Finland), with
+others' actions on time near you.
 
 ## 17. Profiling and a performance review
 

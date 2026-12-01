@@ -1,0 +1,6 @@
+machine potato-pc
+platform Windows-10-10.0.19045-SP0
+processor AMD64
+primary compiler clang-cl
+twin compilers -
+quick False

@@ -1,0 +1,32 @@
+E11 harness, variant F (label F-ieee), T 4 bytes, TP 4 bytes; steps 60, reps 3, seed 20260930
+layout sizes C/twin: Body 64/64 Pose 28/28 Constraint 260/260 Impulse 16/16 Params 68/68
+twin: clang 18.1.3 (1ubuntu1), x64, contraction off
+gpu 0: GeForce GTX 780 Ti (nvidia), driver 0x7211c000, api 1.2.142; denorm preserve/ftz fp32 0/0, RTE fp32 1, timestampPeriod 1.000 ns
+  stats push       nvidia [CS, subgroup 32]: Register Count=149; Binary Size=11584; Stack Size=0; Local Memory Size=0; Shared Memory Size=0;
+  stats relax      nvidia [CS, subgroup 32]: Register Count=190; Binary Size=13568; Stack Size=0; Local Memory Size=0; Shared Memory Size=0;
+  stats warmStart  nvidia [CS, subgroup 32]: Register Count=128; Binary Size=8960; Stack Size=0; Local Memory Size=0; Shared Memory Size=0;
+  spirv gen/F/*.rtesz.spv
+
+=== N 1000 contacts (1500 points, 89 on the static body), 500 bodies, 11 colours, 141 dispatches per step; quantisation range errors 0, shift errors 0
+  cpu twin 1 thread(s): 0.9958 ms/step, final hash 6d10edf9b8f38a95, range counter 0
+  census: 0 subnormal and 7984 zero words of 12016 in the final CPU state
+  cpu twin 4 thread(s): 0.6549 ms/step, final hash 6d10edf9b8f38a95, range counter 0
+  compare cpu1 vs cpu4               words 15523 mismatches 0
+  gpu nvidia: 5.5936 ms/step (timestamps, median of 3 reps; fastest step 5.5800), 5.6728 ms/step with per-step submit+readback; first divergent step -1; range counter 0
+  compare cpu vs nvidia              words 15523 mismatches 0
+
+=== N 10000 contacts (15064 points, 1062 on the static body), 5000 bodies, 11 colours, 141 dispatches per step; quantisation range errors 0, shift errors 0
+  cpu twin 1 thread(s): 10.4454 ms/step, final hash e6ae38a69d096603, range counter 0
+  census: 0 subnormal and 79251 zero words of 120016 in the final CPU state
+  cpu twin 4 thread(s): 3.6843 ms/step, final hash e6ae38a69d096603, range counter 0
+  compare cpu1 vs cpu4               words 155023 mismatches 0
+  gpu nvidia: 6.9984 ms/step (timestamps, median of 3 reps; fastest step 6.9894), 7.1941 ms/step with per-step submit+readback; first divergent step -1; range counter 0
+  compare cpu vs nvidia              words 155023 mismatches 0
+
+=== N 100000 contacts (150056 points, 10081 on the static body), 50000 bodies, 13 colours, 165 dispatches per step; quantisation range errors 0, shift errors 0
+  cpu twin 1 thread(s): 159.8991 ms/step, final hash f19a70871aec1bcb, range counter 0
+  census: 0 subnormal and 797105 zero words of 1200016 in the final CPU state
+  cpu twin 4 thread(s): 46.6204 ms/step, final hash f19a70871aec1bcb, range counter 0
+  compare cpu1 vs cpu4               words 1550023 mismatches 0
+  gpu nvidia: 33.8670 ms/step (timestamps, median of 3 reps; fastest step 33.7445), 34.9761 ms/step with per-step submit+readback; first divergent step -1; range counter 0
+  compare cpu vs nvidia              words 1550023 mismatches 0

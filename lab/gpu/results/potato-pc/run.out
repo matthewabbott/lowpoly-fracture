@@ -1,0 +1,67 @@
+  probe: build\clang-cl\bin\probe.exe --n 1048576 --log results\potato-pc\probe.txt
+  solve_F: build\clang-cl\bin\harness_F.exe --n 1000,10000,100000 --label F --threads 1,4 --log results\potato-pc\solve_F.txt --csv results\potato-pc\solve.csv
+  solve_F_ieee: build\clang-cl\bin\harness_F.exe --n 1000,10000,100000 --label F-ieee --tag nvidia=.rtesz --tag intel=.pszinp --threads 1,4 --log results\potato-pc\solve_F_ieee.txt --csv results\potato-pc\solve.csv
+  solve_F_any: build\clang-cl\bin\harness_F.exe --n 1000,10000,100000 --label F-any --tag intel= --threads 1 --log results\potato-pc\solve_F_any.txt --csv results\potato-pc\solve.csv
+  solve_Fdisc: build\clang-cl\bin\harness_Fdisc.exe --n 1000,10000,100000 --label Fdisc --spv gen/Fdisc --threads 1 --log results\potato-pc\solve_Fdisc.txt --csv results\potato-pc\solve.csv
+  solve_Fdisc_ieee: build\clang-cl\bin\harness_Fdisc.exe --n 1000,10000,100000 --label Fdisc-ieee --spv gen/Fdisc --tag nvidia=.rtesz --tag intel=.pszinp --threads 1 --log results\potato-pc\solve_Fdisc_ieee.txt --csv results\potato-pc\solve.csv
+  solve_Fnocap: build\clang-cl\bin\harness_Fnocap.exe --n 1000,10000 --label Fnocap --spv gen/Fnocap --threads 1 --log results\potato-pc\solve_Fnocap.txt --csv results\potato-pc\solve.csv
+  solve_I64: build\clang-cl\bin\harness_I64.exe --n 1000,10000,100000 --label I64 --threads 1,4 --log results\potato-pc\solve_I64.txt --csv results\potato-pc\solve.csv
+    exit 1: Vulkan error -4 at /home/consulear/Programming/games/lowpoly-fracture/build/wt/kepler/lab/gpu/src/vk_util.c:461: vkWaitForFences( g->device, 1, &fence, VK_TRUE, UINT64_MAX )
+  solve_I32: build\clang-cl\bin\harness_I32.exe --n 1000,10000,100000 --label I32 --threads 1,4 --log results\potato-pc\solve_I32.txt --csv results\potato-pc\solve.csv
+  solve_V4: build\clang-cl\bin\harness_V4.exe --n 1000,10000,100000 --label V4 --threads 1,4 --log results\potato-pc\solve_V4.txt --csv results\potato-pc\solve.csv
+    exit 1: Vulkan error -4 at /home/consulear/Programming/games/lowpoly-fracture/build/wt/kepler/lab/gpu/src/vk_util.c:461: vkWaitForFences( g->device, 1, &fence, VK_TRUE, UINT64_MAX )
+  rows_V1: build\clang-cl\bin\rows_V1.exe --log results\potato-pc\rows_V1.txt --csv results\potato-pc\rows.csv
+  rows_V2: build\clang-cl\bin\rows_V2.exe --log results\potato-pc\rows_V2.txt --csv results\potato-pc\rows.csv
+  rows_V3: build\clang-cl\bin\rows_V3.exe --log results\potato-pc\rows_V3.txt --csv results\potato-pc\rows.csv
+  rows_V4: build\clang-cl\bin\rows_V4.exe --log results\potato-pc\rows_V4.txt --csv results\potato-pc\rows.csv
+  rows_V4b: build\clang-cl\bin\rows_V4b.exe --log results\potato-pc\rows_V4b.txt --csv results\potato-pc\rows.csv
+  rows_V1_rtesz: build\clang-cl\bin\rows_V1.exe --spv gen/rows/V1.rtesz.spv --label V1-rtesz --tag .rtesz --log results\potato-pc\rows_V1_rtesz.txt --csv results\potato-pc\rows.csv
+  rows_V1_pszinp: build\clang-cl\bin\rows_V1.exe --spv gen/rows/V1.pszinp.spv --label V1-pszinp --tag .pszinp --log results\potato-pc\rows_V1_pszinp.txt --csv results\potato-pc\rows.csv
+  rows_V4_dxc: build\clang-cl\bin\rows_V4.exe --spv gen/rows/V4.dxc.spv --label V4-dxc --log results\potato-pc\rows_V4_dxc.txt --csv results\potato-pc\rows.csv
+  rows_V4_glslang: build\clang-cl\bin\rows_V4.exe --spv gen/rows/V4.glslang.spv --label V4-glslang --log results\potato-pc\rows_V4_glslang.txt --csv results\potato-pc\rows.csv
+  control_F_fma: build\clang-cl\bin\harness_F-fma.exe --n 10000 --label F-fma --threads 1 --gpus 0 --log results\potato-pc\control_F_fma.txt --csv results\potato-pc\solve.csv
+  control_F_fast: build\clang-cl\bin\harness_F.exe --n 1000,10000,100000 --label F-fast --spv gen/F-fast --tag intel= --threads 1 --log results\potato-pc\control_F_fast.txt --csv results\potato-pc\solve.csv
+  control_rows_V1_fma: build\clang-cl\bin\rows_V1-fma.exe --label V1-fma --gpus 0 --log results\potato-pc\control_rows_V1_fma.txt --csv results\potato-pc\rows.csv
+  control_rows_V1_fast: build\clang-cl\bin\rows_V1.exe --spv gen/rows/V1.fast.spv --label V1-fast --reps 1 --log results\potato-pc\control_rows_V1_fast.txt --csv results\potato-pc\rows.csv
+  mulbench: build\clang-cl\bin\mulbench.exe results\potato-pc\mulbench.txt
+# GPU lab results: potato-pc
+
+```
+machine potato-pc
+platform Windows-10-10.0.19045-SP0
+processor AMD64
+primary compiler clang-cl
+twin compilers -
+quick False
+```
+
+Each twin's hash against reference.json (E11's Windows hashes); each GPU's mismatching words against the twin of
+its own run. Positive controls must differ. ms/step at the largest N.
+
+| log | twin | twin vs reference | threads agree | GPUs (mismatching words; ms/step) |
+|---|---|---|---|---|
+| control_F_fast | clang 18.1.3 (1ubuntu1), x64, contractio | 1000: ok, 10000: ok, 100000: ok | yes | nvidia: 5293/53948/533369 (32.85 ms) |
+| control_F_fma | clang 18.1.3 (1ubuntu1), x64, contractio | 10000: differs (control ok) | yes | - |
+| control_rows_V1_fast | clang 18.1.3 (1ubuntu1), x64, contractio | ok | | nvidia: 654283 rows (21.55 ns/row) |
+| control_rows_V1_fma | clang 18.1.3 (1ubuntu1), x64, contractio | differs (control ok) | | - |
+| rows_V1 | clang 18.1.3 (1ubuntu1), x64, contractio | ok | | nvidia: 0 rows (19.00 ns/row) |
+| rows_V1_pszinp | clang 18.1.3 (1ubuntu1), x64, contractio | ok | | - |
+| rows_V1_rtesz | clang 18.1.3 (1ubuntu1), x64, contractio | ok | | nvidia: 0 rows (19.60 ns/row) |
+| rows_V2 | clang 18.1.3 (1ubuntu1), x64, contractio | ok | | nvidia: 0 rows (16.62 ns/row) |
+| rows_V3 | clang 18.1.3 (1ubuntu1), x64, contractio | ok | | nvidia: 0 rows (21.96 ns/row) |
+| rows_V4 | clang 18.1.3 (1ubuntu1), x64, contractio | ok | | nvidia: 0 rows (21.98 ns/row) |
+| rows_V4_dxc | clang 18.1.3 (1ubuntu1), x64, contractio | ok | | nvidia: 0 rows (22.39 ns/row) |
+| rows_V4_glslang | clang 18.1.3 (1ubuntu1), x64, contractio | ok | | nvidia: 0 rows (20.29 ns/row) |
+| rows_V4b | clang 18.1.3 (1ubuntu1), x64, contractio | ok | | nvidia: 0 rows (22.05 ns/row) |
+| solve_F | clang 18.1.3 (1ubuntu1), x64, contractio | 1000: ok, 10000: ok, 100000: ok | yes | nvidia: 0/0/0 (33.89 ms) |
+| solve_F_any | clang 18.1.3 (1ubuntu1), x64, contractio | 1000: ok, 10000: ok, 100000: ok | yes | nvidia: 0/0/0 (33.87 ms) |
+| solve_F_ieee | clang 18.1.3 (1ubuntu1), x64, contractio | 1000: ok, 10000: ok, 100000: ok | yes | nvidia: 0/0/0 (33.87 ms) |
+| solve_Fdisc | clang 18.1.3 (1ubuntu1), x64, contractio | 1000: ok, 10000: ok, 100000: ok | yes | nvidia: 4330/44978/438561 (33.74 ms) |
+| solve_Fdisc_ieee | clang 18.1.3 (1ubuntu1), x64, contractio | 1000: ok, 10000: ok, 100000: ok | yes | nvidia: 4267/44052/427144 (33.46 ms) |
+| solve_Fnocap | clang 18.1.3 (1ubuntu1), x64, contractio | 1000: ok, 10000: ok | yes | nvidia: 12/228 (6.98 ms) |
+| solve_I32 | clang 18.1.3 (1ubuntu1), x64, contractio | 1000: ok, 10000: ok, 100000: ok | yes | nvidia: 0/0/0 (36.69 ms) |
+| solve_I64 | clang 18.1.3 (1ubuntu1), x64, contractio | 1000: ok, 10000: ok, 100000: ok | yes | nvidia: 0/0 (10.29 ms); **exit 1** after GPU 1 (GeForce GTX 780 Ti) |
+| solve_V4 | clang 18.1.3 (1ubuntu1), x64, contractio | 1000: ok, 10000: ok, 100000: ok | yes | nvidia: 0/0 (9.29 ms); **exit 1** after GPU 1 (GeForce GTX 780 Ti) |
+
+**Failures:** none
+

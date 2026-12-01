@@ -1,0 +1,10 @@
+
+GeForce GTX 780 Ti (nvidia): 1048576 threads x 4 chains x 256 steps per dispatch, median of 5
+  fp32 fma                          2233.09 G steps/s  (1.00x the fp32 fma rate, 0.481 ms)
+  int32 mul-add                      459.92 G steps/s  (4.86x the fp32 fma rate, 2.335 ms)
+  i32*i32->i64 (sext) >>20            77.10 G steps/s  (28.96x the fp32 fma rate, 13.927 ms)
+  int64*int64 (full)                 115.40 G steps/s  (19.35x the fp32 fma rate, 9.304 ms)
+  imulExtended hi/lo                 132.04 G steps/s  (16.91x the fp32 fma rate, 8.132 ms)
+  umulExtended hi/lo                 132.14 G steps/s  (16.90x the fp32 fma rate, 8.126 ms)
+  Q32.32 qmul (limbs)                 63.78 G steps/s  (35.01x the fp32 fma rate, 16.835 ms)
+  i32*i32->i64 round+var shift        89.39 G steps/s  (24.98x the fp32 fma rate, 12.012 ms)

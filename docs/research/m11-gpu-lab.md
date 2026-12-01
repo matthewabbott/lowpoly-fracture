@@ -40,8 +40,12 @@ verdict, both dialects side by side, is tagged `m11-dual-dialect`.
 | spark-gb10 | NVIDIA GB10 (580.82.09), llvmpipe (Mesa, LLVM 20.1.2) | gcc 13.3, clang 18.1 (aarch64, Grace) |
 | mac-m5 | Apple M5 (MoltenVK 1.4) | Apple clang 21 (arm64; x64 under Rosetta 2) |
 
-Pending: the floor machine's GTX 780 Ti (Kepler), the gate before milestone 12 (roadmap §11; until 2026-11-28 a Pascal
-GTX 1060 and an AMD GPU were), then a Pascal-class card and an AMD GPU, which gate deleting Box3D.
+The floor machine's GTX 780 Ti (Kepler, driver 456.71, Vulkan 1.2), the gate before milestone 12, passed on 2026-11-30
+(`results/potato-pc`): every exact dialect bit-exact at 1k, 10k and 100k contacts, every control differing, the toy's
+gates 1, 3 and 5 (16 of 16 runs identical in F and V4); the twins there are clang-cl only. Its 2 s watchdog (TDR) ends
+a submission that batches many 100k-contact steps: V4's and I64's first 100k runs exited 1 on it (`exits.json`; the
+summary's "Failures: none" predates them), and their reruns at 100k (`solve_*_100k_*.txt`) are exact, so a tick's GPU
+work goes out in short submissions. Pending: a Pascal-class card and an AMD GPU, which gate deleting Box3D.
 
 ## Bit agreement (E11's full solve, 60 steps; mismatching words against the twin at 1k / 10k / 100k contacts)
 
@@ -87,8 +91,9 @@ allowed) differs on both ISAs.
 
 The laptop's twin timings in this run were taken while another build was compiling; E11's (F 118 / 25 ms at 1 / 8
 threads) stand for the laptop. Multiply throughput (mulbench), relative to an fp32 fma: an int32×int32→int64 product
-with a shift costs 5.7× on the RTX 3060, 8.1× on the GB10 and the UHD; Kepler and Pascal, with no full-rate int32
-multiply, are predicted worse (the floor's 780 Ti is the gate before milestone 12).
+with a shift costs 5.7× on the RTX 3060, 8.1× on the GB10 and the UHD, and 29× on the 780 Ti. Yet E11's step at 100k
+contacts costs V4 1.20× F there (I64 1.31×; the 3060 1.25× and 1.72×), the step being bound by latency and memory:
+F 33.9 ms a step on the 780 Ti, about 6× the 3060's.
 
 ## Port notes (what made E11 portable)
 

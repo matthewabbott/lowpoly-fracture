@@ -1,0 +1,50 @@
+E11 harness, variant F (label Fdisc), T 4 bytes, TP 4 bytes; steps 60, reps 3, seed 20260930
+layout sizes C/twin: Body 64/64 Pose 28/28 Constraint 260/260 Impulse 16/16 Params 68/68
+twin: clang 18.1.3 (1ubuntu1), x64, contraction off
+gpu 0: GeForce GTX 780 Ti (nvidia), driver 0x7211c000, api 1.2.142; denorm preserve/ftz fp32 0/0, RTE fp32 1, timestampPeriod 1.000 ns
+  stats push       nvidia [CS, subgroup 32]: Register Count=149; Binary Size=11584; Stack Size=0; Local Memory Size=0; Shared Memory Size=0;
+  stats relax      nvidia [CS, subgroup 32]: Register Count=141; Binary Size=13184; Stack Size=0; Local Memory Size=0; Shared Memory Size=0;
+  stats warmStart  nvidia [CS, subgroup 32]: Register Count=128; Binary Size=8960; Stack Size=0; Local Memory Size=0; Shared Memory Size=0;
+  spirv gen/Fdisc/*.spv
+
+=== N 1000 contacts (1500 points, 89 on the static body), 500 bodies, 11 colours, 141 dispatches per step; quantisation range errors 0, shift errors 0
+  cpu twin 1 thread(s): 1.0681 ms/step, final hash cd345950d5be583d, range counter 0
+  census: 0 subnormal and 8022 zero words of 12016 in the final CPU state
+  gpu nvidia: 5.4178 ms/step (timestamps, median of 3 reps; fastest step 5.4098), 5.5102 ms/step with per-step submit+readback; first divergent step 0; range counter 0
+  compare cpu vs nvidia              words 15523 mismatches 4330 (signed-zero 0, subnormal 0, nan 0, 1ulp 563, 2-16ulp 1518, larger 2249, max 2128803287 ulp)
+    first mismatches: body[1].word0: -2.70194077 (0xc02cec99) vs -2.70194149 (0xc02cec9c), 3 ulp
+    first mismatches: body[1].word2: 0.553845167 (0x3f0dc8cc) vs 0.553845108 (0x3f0dc8cb), 1 ulp
+    first mismatches: body[1].word3: 2.91172624 (0x403a59b9) vs 2.91172671 (0x403a59bb), 2 ulp
+    first mismatches: body[1].word4: 3.40791488 (0x405a1b47) vs 3.40791392 (0x405a1b43), 4 ulp
+    first mismatches: body[1].word5: -3.75558233 (0xc0705b76) vs -3.75558162 (0xc0705b73), 3 ulp
+    first mismatches: pose.q[1].word0: -0.361904025 (0xbeb94b7c) vs -0.361903965 (0xbeb94b7a), 2 ulp
+    first mismatches: pose.q[1].word1: 0.349764019 (0x3eb31445) vs 0.349763691 (0x3eb3143a), 11 ulp
+    first mismatches: pose.q[1].word2: -0.67601186 (0xbf2d0f1d) vs -0.676012039 (0xbf2d0f20), 3 ulp
+
+=== N 10000 contacts (15064 points, 1062 on the static body), 5000 bodies, 11 colours, 141 dispatches per step; quantisation range errors 0, shift errors 0
+  cpu twin 1 thread(s): 10.9847 ms/step, final hash 5c897a3fee272fcd, range counter 0
+  census: 0 subnormal and 79140 zero words of 120016 in the final CPU state
+  gpu nvidia: 6.8133 ms/step (timestamps, median of 3 reps; fastest step 6.8010), 7.0159 ms/step with per-step submit+readback; first divergent step 0; range counter 0
+  compare cpu vs nvidia              words 155023 mismatches 44978 (signed-zero 7, subnormal 0, nan 0, 1ulp 5585, 2-16ulp 15769, larger 23617, max 2280918585 ulp)
+    first mismatches: body[1].word0: -1.25620186 (0xbfa0cb39) vs -1.25620198 (0xbfa0cb3a), 1 ulp
+    first mismatches: body[1].word2: -1.92593098 (0xbff684e8) vs -1.92593086 (0xbff684e7), 1 ulp
+    first mismatches: body[1].word4: 5.83691883 (0x40bac80a) vs 5.83691835 (0x40bac809), 1 ulp
+    first mismatches: pose.q[1].word0: -0.448926389 (0xbee5d9ae) vs -0.448926359 (0xbee5d9ad), 1 ulp
+    first mismatches: pose.q[1].word1: 0.628795087 (0x3f20f8b7) vs 0.628795028 (0x3f20f8b6), 1 ulp
+    first mismatches: pose.q[1].word3: 0.264541 (0x3e8771eb) vs 0.264541149 (0x3e8771f0), 5 ulp
+    first mismatches: body[2].word0: 1.08253717 (0x3f8a9094) vs 1.0825367 (0x3f8a9090), 4 ulp
+    first mismatches: body[2].word1: -7.70659447 (0xc0f69c6c) vs -7.70659494 (0xc0f69c6d), 1 ulp
+
+=== N 100000 contacts (150056 points, 10081 on the static body), 50000 bodies, 13 colours, 165 dispatches per step; quantisation range errors 0, shift errors 0
+  cpu twin 1 thread(s): 168.7674 ms/step, final hash eb57534f8029f0b6, range counter 0
+  census: 0 subnormal and 797082 zero words of 1200016 in the final CPU state
+  gpu nvidia: 33.7370 ms/step (timestamps, median of 3 reps; fastest step 33.6003), 34.8542 ms/step with per-step submit+readback; first divergent step 0; range counter 0
+  compare cpu vs nvidia              words 1550023 mismatches 438561 (signed-zero 28, subnormal 0, nan 0, 1ulp 56713, 2-16ulp 159579, larger 222241, max 2198152824 ulp)
+    first mismatches: body[2].word0: 3.31195998 (0x4053f727) vs 3.3135705 (0x4054118a), 6755 ulp
+    first mismatches: body[2].word1: -3.10525727 (0xc046bc89) vs -3.10691953 (0xc046d7c5), 6972 ulp
+    first mismatches: body[2].word2: -4.02412367 (0xc080c59f) vs -4.02452755 (0xc080c8ee), 847 ulp
+    first mismatches: body[2].word3: -9.74920464 (0xc11bfcbe) vs -9.75849247 (0xc11c22c9), 9739 ulp
+    first mismatches: body[2].word4: -8.62001896 (0xc109eb99) vs -8.59334469 (0xc1097e57), 27970 ulp
+    first mismatches: body[2].word5: 4.91967964 (0x409d6e04) vs 4.95287561 (0x409e7df5), 69617 ulp
+    first mismatches: pose.p[2].word0: 31.7819233 (0x41fe4161) vs 31.7819309 (0x41fe4165), 4 ulp
+    first mismatches: pose.p[2].word1: 27.3360386 (0x41dab035) vs 27.3358135 (0x41daafbf), 118 ulp
