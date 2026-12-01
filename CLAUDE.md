@@ -10,9 +10,10 @@ First-party code is too large to read whole (`tools/size.py --all` gives the siz
 `extern/` (sokol, imgui, Box3D) and `app/sandbox/shaders/generated/` and `lab/gpu/gen/` are vendored or generated: never
 read them whole. The Box3D API is in `extern/box3d/include/box3d/*.h`; our patches and known Box3D issues are in
 `extern/box3d/PATCHES.md` (sokol's few in `extern/sokol/PATCHES.md`).
-`docs/research/` holds four dated records: exact fracture's (m11a), cutting's (m11b), the integer core's design
-(m7-gpu-integer) and the GPU lab's (m11-gpu-lab). Milestone 7's other reports are archived: multiplayer-research.md lists each with its
-conclusion, read with `git show docs-archive-2026-11:docs/research/<report>.md`.
+`docs/research/` holds five dated records: exact fracture's (m11a), cutting's (m11b), the integer core's design
+(m7-gpu-integer), the GPU lab's (m11-gpu-lab) and debris at scale's (debris-at-scale: the 780 Ti, Box3D's knee, the
+tiers). Milestone 7's other reports are archived: multiplayer-research.md lists each with its conclusion, read with
+`git show docs-archive-2026-11:docs/research/<report>.md`.
 
 ## Map
 

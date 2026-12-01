@@ -265,6 +265,19 @@ And from milestone 8 (the lag verdict and the simplicity pass), for a backend th
 - collision filtering and cast filters are data (collision classes, bodies to skip), not callbacks into the core;
 - the seam gains a backend switch per world (today `phys_box3d.c` defines every `lpPhys_` symbol).
 
+And from debris at scale ([research/debris-at-scale.md](research/debris-at-scale.md) §3):
+- spheres are a first-class body shape: collision by the sphere, mass, inertia and the drawn shape from the exact
+  cell, so switching shape is lossless; rolling resistance with it;
+- the per-pair mass ratio is data beside the collision classes: a pair may treat one side as infinitely heavy (light
+  debris against a car or walker), and a body that only receives joins no unit of the body that pushes it;
+- a set of bodies smaller than its unit can be stepped with the bodies touching it held as kinematic boundaries at
+  their confirmed motion (under a collapse the bubble is the avatar, not its 240-330-body unit);
+- sleep and freeze are the core's own rules from state: full debris freezes by drift, a large slow body sleeps by its
+  speed, not its angular speed times its extent; sleeping bodies stay colliders;
+- Box3D's 2026 collision savings carry over (contact recycling, the inscribed-sphere cull of SAT);
+- before the image format is fixed, stacking and settling are measured with no pair-wise persistent state under
+  substeps: if they hold, a unit's image is its bodies.
+
 Exit: the catalogue passes with tolerances on the integer core; the twin at 1 worker within 2.5 times Box3D (1.5 with
 AVX2); identical hashes across the CI matrix.
 
@@ -275,6 +288,17 @@ C-and-HLSL sources, differential tests against the twin on every GPU to hand, th
 handshake with the twin as the fallback, and the GPU or the twin chosen per tick by body count (they give the same
 bits). Box3D and its patches are deleted at the end if the gate passes, there and on a Pascal-class card and an AMD GPU
 (multiplayer-research.md §4); until then, Box3D stays.
+
+From debris at scale ([research/debris-at-scale.md](research/debris-at-scale.md) §3; the 780 Ti measured):
+- bodies are kept sorted by cell (a dense grid, a stable multi-pass radix sort by cell and key); kernels gather and
+  avoid shared-memory atomics and scattered reads;
+- every submission stays far under Windows' 2 s TDR on the floor: catch-up and re-steps never batch many ticks;
+- few, fat dispatches: Kepler's ~40 µs floor a kernel prices ~220 dispatches a tick at about 9 ms before any work,
+  so colours are fused or capped and the overflow averaged;
+- lists in canonical order: contacts radix-sorted by integer keys after the narrow phase, rows reserved in a fixed
+  order, per-body sums gathered in contact order;
+- poses stay on the device; the CPU reads back a count-capped list of events (hits on avatars, vehicles, rigs);
+- the sphere tier's kernel comes first: 300k two-way spheres under 16.7 ms on the 780 Ti (the toy: 12.0 ms).
 
 Exit: 5,000 awake bodies under 16.7 ms on the floor machine; 20,000 under 8 ms of GPU time on the 3060; hashes
 identical after a driver update.
@@ -297,7 +321,10 @@ unit plus every unit whose swept bounds over d ticks reach it, structures under 
 a fallback), reconciliation by unit hash, and how often and how far corrections move the view at 4, 8 and 12 ticks of
 delay. The owner's feel tests: a walked mech at 100 ms of unpredicted delay "doesn't feel too bad" (2026-10-01); co-op
 at 12 ticks without prediction (`coop.py launch --delay 12 --running --allow-input`) is the baseline the bubble must
-beat.
+beat. From debris at scale ([research/debris-at-scale.md](research/debris-at-scale.md) §3):
+- hits from light debris and balls reach an avatar, vehicle or rig as events, never as bodies in its bubble;
+- the overpass rung beside a mech is the bubble's demolition test: bodies, crossings and re-step cost at 4 and 12
+  ticks, the count cap set from them.
 
 Exit: a predicted avatar and vehicle at 12 ticks of delay whose corrections are rare and eased; the bubble's cost per
 tick measured. The owner's bar (2026-11-27): walking or driving through woods or a town has no latency a person can
@@ -471,8 +498,8 @@ feel right (rolling, piles, impacts on players); what each trick costs in determ
 the tiers cut the causal graph (a body that pushes nothing joins no unit and no bubble); what milestone 12's core must
 offer for them and what milestone 13's kernels look like.
 
-**Output:** `docs/research/debris-at-scale.md`: measurements on a demolition rung, the survey, a recommendation per
-tier (including what could ship on Box3D before milestone 12), and the asks of milestones 12, 13 and 15.
+**Done** (2026-11-30): the record is [research/debris-at-scale.md](research/debris-at-scale.md); its asks are in
+milestones 12, 13 and 15, its questions for the owner in its §5.
 
 ### Adaptive locomotion: generated and learned gaits for damaged bodies
 
