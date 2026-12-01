@@ -277,6 +277,8 @@ And from debris at scale ([research/debris-at-scale.md](research/debris-at-scale
 - Box3D's 2026 collision savings carry over (contact recycling, the inscribed-sphere cull of SAT);
 - before the image format is fixed, stacking and settling are measured with no pair-wise persistent state under
   substeps: if they hold, a unit's image is its bodies.
+- units step at their own rates with count-capped catch-up, and a held unit keeps its velocities (Box3D's wake zeroes
+  them): the out-of-sight pause of §18 lives here, not on Box3D.
 
 Exit: the catalogue passes with tolerances on the integer core; the twin at 1 worker within 2.5 times Box3D (1.5 with
 AVX2); identical hashes across the CI matrix.
@@ -425,7 +427,18 @@ Candidates logged so far:
 - **Zones that lag:** with a finite speed of propagation (milestone 10), a zone whose causal cone cannot reach any
   observer in time may be simulated lazily or at a lower rate and caught up deterministically when it can; the union of
   active zones then costs less than every zone at full rate.
-- **Determinism:** activity is derived from shared simulation state (player and car positions), never the camera.
+- **Determinism:** activity is derived from shared simulation state (player and car positions), never a camera read.
+- **Views as input** (a bench lab, 2026-12-01; the study and its numbers in the graveyard,
+  research/2026-12-01-observers): each player's view sampled every 6 ticks, quantised (1/16 m, 1/4096 turn) and stamped like a control is
+  deterministic (one hash at 1 and 4 workers, 15 configurations; with no views everything counts as seen). Its lag
+  (4-9 ticks) sets the margin: a cone wider than the screen by turn speed × (delay + 6) ticks, 60° at 360°/s. Uses:
+  the debris caps demote hidden, then off-screen, then cluttered first (town: 59% of awake debris behind houses;
+  a demolition watched head-on: 81-87% clutter); pausing unseen loose debris did not pay on Box3D (siege -22% at 1
+  worker, town and the overpass worse: watched debris joins the collapse's unit, paused debris never settles, 1,604
+  bodies resume in one pass) and waits for milestone 12's per-unit rates. Proposed defaults, the owner's to change: a
+  hearing radius counts as seeing; unseen falling debris may be settled where it would land; at most 0.1 s frozen at
+  a fast turn's edge; only loose debris pauses, never structures, charges, vehicles or rigs. Determinism rule 7 changes
+  only when views land. Render culling is per machine and owes nothing to this (the sandbox draws every page today).
 - **Streaming:** add bodies in batches. Rendering LOD is a separate track.
 
 ## 19. Creatures, part 2
