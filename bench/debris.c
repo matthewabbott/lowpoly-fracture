@@ -168,6 +168,11 @@ static void RockPoints( uint64_t* rng, lpVec3 pts[12] ) // a rain rock's hull po
 
 void lpAddDebrisRain( lpWorld* world, int count, float span, uint64_t seed )
 {
+	lpAddDebrisRainAt( world, count, span, 0.0f, 0.0f, seed );
+}
+
+void lpAddDebrisRainAt( lpWorld* world, int count, float span, float cx, float cz, uint64_t seed )
+{
 	uint64_t rng = seed;
 	int side = 1;
 	while ( side * side * 12 < count )
@@ -188,8 +193,8 @@ void lpAddDebrisRain( lpWorld* world, int count, float span, uint64_t seed )
 		part.material = lp_stone;
 		part.color = 0x9a958cu;
 		lpObjectDef def = lpDefaultObjectDef();
-		float x = -0.5f * span + ( (float)( cell % side ) + 0.5f ) * pitch;
-		float z = -0.5f * span + ( (float)( cell / side ) + 0.5f ) * pitch;
+		float x = cx - 0.5f * span + ( (float)( cell % side ) + 0.5f ) * pitch;
+		float z = cz - 0.5f * span + ( (float)( cell / side ) + 0.5f ) * pitch;
 		def.transform.p = (lpPos){ x, 4.0f + 12.0f * ( (float)layer + 0.5f ) / (float)layers, z };
 		def.parts = &part;
 		def.partCount = 1;
@@ -516,9 +521,11 @@ void lpRainToBalls( lpWorld* world )
 	}
 }
 
-int lpAddRestingRocks( lpWorld* world, int count, bool scrap, lpVec3 centre, uint64_t seed )
+int lpAddRestingRocks( lpWorld* world, int count, bool scrap, int scrapAfter, lpVec3 centre, uint64_t seed )
 {
 	uint64_t rng = seed;
+	int rubble = count;
+	count += scrapAfter;
 	const float pitch = 0.5f;
 	int side = 1;
 	while ( side * side < count + count / 2 )
@@ -543,7 +550,8 @@ int lpAddRestingRocks( lpWorld* world, int count, bool scrap, lpVec3 centre, uin
 		for ( int k = 0; k < world->scratchPieces.count && taken == false; ++k )
 		{
 			int body = world->pieces.data[world->scratchPieces.data[k]].body;
-			taken = body >= 0 && world->bodies.data[body].kind != lp_kindRubble; // the rocks laid already are rubble
+			taken = body >= 0 && world->bodies.data[body].kind != lp_kindRubble &&
+					world->bodies.data[body].kind != lp_kindScrap; // the rocks laid already are rubble or scrap
 		}
 		if ( taken )
 		{
@@ -566,7 +574,7 @@ int lpAddRestingRocks( lpWorld* world, int count, bool scrap, lpVec3 centre, uin
 		{
 			continue; // not the body lpCreateObject took: not laid
 		}
-		if ( scrap )
+		if ( scrap || placed >= rubble )
 		{
 			lpConvertToScrap( world, i );
 		}

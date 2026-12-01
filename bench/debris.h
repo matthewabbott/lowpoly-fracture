@@ -28,10 +28,13 @@ void lpPredictLog_End( lpPredictLog* log );
 // in a cloud 4 to 16 m up over a span x span square, thrown outward and spinning, over the caller's ground. Public API
 // only, in index order (deterministic).
 void lpAddDebrisRain( lpWorld* world, int count, float span, uint64_t seed );
+// The same cloud over (x, z) (--rain-over x,z: over the scene, which keeps its own ground, blasts and drivers)
+void lpAddDebrisRainAt( lpWorld* world, int count, float span, float x, float z, uint64_t seed );
 
 // Floor caps (build/review/floor-caps.md), one tier at any count: --rain-balls makes every rain rock a ball (one sphere,
-// lpMakeBall) after the first step, which splits them loose; --rest N[,scrap] lays N rain rocks at rest on a 0.5 m grid about centre, on the scene's ground and clear
-// of its pieces, frozen as rubble (or as standing scrap). Returns how many it laid.
+// lpMakeBall) after the first step, which splits them loose; --rest N[,scrap|,M] lays N rain rocks at rest on a 0.5 m
+// grid about centre, on the scene's ground and clear of its pieces, frozen as rubble (or as standing scrap), then M more
+// as standing scrap on the same grid. Returns how many it laid.
 void lpRainToBalls( lpWorld* world );
-int lpAddRestingRocks( lpWorld* world, int count, bool scrap, lpVec3 centre, uint64_t seed );
+int lpAddRestingRocks( lpWorld* world, int count, bool scrap, int scrapAfter, lpVec3 centre, uint64_t seed );
 double lpPeakMemoryMb( void ); // the process's peak working set (resident set)

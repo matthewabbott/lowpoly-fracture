@@ -130,6 +130,9 @@ static float s_rainSpan = 16.0f;
 static bool s_rainBalls;
 static int s_rest;
 static bool s_restScrap;
+static int s_restScrapAfter; // --rest N,M: M standing scrap after N rubble
+static bool s_rainOver;		 // --rain-over x,z: the rain over the scene, about (x, z)
+static float s_rainX, s_rainZ;
 static int s_caps[5] = { -1, -1, -1, -1, -1 };
 static bool s_checkWelds;
 
@@ -155,7 +158,7 @@ static Result RunOnce( int scene, int workers, int ticks, int period, float frag
 		r.welds = lpWeldCensus_Create( world ); // before the scene, for its own welds
 	}
 	uint64_t loadTicks = lpGetTicks();
-	if ( s_rain > 0 )
+	if ( s_rain > 0 && s_rainOver == false )
 	{
 		lpAddGround( world, 60.0f );
 		lpAddDebrisRain( world, s_rain, s_rainSpan, 7u );
@@ -166,8 +169,13 @@ static Result RunOnce( int scene, int workers, int ticks, int period, float frag
 	}
 	if ( s_rest > 0 )
 	{
-		int laid = lpAddRestingRocks( world, s_rest, s_restScrap, (lpVec3){ 5.0f, 0.0f, 0.0f }, 11u );
-		printf( "rest: %d rocks laid as %s (asked %d)\n", laid, s_restScrap ? "scrap" : "rubble", s_rest );
+		int laid = lpAddRestingRocks( world, s_rest, s_restScrap, s_restScrapAfter, (lpVec3){ 5.0f, 0.0f, 0.0f }, 11u );
+		printf( "rest: %d rocks laid as %s (asked %d%s)\n", laid, s_restScrap ? "scrap" : s_restScrapAfter > 0 ? "rubble, then scrap" : "rubble",
+				s_rest + s_restScrapAfter, s_restScrapAfter > 0 ? " in all" : "" );
+	}
+	if ( s_rain > 0 && s_rainOver )
+	{
+		lpAddDebrisRainAt( world, s_rain, s_rainSpan, s_rainX, s_rainZ, 7u ); // after the rest, so it lies clear of them
 	}
 	if ( s_addHexapod )
 	{
@@ -246,7 +254,7 @@ static Result RunOnce( int scene, int workers, int ticks, int period, float frag
 	{
 		// Commands for this tick: the script's, then the scene's (the bombardment, and the drivers of what no script drives)
 		next = lpScriptPlay( world, &s_script, next );
-		if ( s_rain == 0 )
+		if ( s_rain == 0 || s_rainOver )
 		{
 			lpSceneBombard( world, scene, tick, period );
 			lpSceneDrive( world, scene, tick );
@@ -622,6 +630,13 @@ int main( int argc, char** argv )
 			s_rainSpan = strchr( v, ',' ) != NULL ? (float)atof( strchr( v, ',' ) + 1 ) : s_rainSpan;
 			++i;
 		}
+		else if ( strcmp( a, "--rain-over" ) == 0 )
+		{
+			s_rainOver = true;
+			s_rainX = (float)atof( v );
+			s_rainZ = strchr( v, ',' ) != NULL ? (float)atof( strchr( v, ',' ) + 1 ) : 0.0f;
+			++i;
+		}
 		else if ( strcmp( a, "--rain-balls" ) == 0 )
 		{
 			s_rainBalls = true;
@@ -630,6 +645,7 @@ int main( int argc, char** argv )
 		{
 			s_rest = atoi( v );
 			s_restScrap = strstr( v, "scrap" ) != NULL;
+			s_restScrapAfter = s_restScrap == false && strchr( v, ',' ) != NULL ? atoi( strchr( v, ',' ) + 1 ) : 0;
 			++i;
 		}
 		else if ( strcmp( a, "--caps" ) == 0 )
@@ -671,7 +687,7 @@ int main( int argc, char** argv )
 					"                 [--net-delay ms[,jitter]] [--net-stall tick,ms] [--leave-at tick]\n"
 					"                 [--check-fractures] [--record-fractures path.lpfr] [--check-welds]\n"
 					"                 [--debris-log path] [--predict path [--hexapod x,z]] [--rain N[,span] [--rain-balls]]\n"
-					"                 [--rest N[,scrap]] [--caps full,light,ghosts,rubble,scrap]\n"
+					"                 [--rain-over x,z] [--rest N[,scrap|,M]] [--caps full,light,ghosts,rubble,scrap]\n"
 					"       lpf_bench --replay-fractures path.lpfr [--job k] [--repeat n] [--check-fractures]\n"
 					"       lpf_bench --growth material:x,y,z [--hit radius,energy] [--lineages n] [--generations n] [--workers 1,8] "
 					"[--check-fractures]\n" );
