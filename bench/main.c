@@ -125,6 +125,12 @@ static bool s_addHexapod;
 static lpVec3 s_hexapod;
 static int s_rain;
 static float s_rainSpan = 16.0f;
+// Floor caps (debris.h): --rain-balls, --rest N[,scrap] (laid over the scene), --caps full,light,ghosts,rubble,scrap
+// (the debris budgets; -1 keeps a default)
+static bool s_rainBalls;
+static int s_rest;
+static bool s_restScrap;
+static int s_caps[5] = { -1, -1, -1, -1, -1 };
 static bool s_checkWelds;
 
 static Result RunOnce( int scene, int workers, int ticks, int period, float fragmentScale, int maxDebris )
@@ -136,6 +142,11 @@ static Result RunOnce( int scene, int workers, int ticks, int period, float frag
 	ld.fullFractureJobsPerStep = s_fullJobs >= 0 ? s_fullJobs : ld.fullFractureJobsPerStep;
 	ld.maxStressWork = s_stressWork > 0 ? s_stressWork : ld.maxStressWork;
 	ld.maxStressStructureWork = s_stressStructureWork > 0 ? s_stressStructureWork : ld.maxStressStructureWork;
+	int* caps[5] = { &ld.maxFullDebris, &ld.maxLightDebris, &ld.maxGhosts, &ld.maxRubblePieces, &ld.maxScrapPieces };
+	for ( int k = 0; k < 5; ++k )
+	{
+		*caps[k] = s_caps[k] >= 0 ? s_caps[k] : *caps[k];
+	}
 	lpWorld* world = lpCreateWorld( &ld );
 	Result r = { 0 };
 	r.workers = workers;
@@ -152,6 +163,11 @@ static Result RunOnce( int scene, int workers, int ticks, int period, float frag
 	else
 	{
 		lpBuildScene( world, scene );
+	}
+	if ( s_rest > 0 )
+	{
+		int laid = lpAddRestingRocks( world, s_rest, s_restScrap, (lpVec3){ 5.0f, 0.0f, 0.0f }, 11u );
+		printf( "rest: %d rocks laid as %s (asked %d)\n", laid, s_restScrap ? "scrap" : "rubble", s_rest );
 	}
 	if ( s_addHexapod )
 	{
@@ -242,6 +258,10 @@ static Result RunOnce( int scene, int workers, int ticks, int period, float frag
 		uint64_t t0 = lpGetTicks();
 		lpWorld_Step( world, 1.0f / 60.0f, 4 );
 		total[tick] = lpGetMilliseconds( t0 );
+		if ( tick == 0 && s_rainBalls )
+		{
+			lpRainToBalls( world ); // the rain's rocks are debris once the first step split them loose
+		}
 		lpDebrisLog_Tick( debrisLog, world, tick, (float)total[tick] );
 		lpPredictLog_Tick( predictLog, world, tick );
 		lpStats st = lpWorld_GetStats( world );
@@ -602,6 +622,21 @@ int main( int argc, char** argv )
 			s_rainSpan = strchr( v, ',' ) != NULL ? (float)atof( strchr( v, ',' ) + 1 ) : s_rainSpan;
 			++i;
 		}
+		else if ( strcmp( a, "--rain-balls" ) == 0 )
+		{
+			s_rainBalls = true;
+		}
+		else if ( strcmp( a, "--rest" ) == 0 )
+		{
+			s_rest = atoi( v );
+			s_restScrap = strstr( v, "scrap" ) != NULL;
+			++i;
+		}
+		else if ( strcmp( a, "--caps" ) == 0 )
+		{
+			sscanf( v, "%d,%d,%d,%d,%d", s_caps, s_caps + 1, s_caps + 2, s_caps + 3, s_caps + 4 );
+			++i;
+		}
 		else if ( strcmp( a, "--tick-log" ) == 0 )
 		{
 			s_tickLog = v;
@@ -635,7 +670,8 @@ int main( int argc, char** argv )
 					"                 [--host [127.0.0.1:]port [--peers N] | --join host:port] [--input-delay N] [--inject-desync tick]\n"
 					"                 [--net-delay ms[,jitter]] [--net-stall tick,ms] [--leave-at tick]\n"
 					"                 [--check-fractures] [--record-fractures path.lpfr] [--check-welds]\n"
-					"                 [--debris-log path] [--predict path [--hexapod x,z]] [--rain N[,span]]\n"
+					"                 [--debris-log path] [--predict path [--hexapod x,z]] [--rain N[,span] [--rain-balls]]\n"
+					"                 [--rest N[,scrap]] [--caps full,light,ghosts,rubble,scrap]\n"
 					"       lpf_bench --replay-fractures path.lpfr [--job k] [--repeat n] [--check-fractures]\n"
 					"       lpf_bench --growth material:x,y,z [--hit radius,energy] [--lineages n] [--generations n] [--workers 1,8] "
 					"[--check-fractures]\n" );
@@ -742,6 +778,7 @@ int main( int argc, char** argv )
 			results[0].loadSteps, ticks, results[0].jobsUnderLoad, results[0].piecesLeftWhole, results[0].piecesOutOfReach,
 			results[0].weakened[0], results[0].weakened[1], results[0].weakened[2], results[0].weakened[3] );
 	printf( "deterministic across worker counts: %s\n", deterministic ? "yes" : "NO" );
+	printf( "memory: peak working set %.0f MB\n", lpPeakMemoryMb() );
 
 	// The fracture checks count the same jobs whatever the worker count: the counts (not the timings) must agree
 	bool fracturesAgree = true;

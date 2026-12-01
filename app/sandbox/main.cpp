@@ -88,6 +88,7 @@ struct Options
 	float fragmentScale = 1.0f;
 	int fullJobs = -1; // --full-jobs N: lpWorldDef.fullFractureJobsPerStep (-1: the default)
 	int maxDebris = 400;
+	int rest = 0; // --rest N: N rocks laid at rest over the scene, static (the render cost of resting pieces: floor-caps.md)
 	float renderScale = 1.0f;
 	bool vsync = true;
 	bool hideUi = false;
@@ -303,6 +304,52 @@ void DestroyWorld()
 	}
 }
 
+// --rest N: N stone rocks of the bench's rain (0.2 to 0.45 m, 12-point hulls) on a 0.5 m grid about (5, 0, 0), anchored
+// and static: drawn as N resting pieces are, one body each, and nothing to simulate
+void AddRestingRocks( lpWorld* world, int count )
+{
+	uint64_t rng = 11u;
+	auto unit = [&rng]() {
+		rng = rng * 6364136223846793005ull + 1442695040888963407ull;
+		uint32_t x = (uint32_t)( ( ( rng >> 18u ) ^ rng ) >> 27u ), rot = (uint32_t)( rng >> 59u );
+		return (float)( ( ( x >> rot ) | ( x << ( ( 0u - rot ) & 31u ) ) ) >> 8 ) * ( 1.0f / 16777216.0f );
+	};
+	int side = 1;
+	while ( side * side < count )
+	{
+		++side;
+	}
+	for ( int n = 0; n < count; ++n )
+	{
+		lpVec3 pts[12];
+		float size = 0.1f + 0.125f * unit(), low = 0.0f;
+		for ( int i = 0; i < 12; ++i )
+		{
+			float r[4];
+			for ( int k = 0; k < 4; ++k )
+			{
+				r[k] = unit();
+			}
+			lpVec3 d = lpNormalize( lpVec3{ r[0] - 0.5f, r[1] - 0.5f, r[2] - 0.5f } );
+			pts[i] = lpMulSV( size * ( 0.8f + 0.4f * r[3] ), d );
+			low = pts[i].y < low ? pts[i].y : low;
+		}
+		lpPartDef part = lpDefaultPartDef();
+		part.points = pts;
+		part.pointCount = 12;
+		part.material = lp_stone;
+		part.color = 0x9a958cu;
+		part.anchored = true;
+		lpObjectDef def = lpDefaultObjectDef();
+		def.transform.p = lpPos{ 5.0f + 0.5f * ( (float)( n % side ) - 0.5f * (float)( side - 1 ) ), 0.001f - low,
+								 0.5f * ( (float)( n / side ) - 0.5f * (float)( side - 1 ) ) };
+		def.isStatic = true;
+		def.parts = &part;
+		def.partCount = 1;
+		lpCreateObject( world, &def );
+	}
+}
+
 void LoadScene( int scene )
 {
 	DestroyWorld();
@@ -314,6 +361,7 @@ void LoadScene( int scene )
 	ld.debugLog = getenv( "LPF_DEBUG" ) != nullptr;
 	app.world = lpCreateWorld( &ld );
 	lpBuildScene( app.world, scene );
+	AddRestingRocks( app.world, app.opt.rest );
 
 	app.opt.scene = scene;
 	app.tick = 0;
@@ -2124,6 +2172,8 @@ int main( int argc, char** argv )
 			o.fullJobs = atoi( v );
 		else if ( strcmp( a, "--max-debris" ) == 0 )
 			o.maxDebris = atoi( v );
+		else if ( strcmp( a, "--rest" ) == 0 )
+			o.rest = atoi( v );
 		else if ( strcmp( a, "--render-scale" ) == 0 )
 			o.renderScale = (float)atof( v );
 		else if ( strcmp( a, "--vsync" ) == 0 )
@@ -2170,7 +2220,7 @@ int main( int argc, char** argv )
 			printf( "usage: sandbox [--scene walls|house|town|tower|pile|lumber|ruins|yard|keep|track|mech] [--workers N] [--frames N] [--screenshot out.png]\n"
 					"               [--screenshot-at f1,f2,...] [--dump tick:path.json]\n"
 					"               [--script file] [--record file] [--hash-log file] [--bombard period] [--fragment-scale F] [--full-jobs N]\n"
-					"               [--max-debris N] [--render-scale F] [--vsync 0|1] [--camera x,y,z,yawDeg,pitchDeg] [--hide-ui] [--follow]\n"
+					"               [--max-debris N] [--rest N] [--render-scale F] [--vsync 0|1] [--camera x,y,z,yawDeg,pitchDeg] [--hide-ui] [--follow]\n"
 					"               [--input-delay ticks] [--host [127.0.0.1:]port [--peers N] | --join host:port]\n"
 					"               [--control port [--paused] [--allow-input]] [--background] [--window x,y] [--width W] [--height H]\n" );
 			return 1;

@@ -152,6 +152,20 @@ static float RainUnit( uint64_t* s ) // PCG32 (XSH RR), kept as the lab drew its
 	return (float)( ( ( x >> rot ) | ( x << ( ( -rot ) & 31u ) ) ) >> 8 ) * ( 1.0f / 16777216.0f );
 }
 
+static void RockPoints( uint64_t* rng, lpVec3 pts[12] ) // a rain rock's hull points, the draws in the lab's order
+{
+	float size = 0.1f + 0.125f * RainUnit( rng ), r[4];
+	for ( int i = 0; i < 12; ++i )
+	{
+		for ( int k = 0; k < 4; ++k )
+		{
+			r[k] = RainUnit( rng ); // in order: a direction's x, y, z, then its length
+		}
+		lpVec3 d = lpNormalize( (lpVec3){ r[0] - 0.5f, r[1] - 0.5f, r[2] - 0.5f } );
+		pts[i] = lpMulSV( size * ( 0.8f + 0.4f * r[3] ), d );
+	}
+}
+
 void lpAddDebrisRain( lpWorld* world, int count, float span, uint64_t seed )
 {
 	uint64_t rng = seed;
@@ -166,16 +180,8 @@ void lpAddDebrisRain( lpWorld* world, int count, float span, uint64_t seed )
 	{
 		int layer = n / ( side * side ), cell = n % ( side * side );
 		lpVec3 pts[12];
-		float size = 0.1f + 0.125f * RainUnit( &rng ), r[6];
-		for ( int i = 0; i < 12; ++i )
-		{
-			for ( int k = 0; k < 4; ++k )
-			{
-				r[k] = RainUnit( &rng ); // in order: a direction's x, y, z, then its length
-			}
-			lpVec3 d = lpNormalize( (lpVec3){ r[0] - 0.5f, r[1] - 0.5f, r[2] - 0.5f } );
-			pts[i] = lpMulSV( size * ( 0.8f + 0.4f * r[3] ), d );
-		}
+		float r[6];
+		RockPoints( &rng, pts );
 		lpPartDef part = lpDefaultPartDef();
 		part.points = pts;
 		part.pointCount = 12;
@@ -496,3 +502,108 @@ void lpPredictLog_End( lpPredictLog* log )
 		free( owned[i] );
 	}
 }
+
+// ---- floor caps (build/review/floor-caps.md): debris of one tier at any count ----
+
+void lpRainToBalls( lpWorld* world )
+{
+	for ( int i = 0; i < world->bodies.count; ++i )
+	{
+		if ( world->bodies.data[i].alive && world->bodies.data[i].kind == lp_kindDebris )
+		{
+			lpMakeBall( world, i );
+		}
+	}
+}
+
+int lpAddRestingRocks( lpWorld* world, int count, bool scrap, lpVec3 centre, uint64_t seed )
+{
+	uint64_t rng = seed;
+	const float pitch = 0.5f;
+	int side = 1;
+	while ( side * side < count + count / 2 )
+	{
+		++side; // room for the cells a scene's own pieces fill
+	}
+	int placed = 0;
+	for ( int cell = 0; cell < side * side && placed < count; ++cell )
+	{
+		float x = centre.x + pitch * ( (float)( cell % side ) - 0.5f * (float)( side - 1 ) );
+		float z = centre.z + pitch * ( (float)( cell / side ) - 0.5f * (float)( side - 1 ) );
+		lpVec3 pts[12];
+		RockPoints( &rng, pts );
+		float low = 0.0f;
+		for ( int i = 0; i < 12; ++i )
+		{
+			low = pts[i].y < low ? pts[i].y : low;
+		}
+		lpAABB box = { { x - 0.3f, 0.02f, z - 0.3f }, { x + 0.3f, 0.6f, z + 0.3f } };
+		lpQueryPieces( world, box );
+		bool taken = false;
+		for ( int k = 0; k < world->scratchPieces.count && taken == false; ++k )
+		{
+			int body = world->pieces.data[world->scratchPieces.data[k]].body;
+			taken = body >= 0 && world->bodies.data[body].kind != lp_kindRubble; // the rocks laid already are rubble
+		}
+		if ( taken )
+		{
+			continue;
+		}
+		lpPartDef part = lpDefaultPartDef();
+		part.points = pts;
+		part.pointCount = 12;
+		part.material = lp_stone;
+		part.color = 0x9a958cu;
+		lpObjectDef def = lpDefaultObjectDef();
+		def.transform.p = (lpPos){ x, 0.001f - low, z };
+		def.isStatic = false;
+		def.parts = &part;
+		def.partCount = 1;
+		int i = world->freeBody != -1 ? world->freeBody : world->bodies.count; // the body lpCreateObject takes
+		lpCreateObject( world, &def );
+		lpBody* b = world->bodies.data + i;
+		if ( b->alive == false || b->kind != lp_kindDebris || b->pieces.count != 1 )
+		{
+			continue; // not the body lpCreateObject took: not laid
+		}
+		if ( scrap )
+		{
+			lpConvertToScrap( world, i );
+		}
+		else
+		{
+			b->kind = lp_kindRubble; // as lpFreezeBody (debris.c) freezes a resting body
+			b->freezePending = false;
+			b->frozenOnLink = false;
+			b->restTick = world->tick + 1;
+			lpPhys_SetDynamic( world->phys, b->id, false );
+			lpHashMark( world, i );
+		}
+		placed += 1;
+	}
+	return placed;
+}
+
+#if defined( _WIN32 )
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <psapi.h>
+double lpPeakMemoryMb( void )
+{
+	PROCESS_MEMORY_COUNTERS pmc;
+	return GetProcessMemoryInfo( GetCurrentProcess(), &pmc, sizeof( pmc ) ) ? (double)pmc.PeakWorkingSetSize / 1048576.0 : 0.0;
+}
+#else
+#include <sys/resource.h>
+double lpPeakMemoryMb( void )
+{
+	struct rusage u;
+	getrusage( RUSAGE_SELF, &u );
+#if defined( __APPLE__ )
+	return (double)u.ru_maxrss / 1048576.0; // bytes
+#else
+	return (double)u.ru_maxrss / 1024.0; // kilobytes
+#endif
+}
+#endif
