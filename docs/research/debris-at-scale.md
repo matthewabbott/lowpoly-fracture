@@ -166,38 +166,11 @@ size, ms a tick:
 
 ## 3. The asks of milestones 12, 13 and 15
 
-Each line is a requirement in the roadmap's terms; those not already there are added to its sections.
-
-**Milestone 12, the core:**
-- Spheres are a first-class body shape: collision by the sphere, mass, inertia and the drawn shape from the exact
-  cell, so switching shape is lossless; rolling resistance with it.
-- The per-pair mass ratio is data beside the collision classes: a pair may treat one side as infinitely heavy (light
-  debris against a car or walker), and a body that only receives joins no unit of the body that pushes it.
-- A set of bodies smaller than its unit can be stepped with the bodies touching it held as kinematic boundaries at
-  their confirmed motion (the bubble under a collapse is the avatar, not its 240-330-body unit).
-- Sleep and freeze are the core's own rules from state: full debris freezes by drift, a large slow body sleeps by its
-  speed, not its angular speed times its extent; sleeping bodies stay colliders.
-- Box3D's 2026 collision savings carry over (contact recycling, the inscribed-sphere cull of SAT), or the twin loses
-  its 2.5 times.
-- Measured before the image format is fixed: stacking and settling with no pair-wise persistent state under substeps;
-  if they hold, a unit's image is its bodies.
-
-**Milestone 13, the GPU:**
-- Bodies are kept sorted by cell (a dense grid, a stable multi-pass radix sort by (cell, key)); kernels gather, and
-  avoid shared-memory atomics and scattered reads (the 780 Ti: 6.5 times, 1/14 the atomic rate).
-- Every submission stays far under Windows' 2 s TDR on the floor (0.3 s worked): catch-up and re-steps never batch
-  many ticks into one.
-- Few, fat dispatches: Kepler's ~40 µs floor a kernel makes m7's ~220 dispatches a tick cost about 9 ms before any
-  work, so colours are fused or capped and the overflow is averaged.
-- Lists in canonical order: contacts radix-sorted by integer keys after the narrow phase, rows reserved in a fixed
-  order, per-body sums gathered in contact order.
-- Poses stay on the device; the CPU reads back a count-capped list of events (hits on avatars, vehicles, rigs).
-- The sphere tier's kernel comes first: 300k two-way spheres under 16.7 ms on the 780 Ti (the toy: 12.0 ms).
-
-**Milestone 15, the bubble:**
-- Hits from light debris and balls reach an avatar, vehicle or rig as events, never as bodies in its bubble.
-- Measured on the overpass rung beside a mech at 4 and 12 ticks: the bubble's bodies, crossings and re-step cost
-  (today 240-330 bodies, 66-81% of ticks crossed, 0.8-3.4 times the awake work), the count cap set from them.
+They are requirements in the roadmap, in each of those milestones' sections ("From debris at scale"), with their
+reasons in §1 and §2 here. In short: spheres and per-pair mass ratios as data, part of a unit stepped against
+kinematic boundaries, sleep and freeze as the core's own rules (12); bodies sorted by cell, short submissions, few
+dispatches, canonical lists, events read back, the sphere kernel first (13); debris hits as events, and the overpass
+rung beside a mech as the bubble's demolition test (15).
 
 ## 4. Weighed and set aside
 

@@ -265,7 +265,7 @@ And from milestone 8 (the lag verdict and the simplicity pass), for a backend th
 - collision filtering and cast filters are data (collision classes, bodies to skip), not callbacks into the core;
 - the seam gains a backend switch per world (today `phys_box3d.c` defines every `lpPhys_` symbol).
 
-And from debris at scale ([research/debris-at-scale.md](research/debris-at-scale.md) §3):
+And from debris at scale ([research/debris-at-scale.md](research/debris-at-scale.md)):
 - spheres are a first-class body shape: collision by the sphere, mass, inertia and the drawn shape from the exact
   cell, so switching shape is lossless; rolling resistance with it;
 - the per-pair mass ratio is data beside the collision classes: a pair may treat one side as infinitely heavy (light
@@ -289,7 +289,7 @@ handshake with the twin as the fallback, and the GPU or the twin chosen per tick
 bits). Box3D and its patches are deleted at the end if the gate passes, there and on a Pascal-class card and an AMD GPU
 (multiplayer-research.md §4); until then, Box3D stays.
 
-From debris at scale ([research/debris-at-scale.md](research/debris-at-scale.md) §3; the 780 Ti measured):
+From debris at scale ([research/debris-at-scale.md](research/debris-at-scale.md); the 780 Ti measured):
 - bodies are kept sorted by cell (a dense grid, a stable multi-pass radix sort by cell and key); kernels gather and
   avoid shared-memory atomics and scattered reads;
 - every submission stays far under Windows' 2 s TDR on the floor: catch-up and re-steps never batch many ticks;
@@ -321,7 +321,7 @@ unit plus every unit whose swept bounds over d ticks reach it, structures under 
 a fallback), reconciliation by unit hash, and how often and how far corrections move the view at 4, 8 and 12 ticks of
 delay. The owner's feel tests: a walked mech at 100 ms of unpredicted delay "doesn't feel too bad" (2026-10-01); co-op
 at 12 ticks without prediction (`coop.py launch --delay 12 --running --allow-input`) is the baseline the bubble must
-beat. From debris at scale ([research/debris-at-scale.md](research/debris-at-scale.md) §3):
+beat. From debris at scale ([research/debris-at-scale.md](research/debris-at-scale.md)):
 - hits from light debris and balls reach an avatar, vehicle or rig as events, never as bodies in its bubble;
 - the overpass rung beside a mech is the bubble's demolition test: bodies, crossings and re-step cost at 4 and 12
   ticks, the count cap set from them.
