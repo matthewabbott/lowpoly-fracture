@@ -1174,6 +1174,29 @@ int lpPhys_GetBodyContacts( lpPhys* p, lpPhysBody body, const lpPhysContact** co
 	return p->contacts.count;
 }
 
+bool lpPhys_IsTouching( lpPhys* p, lpPhysBody body )
+{
+	// Box3D lists touching contacts only: the first, if it is one of a piece's with points, answers; else the full search
+	b3BodyId id = lpB3Body( body );
+	b3ContactData first;
+	if ( b3Body_GetContactCapacity( id ) == 0 || b3Body_GetContactData( id, &first, 1 ) == 0 )
+	{
+		return false;
+	}
+	bool mineA = B3_ID_EQUALS( b3Shape_GetBody( first.shapeIdA ), id );
+	int points = 0;
+	for ( int mi = 0; mi < first.manifoldCount; ++mi )
+	{
+		points += first.manifolds[mi].pointCount;
+	}
+	if ( lpShapeIndex( mineA ? first.shapeIdA : first.shapeIdB ) >= 0 && points > 0 )
+	{
+		return true;
+	}
+	const lpPhysContact* contacts;
+	return lpPhys_GetBodyContacts( p, body, &contacts ) > 0;
+}
+
 static int lpCompareHits( const void* a, const void* b )
 {
 	const lpHitRecord* rx = a;

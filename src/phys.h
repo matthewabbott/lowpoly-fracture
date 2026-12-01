@@ -287,6 +287,8 @@ typedef struct lpPhysContact
 // A body's contact points, sorted by (piece, other); within a contact, the engine's point order (a second backend
 // orders its own points, so it agrees with this one within tolerances, not bit for bit)
 int lpPhys_GetBodyContacts( lpPhys* p, lpPhysBody body, const lpPhysContact** contacts );
+// Whether lpPhys_GetBodyContacts would find any, without gathering and sorting them
+bool lpPhys_IsTouching( lpPhys* p, lpPhysBody body );
 
 // A contact that began at hitSpeed or faster in the last step
 typedef struct lpPhysHit

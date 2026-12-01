@@ -315,8 +315,11 @@ void lpSettleBalls( lpWorld* w )
 		}
 		const lpPhysContact* contacts;
 		bool slow = lpLength( lpPhys_GetLinearVelocity( w->phys, b->id ) ) < LP_BALL_SETTLE_SPEED;
-		int count = slow ? lpPhys_GetBodyContacts( w->phys, b->id, &contacts ) : 0;
-		bool held = count > 0 && settling >= LP_MAX_SETTLING_HULLS;
+		// past the cap a slow ball only asks whether it touches anything (held), not where: in a heap nearly every ball
+		// is slow and touching for as long as the settled hulls take to freeze
+		bool full = settling >= LP_MAX_SETTLING_HULLS;
+		int count = slow && full == false ? lpPhys_GetBodyContacts( w->phys, b->id, &contacts ) : 0;
+		bool held = slow && full && lpPhys_IsTouching( w->phys, b->id );
 		if ( count > 0 && held == false && lpHullDepth( w, b, contacts, count ) <= LP_BALL_SETTLE_DEPTH )
 		{
 			// its own hull, at the same position, velocity and spin: it tumbles or scrapes to a stop
