@@ -477,7 +477,9 @@ Candidates logged so far:
   bodies resume in one pass) and waits for milestone 12's per-unit rates. Proposed defaults, the owner's to change: a
   hearing radius counts as seeing; unseen falling debris may be settled where it would land; at most 0.1 s frozen at a
   fast turn's edge; only loose debris pauses, never structures, charges, vehicles or rigs. Determinism rule 7 changes
-  only when views land. Render culling is per machine and owes nothing to this (the sandbox draws every page today).
+  only when views land. The floor's caps bite (floor caps, below: the full and light caps are always over under the
+  town's load), so views feed the caps on Box3D once the floor's fixes are in; pausing still waits. Render culling is
+  per machine and owes nothing to this (the sandbox draws every page today).
 - **Streaming:** add bodies in batches. Rendering LOD is a separate track.
 
 ## 19. Creatures, part 2
@@ -565,6 +567,17 @@ offer for them and what milestone 13's kernels look like.
 
 **Done** (2026-11-30): the record is [research/debris-at-scale.md](research/debris-at-scale.md); its asks are in
 milestones 12, 13 and 15, its questions for the owner in its §5.
+
+**Floor caps** (2026-12-01, the floor machine at 4 workers with the town's load and the render counted; the study in
+the graveyard, research/2026-12-01-floor-caps): it carries about 8,000 moving balls (a dense heap 7,000), 20,000
+resting rubble and 10,000 scrap at 60 Hz; on 1 worker each halves. Balls cost no less than hulls there: they pack,
+touch more and sleep later. Past Box3D's solver the limits are ours: the freeze pass rescans its whole queue for 64
+freezes a step (6-14 ms at 20,000 moving, serial); the budget, tracking and ghost passes walk every body, and under
+the town's load the full and light caps are always over, so every non-structure body is ranked every step; the
+sandbox uploads every transform every frame and culls nothing (0.15 ms of CPU per 1,000 pieces; the 780 Ti itself
+idles). Next: the freeze pass stops when the step's freezes are spent, per-tier lists replace the whole-array walks,
+the sandbox uploads only what moved and culls to the view; then the caps are set from a remeasure, one default for
+every machine.
 
 ### Time dilation: big scenes slow down instead of stuttering
 
