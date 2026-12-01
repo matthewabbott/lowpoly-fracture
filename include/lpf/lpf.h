@@ -163,7 +163,7 @@ typedef struct lpWorldDef
 	// is the same either way. 0: always under load; maxFractureJobsPerStep or more: never. Machines that play together
 	// must agree on it.
 	int fullFractureJobsPerStep;
-	int maxFreezesPerStep;		// debris frozen into rubble per step (body type changes are costly)
+	int maxFreezesPerStep;		// debris frozen into rubble per step (256); the other candidates wait
 	int maxGhostCastsPerStep;	// landing ray casts per step
 	float wakeSpeed;			// approach speed at which a hit wakes frozen rubble, m/s
 	int maxDepth;		   // refracture depth limit per piece lineage

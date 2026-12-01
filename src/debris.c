@@ -1135,10 +1135,17 @@ void lpFreezeOrKill( lpWorld* w )
 
 	// Freeze sleepers that are old enough. Fresh debris wedged in its hole can fall asleep before anything pushed
 	// it out; freezing it at once would glue it back into the wall.
+	// Once the step's freezes are spent the rest wait, unexamined, in their order: a backlog (a heap landing at once) is
+	// not walked, with its contacts, every step
 	int kept = 0;
 	for ( int i = 0; i < w->freezeCandidates.count; ++i )
 	{
 		int bodyIndex = w->freezeCandidates.data[i];
+		if ( w->freezesThisStep >= w->def.maxFreezesPerStep )
+		{
+			w->freezeCandidates.data[kept++] = bodyIndex;
+			continue;
+		}
 		lpBody* b = w->bodies.data + bodyIndex;
 		if ( b->alive == false || b->kind != lp_kindDebris || b->freezePending == false )
 		{

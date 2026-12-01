@@ -235,7 +235,7 @@ lpWorldDef lpDefaultWorldDef( void )
 	def.maxLinks = 4096;
 	def.maxFractureJobsPerStep = 48;
 	def.fullFractureJobsPerStep = 16;
-	def.maxFreezesPerStep = 64;
+	def.maxFreezesPerStep = 256;
 	def.maxGhostCastsPerStep = 2048;
 	def.maxWheelCastsPerStep = 1024;
 	def.maxFootCastsPerStep = 256;

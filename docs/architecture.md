@@ -60,7 +60,9 @@ machines in lockstep can check each other every tick and name what differs.
   `lpBody.restTick`, hashed). Box3D's sleep test also counts the step's position correction, which a stone pinched
   under a heavy body carries every step while it stays put (0.1 to 1.2 m/s against under 1 mm/s), so one such stone
   kept a fallen deck's island of 177 bodies awake for good. A still candidate that touches a heavier awake debris body
-  waits for that one to freeze first: a static stone inside a moving deck would shove it.
+  waits for that one to freeze first: a static stone inside a moving deck would shove it. At most
+  `maxFreezesPerStep` (256) freeze a step; once they are spent the other candidates wait, unexamined, in their order
+  (a heap landing at once is not walked, with its contacts, every step).
 - The blower (`blow.c`; `lpWorld_Blow`, `lp_commandBlow`, the sandbox's leaf blower, a script's `blow` line): air
   in a cone moves loose things and breaks nothing. Its strength is a gameplay number: real air never beats a
   stone's friction, so the air's effective density is set by `moveMass`, the heaviest stone cube that the air at the
