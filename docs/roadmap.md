@@ -595,6 +595,18 @@ laws of glass, stone, concrete, wood and metal) rather than uniform. Questions: 
 today; how a pattern's sites produce a chosen distribution; what each step finer costs in jobs, bodies (balls), the
 bubble and the floor.
 
+Done 2026-12-01 (the study, its numbers and the prototype's patch in the graveyard, research/2026-12-01-frag-sizes).
+Broken rock and concrete go as mass^-τ with τ 1.6–2.0, glass panes τ 1.5–1.6, finer near the impact. Ours: brick and
+glass are already near it; stone, plaster and wood break to one size (loose stone 18–29 cm, no gradient), because the
+site draws' spacing (0.7 × fragmentSize) holds at every distance and the break radius holds two or three cells. The
+way found: a cascade after the job, each loose cell split in two by one exact plane (`lpXChipCell`) with a chance per
+split, down to a floor that grows with distance from the impact, a count of splits per job: stone τ 3.35 → 1.91 at
+1x (1.76 at 4x), 0 violations, the same at 1 and 4 workers. It costs physics, not fracture: town +0.13 ms, siege
+5.3 → 7.9 ms average and its worst step doubled (11.9 → 24.3 ms; spark2, 4 workers); from 2x the caps delete what it
+makes. Next: 1x for stone, concrete and glass, on by default once debris-ship's balls and the floor fixes land, with
+a count of splits per step (scaled by the awake bodies) so the worst step stays near the base, measured on the floor
+machine; 2x waits for milestone 12; plaster and wood after.
+
 ### Adaptive locomotion: generated and learned gaits for damaged bodies
 
 Informs the creatures milestone that follows the physics-core swap and the character controller (bipeds, organic
