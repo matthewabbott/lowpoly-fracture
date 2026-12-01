@@ -1,12 +1,12 @@
 # Test-box mode for a Windows test machine (tools/remote.py quiet HOST): Windows PowerShell 5.1, run elevated over
 # ssh as the logged-on desktop user. Nothing it does outlives a restart:
 #   class A, runtime only: services stopped (their start type untouched), tray apps ended (they come back at the next
-#     logon, or with -Mode undo), the display put to sleep from a task in the desktop session (any input wakes it);
+#     logon, or with -Mode undo);
 #   class B, persisted settings: each original value is saved to C:\lpf\quiet\revert.json BEFORE it is changed, and a
 #     one-shot SYSTEM task triggered at startup (lpf-quiet-restore) puts every saved value back, then deletes itself,
 #     the manifest and the runtime state. -Mode undo runs the same restore now.
-# Modes: apply (idempotent), status, undo, restore (the startup task's action). -Items services,apps,display,wu: only
-# those (apply and undo; services, apps and display undo together). -Json: status as JSON.
+# Modes: apply (idempotent), status, undo, restore (the startup task's action). -Items services,apps,wu: only those
+# (apply and undo; services and apps undo together). -Json: status as JSON. The display is never touched.
 # -Test: the class B machinery on stand-in values under HKLM:\SOFTWARE\lpf-quiet-test, with its own directory and
 # startup task, so the save, the startup task and the restore can be tried without touching the real settings.
 param([string]$Mode = 'status', [string]$Items = '', [switch]$Json, [switch]$Test)
@@ -55,9 +55,9 @@ function Get-BItems {
   )
 }
 
-# Without -Items: services, display, wu. Tray apps only when asked for (-Items apps): measured, they cost too little
+# Without -Items: services, wu. Tray apps only when asked for (-Items apps): measured, they cost too little
 # to matter (about 9 CPU s in 10 h together) and ending them changes the desktop for whoever sits at it.
-$DefaultItems = @('services', 'display', 'wu')
+$DefaultItems = @('services', 'wu')
 function Want([string]$item) {
   if (-not $Items) { return $DefaultItems -contains $item }
   return (($Items -split ',') -contains $item)
@@ -81,7 +81,7 @@ function Task-Exists([string]$name) { return [bool](Get-ScheduledTask -TaskName 
 
 function Desktop-User { return (Get-CimInstance Win32_ComputerSystem).UserName }
 
-# A command run in the desktop user's session (the display, starting tray apps again): a one-shot /IT task.
+# A command run in the desktop user's session (starting tray apps again): a one-shot /IT task.
 function Run-InSession([string]$cmdFile, [int]$wait = 30) {
   $user = Desktop-User
   if (-not $user) { throw 'nobody is logged on to the desktop' }
@@ -94,59 +94,6 @@ function Run-InSession([string]$cmdFile, [int]$wait = 30) {
   while (-not (Test-Path $done) -and $t -lt $wait) { Start-Sleep 1; $t++ }
   schtasks /Delete /F /TN $SessionTask | Out-Null
   return (Test-Path $done)
-}
-
-$DisplayPs = @'
-Add-Type -Namespace LpfQ -Name U -MemberDefinition @"
-[DllImport("user32.dll")] public static extern System.IntPtr PostMessage(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);
-[DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, System.UIntPtr e);
-"@
-if ($args[0] -eq 'off') { Start-Sleep 1; [LpfQ.U]::PostMessage([IntPtr]0xFFFF, 0x0112, [IntPtr]0xF170, [IntPtr]2) | Out-Null }
-else { [LpfQ.U]::mouse_event(1, 0, 0, 0, [UIntPtr]::Zero) }
-'@
-
-function Set-Display([string]$state) {
-  $ps1 = Join-Path $Dir 'display.ps1'
-  Set-Content -Encoding ASCII $ps1 $DisplayPs
-  $cmd = Join-Path $Dir 'display.cmd'
-  Set-Content -Encoding ASCII $cmd ("@powershell -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$ps1`" $state`r`n" +
-    "@echo done > `"$cmd.done`"")
-  return (Run-InSession $cmd)
-}
-
-# Whether the display is asleep, as Windows tracks it for the console (GUID_CONSOLE_DISPLAY_STATE: 0 off, 1 on,
-# 2 dimmed), read in the desktop session: registering for the notification delivers the current value at once.
-$DisplayStatePs = @'
-Add-Type -ReferencedAssemblies System.Windows.Forms -TypeDefinition @"
-using System; using System.Runtime.InteropServices; using System.Windows.Forms;
-public class LpfDisplayState : NativeWindow {
-  [DllImport("user32.dll")] static extern IntPtr RegisterPowerSettingNotification(IntPtr h, ref Guid g, int flags);
-  [StructLayout(LayoutKind.Sequential, Pack = 4)] struct PBS { public Guid g; public int len; public int data; }
-  public int State = -1;
-  public LpfDisplayState() { CreateHandle(new CreateParams()); Guid g = new Guid("6FE69556-704A-47A0-8F24-C28D936FDA47"); RegisterPowerSettingNotification(Handle, ref g, 0); }
-  protected override void WndProc(ref Message m) {
-    if (m.Msg == 0x218 && (int)m.WParam == 0x8013) { PBS p = (PBS)Marshal.PtrToStructure(m.LParam, typeof(PBS)); State = p.data; }
-    base.WndProc(ref m);
-  }
-}
-"@
-$w = New-Object LpfDisplayState
-$t = 0; while ($w.State -lt 0 -and $t -lt 50) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100; $t++ }
-$names = @{ 0 = 'off'; 1 = 'on'; 2 = 'dimmed'; -1 = 'unknown' }
-Set-Content $args[0] $names[$w.State]
-'@
-
-function Display-State {
-  if (-not (Desktop-User)) { return 'no desktop session' }
-  $ps1 = Join-Path $Dir 'dstate.ps1'
-  $txt = Join-Path $Dir 'dstate.txt'
-  Set-Content -Encoding ASCII $ps1 $DisplayStatePs
-  Remove-Item -ErrorAction SilentlyContinue $txt
-  $cmd = Join-Path $Dir 'dstate.cmd'
-  Set-Content -Encoding ASCII $cmd ("@powershell -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$ps1`" `"$txt`"`r`n" +
-    "@echo done > `"$cmd.done`"")
-  if ((Run-InSession $cmd) -and (Test-Path $txt)) { return (Get-Content $txt).Trim() }
-  return 'unknown'
 }
 
 # --- class B: the manifest and the startup task ---------------------------------------------------------------------
@@ -217,8 +164,8 @@ function Apply-A {
   $rt = Read-JsonFile $Runtime
   $boot = Boot-Time
   if ($rt -and $rt.boot -ne $boot) { $rt = $null }   # left from before a restart: nothing of it applies any more
-  $stopped = @(); $apps = @(); $display = $null
-  if ($rt) { $stopped = @($rt.services); $apps = @($rt.apps); $display = $rt.display }
+  $stopped = @(); $apps = @()
+  if ($rt) { $stopped = @($rt.services); $apps = @($rt.apps) }
   if (Want 'services') {
     foreach ($n in $QuietServices) {
       $s = Get-Service $n -ErrorAction SilentlyContinue
@@ -244,13 +191,7 @@ function Apply-A {
   if ($rt -and $rt.items -and $rt.items -ne $asked) { $asked = (@($rt.items -split ',') + @($asked -split ',') | Sort-Object -Unique) -join ',' }
   $set = @($asked -split ',')
   if (($set -contains 'all') -or -not ($DefaultItems | Where-Object { $set -notcontains $_ })) { $asked = 'all' }
-  Write-JsonFile $Runtime ([pscustomobject]@{ boot = $boot; applied = (Get-Date).ToString('s'); items = $asked; services = $stopped; apps = $apps; display = $display })
-  if (Want 'display') {
-    $ok = Set-Display 'off'
-    $rt2 = Read-JsonFile $Runtime
-    $rt2.display = if ($ok) { (Get-Date).ToString('s') } else { 'failed' }
-    Write-JsonFile $Runtime $rt2
-  }
+  Write-JsonFile $Runtime ([pscustomobject]@{ boot = $boot; applied = (Get-Date).ToString('s'); items = $asked; services = $stopped; apps = $apps })
 }
 
 function Undo-A {
@@ -268,7 +209,6 @@ function Undo-A {
       $lines += "start `"`" $($a.commandLine)"
       $log += "started $($a.name): $($a.commandLine)"
     }
-    if ($rt.display) { $lines += "@powershell -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$Dir\display.ps1`" on"; $log += 'display woken' }
     if ($lines.Count -gt 0) {
       $cmd = Join-Path $Dir 'undo.cmd'
       Set-Content -Encoding ASCII $cmd ((@('@echo off') + $lines + @("echo done > `"$cmd.done`"")) -join "`r`n")
@@ -305,7 +245,6 @@ function Status {
     quiet = $quiet; appliedAt = $(if ($live) { $rt.applied } else { $null }); boot = $boot
     servicesStoppedByQuiet = $(if ($live) { @($rt.services) } else { @() }); services = $svc
     appsEndedByQuiet = $(if ($live) { @($rt.apps | ForEach-Object { $_.name }) } else { @() }); appsRunning = $apps
-    display = (Display-State); displayOffAt = $(if ($live) { $rt.display } else { $null })
     classB = $reg; manifest = $(if ($man) { @($man.registry) } else { @() }); restoreTask = $task
     updateRebootPending = $pending; desktopUser = (Desktop-User)
     processes = @(Get-Process).Count; runningServices = @(Get-Service | Where-Object Status -eq 'Running').Count
@@ -322,9 +261,9 @@ switch ($Mode) {
     $s = Status
   }
   'undo' {
-    # -Items: undo only these (services, apps and display go back together; wu is the class B items)
+    # -Items: undo only these (services and apps go back together; wu is the class B items)
     $a = @(); $b = @()
-    if (-not $Items -or (Want 'services') -or (Want 'apps') -or (Want 'display')) { $a = Undo-A }
+    if (-not $Items -or (Want 'services') -or (Want 'apps')) { $a = Undo-A }
     if (Want 'wu') { $b = Restore-B }
     $a + $b | ForEach-Object { "undo: $_" }
     $s = Status

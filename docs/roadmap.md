@@ -592,7 +592,7 @@ held, slow and touching, and drain 256 a freeze cycle: 0.57 / 3.44 / 12.2 ms a s
 (the Spark, 1 worker). The lever: more hulls settling at once, or held balls freezing as balls.
 Remeasured together at c175ec4 (4 workers, rain landing): 3,000 balls fit (20,000 rubble + 8,000 scrap: 14.7 ms with
 the render; 30,000 + 10,000: 16.66); 4,000 give 17.1 / 20.1, on a render measured before the upload skip. The caps
-stay 4,000 / 20,000 / 8,000 until the render with the upload skip is remeasured on the floor machine at a logon.
+stay 4,000 / 20,000 / 8,000 until the render with the upload skip is remeasured on the floor machine.
 
 ### Time dilation: big scenes slow down instead of stuttering
 

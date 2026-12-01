@@ -15,12 +15,17 @@ build/remote/<host>/<commit>/.
   python3 tools/remote.py shot potato-pc [-c REV] [--scene town] [--frames 120] [-- sandbox args]
                                                       # -> build/remote/<host>/<commit, 12 hex>/out/shot/shot.png
   python3 tools/remote.py info potato-pc             # hardware, driver, Vulkan, power plan, logged-on user
-  python3 tools/remote.py quiet potato-pc [--status | --undo] [--only services,apps,display,wu]   # test-box mode
+  python3 tools/remote.py quiet potato-pc [--status | --undo] [--only services,apps,wu]   # test-box mode
 
 Test-box mode (tools/remote-quiet.ps1, copied to the host) makes it as headless as a desktop can be for unattended
-runs, and nothing of it outlives a restart: services stopped, tray apps ended, the display asleep (runtime only); two
-Windows Update settings that keep it from restarting while a user is logged on, their originals saved first and put
-back at the next startup or by --undo. bench and shot say when it is off; bench records it with the OS build.
+runs, and nothing of it outlives a restart: services stopped, tray apps ended (runtime only); two Windows Update
+settings that keep it from restarting while a user is logged on, their originals saved first and put back at the next
+startup or by --undo. bench and shot say when it is off; bench records it with the OS build.
+
+potato-pc signs itself in, with a 1920x1080 virtual display on the 780 Ti, so shot needs nobody at the machine. It is
+for lowpoly-fracture testing only: change what serves the tests (display, resolution, power, a reboot), nothing that
+needs someone at the machine to undo. C:\\Users\\Matthew\\agent\\desk.ps1 (status, run, shot of the desktop) is the
+owner's helper there.
 
 A host is a name from HOSTS or user@host; its shell is Windows PowerShell 5.1 (run takes a PowerShell command, run in
 the commit's directory). On one host a ladder waits for the test, run and shot started from here and they for it
@@ -585,7 +590,7 @@ exit [int](Get-Content out\shot\exit.txt)
 def cmd_shot(args):
     """sandbox.exe --frames N --screenshot out\\shot\\shot.png --hide-ui on the host, always through a one-shot
     scheduled task in the logged-on user's session (/IT): the real desktop and GPU. Started straight from the ssh
-    session (no desktop) it dies with an access violation. Needs someone logged on (auto-logon on an unattended box)."""
+    session (no desktop) it dies with an access violation. Needs someone logged on (potato-pc signs itself in)."""
     sha = resolve(args.commit)
     short, host, rdir = deploy(args.host, sha, args)
     host_ready(host)
@@ -661,8 +666,8 @@ def cmd_quiet(args):
     ps(host, f"New-Item -ItemType Directory -Force {psq(qdir)} | Out-Null")
     scp(QUIET_SCRIPT, to_scp(host, qdir + '\\quiet.ps1'))
     mode = 'undo' if args.undo else 'status' if args.status else 'apply'
-    if mode == 'apply' and set((args.only or 'services,display,wu').split(',')) - {'wu'}:
-        not_busy(host)  # stopping services or putting the display to sleep never happens under a run; wu alone may
+    if mode == 'apply' and set((args.only or 'services,wu').split(',')) - {'wu'}:
+        not_busy(host)  # stopping services never happens under a run; wu alone may
     items = f' -Items {psq(args.only)}' if args.only else ''
     script = psq(qdir + '\\quiet.ps1')
     # The host's execution policy refuses script files: this one process runs with Bypass (nothing persisted)
@@ -724,7 +729,7 @@ def main():
     g = p.add_mutually_exclusive_group()
     g.add_argument('--status', action='store_true', help='what is on, item by item')
     g.add_argument('--undo', action='store_true', help='put everything back now')
-    p.add_argument('--only', help='apply or undo only these items: services,apps,display (class A), wu (class B)')
+    p.add_argument('--only', help='apply or undo only these items: services,apps (class A), wu (class B)')
     p.add_argument('--json', action='store_true', help='the status as JSON')
     p.set_defaults(fn=cmd_quiet)
     p = sub.add_parser('info', help='hardware facts of the host')
