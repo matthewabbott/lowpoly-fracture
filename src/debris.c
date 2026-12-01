@@ -1218,14 +1218,51 @@ static bool lpIsStandingScrap( const lpBody* b )
 // in the next: the order is the same as ranking each tier's bodies alone (a total order on one key). Only the classes of
 // the rungs that run are ranked (`classes`, a bit a class): a rung's bodies are its own class's, or come from a rung
 // above it, which runs and ranked them.
-static lpBudgetEntry* lpRankBodies( lpWorld* w, int classes, int* count )
+// The ranked bodies, sorted only as far as the rungs read: a binary heap on lpCompareBudget (a total order), popped in
+// order, so a rung that converts a few of 40,000 resting bodies pays for those few, not a sort (the order is qsort's)
+typedef struct lpRanking
+{
+	lpBudgetEntry* heap;   // [0, n - sorted): what is not ranked yet
+	lpBudgetEntry* ranked; // [0, sorted): the smallest, in order
+	int n, sorted;
+} lpRanking;
+
+static void lpSiftDown( lpBudgetEntry* h, int n, int i )
+{
+	for ( int c = 2 * i + 1; c < n; i = c, c = 2 * i + 1 )
+	{
+		c += c + 1 < n && lpCompareBudget( h + c + 1, h + c ) < 0 ? 1 : 0;
+		if ( lpCompareBudget( h + c, h + i ) >= 0 )
+		{
+			break;
+		}
+		lpBudgetEntry t = h[i];
+		h[i] = h[c];
+		h[c] = t;
+	}
+}
+
+// The body ranked i-th (i < n)
+static int lpRanked( lpRanking* r, int i )
+{
+	while ( r->sorted <= i )
+	{
+		int m = r->n - r->sorted; // the heap's root, the smallest left, is ranked next
+		r->ranked[r->sorted++] = r->heap[0];
+		r->heap[0] = r->heap[m - 1];
+		lpSiftDown( r->heap, m - 1, 0 );
+	}
+	return r->ranked[i].body;
+}
+
+static lpRanking lpRankBodies( lpWorld* w, int classes )
 {
 	int n = 0;
 	for ( int c = lp_classDebris; c < lp_classCount; ++c )
 	{
 		n += ( classes >> c & 1 ) != 0 ? w->classBodies[c] : 0;
 	}
-	lpBudgetEntry* entries = lpAlloc( sizeof( lpBudgetEntry ) * (size_t)( n > 0 ? n : 1 ) );
+	lpBudgetEntry* entries = lpAlloc( sizeof( lpBudgetEntry ) * (size_t)( n > 0 ? 2 * n : 1 ) );
 	int k = 0;
 	for ( int c = lp_classDebris; c < lp_classCount; ++c )
 	{
@@ -1238,9 +1275,11 @@ static lpBudgetEntry* lpRankBodies( lpWorld* w, int classes, int* count )
 			}
 		}
 	}
-	qsort( entries, (size_t)k, sizeof( lpBudgetEntry ), lpCompareBudget );
-	*count = k;
-	return entries;
+	for ( int i = k / 2 - 1; i >= 0; --i )
+	{
+		lpSiftDown( entries, k, i );
+	}
+	return (lpRanking){ entries, entries + n, k, 0 };
 }
 
 // Over budget, bodies move down a tier instead of popping: full -> light -> ghost -> particles, rubble -> scrap,
@@ -1311,16 +1350,16 @@ void lpEnforceBudgets( lpWorld* w )
 	classes |= ghostsAfter > w->def.maxGhosts ? 1 << lp_classFlying : 0;
 	classes |= rubblePieces > w->def.maxRubblePieces ? 1 << lp_classRubble | 1 << lp_classScrap : 0;
 	classes |= scrapPieces > w->def.maxScrapPieces ? 1 << lp_classScrap : 0;
-	int n;
-	lpBudgetEntry* e = lpRankBodies( w, classes, &n );
+	lpRanking ranking = lpRankBodies( w, classes );
+	int n = ranking.n;
 	if ( full > w->def.maxFullDebris )
 	{
 		int excess = full - w->def.maxFullDebris;
 		for ( int i = 0, done = 0; i < n && done < excess && done < 32; ++i )
 		{
-			if ( lpIsFullDebris( w->bodies.data + e[i].body ) )
+			if ( lpIsFullDebris( w->bodies.data + lpRanked( &ranking, i ) ) )
 			{
-				lpConvertToLight( w, e[i].body );
+				lpConvertToLight( w, lpRanked( &ranking, i ) );
 				w->stats.demotionsThisStep += 1;
 				light += 1;
 				done += 1;
@@ -1332,9 +1371,9 @@ void lpEnforceBudgets( lpWorld* w )
 		int excess = light - w->def.maxLightDebris;
 		for ( int i = 0, done = 0; i < n && done < excess && done < 128; ++i )
 		{
-			if ( lpIsLightDebris( w->bodies.data + e[i].body ) )
+			if ( lpIsLightDebris( w->bodies.data + lpRanked( &ranking, i ) ) )
 			{
-				lpConvertToGhost( w, e[i].body );
+				lpConvertToGhost( w, lpRanked( &ranking, i ) );
 				w->stats.demotionsThisStep += 1;
 				ghosts += 1;
 				done += 1;
@@ -1346,10 +1385,10 @@ void lpEnforceBudgets( lpWorld* w )
 		int excess = ghosts - w->def.maxGhosts;
 		for ( int i = 0, done = 0; i < n && done < excess; ++i )
 		{
-			const lpBody* b = w->bodies.data + e[i].body;
+			const lpBody* b = w->bodies.data + lpRanked( &ranking, i );
 			if ( b->alive && ( lpIsGhost( b ) || ( b->kind == lp_kindDebris && b->ball == lp_ballFlying ) ) )
 			{
-				lpDestroyBody( w, e[i].body, true );
+				lpDestroyBody( w, lpRanked( &ranking, i ), true );
 				w->stats.demotionsThisStep += 1;
 				done += 1;
 			}
@@ -1359,7 +1398,7 @@ void lpEnforceBudgets( lpWorld* w )
 	{
 		for ( int i = 0, done = 0; i < n && rubblePieces > w->def.maxRubblePieces && done < 64; ++i )
 		{
-			const lpBody* b = w->bodies.data + e[i].body;
+			const lpBody* b = w->bodies.data + lpRanked( &ranking, i );
 			if ( b->alive == false || lpIsRubble( b ) == false )
 			{
 				continue;
@@ -1367,7 +1406,7 @@ void lpEnforceBudgets( lpWorld* w )
 			int pieces = b->pieces.count;
 			rubblePieces -= pieces;
 			scrapPieces += pieces; // counted now, so the scrap cap below holds in this same step
-			lpConvertToScrap( w, e[i].body );
+			lpConvertToScrap( w, lpRanked( &ranking, i ) );
 			w->stats.demotionsThisStep += 1;
 			done += 1;
 		}
@@ -1376,17 +1415,17 @@ void lpEnforceBudgets( lpWorld* w )
 	{
 		for ( int i = 0; i < n && scrapPieces > w->def.maxScrapPieces; ++i )
 		{
-			lpBody* b = w->bodies.data + e[i].body;
+			lpBody* b = w->bodies.data + lpRanked( &ranking, i );
 			if ( b->alive && lpIsStandingScrap( b ) )
 			{
 				scrapPieces -= b->pieces.count;
 				b->sinkTicks = 20;
-				lpFileBody( w, e[i].body );
-				lpHashMark( w, e[i].body );
+				lpFileBody( w, lpRanked( &ranking, i ) );
+				lpHashMark( w, lpRanked( &ranking, i ) );
 			}
 		}
 	}
-	lpFree( e );
+	lpFree( ranking.heap );
 }
 
 // ---- collision filter ----
