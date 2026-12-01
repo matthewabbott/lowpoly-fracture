@@ -33,6 +33,58 @@ What a change cost, before and after. The current numbers are not here: they are
   2.6 ms a frame.
 - **`laptop`**: the old i7-10870H with MSVC, the dev box until 2026-11-27; its file is the last record of it.
 
+## 2026-12-01 debris steps 5 to 6 (every hash changes)
+
+The debris branch whole, 4b3af39 against 9e99c5c (steps 1, 2, 4, 5, 5b, the parked chassis and 6; timed at 347e567,
+whose code 9e99c5c is, rebased onto docs), on spark2 (`spark-95bc`), best of 3, ms a step at 1 / 4 workers; pieces
+and contacts at the end of the run:
+
+| rung | avg, 1 worker | avg, 4 workers | p95, 1 | p95, 4 | pieces | contacts |
+|---|---|---|---|---|---|---|
+| walls | 0.54 / 0.85 (+57%) | 0.43 / 0.64 (+49%) | 1.38 / 1.82 | 1.10 / 1.45 | 1493 / 1639 | 783 / 1380 |
+| town | 1.92 / 2.93 (+53%) | 1.38 / 2.07 (+50%) | 4.16 / 5.15 | 2.95 / 3.62 | 7765 / 7731 | 1821 / 3856 |
+| pile | 1.31 / 1.41 (+8%) | 0.81 / 0.93 (+15%) | 2.24 / 2.42 | 1.40 / 1.59 | 2004 / 2212 | 2976 / 2922 |
+| lumber | 0.12 / 0.12 | 0.13 / 0.13 | 0.29 / 0.32 | 0.26 / 0.29 | 285 / 274 | 119 / 129 |
+| yard | 0.07 / 0.09 (+29%) | 0.08 / 0.09 (+12%) | 0.13 / 0.18 | 0.14 / 0.16 | 317 / 311 | 76 / 77 |
+| barrage | 6.22 / 8.47 (+36%) | 3.88 / 4.67 (+20%) | 8.80 / 11.84 | 6.06 / 7.00 | 16571 / 17683 | 5448 / 6322 |
+| siege | 8.55 / 8.73 (+2%) | 5.11 / 5.17 (+1%) | 14.96 / 14.81 | 8.67 / 8.54 | 6738 / 6710 | 7960 / 7751 |
+| track | 0.06 / 0.27 | 0.07 / 0.22 | 0.10 / 0.66 | 0.10 / 0.43 | 506 / 793 | 32 / 299 |
+| mech | 0.04 / 0.05 | 0.07 / 0.07 | 0.06 / 0.07 | 0.10 / 0.10 | 86 / 86 | 19 / 18 |
+| cuts | 0.02 / 0.03 | 0.03 / 0.04 | 0.05 / 0.07 | 0.06 / 0.10 | 124 / 130 | 34 / 42 |
+| overpass | new: 2.49 | new: 1.81 | 8.69 | 5.89 | 5289 | 2818 |
+
+The cost is the balls: ghost-sized fragments are two-way bodies now (the owner's price, ruled 2026-11-30), so walls'
+contacts go 783 to 1380 and town's 1821 to 3856; on the track the chips the cars knock off are kept as balls, 506 to
+793 pieces and 32 to 299 contacts. Siege and lumber are flat. The overpass is new (4b3af39's ladder had no such rung).
+By step, from an earlier spark2 run of the same ladder (avg ms at 1 / 4 workers; 185f20a: steps 1 to 4, 823f2d7:
+step 5, 127f31c: 5b; 347e567: the parked chassis and step 6):
+
+| rung | 4b3af39 | 185f20a | 823f2d7 | 127f31c | 347e567 |
+|---|---|---|---|---|---|
+| walls | 0.54 / 0.43 | 0.53 / 0.43 | 0.65 / 0.49 | 0.86 / 0.65 | 0.85 / 0.64 |
+| town | 1.92 / 1.38 | 1.95 / 1.48 | 2.69 / 1.92 | 2.93 / 2.13 | 2.93 / 2.07 |
+| barrage | 6.22 / 3.88 | 5.96 / 3.81 | 9.08 / 5.12 | 7.53 / 4.63 | 8.47 / 4.67 |
+| siege | 8.55 / 5.11 | 7.70 / 5.02 | 7.84 / 5.19 | 8.72 / 5.11 | 8.73 / 5.17 |
+| track | 0.06 / 0.07 | 0.07 / 0.09 | 0.25 / 0.21 | 0.26 / 0.20 | 0.27 / 0.22 |
+| overpass | | 2.22 / 1.59 | 2.65 / 1.96 | 2.33 / 1.69 | 2.49 / 1.81 |
+
+Step 5 (balls) carries the cost on town, barrage and track; 5b (balls settle on their hulls) shifts walls' contacts
+up (868 to 1380) and barrage's down (10428 to 6322); step 6 adds nothing measurable. The middle columns are another
+day's run: barrage simulates the same at 127f31c and 347e567 (same hash) yet reads 7.53 against 8.47 at one
+worker, so read them to about 10%. Hashes, state (solver), 4b3af39 to 9e99c5c: walls f065af3af54909a7 to
+b3e7d4969398d4b8 (65d2bb6d1010fd16 to 6d5e4f2c6a76b8c8), town 619a6eac597264a8 to dee46871a7f9f69f (9fdbe4209d1c5bb4
+to 37eab8a8241c855c), pile 127e02269f2d3c48 to c89065eb7ebd8c54 (b2e55e64d75123b0 to f6988d22588be3d4), lumber
+b5ec106338d6234d to 8ffb715c1493e9a7 (9a527ef0ac18c374 to cc8ec736f12c3972), yard 71118bbb61cfa0d7 to
+70c0517d75fb87e5 (d7f50bfc8a2861d9 to ced8e442797c2cc9), barrage 3c31326c47946224 to 49209be7948f7b92
+(e687db9f3212729c to 625ee016dfcc2cd6), siege 7e2ead1b375ae4ff to 2785c14785bfd6c7 (7dc887a48917b7a9 to
+9b95a2f18d1ed3b0), track cf5638bddd0cd5eb to e6cf2675309b4bb9 (2e43da4ae8867557 to 720de1bed3e73c0b), mech
+af45c2f87ab66272 to 6d0dae256d286113 (fb8be6e5bdfbab66 to c9e1d35557d5b7fc), cuts 208840d66181a00d to
+b80cd2c34e0596d5 (0a7013536df3fc2e to 032cb9b9fb6c4a33), keep 5fbcfae820e263c2 to ebef7ecfda3be36b (65033c960f4f88e3
+to 0b1f5e5a5462f616), tower b110ee62cc292f73 to f4b0ed9e5879510a (ee9a8a6876cdd8bc to d406dc66798ea06c), ruins
+ce006f575147a391 to ec335bb137e33caf (0a2465cf806bfaa2 to 47467eb10623cd60), overpass new c7e16d9ead800c78
+(5353019712deef36). Keep, tower and ruins changed at step 2 only (timed in its entry below). The floor fixes (bodies
+filed by class, the freeze backlog) follow as their own entry.
+
 ## 2026-11-30 the fallen deck comes to rest: still bodies freeze, rubble on links (every hash changes)
 
 spark2 ladder, b15f0b4 / 0506978, best of 3, avg ms at 1 / 4 workers: overpass 2.63 / 2.45, 1.96 / 1.57 (physics
