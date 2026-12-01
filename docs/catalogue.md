@@ -72,7 +72,7 @@ Serves: "The fracture look", "Mess", "Everything is physical and breaks where it
 | F7 | A wall under fire breaks up into pieces and debris | `TestWallDamage` | pieces more than double, over 10 fractures, over 20 debris bodies, no clip failures |
 | F8 | Blasts at a house's corners knock a good part of it loose | `TestHouseCollapse` | over 2 m³ loose after two blasts |
 | F9 | Fragments are carved from the object and coloured like it, never grey cubes | `TestFragmentColours`; sheet [F9](catalogue/F9.png) | after the walls are shot up and blasted, every face of every piece is the object's colour or its material's cut-face colour, shaded (the same hue within 2%) |
-| F10 | Flying fragments land as scrap, or leave the world | `TestGhostLanding` | no ghost left after 5 s; over 5 scrap at a plausible height |
+| F10 | Ghost-sized fragments fly as two-way balls and come to rest | `TestBallsLand` | a blast on a glass pane: over 5 balls, after 5 s none still moving, every one on the ground or the wall |
 | F11 | Settled rubble is static but fragile: struck, it comes loose | `TestFragileRubble` | rubble within 1.5 s of landing (tight: the physics engine's sleep timer decides it), loose within 1 s of a hit |
 | F12 | Rubble lingers after a fight: what was knocked loose stays, settled, not tidied away | `TestRubbleLingers` | after a 10 s barrage on the town and a minute of calm at the default budgets, at least 90% of the loose volume is still there (it grows today: late collapses), and under 1% of what settled is awake |
 | F13 | Over budget, debris steps down the ladder (full, light, ghost, scrap) instead of popping out | `TestBudgetLadder` | demotions happen and every cap holds once the ladder has caught up |

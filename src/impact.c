@@ -318,43 +318,43 @@ static void lpIntegrateFractureJob( lpWorld* w, lpFractureJob* job, uint32_t ser
 		}
 
 		ejected += 1;
+		// A ghost-sized cell is a ball (debris.c); a light one light debris; the rest full debris
+		uint8_t tier = cls == lp_cellLight ? lp_tierLight : lp_tierFull;
+		lpVec3 bodyV = originV;
+		if ( job->input.cutCount == 2 && job->cellSites[i] == LP_SITE_LOOSE )
+		{
+			// A chop's chip (outside both its planes) flies out of the notch at 2 m/s, the top of a ball's kick: a
+			// light chip left lying in the notch soaked up the next blow. (A cut's other cells are kept.)
+			lpVec3 away = lpNormalize( lpSub( cell->centroid, job->localImpact ) );
+			bodyV = lpAdd( bodyV, lpRotateVector( xf.q, lpMulSV( 2.0f, away ) ) );
+		}
+		lpVec3 bodyOmega = omega;
 		if ( cls == lp_cellGhost )
 		{
-			// A little tumble, seeded from the piece so it is deterministic
+			// A ball gets a little tumble, seeded from the piece, and a small kick away from the impact, so the chips of
+			// one cell spread instead of flying as a clump
 			lpRandom rng;
 			lpRandom_Seed( &rng, child->seed, 17 );
 			lpVec3 spin; // one draw per statement: C leaves the order inside an initializer open
 			spin.x = lpRandom_Range( &rng, -6.0f, 6.0f );
 			spin.y = lpRandom_Range( &rng, -6.0f, 6.0f );
 			spin.z = lpRandom_Range( &rng, -6.0f, 6.0f );
-			// and a small kick away from the impact, so chips of one cell spread instead of flying as a clump
 			lpVec3 away = lpNormalize( lpSub( cell->centroid, job->localImpact ) );
-			lpVec3 kick = lpRotateVector( xf.q, lpMulSV( lpRandom_Range( &rng, 0.5f, 2.0f ), away ) );
-			int ghost = lpBeginGhost( w, xf, lpAdd( cellV, kick ), lpAdd( omega, spin ), gravityScale );
-			lpAddLoosePiece( w, ghost, childIndex );
-			lpFinishLoose( w, ghost, xf );
+			bodyV = lpAdd( bodyV, lpRotateVector( xf.q, lpMulSV( lpRandom_Range( &rng, 0.5f, 2.0f ), away ) ) );
+			bodyOmega = lpAdd( omega, spin );
+			// bodyV is the body origin's (the object's): the spin about the ball's centre must not move that centre
+			bodyV = lpSub( bodyV, lpCross( spin, lpRotateVector( xf.q, cell->centroid ) ) );
+		}
+		int debris = lpCreateBodyInternal( w, xf, true, lp_kindDebris, tier, bodyV, bodyOmega, gravityScale );
+		w->bodies.data[debris].ball = cls == lp_cellGhost;
+		if ( lpAttachPiece( w, childIndex, debris ) )
+		{
+			lpApplyMass( w, w->bodies.data + debris );
 		}
 		else
 		{
-			uint8_t tier = cls == lp_cellLight ? lp_tierLight : lp_tierFull;
-			lpVec3 bodyV = originV;
-			if ( job->input.cutCount == 2 && job->cellSites[i] == LP_SITE_LOOSE )
-			{
-				// A chop's chip (outside both its planes) flies out of the notch at 2 m/s, the top of a ghost chip's
-				// kick: a light chip left lying in the notch soaked up the next blow. (A cut's other cells are kept.)
-				lpVec3 away = lpNormalize( lpSub( cell->centroid, job->localImpact ) );
-				bodyV = lpAdd( bodyV, lpRotateVector( xf.q, lpMulSV( 2.0f, away ) ) );
-			}
-			int debris = lpCreateBodyInternal( w, xf, true, lp_kindDebris, tier, bodyV, omega, gravityScale );
-			if ( lpAttachPiece( w, childIndex, debris ) )
-			{
-				lpApplyMass( w, w->bodies.data + debris );
-			}
-			else
-			{
-				lpFreePieceSlot( w, childIndex );
-				lpDestroyBody( w, debris, false );
-			}
+			lpFreePieceSlot( w, childIndex );
+			lpDestroyBody( w, debris, false );
 		}
 		body = w->bodies.data + bodyIndex; // the body array may have moved
 	}

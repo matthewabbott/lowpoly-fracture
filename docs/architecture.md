@@ -24,13 +24,15 @@ machines in lockstep can check each other every tick and name what differs.
 | tier | while flying | at rest | cost |
 |---|---|---|---|
 | puff | particles by material (dust, chip, splinter, leaf, glint) | gone | none in the core |
-| ghost | no Box3D body: ballistic in the core, passes through everything | lands via ray cast as render-only **scrap** | one ray per 8 ticks |
+| ball | a ghost-sized fragment: full physics on one sphere a piece, drawn as its own hull turning with the body | rests and freezes as full debris does | one sphere's contacts; in the ghosts' cap |
+| ghost | light debris demoted over its cap: no Box3D body, ballistic, passes through everything | lands via ray cast as render-only **scrap** | one ray per 8 ticks |
 | light | Box3D body that collides with static geometry only, pushes nothing | freezes fast into static rubble that collides with nothing | no contacts at rest |
 | full | full physics | freezes into **fragile** rubble: static and solid, woken by any hit or shove | zero while static |
 
 - Thresholds are per material (`particleVolume`, `ghostVolume`, `lightVolume`) times `lpWorldDef.debrisScale`.
-  Ejecta (cells whose centroid is inside the break radius) are classified in the parallel phase, and puffs and
-  ghosts skip Box3D hulls, shapes and bonds entirely.
+  Ejecta (cells whose centroid is inside the break radius) are classified in the parallel phase, and puffs, balls
+  and ghosts skip Box3D hulls entirely (a ball's sphere has the piece's centroid, its mass, and a radius halfway between
+  the equal-volume and inscribed ones; rolling resistance `LP_BALL_ROLLING` brings it to rest).
 - Collision filters are set once at shape creation: STATIC collides with everything, FULL with STATIC, FULL,
   VEHICLE and CHARACTER, LIGHT with static bodies only: full rubble keeps its FULL category once frozen, so a custom
   filter lets a moving light piece touch structures and rubble but never moving full debris.
@@ -48,8 +50,8 @@ machines in lockstep can check each other every tick and name what differs.
   under a heavy body carries every step while it stays put (0.1 to 1.2 m/s against under 1 mm/s), so one such stone
   kept a fallen deck's island of 177 bodies awake for good. A still candidate that touches a heavier awake debris body
   waits for that one to freeze first: a static stone inside a moving deck would shove it.
-- Budgets form a ladder: full over its cap becomes light, light becomes ghost, ghosts end as particles, rubble over
-  its cap becomes scrap, and scrap over its cap sinks into the ground. Fracture jobs per step are capped too;
+- Budgets form a ladder: full over its cap becomes light, light becomes ghost, ghosts and balls (one cap) end as
+  particles, rubble over its cap becomes scrap, and scrap over its cap sinks into the ground. Fracture jobs per step are capped too;
   overflow is deferred to the next step, nearest first.
 - Fracture under load (`lpWorldDef.fullFractureJobsPerStep`, 16): a step's first jobs break their pieces in full,
   shared between the step's impacts by distance rank. Past them a blast leaves whole the pieces it would throw nothing

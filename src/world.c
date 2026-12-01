@@ -544,6 +544,19 @@ bool lpCreatePieceShape( lpWorld* w, int pieceIndex, int bodyIndex )
 {
 	lpPiece* p = w->pieces.data + pieceIndex;
 	lpBody* b = w->bodies.data + bodyIndex;
+	if ( b->ball )
+	{
+		// A ball: one sphere at the piece's centroid, radius the mean of the equal-volume and inscribed radii (the first
+		// alone floats slivers, the second sinks them), at the piece's own mass, rolling slowed so it comes to rest
+		const lpShape* s = p->shape;
+		float equal = lpCbrt( s->volume * ( 3.0f / ( 4.0f * LP_PI ) ) );
+		float radius = 0.5f * ( equal + lpMaxFloat( -lpShape_SignedDistance( s, s->centroid ), 0.002f ) );
+		lpPhysShapeDef def = lpMakeShapeDef( w, pieceIndex, p->material, b );
+		def.density *= s->volume / ( ( 4.0f / 3.0f ) * LP_PI * radius * radius * radius );
+		def.rollingResistance = LP_BALL_ROLLING;
+		p->shapeId = lpPhys_CreateSphereShape( w->phys, b->id, &def, s->centroid, radius );
+		return true;
+	}
 	uint64_t t0 = lpGetTicks();
 	if ( p->hull == NULL )
 	{

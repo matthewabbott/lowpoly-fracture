@@ -149,25 +149,14 @@ static int lpSplitBody( lpWorld* w, int bodyIndex )
 				lpFreePieceSlot( w, pi );
 			}
 		}
-		else if ( fate == lp_cellGhost )
-		{
-			int ghost = lpBeginGhost( w, xf, compV, compOmega, w->bodies.data[bodyIndex].gravityScale );
-			body = w->bodies.data + bodyIndex;
-			for ( int k = 0; k < comp->count; ++k )
-			{
-				int pi = w->scratchQueue.data[comp->first + k];
-				lpDetachPieceShape( w, pi );
-				lpAddLoosePiece( w, ghost, pi );
-			}
-			lpFinishLoose( w, ghost, xf );
-		}
-		else
+		else // a ghost-sized component is a ball (debris.c)
 		{
 			uint8_t tier = fate == lp_cellLight ? lp_tierLight : lp_tierFull;
 			int newIndex = lpCreateBodyInternal( w, xf, true, lp_kindDebris, tier, originV, compOmega,
 												 w->bodies.data[bodyIndex].gravityScale );
 			body = w->bodies.data + bodyIndex; // array may have moved
 			lpBody* nb = w->bodies.data + newIndex;
+			nb->ball = fate == lp_cellGhost;
 			nb->solveStress = body->solveStress;
 			nb->inertiaRadius = body->inertiaRadius;
 			for ( int k = 0; k < comp->count; ++k )
@@ -217,7 +206,7 @@ static int lpSplitBody( lpWorld* w, int bodyIndex )
 		int material = w->pieces.data[body->pieces.data[0]].material;
 		if ( body->volume < lpGhostVolume( w, material ) )
 		{
-			lpConvertToGhost( w, bodyIndex );
+			lpMakeBall( w, bodyIndex );
 		}
 		else if ( body->tier == lp_tierFull && body->volume < lpLightVolume( w, material ) )
 		{

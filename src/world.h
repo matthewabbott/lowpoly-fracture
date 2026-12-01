@@ -15,6 +15,7 @@ typedef struct lpTaskPool lpTaskPool;
 
 // Collision categories (lpPhysFilter). Light shapes also run the pair filter (debris.c, lpPairFilter): a light piece
 // touches a full piece only if the full piece is frozen static rubble.
+#define LP_BALL_ROLLING 0.2f // a ball's rolling resistance: without it balls never come to rest (the debris lab)
 #define LP_CAT_STATIC 0x01ull
 #define LP_CAT_FULL 0x02ull
 #define LP_CAT_LIGHT 0x04ull
@@ -430,6 +431,7 @@ typedef struct lpBody
 	bool alive;
 	bool dirty;
 	bool freezePending;
+	bool ball;		   // a ball: what would be a ghost, two-way full debris on a sphere, in the ghosts' budget (debris.c)
 	bool frozenOnLink; // rubble frozen against a resting linked body: woken when one it touches moves (lpFreezeOrKill)
 	bool unsettled;	   // structure: still solving, or joints straining toward a break
 	bool solving;	   // structure: a solve is in progress (r, p on the pieces, solveRz here)
@@ -1032,6 +1034,9 @@ void lpAddLoosePiece( lpWorld* w, int bodyIndex, int pieceIndex );
 void lpFinishLoose( lpWorld* w, int bodyIndex, lpWorldTransform xf );
 
 // In-place tier changes of a body (same body index, so rendering and references stay valid)
+// What would be a ghost becomes a ball instead: two-way full debris on spheres (its pieces' shapes made again), counted
+// in the ghosts' budget and ended as particles past it; drawn as its own hulls, turning with the body
+void lpMakeBall( lpWorld* w, int bodyIndex );
 void lpConvertToGhost( lpWorld* w, int bodyIndex );
 void lpConvertToScrap( lpWorld* w, int bodyIndex );
 void lpConvertToLight( lpWorld* w, int bodyIndex );

@@ -55,7 +55,8 @@ typedef enum lpParticleKind
 } lpParticleKind;
 
 // Debris tiers by volume (m^3, per material): below particleVolume a fragment is a puff of particles; below
-// ghostVolume a ghost (no collision, falls like rock, lands as render-only scrap); below lightVolume light debris
+// ghostVolume a ball (full physics on a sphere, drawn as its own hull; a ghost when demoted over budget: no collision,
+// falls like rock, lands as render-only scrap); below lightVolume light debris
 // (collides with static geometry only, cannot push anything, rests as rubble that movers shove aside); above it,
 // full physics (rests as fragile rubble that wakes when anything approaches).
 typedef struct lpMaterialDef
@@ -149,7 +150,7 @@ typedef struct lpWorldDef
 	// rubble -> scrap, scrap sinks away) instead of popping out of existence.
 	int maxFullDebris;	 // moving full-physics debris bodies
 	int maxLightDebris;	 // moving light debris bodies
-	int maxGhosts;		 // flying ghost bodies
+	int maxGhosts;		 // flying ghost bodies and moving balls
 	int maxRubblePieces; // frozen rubble pieces
 	int maxScrapPieces;	 // landed render-only scrap pieces
 	float fragmentScale; // multiplies every material's fragment size

@@ -212,10 +212,13 @@ typedef struct lpPhysShapeDef
 	lpPhysFilter filter;
 	bool hitEvents;
 	bool customFilter; // ask lpPhysDef.pairFilter
+	float rollingResistance; // spheres only: rolling slows as on a soft floor (0: none)
 } lpPhysShapeDef;
 
 // A hull shape; the body's mass is left alone (lpPhys_UpdateMass)
 lpPhysShape lpPhys_CreateHullShape( lpPhys* p, lpPhysBody body, const lpPhysShapeDef* def, const lpPhysHull* hull );
+// A sphere shape centred at `center` in the body's frame (a ball, debris.c); the body's mass is left alone
+lpPhysShape lpPhys_CreateSphereShape( lpPhys* p, lpPhysBody body, const lpPhysShapeDef* def, lpVec3 center, float radius );
 void lpPhys_DestroyShape( lpPhys* p, lpPhysShape shape ); // the body's mass is left alone
 bool lpPhys_IsValidShape( const lpPhys* p, lpPhysShape shape );
 lpPhysBody lpPhys_GetShapeBody( const lpPhys* p, lpPhysShape shape );

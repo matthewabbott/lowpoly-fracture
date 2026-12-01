@@ -256,6 +256,25 @@ void lpConvertToGhost( lpWorld* w, int bodyIndex )
 	lpMakeLoose( w, bodyIndex, lp_kindGhost );
 }
 
+void lpMakeBall( lpWorld* w, int bodyIndex )
+{
+	lpBody* b = w->bodies.data + bodyIndex;
+	if ( b->ball || b->kind != lp_kindDebris )
+	{
+		return;
+	}
+	lpHashMark( w, bodyIndex );
+	b->ball = true;
+	b->tier = lp_tierFull;
+	for ( int i = 0; i < b->pieces.count; ++i )
+	{
+		lpDetachPieceShape( w, b->pieces.data[i] );
+		lpCreatePieceShape( w, b->pieces.data[i], bodyIndex );
+	}
+	lpPhys_SetSleepThreshold( w->phys, b->id, 0.05f ); // a full body's (the engine's default); a light body's is higher
+	lpApplyMass( w, b );
+}
+
 void lpConvertToScrap( lpWorld* w, int bodyIndex )
 {
 	lpHashMark( w, bodyIndex );
@@ -942,7 +961,7 @@ void lpFreezeOrKill( lpWorld* w )
 
 static bool lpIsFullDebris( const lpBody* b )
 {
-	return b->kind == lp_kindDebris && b->tier == lp_tierFull;
+	return b->kind == lp_kindDebris && b->tier == lp_tierFull && b->ball == false;
 }
 
 static bool lpIsLightDebris( const lpBody* b )
@@ -1005,9 +1024,10 @@ void lpEnforceBudgets( lpWorld* w )
 		}
 		if ( b->kind == lp_kindDebris )
 		{
-			if ( b->tier == lp_tierFull )
+			if ( b->ball || b->tier == lp_tierFull )
 			{
-				full += 1;
+				ghosts += b->ball ? 1 : 0; // balls are in the ghosts' budget
+				full += b->ball ? 0 : 1;
 				continue;
 			}
 			// Light debris still moving long after it was made (rolling, jittering) is frozen once slow: the sleep events
@@ -1080,7 +1100,7 @@ void lpEnforceBudgets( lpWorld* w )
 		for ( int i = 0, done = 0; i < n && done < excess; ++i )
 		{
 			const lpBody* b = w->bodies.data + e[i].body;
-			if ( b->alive && lpIsGhost( b ) )
+			if ( b->alive && ( lpIsGhost( b ) || ( b->kind == lp_kindDebris && b->ball ) ) )
 			{
 				lpDestroyBody( w, e[i].body, true );
 				w->stats.demotionsThisStep += 1;

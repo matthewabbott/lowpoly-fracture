@@ -900,12 +900,13 @@ float lpPhys_HullDistance( const lpVec3* a, int countA, const lpVec3* b, int cou
 	return b3ShapeDistance( &input, &cache, NULL, 0 ).distance;
 }
 
-lpPhysShape lpPhys_CreateHullShape( lpPhys* p, lpPhysBody body, const lpPhysShapeDef* def, const lpPhysHull* hull )
+static b3ShapeDef lpB3ShapeDef( const lpPhysShapeDef* def )
 {
 	b3ShapeDef sd = b3DefaultShapeDef();
 	sd.density = def->density;
 	sd.baseMaterial.friction = def->friction;
 	sd.baseMaterial.restitution = def->restitution;
+	sd.baseMaterial.rollingResistance = def->rollingResistance;
 	sd.baseMaterial.userMaterialId = (uint64_t)def->material;
 	sd.updateBodyMass = false;
 	sd.userData = lpUserData( def->piece );
@@ -913,6 +914,20 @@ lpPhysShape lpPhys_CreateHullShape( lpPhys* p, lpPhysBody body, const lpPhysShap
 	sd.filter.maskBits = def->filter.mask;
 	sd.enableHitEvents = def->hitEvents;
 	sd.enableCustomFiltering = def->customFilter;
+	return sd;
+}
+
+lpPhysShape lpPhys_CreateSphereShape( lpPhys* p, lpPhysBody body, const lpPhysShapeDef* def, lpVec3 center, float radius )
+{
+	b3ShapeDef sd = lpB3ShapeDef( def );
+	b3Sphere sphere = { lpB3Vec( center ), radius };
+	lpTouch( p, lpB3Body( body ) );
+	return lpPhysShapeOf( b3CreateSphereShape( lpB3Body( body ), &sd, &sphere ) );
+}
+
+lpPhysShape lpPhys_CreateHullShape( lpPhys* p, lpPhysBody body, const lpPhysShapeDef* def, const lpPhysHull* hull )
+{
+	b3ShapeDef sd = lpB3ShapeDef( def );
 	lpTouch( p, lpB3Body( body ) );
 	return lpPhysShapeOf( b3CreateHullShape( lpB3Body( body ), &sd, (const b3HullData*)hull ) );
 }

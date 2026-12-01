@@ -209,39 +209,26 @@ static int TestLogEnds( void )
 	return 0;
 }
 
-// Every ghost from a blast either lands as scrap on the ground or falls out of the world
-static int TestGhostLanding( void )
+// A blast on a glass pane: its ghost-sized shards fly as balls, two-way, and come to rest on the ground or the wall
+static int TestBallsLand( void )
 {
 	Sim s = CreateSim( lp_sceneWall );
-	lpImpactDef im = { 0 };
-	im.point = (lpPos){ -3.0f, 1.6f, 1.02f }; // the glass pane: shards are ghost sized
-	im.direction = (lpVec3){ 0.0f, 0.0f, -1.0f };
-	im.radius = 1.4f;
-	im.energy = 80000.0f;
-	im.impulse = 12.0f;
-	im.explosion = true;
+	lpImpactDef im = { .point = { -3.0f, 1.6f, 1.02f }, .direction = { 0.0f, 0.0f, -1.0f }, .radius = 1.4f,
+					   .energy = 80000.0f, .impulse = 12.0f, .explosion = true };
 	lpWorld_AddImpact( s.world, &im );
-	int maxGhosts = 0;
-	for ( int i = 0; i < 300; ++i )
-	{
-		Run( &s, 1 );
-		ENSURE( lpWorld_Validate( s.world ) );
-		int ghosts = lpWorld_GetStats( s.world ).ghostBodies;
-		maxGhosts = ghosts > maxGhosts ? ghosts : maxGhosts;
-	}
-	lpStats st = lpWorld_GetStats( s.world );
-	printf( "  max ghosts %d, ghosts left %d, scrap %d\n", maxGhosts, st.ghostBodies, st.scrapBodies );
-	ENSURE( maxGhosts > 5 );
-	ENSURE( st.ghostBodies == 0 );
-	ENSURE( st.scrapBodies > 5 );
+	Run( &s, 300 );
+	ENSURE( lpWorld_Validate( s.world ) );
+	int made = 0, moving = 0, astray = 0;
 	for ( int b = 0; b < s.world->bodies.count; ++b )
 	{
-		lpBody* body = s.world->bodies.data + b;
-		if ( body->alive && body->kind == lp_kindScrap )
-		{
-			ENSURE( body->com.y > -0.05f && body->com.y < 4.2f ); // the ground, or on top of the 4 m stone wall
-		}
+		const lpBody* body = s.world->bodies.data + b;
+		float y = body->alive && body->ball ? (float)BodyCenter( s.world, b ).y : 0.0f;
+		made += body->alive && body->ball ? 1 : 0;
+		moving += body->alive && body->ball && body->kind == lp_kindDebris && lpPhys_IsAwake( s.world->phys, body->id );
+		astray += y < -0.05f || y > 4.2f ? 1 : 0; // the ground, or on top of the 4 m stone wall
 	}
+	printf( "  balls after 5 s: %d, %d still moving, %d off the ground and the wall\n", made, moving, astray );
+	ENSURE( made > 5 && moving == 0 && astray == 0 );
 	DestroySim( &s );
 	return 0;
 }
@@ -589,7 +576,7 @@ int DebrisTest( void )
 	RUN_TEST( TestGravityScale, OUTCOME );
 	RUN_TEST( TestSliverAbsorption, OUTCOME );
 	RUN_TEST( TestLogEnds, OUTCOME );
-	RUN_TEST( TestGhostLanding, OUTCOME );
+	RUN_TEST( TestBallsLand, OUTCOME );
 	RUN_TEST( TestLightIgnoresDebris, MECHANISM );
 	RUN_TEST( TestShove, OUTCOME );
 	RUN_TEST( TestFragileRubble, OUTCOME );
