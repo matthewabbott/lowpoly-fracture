@@ -28,7 +28,7 @@ behind the tag: `git show docs-archive-2026-11:docs/roadmap.md`.
 
 ## Order
 
-One at a time. Done: 1 to 10 and 11a; 11 decided, provisional on its gate.
+One at a time. Done: 1 to 10, 11a and 11b; 11 decided, provisional on its gate.
 
 1. Chunky fracture + debris tiers (done)
 2. Toppling and stress points (done)
@@ -42,7 +42,7 @@ One at a time. Done: 1 to 10 and 11a; 11 decided, provisional on its gate.
 10. Commands, hashes and the first co-op (done)
 11. The arithmetic decision (decided: block-scaled integers; the gate is open)
 11a. Exact fracture geometry (done)
-11b. Cutting and chopping
+11b. Cutting and chopping (done)
 12. The core with its CPU twin
 13. The core on the GPU
 14. The snapshot
@@ -194,6 +194,17 @@ the engine asks neither quickhull nor GJK. The exit check is `tools/check.py --f
 float face test in `lpTryBond`, with the merge's overlap (open questions above); mass from the exact cells, and the
 ghost edge at a seam between static pieces (milestone 12).
 
+### 11b. Cutting and chopping
+
+Done 2026-11-30; the record is [research/m11b-cutting.md](research/m11b-cutting.md) (architecture.md, "Cuts"). The
+owner's third way to break things (2026-10-02): a cut (`lpCutDef`, a command) is an edge swept along a direction, an
+energy and a hardness; it cuts pieces strictly softer than it, in the order it reaches them, paying each material's
+cut resistance per m^2 of section, on one exact plane per body. A slice parts a piece in two (a log, a rope, an arm to
+the bone, a lintel whose top then falls); an axe's blow takes a chip out of a V and deepens one notch until the stress
+check fells the tree, toward the notch (the roadmap said away: a tree notched on one side falls toward it, as S4's
+tower toward its felling cut). The sandbox has a sword and an axe; the bench a `cuts` rung. Left out on purpose: a cut
+ending inside a piece, grain in the resistance, blades as bodies, blade wear.
+
 ## 11. The arithmetic decision (a spike)
 
 Decided 2026-10-04 by the owner on the GPU lab's evidence: **block-scaled integers (V4)**
@@ -205,47 +216,6 @@ both dialects is tagged `m11-dual-dialect`. The lab is `lab/gpu` (its README).
 no full-rate int32 multiply; the floor is [goals.md](goals.md)'s, and the plan assumes no Pascal card). A Pascal-class
 card and an AMD GPU gate deleting Box3D at the end of milestone 13, not starting milestone 12 (the owner, 2026-11-28);
 both need hardware.
-
-## 11b. Cutting and chopping
-
-The owner's idea (2026-10-02): a third way to break things besides crushing and blasting. A blade slices an object
-cleanly in the stylised manner of Metal Gear Rising: Revengeance, until it meets something too hard for its edge (the
-bone in an arm); an axe bites a notch into a trunk, an idealised low-poly chop, until the tree goes over. With bodies
-taken down by impairment (goals.md), a cut is how a limb is lost.
-
-**What exists.** The exact clip by an integer plane (`lpXPoly_Clip`), and a snap that cuts one piece in two along
-one plane through the fracture pipeline (`lpFractureSnap`'s cut in `xpattern.c`, used by the stress solve for
-overloaded slender pieces). Pieces re-bond and bodies
-split by connectivity; supply is recomputed when carriers go, pools leak, links follow or lose their pieces; rigs adapt
-to a lost limb; slender pieces snap under load. Ropes are hit by rays already.
-
-**What is missing:**
-- **A blade:** a slice call with the edge as a segment swept along a direction, so the cut is a bounded patch of a
-  plane, not an infinite plane; an edge (sharpness: cut energy per area it can spend) and a hardness.
-- **Resistance:** a cut resistance (J/m^2) and a hardness per material. The pieces the patch crosses are cut in the
-  order the edge reaches them, each costing its section's area times its resistance; the cut stops at the first piece
-  harder than the edge or beyond the energy left, and the blade is reported embedded there (a game can make it stick).
-  An arm cut to the bone hangs by the bone.
-- **Clean cuts:** each crossed piece clipped in two exactly along the plane (no Voronoi, no chips, no random tilt), cut
-  faces in the interior colour; bonds and links the patch crosses break (a rope parts).
-- **Chops:** an axe is a short, heavy, blunt blade. A blow takes out a wedge (two planes, a V) to a depth its energy
-  and the material allow; the wedge flies as a chip, and the remainder is three convex pieces (the core behind the
-  notch, the flanks above and below it) bonded where the wood goes on. A blow near an existing notch deepens it. The
-  stress solve and the slender-piece snap fell the tree once the core cannot hold, away from the notch.
-- **Determinism:** pure geometry on pieces in their bodies' frames, in piece order, as fracture jobs are; a swing is
-  one tick-stamped command (milestone 10). The exact integer geometry of milestone 11a makes cuts exact too.
-- **A sandbox tool** (a sword stroke and an axe blow on the mouse), and outcomes for the catalogue: a log sliced into
-  two halves whose cut faces match; a sword stopped by a bone with the arm hanging; a rope cut; a tree felled in a
-  set number of blows, falling away from the notch; a moving body sliced in flight; a structure cut through whose top
-  then falls (the stress check).
-
-**Size and slot:** about a milestone (600 to 900 lines with its tests). Placed by the owner (2026-10-02) right after the
-integer groundwork (now 11a): cuts are the simplest fracture (one plane), so they are built once, on milestone 11a's
-exact geometry, and the integer core (milestone 12) is designed knowing what they ask of the physics (bodies split
-mid-swing, a swept blade, perhaps a blade stuck in a body as a joint). The catalogue gains its outcomes, and a swing is
-a command (milestone 10). It comes before the character controller and the creatures that will swing and lose limbs.
-
-**The plan** (2026-11-30): [research/m11b-cutting.md](research/m11b-cutting.md).
 
 ## 12. The core with its CPU twin
 

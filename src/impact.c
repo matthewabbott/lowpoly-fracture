@@ -338,9 +338,10 @@ static void lpIntegrateFractureJob( lpWorld* w, lpFractureJob* job, uint32_t ser
 		{
 			uint8_t tier = cls == lp_cellLight ? lp_tierLight : lp_tierFull;
 			lpVec3 bodyV = originV;
-			if ( job->input.cutCount > 0 )
+			if ( job->input.cutCount == 2 && job->cellSites[i] == LP_SITE_LOOSE )
 			{
-				// A cut's chip flies out of the notch, so the next blow finds wood and not it
+				// A chop's chip (outside both its planes) flies out of the notch at 2 m/s, the top of a ghost chip's
+				// kick: a light chip left lying in the notch soaked up the next blow. (A cut's other cells are kept.)
 				lpVec3 away = lpNormalize( lpSub( cell->centroid, job->localImpact ) );
 				bodyV = lpAdd( bodyV, lpRotateVector( xf.q, lpMulSV( 2.0f, away ) ) );
 			}

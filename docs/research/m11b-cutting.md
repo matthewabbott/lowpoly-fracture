@@ -2,7 +2,8 @@
 
 Started 2026-11-30 on sandbox 887eead, where the code below is cited. The scope is the roadmap's ("11b. Cutting and
 chopping"): a blade that slices cleanly until something is too hard for its edge, an axe that bites a notch until the
-tree goes over.
+tree goes over. Built the same day in the five steps of section 9; where the build changed the plan, the section says
+so ("Changed from the plan").
 
 ## The plan
 
@@ -76,8 +77,9 @@ three ways: below the floor (A), above it beyond the roof (B), and the chip betw
 roadmap's three and a chip: below the floor needs no split, and one fewer piece is one fewer bond to judge. A and B keep
 the bond the job finds where the floor holds both, behind the apex: the hinge, which the stress check judges. The chip
 is ejected (`LP_SITE_LOOSE`), debris by its volume, kicked away from the job's impact point (src/impact.c:306-308),
-which for a chop is the apex: out of the notch. (Built: a cut's chip is kicked whatever its tier, 2 m/s; a light chip
-left lying on the floor took the next blow's energy.)
+which for a chop is the apex: out of the notch. (Changed from the plan when built: a chop's chip is kicked
+whatever its tier, at 2 m/s, the top of a ghost chip's kick: a light chip left lying in the notch took the next blow's
+energy.)
 
 **A blow near a notch deepens it.** A chop takes as its floor the exact plane of a face of a crossed piece within 2 cm
 of the floor at its middle and 3 degrees of its normal. The next blow then clips only B: the roof moves in, the hinge
@@ -93,7 +95,10 @@ A piece costs its opened area times its material's `cutResistance`. An edge cuts
 
 **A slice** walks its crossed pieces in order, spending: the first harder than the edge, wider, past the stroke's end,
 or dearer than what is left stops it (`lp_cutHard`, `_Wide`, `_Short`, `_Spent`) at that piece's least t; only pieces
-whose section ends before the stop are cut, so flesh beside a bone the edge has not passed stays whole.
+whose section ends before the stop are cut, so flesh beside a bone the edge has not passed stays whole. (Changed from
+the plan: what ends within 1 cm of the stop along the sweep is cut too, `LP_CUT_SLACK`, as a log resting on the ground
+sinks into it by the contact's slop and its stroke stops in the ground, K1; and a stop by the step's fracture jobs,
+`lp_cutBudget`, keeps what it cut: the budget is no blade.)
 
 **A chop** pays for depth, not for its slanted face: its cost is the area of wood still whole at the floor (the
 crossed pieces' section by the floor lifted 1 mm into the notch, where an earlier blow left it open) between the edge's
@@ -173,8 +178,14 @@ lines as impact tools are as `ray` lines:
 ```
 tick cut sx sy sz ex ey ez wx wy wz energy hardness wedge   exact
 tick sword ox oy oz ax ay az bx by bz                      press and release aims from the eye
-tick axe ox oy oz dx dy dz
+tick axe px py pz dx dy dz
 ```
+
+(Changed from the plan: the axe's line takes the point the aim hit, not the eye: a script is read without a world to
+cast in, and the sandbox casts when the blow is struck. The blow is level along the aim's heading, its floor 1 cm below
+the point, swept up to 60 cm: along a downward aim the floor held the ray, so the next blow's ray grazed the floor's
+face and struck where the first had, and a 25 cm sweep from the surface capped the notch; level, every blow at one
+point takes the same floor and bites as deep as its energy buys, and the lumber tree falls.)
 
 ### 7. The tests and catalogue rows
 

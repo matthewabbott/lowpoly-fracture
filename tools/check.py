@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The check: one command for the inner loop and for the gate before a commit (Linux; stdlib only).
 
-  python3 tools/check.py                       # fast, about 12 s: gcc-release's tests and its twelve rungs
+  python3 tools/check.py                       # fast, about 12 s: gcc-release's tests and its thirteen rungs
   python3 tools/check.py --full                # the gate before a commit, about 45 s
   python3 tools/check.py --full --commit REV   # REV in the kept worktree build/check/wt: the main tree stays editable
   python3 tools/check.py --full --potato       # and tools/remote.py test potato-pc at the same commit, alongside
@@ -10,12 +10,12 @@
                                                # town (built binaries; --rungs, --growth CASES, --out DIR, --preset)
   python3 tools/check.py --fractures --all --strict          # 11a's exit check: every rung, S5's script, --growth
 
-fast: gcc-release built; every test ctest knows run as jobs of the pool; the ladder's twelve rungs (tools/bench.py) at
-workers 1 and 8 with --check-fractures --strict (the fracture check), and their 24 state and solver hashes
+fast: gcc-release built; every test ctest knows run as jobs of the pool; the ladder's thirteen rungs (tools/bench.py) at
+workers 1 and 8 with --check-fractures --strict (the fracture check), and their 26 state and solver hashes
 against bench/hashes.json from those same runs (the fracture hook cannot change the simulation).
 --full adds clang-release, gcc-portable, gcc-asan and gcc-assert, every test on each; the fracture check on gcc and
 clang (the rungs, S5's script and the twelve --growth cases, each worker count a process of its own, their digests
-compared here); clang's 24 hashes; gcc's recorded fracture jobs replayed on clang and on the portable int128 (the same
+compared here); clang's 26 hashes; gcc's recorded fracture jobs replayed on clang and on the portable int128 (the same
 cells, bit for bit); check-determinism.py's three scripted scenes (clang); the assert build's --growth on stone at
 --workers 1,8 in one process (lpf_bench's own comparison of worker counts).
 
@@ -57,7 +57,8 @@ DEFAULT_SECONDS = {'growth': 13.0, 'rung': 4.0, 'test': 3.0, 'determinism': 2.0,
 bench = lpftools.tool('bench')
 
 # The fracture check's rungs: rung: (scene, a blast every so many ticks, a script or None): the ladder's, and S5's
-RUNGS: dict[str, tuple[str, int, str | None]] = {rung: (scene, period, None) for rung, scene, period in bench.rungs()}
+RUNGS: dict[str, tuple[str, int, str | None]] = {rung: (scene, period, script) for rung, scene, period, script in
+                                                 bench.rungs()}
 RUNGS['s5'] = ('tower', 0, 'scripts/tower_topple.txt')
 # lpf_bench --growth cases: material:x,y,z, hit radius,energy (bench/growth.h); glass since the radial pattern once
 # lost slivers there
@@ -399,13 +400,13 @@ def growth_same(out, k, workers):
 
 def rung_list_same():
     """CI's .github/determinism/ladder.sh keeps its own list of the rungs (the emulated legs run it without a
-    checkout): it must be bench.py's."""
+    checkout, the scripts it names copied beside it): it must be bench.py's."""
     text = read_text(os.path.join(ROOT, '.github', 'determinism', 'ladder.sh')) or ''
     m = re.search(r'for spec in (.*?); do', text, re.S)
     if not m:
         return 'no rung list in ladder.sh'
     ladder = [tuple(s.split(':')) for s in m.group(1).replace('\\\n', ' ').split()]
-    ours = [(r, s, str(p)) for r, s, p in bench.rungs()]
+    ours = [(r, s, str(p), *([k] if k else [])) for r, s, p, k in bench.rungs()]
     return None if ladder == ours else f'ladder.sh has {ladder}, tools/bench.py {ours}'
 
 

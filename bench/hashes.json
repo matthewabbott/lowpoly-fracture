@@ -1,5 +1,5 @@
 {
-  "commit": "887eead+",
+  "commit": "c166903+",
   "date": "2026-11-30",
   "ticks": 600,
   "period": 12,
@@ -387,6 +387,38 @@
       "bonds": 52,
       "hash": "af45c2f87ab66272",
       "solverHash": "fb8be6e5bdfbab66"
+    },
+    "cuts": {
+      "maxPieces": 124,
+      "maxBodies": 43,
+      "maxAwakeDebris": 24,
+      "maxRubble": 25,
+      "impacts": 7,
+      "fractures": 17,
+      "cells": 60,
+      "loadSteps": 0,
+      "jobsUnderLoad": 0,
+      "piecesLeftWhole": 0,
+      "piecesOutOfReach": 0,
+      "weakened": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "awakeContactsAvg": 34,
+      "maxContacts": 90,
+      "clipFailures": 0,
+      "stressSolves": 4,
+      "stressJudged": 4,
+      "stressReduced": 0,
+      "stressAudits": 0,
+      "stressWaits": 0,
+      "settleIterations": 167,
+      "pieces": 81,
+      "bonds": 120,
+      "hash": "5e6e7a103bd4fd23",
+      "solverHash": "0a7013536df3fc2e"
     }
   }
 }

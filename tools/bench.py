@@ -19,7 +19,9 @@ failed, 2 a rung's hashes differ across worker counts, 3 a hash differs from the
 
 A rung is a scene under the standard bombardment (a blast every 12 ticks), or one of RUNGS: barrage (town every 3:
 many structures re-solving at once), siege (the 2000-piece keep every 4), track (three scripted cars on a ring road,
-a blast every 30), mech (the hexapod on patrol, a shot at its legs every 30). After a behaviour change a rung's times
+a blast every 30), mech (the hexapod on patrol, a shot at its legs every 30), cuts (lumber, no blasts, under
+scripts/lumber_cuts.txt: blades, a sword stroke and an axe felling a tree; a rung's script is a path from the repo root,
+which lpf_bench is run in). After a behaviour change a rung's times
 can move because a different amount comes down: compare its pieces and contacts before calling it a regression.
 
 As a module (tools/remote.py, tools/check.py): rungs(), commands(), load_results(), compare() (with hashes_only, no
@@ -39,8 +41,11 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lpftools  # noqa: E402
 
-SCENES = ['walls', 'town', 'pile', 'lumber', 'tower', 'ruins', 'yard', 'keep', 'barrage', 'siege', 'track', 'mech']
-RUNGS = {'barrage': ('town', 3), 'siege': ('keep', 4), 'track': ('track', 30), 'mech': ('mech', 30)}
+SCENES = ['walls', 'town', 'pile', 'lumber', 'tower', 'ruins', 'yard', 'keep', 'barrage', 'siege', 'track', 'mech',
+          'cuts']
+# rung: (scene, period, script or None)
+RUNGS = {'barrage': ('town', 3, None), 'siege': ('keep', 4, None), 'track': ('track', 30, None),
+         'mech': ('mech', 30, None), 'cuts': ('lumber', 0, 'scripts/lumber_cuts.txt')}
 HASHES = os.path.join(lpftools.ROOT, 'bench', 'hashes.json')
 TIMINGS = os.path.join(lpftools.ROOT, 'bench', 'timings')
 
@@ -51,15 +56,17 @@ def is_timing(key):
 
 
 def rungs(scenes=SCENES, period=12):
-    """[(rung, scene, period)]: the ladder (tools/check.py reads it from here)."""
-    return [(rung, *RUNGS.get(rung, (rung, period))) for rung in scenes]
+    """[(rung, scene, period, script or None)]: the ladder (tools/check.py and .github/determinism/ladder.sh read
+    it from here)."""
+    return [(rung, *RUNGS.get(rung, (rung, period, None))) for rung in scenes]
 
 
 def commands(scenes=SCENES, workers='1,8', ticks=600, period=12):
     """[(rung, [lpf_bench arguments])], without --json: the caller adds --json <dir>/<rung>.json."""
     out = []
-    for rung, scene, every in rungs(scenes, period):
-        out.append((rung, ['--scene', scene, '--workers', workers, '--ticks', str(ticks), '--period', str(every)]))
+    for rung, scene, every, script in rungs(scenes, period):
+        out.append((rung, ['--scene', scene, '--workers', workers, '--ticks', str(ticks), '--period', str(every)] +
+                    (['--script', script] if script else [])))
     return out
 
 
@@ -109,7 +116,7 @@ def run_ladder(exe, scenes, workers, ticks, period, repeat, out):
         repeats = []
         for _ in range(repeat):
             path = os.path.join(out, f'{rung}.json')
-            code = subprocess.run([exe, *args, '--json', path], stdout=subprocess.DEVNULL).returncode
+            code = subprocess.run([exe, *args, '--json', path], stdout=subprocess.DEVNULL, cwd=lpftools.ROOT).returncode
             if code == 2:
                 print(f'NONDETERMINISTIC: {rung} differs across worker counts')
                 sys.exit(2)

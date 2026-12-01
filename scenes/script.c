@@ -70,6 +70,39 @@ lpCommand lpScriptToolCommand( int tool, lpVec3 origin, lpVec3 dir )
 	return c;
 }
 
+lpCommand lpScriptSwordCommand( lpVec3 eye, lpVec3 press, lpVec3 release )
+{
+	lpVec3 a = Normalize( press ), b = Normalize( release );
+	lpCommand c = { 0 };
+	c.kind = lp_commandCut;
+	c.cut.def.start = lpMulAdd( eye, 0.5f, a );
+	c.cut.def.edge = lpMulSV( 3.5f, a );
+	c.cut.def.sweep = lpMulSV( 4.0f, lpSub( b, a ) );
+	c.cut.def.energy = 150.0f;
+	c.cut.def.hardness = 5.5f;
+	return c;
+}
+
+lpCommand lpScriptAxeCommand( lpVec3 at, lpVec3 dir )
+{
+	// A level blow along the aim's heading (straight ahead when the aim is straight down)
+	lpVec3 d = Normalize( ( lpVec3 ){ dir.x, 0.0f, dir.z } );
+	d = d.x == 0.0f && d.z == 0.0f ? ( lpVec3 ){ 0.0f, 0.0f, -1.0f } : d;
+	lpVec3 e = { -d.z, 0.0f, d.x }; // up x d: the V opens upward
+	// The floor 1 cm below the point: the next blow's aim runs into the notch and strikes its floor or its back, where
+	// its floor is taken again (within LP_CUT_REUSE, cut.c); the bite as deep as the energy buys
+	lpCommand c = { 0 };
+	c.kind = lp_commandCut;
+	c.cut.def.start = lpMulAdd( lpMulAdd( at, -0.05f, d ), -0.075f, e );
+	c.cut.def.start.y -= 0.01f;
+	c.cut.def.edge = lpMulSV( 0.15f, e );
+	c.cut.def.sweep = lpMulSV( 0.6f, d );
+	c.cut.def.energy = 300.0f;
+	c.cut.def.hardness = 5.0f;
+	c.cut.def.wedge = 0.6f;
+	return c;
+}
+
 static void Push( lpScript* script, lpCommand* c, long long tick, int peer )
 {
 	if ( script->count == script->capacity )
@@ -247,6 +280,31 @@ bool lpScriptParseLine( lpScript* script, const char* line )
 		}
 		return true;
 	}
+	if ( SameWord( name, "cut" ) )
+	{
+		c.kind = lp_commandCut;
+		lpCutDef* k = &c.cut.def;
+		if ( sscanf( rest, "%31s %f %f %f %f %f %f %f %f %f %f %f %f", name, &k->start.x, &k->start.y, &k->start.z,
+					 &k->edge.x, &k->edge.y, &k->edge.z, &k->sweep.x, &k->sweep.y, &k->sweep.z, &k->energy, &k->hardness,
+					 &k->wedge ) == 13 )
+		{
+			Push( script, &c, t, peer );
+		}
+		return true;
+	}
+	if ( SameWord( name, "sword" ) || SameWord( name, "axe" ) )
+	{
+		lpVec3 b2 = { 0 };
+		int fields = sscanf( rest, "%31s %f %f %f %f %f %f %f %f %f", name, &o.x, &o.y, &o.z, &d.x, &d.y, &d.z, &b2.x,
+							 &b2.y, &b2.z );
+		bool sword = SameWord( name, "sword" );
+		if ( fields == ( sword ? 10 : 7 ) )
+		{
+			c = sword ? lpScriptSwordCommand( o, d, b2 ) : lpScriptAxeCommand( o, d );
+			Push( script, &c, t, peer );
+		}
+		return true;
+	}
 	if ( SameWord( name, "release" ) )
 	{
 		char which[16] = { 0 };
@@ -260,7 +318,7 @@ bool lpScriptParseLine( lpScript* script, const char* line )
 		return true;
 	}
 	fprintf( stderr, "script: unknown command '%s' (expected rifle, grenade, cannon, hammer, ball, flask, impact, ray, point, "
-					 "pull, spawn, drive, walk, reach, grab, claw, release)\n",
+					 "pull, spawn, drive, walk, reach, grab, claw, release, cut, sword, axe)\n",
 			 name );
 	return false;
 }
@@ -327,7 +385,7 @@ int lpScriptFormat( char* text, int size, const lpCommand* c )
 	bool written = c->peer != LP_PEER_SCENE &&
 				   ( c->kind == lp_commandImpact || c->kind == lp_commandPull || c->kind == lp_commandSpawn ||
 					 c->kind == lp_commandVehicleControl || c->kind == lp_commandRigControl || c->kind == lp_commandLimbTarget ||
-					 c->kind == lp_commandClaw || c->kind == lp_commandRelease );
+					 c->kind == lp_commandClaw || c->kind == lp_commandRelease || c->kind == lp_commandCut );
 	if ( written == false )
 	{
 		return 0;
@@ -396,6 +454,15 @@ int lpScriptFormat( char* text, int size, const lpCommand* c )
 			const lpCommandClaw* k = &c->claw;
 			lpLinePrint( &out, " claw %d %d %d %.9g %.9g %.9g", k->rig, k->limb, k->mode, (double)k->maxForce, (double)k->maxTorque,
 					 (double)k->strength );
+			break;
+		}
+		case lp_commandCut:
+		{
+			const lpCutDef* k = &c->cut.def;
+			lpLinePrint( &out, " cut %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g", (double)k->start.x,
+					 (double)k->start.y, (double)k->start.z, (double)k->edge.x, (double)k->edge.y, (double)k->edge.z,
+					 (double)k->sweep.x, (double)k->sweep.y, (double)k->sweep.z, (double)k->energy, (double)k->hardness,
+					 (double)k->wedge );
 			break;
 		}
 		default: // a release

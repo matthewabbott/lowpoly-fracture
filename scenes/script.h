@@ -20,7 +20,10 @@
 //   tick grab rig limb                   the claw toggles: grabs what it touches, or lets go (the hexapod's grip)
 //   tick claw rig limb mode maxForce maxTorque strength   mode: 0 grab, 1 release, 2 toggle
 //   tick release vehicle|rig index       the peer lets go: the scene's drivers take it back
-// The tools are written back as the ray and spawn lines they stand for.
+//   tick cut sx sy sz ex ey ez wx wy wz energy hardness wedge   a cut (lpCutDef): start, edge, sweep, ...; exact
+//   tick sword ox oy oz ax ay az bx by bz   the sandbox's sword: from the eye, the press's aim and the release's
+//   tick axe px py pz dx dy dz           the sandbox's axe: a blow at the point (where the aim hit), along the aim
+// The tools are written back as the ray, spawn and cut lines they stand for.
 
 #pragma once
 
@@ -54,6 +57,14 @@ typedef struct lpScript
 // A tool fired from origin along dir (normalised here): an impact where the aim first hits, or the scene's flask or
 // ball thrown (lp_templateFlask, lp_templateBall). Tick, peer and seq are the caller's.
 lpCommand lpScriptToolCommand( int tool, lpVec3 origin, lpVec3 dir );
+
+// The sandbox's blades (lp_commandCut). A sword stroke: the edge along the press's aim from 0.5 to 4 m from the eye,
+// swept to the release's aim (150 J, hardness 5.5); the plane holds the eye and the line drawn on screen. An axe's
+// blow where the aim hit: level along the aim's heading, a 15 cm edge square to it from 5 cm before the point and 1 cm
+// below it, swept up to 60 cm (the bite as deep as the energy buys), the notch opening upward (300 J, hardness 5, wedge
+// 0.6 rad): a blow at the same point takes the notch's floor again and deepens it.
+lpCommand lpScriptSwordCommand( lpVec3 eye, lpVec3 press, lpVec3 release );
+lpCommand lpScriptAxeCommand( lpVec3 at, lpVec3 dir );
 
 // Appends the command of one line (none for a comment or a blank line). Returns false if the line names an unknown
 // command.

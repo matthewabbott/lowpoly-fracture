@@ -1,20 +1,24 @@
 #!/usr/bin/env bash
 # Runs every tools/bench.py rung at workers 1 and 8 with per-tick hash logs.
 #   ladder.sh <lpf_bench> <outdir> [runner prefix, e.g. box64 or arch -x86_64]
+# A rung is rung:scene:period[:script]; its script is found beside this file (scripts/, copied there for the emulated
+# legs) or else at the repo root two levels up (.github/determinism/ in a checkout).
 # Writes <outdir>/hashes.txt ("rung workers hash solverHash exit"), <outdir>/ticks/<rung>.w<N>.txt and the bench output.
 bench="$1"
 out="$2"
 shift 2
+here=$(cd "$(dirname "$0")" && pwd)
+root="$here"
+[ -d "$here/scripts" ] || root="$here/../.."
 mkdir -p "$out/ticks"
 : > "$out/hashes.txt"
 for spec in walls:walls:12 town:town:12 pile:pile:12 lumber:lumber:12 tower:tower:12 ruins:ruins:12 yard:yard:12 \
-	keep:keep:12 barrage:town:3 siege:keep:4 track:track:30 mech:mech:30; do
-	rung="${spec%%:*}"
-	rest="${spec#*:}"
-	scene="${rest%%:*}"
-	period="${rest#*:}"
+	keep:keep:12 barrage:town:3 siege:keep:4 track:track:30 mech:mech:30 cuts:lumber:0:scripts/lumber_cuts.txt; do
+	IFS=: read -r rung scene period script <<< "$spec"
+	extra=()
+	[ -n "$script" ] && extra=(--script "$root/$script")
 	start=$(date +%s)
-	"$@" "$bench" --scene "$scene" --workers 1,8 --ticks 600 --period "$period" --json "$out/$rung.json" \
+	"$@" "$bench" --scene "$scene" --workers 1,8 --ticks 600 --period "$period" "${extra[@]}" --json "$out/$rung.json" \
 		--hash-log "$out/ticks/$rung" > "$out/$rung.txt" 2>&1
 	code=$?
 	secs=$(( $(date +%s) - start ))

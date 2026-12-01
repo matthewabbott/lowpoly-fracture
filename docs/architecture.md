@@ -159,6 +159,33 @@ machines in lockstep can check each other every tick and name what differs.
   power); hood, boot, doors, pillars and roof bolted on, glass, rubber bumpers; rear drive needs power, front steering
   needs steering. About 1.7 t in 19 pieces.
 
+## Cuts (`cut.c`)
+
+A third way to break things (the design: [research/m11b-cutting.md](research/m11b-cutting.md)). A cut
+(`lpCutDef`, `lpWorld_AddCut` or `lp_commandCut`) is an edge swept along a direction: a bounded patch of a plane, an
+energy and a hardness. Cuts run in call order after the step's commands, before its impacts, and are never deferred.
+- The choice is in floats, once per cut: the pieces the patch reaches, in order of the sweep's distance to them, then
+  piece index. Each costs its section's area on the patch (`lpPoly_Section`, a 2D hull, a clip to the patch) times
+  its `cutResistance`; the edge stops at a piece not strictly softer than it (`hardness`; unbreakable stops all), one
+  it cannot pay for, one wider than the edge (a slice), the stroke's end inside a piece, or the step's fracture jobs
+  (`maxFractureJobsPerStep`). What ends within `LP_CUT_SLACK` (1 cm) past the stop is cut all the same (a log sunk into
+  the ground by the contact's slop). Pieces the stop left part-cut are left whole, unless the stop was the budget.
+- The cut is exact: each body gets one integer plane (its pieces' cut faces coplanar, matching to the bit), a
+  fracture job with given planes (`lpXCutBy`), run and integrated with the impacts' (`lpRunFractureJobs`). A slice
+  cuts a piece through into two kept halves with no bond between them, or not at all. A chop (`wedge` > 0) is a V: a
+  floor and a roof through the bite's apex, the bite as deep as the energy buys over the area at the floor (16
+  bisections); the floor part and the part beyond the roof stay bonded by the hinge, the wedge between is a chip
+  kicked out of the notch at 2 m/s. A blow takes as its floor a face within 2 cm and 3 degrees of its own
+  (`LP_CUT_REUSE`), so blows at one aim deepen one notch; the stress check fells the tree when the hinge cannot hold.
+- Nothing welds across a cut: a plane a job opened (a piece on both its sides) keeps a cell from re-bonding to a
+  neighbour wholly on the plane's other side.
+- Links whose span the patch crosses before the stop break (a rope parts); a cut piece that is a detonator goes off.
+  `lpWorld_GetCutReports` says what each cut of the last step did (pieces, area, depth, energy left, the stop, and
+  the piece and point it stopped in, for a game that makes its blade stick); the engine holds no blade.
+- The sandbox's sword (press, turn, release: the stroke drawn on screen) and axe (a blow where the aim hits) are
+  script lines (`sword`, `axe`; `cut` for any `lpCutDef`), so their sessions replay; the bench rung `cuts` runs
+  `scripts/lumber_cuts.txt`.
+
 ## Stress (`stress.c`, `solve.c`)
 
 - Quasi-static solve per structure: pieces are rigid nodes (6 degrees of freedom, anchored pieces fixed), bonds are

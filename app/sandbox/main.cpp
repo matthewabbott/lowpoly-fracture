@@ -59,11 +59,13 @@ enum Tool
 	ToolBall = lp_toolBall,
 	ToolFlask = lp_toolFlask,
 	ToolPull = lp_toolCount,
+	ToolSword, // press, turn the view (the mouse turns it while pressed), release: a stroke (scenes/script.h)
+	ToolAxe,   // a blow where the aim hits within 3 m
 	ToolCount
 };
 
 const char* kToolNames[ToolCount] = { "Rifle", "Grenade", "Cannon blast", "Sledgehammer", "Cannonball", "Volatile flask",
-									  "Grab / pull" };
+									  "Grab / pull",  "Sword", "Axe" };
 
 lpVec3 ToLp( V3 v )
 {
@@ -170,6 +172,7 @@ struct App
 	uint32_t grabGeneration = 0;
 	V3 grabLocal = {};
 	float grabDistance = 5.0f;
+	V3 swordAim = {}; // the sword's aim when pressed
 
 	lpScript script = {};
 	FILE* recordFile = nullptr;
@@ -571,6 +574,17 @@ void ClawKey()
 void QueueFire()
 {
 	Submit( lpScriptToolCommand( app.tool, ToLp( app.camPos ), ToLp( Forward() ) ) );
+}
+
+// An axe's blow where the aim first hits within 3 m
+void QueueAxe()
+{
+	V3 f = Forward();
+	lpRayHit hit = lpWorld_CastRay( app.world, ToLp( app.camPos ), lpVec3{ 3.0f * f.x, 3.0f * f.y, 3.0f * f.z } );
+	if ( hit.hit && hit.piece >= 0 )
+	{
+		Submit( lpScriptAxeCommand( lpVec3{ (float)hit.point.x, (float)hit.point.y, (float)hit.point.z }, ToLp( f ) ) );
+	}
 }
 
 // Start holding whatever loose piece is under the crosshair
@@ -1916,6 +1930,14 @@ void HandleInput( const sapp_event* ev )
 				{
 					BeginGrab();
 				}
+				else if ( app.tool == ToolSword )
+				{
+					app.swordAim = Forward();
+				}
+				else if ( app.tool == ToolAxe )
+				{
+					QueueAxe();
+				}
 				else if ( app.tool != ToolRifle )
 				{
 					QueueFire();
@@ -1930,12 +1952,16 @@ void HandleInput( const sapp_event* ev )
 			}
 			if ( ev->mouse_button == SAPP_MOUSEBUTTON_LEFT )
 			{
+				if ( app.firing && app.tool == ToolSword )
+				{
+					Submit( lpScriptSwordCommand( ToLp( app.camPos ), ToLp( app.swordAim ), ToLp( Forward() ) ) );
+				}
 				app.firing = false;
 				app.grabPiece = -1;
 			}
 			break;
 		case SAPP_EVENTTYPE_MOUSE_MOVE:
-			if ( app.looking )
+			if ( app.looking || ( app.firing && app.tool == ToolSword ) )
 			{
 				app.yaw += 0.0025f * ev->mouse_dx;
 				app.pitch -= 0.0025f * ev->mouse_dy;

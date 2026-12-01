@@ -1,0 +1,16 @@
+# Cuts in the "lumber" scene (the bench rung "cuts", D14), camera at (0, 2, 3).
+# tick cut sx sy sz ex ey ez wx wy wz energy hardness wedge | tick sword eye press release | tick axe point aim
+# A blade halves the log bridge (y 1.05, z -3) and both lying logs; a sword stroke from a crouching eye cuts a
+# fence post; an axe fells the tree at (1, 0, -10), every blow at one point, as the sandbox's axe strikes.
+5 cut   1.0 2.0 -3.6    0 0 1.2    0 -1.2 0   3000 5.5 0
+5 cut  -4.5 1.0 -0.2    0 0 1.4    0 -1.2 0   4000 5.5 0
+20 cut  4.8 1.0 -0.7    0 0 1.4    0 -1.2 0   4000 5.5 0
+40 sword 1 0.75 5   -0.4 -0.05 -1.5   0.4 -0.05 -1.5
+60 axe 1.0 0.5 -9.7  0 0 -1
+90 axe 1.0 0.5 -9.7  0 0 -1
+120 axe 1.0 0.5 -9.7  0 0 -1
+150 axe 1.0 0.5 -9.7  0 0 -1
+180 axe 1.0 0.5 -9.7  0 0 -1
+210 axe 1.0 0.5 -9.7  0 0 -1
+240 axe 1.0 0.5 -9.7  0 0 -1
+270 axe 1.0 0.5 -9.7  0 0 -1

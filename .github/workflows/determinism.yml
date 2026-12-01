@@ -205,6 +205,10 @@ jobs:
           cp build/probe/$BIN_SUB/libm_probe$EXE emu/libm_probe$EXE
           cp build/probe/$BIN_SUB/libm_probe_static$EXE emu/ 2>/dev/null || true
           cp .github/determinism/ladder.sh emu/
+          # the scripts the ladder names, beside it, where it looks first
+          for s in $(grep -oE 'scripts/[A-Za-z0-9_.-]+' .github/determinism/ladder.sh | sort -u); do
+            mkdir -p emu/scripts && cp "$s" emu/scripts/
+          done
           cp out/info.txt emu/native_info.txt
 
       - uses: actions/upload-artifact@v4

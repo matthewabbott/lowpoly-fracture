@@ -129,12 +129,20 @@ static int TestSliceLog( void )
 		}
 		else
 		{
-			ENSURE( r.stop == lp_cutHard && r.pieces == 1 && n == 2 ); // the ground stopped it
+			// The ground stopped it, the log cut all the same: it sank into the ground by the contact's slop (cut.c's
+			// LP_CUT_SLACK; at 0 the ground stops the edge first and nothing is cut)
+			ENSURE( r.stop == lp_cutHard && r.pieces == 1 && n == 2 );
 			const lpShape* a = s.world->pieces.data[pieces[0]].shape;
 			const lpShape* b = s.world->pieces.data[pieces[1]].shape;
 			ENSURE( s.world->pieces.data[pieces[0]].body != s.world->pieces.data[pieces[1]].body );
 			ENSURE( CutFacesMatch( a, b ) );
 			ENSURE_REL( a->volume + b->volume, volume, 1e-5 );
+			Run( &s, 10 ); // the halves lie where they were cut: nothing throws them
+			for ( int k = 0; k < 2; ++k )
+			{
+				lpBodyInfo body = lpWorld_GetBodyInfo( s.world, s.world->pieces.data[pieces[k]].body );
+				ENSURE( lpLength( body.linearVelocity ) < 0.5f );
+			}
 		}
 		Run( &s, 60 );
 		ENSURE( lpWorld_Validate( s.world ) );
@@ -476,45 +484,24 @@ static int TestSliceLintel( void )
 	return 0;
 }
 
-// The lumber scene with scripted strokes: slices through the log bridge and the two lying logs, and four axe
-// blows at a tree; every tick's hash, and the pieces the strokes cut
-static void CutRun( int workers, uint64_t* hashes, int ticks, int* piecesCut )
+// The lumber scene under scripts/lumber_cuts.txt (slices through three logs, a sword stroke, axe blows at a tree), or
+// that script written out as lines and read back (a replay); every tick's hash, and the pieces the strokes cut
+static void CutRun( int workers, bool replay, uint64_t* hashes, int ticks, int* piecesCut, bool verbose )
 {
 	Sim s = CreateSimWorkers( lp_sceneLumber, workers );
-	struct
+	lpScript script = { 0 }, copy = { 0 };
+	LoadRepoScript( &script, "lumber_cuts.txt" );
+	for ( int i = 0; i < script.count && replay; ++i )
 	{
-		int tick;
-		lpCutDef cut;
-	} strokes[] = {
-		{ 5, Stroke( (lpPos){ 1.0f, 2.0f, -3.6f }, (lpVec3){ 0.0f, 0.0f, 1.2f }, (lpVec3){ 0.0f, -1.2f, 0.0f },
-					 3000.0f, 5.5f ) },
-		{ 5, Stroke( (lpPos){ -4.5f, 1.0f, -0.2f }, (lpVec3){ 0.0f, 0.0f, 1.4f }, (lpVec3){ 0.0f, -1.2f, 0.0f },
-					 4000.0f, 5.5f ) },
-		{ 20, Stroke( (lpPos){ 4.8f, 1.0f, -0.7f }, (lpVec3){ 0.0f, 0.0f, 1.4f }, (lpVec3){ 0.0f, -1.2f, 0.0f },
-					  4000.0f, 5.5f ) },
-	};
-	for ( int i = 0; i < (int)( sizeof( strokes ) / sizeof( strokes[0] ) ); ++i )
-	{
-		lpCommand c = { 0 };
-		c.tick = strokes[i].tick;
-		c.peer = LP_PEER_SCENE;
-		c.kind = lp_commandCut;
-		c.cut.def = strokes[i].cut;
-		lpWorld_Submit( s.world, &c );
+		char line[512];
+		lpScriptFormat( line, (int)sizeof( line ), script.commands + i );
+		lpScriptParseLine( &copy, line );
 	}
-	for ( int blow = 0; blow < 4; ++blow )
-	{
-		lpCommand c = { 0 };
-		c.tick = 30 + 30 * blow;
-		c.peer = LP_PEER_SCENE;
-		c.kind = lp_commandCut;
-		c.cut.def = AxeBlow( 300.0f, 0.0f, 0.0f );
-		c.cut.def.start = (lpPos){ 0.6f, 0.5f, -10.075f };
-		lpWorld_Submit( s.world, &c );
-	}
-	int cut = 0;
+	const lpScript* play = replay ? &copy : &script;
+	int next = 0, cut = 0;
 	for ( int t = 0; t < ticks; ++t )
 	{
+		next = lpScriptPlay( s.world, play, next );
 		Run( &s, 1 );
 		hashes[t] = lpWorld_Hash( s.world );
 		int count = 0;
@@ -522,33 +509,41 @@ static void CutRun( int workers, uint64_t* hashes, int ticks, int* piecesCut )
 		for ( int i = 0; i < count; ++i )
 		{
 			cut += reports[i].pieces;
+			if ( verbose )
+			{
+				printf( "    tick %d: %d pieces cut, stop %d at depth %.3f m\n", t, reports[i].pieces, reports[i].stop,
+						(double)reports[i].depth );
+			}
 		}
 	}
-	*piecesCut = cut;
+	*piecesCut = script.count > 0 && play->count == script.count ? cut : -1;
+	lpScriptFree( &script );
+	lpScriptFree( &copy );
 	DestroySim( &s );
 }
 
-// D14: cuts are the same at any worker count, every tick
+// D14: cuts are the same at any worker count, and on replay, every tick
 static int TestCutDeterminism( void )
 {
 	enum
 	{
-		ticks = 180
+		ticks = 400
 	};
-	static uint64_t runs[3][ticks];
-	int workers[3] = { 1, 4, 8 }, cut[3];
-	for ( int k = 0; k < 3; ++k )
+	static uint64_t runs[4][ticks];
+	int workers[4] = { 1, 4, 8, 1 }, cut[4];
+	for ( int k = 0; k < 4; ++k )
 	{
-		CutRun( workers[k], runs[k], ticks, cut + k );
+		CutRun( workers[k], k == 3, runs[k], ticks, cut + k, k == 0 );
 	}
 	int first = -1;
 	for ( int t = 0; t < ticks && first < 0; ++t )
 	{
-		first = runs[0][t] != runs[1][t] || runs[0][t] != runs[2][t] ? t : -1;
+		bool same = runs[0][t] == runs[1][t] && runs[0][t] == runs[2][t] && runs[0][t] == runs[3][t];
+		first = same ? -1 : t;
 	}
-	printf( "  %d ticks at 1, 4 and 8 workers, %d pieces cut: %s (final %016llx)\n", ticks, cut[0],
+	printf( "  %d ticks at 1, 4 and 8 workers and replayed, %d pieces cut: %s (final %016llx)\n", ticks, cut[0],
 			first < 0 ? "the same" : "differ", (unsigned long long)runs[0][ticks - 1] );
-	ENSURE( cut[0] >= 6 ); // its case happened: three slices and the blows till the tree went, a piece each
+	ENSURE( cut[0] >= 8 && cut[3] == cut[0] ); // its case happened: three logs halved, a tree notched
 	ENSURE( first < 0 );
 	return 0;
 }
