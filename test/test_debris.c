@@ -467,9 +467,11 @@ static int TestDeferredFracture( void )
 // A weightless stone slab, its frame's origin 3 m from it, flying and spinning, broken by a pushless impact (`crack`)
 // or cut in two along its middle: every new body leaves with the motion the slab had at its centre of mass (a body made
 // at the parent's frame once also got its spin's velocity about that origin again: chips flew at hundreds of m/s).
-static float BreakSpinningSlab( bool crack, int* made )
+static float BreakSpinningSlab( bool crack, float finer, int* made )
 {
-	Sim s = CreateSim( -1 );
+	lpWorldDef ld = lpDefaultWorldDef();
+	ld.finerFragments = finer; // at 1 the crack makes balls
+	Sim s = CreateSimDef( ld, -1 );
 	lpPartDef parts[2];
 	for ( int k = 0; k < 2; ++k )
 	{
@@ -488,9 +490,10 @@ static float BreakSpinningSlab( bool crack, int* made )
 
 	lpBodyInfo before = lpWorld_GetBodyInfo( s.world, body );
 	lpPos center = BodyCenter( s.world, body );
+	lpPos at = lpTransformPoint( before.transform, (lpVec3){ 3.3f, 0.2f, 0.0f } );
 	if ( crack )
 	{
-		lpImpactDef im = { .point = lpTransformPoint( before.transform, (lpVec3){ 3.3f, 0.2f, 0.0f } ),
+		lpImpactDef im = { .point = at,
 				.direction = lpRotateVector( before.transform.q, (lpVec3){ 0.0f, -1.0f, 0.0f } ), .radius = 0.25f,
 				.energy = 3000.0f };
 		lpWorld_AddImpact( s.world, &im );
@@ -511,6 +514,8 @@ static float BreakSpinningSlab( bool crack, int* made )
 	Run( &s, 1 );
 
 	// The slab's motion, a step on: its centre moved with it, its spin is unchanged (nothing pushed it)
+	lpVec3 atV = lpAdd( before.linearVelocity, lpCross( before.angularVelocity, lpSubPos( at, center ) ) );
+	at = lpOffsetPos( at, lpMulSV( 1.0f / 60.0f, atV ) ); // the impact point, carried a step with the slab
 	center = lpOffsetPos( center, lpMulSV( 1.0f / 60.0f, before.linearVelocity ) );
 	float worst = 0.0f;
 	*made = 0;
@@ -523,11 +528,18 @@ static float BreakSpinningSlab( bool crack, int* made )
 		}
 		lpVec3 r = lpSubPos( BodyCenter( s.world, i ), center );
 		lpVec3 expected = lpAdd( before.linearVelocity, lpCross( before.angularVelocity, r ) );
-		float error = lpLength( lpSub( b.linearVelocity, expected ) );
+		lpVec3 off = lpSub( b.linearVelocity, expected );
+		if ( s.world->bodies.data[i].ball != lp_ballNone ) // and a ball its kick away from the impact, up to 2 m/s
+		{
+			lpVec3 a = lpNormalize( lpSubPos( BodyCenter( s.world, i ), at ) );
+			off = lpSub( off, lpMulSV( lpClampFloat( lpDot( off, a ), 0.0f, 2.0f ), a ) );
+		}
+		float error = lpLength( off );
 		worst = error > worst ? error : worst;
 		*made += i == body ? 0 : 1;
 	}
-	printf( "  %s: %d new bodies, the worst off the slab's motion by %.3f m/s\n", crack ? "cracked" : "cut", *made, (double)worst );
+	printf( "  %s (finer %g): %d new bodies, the worst off the slab's motion by %.3f m/s\n", crack ? "cracked" : "cut",
+			(double)finer, *made, (double)worst );
 	DestroySim( &s );
 	return worst;
 }
@@ -535,10 +547,13 @@ static float BreakSpinningSlab( bool crack, int* made )
 static int TestBrokenPiecesKeepMotion( void )
 {
 	int made = 0;
-	float cracked = BreakSpinningSlab( true, &made );
-	ENSURE( made > 0 && cracked < 0.5f );
-	float cut = BreakSpinningSlab( false, &made );
-	ENSURE( made > 0 && cut < 0.5f );
+	for ( int finer = 0; finer < 2; ++finer )
+	{
+		float cracked = BreakSpinningSlab( true, (float)finer, &made );
+		ENSURE( made > 0 && cracked < 0.5f );
+		float cut = BreakSpinningSlab( false, (float)finer, &made );
+		ENSURE( made > 0 && cut < 0.5f );
+	}
 	return 0;
 }
 

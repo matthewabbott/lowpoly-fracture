@@ -31,12 +31,13 @@ machines in lockstep can check each other every tick and name what differs.
 
 - Thresholds are per material (`particleVolume`, `ghostVolume`, `lightVolume`) times `lpWorldDef.debrisScale`.
   Ejecta (cells whose centroid is inside the break radius) are classified in the parallel phase, and puffs, balls
-  and ghosts skip Box3D hulls entirely (a ball's sphere has the piece's centroid, its mass, and a radius halfway between
-  the equal-volume and inscribed ones; rolling resistance `LP_BALL_ROLLING` brings it to rest). A ball slower than
-  `LP_BALL_SETTLE_SPEED` with contacts takes its own hull again where it is, keeping its velocity and spin
-  (`lpSettleBalls`, after the shove; never back to a ball), unless a corner of the hull would lie deeper than
-  `LP_BALL_SETTLE_DEPTH` in what it touches (it would pop out), or `LP_MAX_SETTLING_HULLS` are settling: one held
-  over that cap rolls on with `LP_BALL_ROLLING_HELD`. A settling hull pinched under a moving body still freezes.
+  and ghosts skip Box3D hulls entirely (a ball's sphere has the piece's centroid, its mass, and its inscribed radius:
+  a larger one reached into the cells it was cut from, and its first step pushed them apart; rolling resistance
+  `LP_BALL_ROLLING` brings it to rest). A ball slower than `LP_BALL_SETTLE_SPEED` with contacts takes its own hull
+  again where it is, keeping its velocity and spin (`lpSettleBalls`, after the shove; never back to a ball), unless a
+  corner of the hull would lie deeper than `LP_BALL_SETTLE_DEPTH` in what it touches (it would pop out), or
+  `LP_MAX_SETTLING_HULLS` are settling: one held over that cap rolls on with `LP_BALL_ROLLING_HELD`. A settling hull
+  pinched under a moving body still freezes.
 - Collision filters are set once at shape creation: STATIC collides with everything, FULL with STATIC, FULL,
   VEHICLE and CHARACTER, LIGHT with static bodies only: full rubble keeps its FULL category once frozen, so a custom
   filter lets a moving light piece touch structures and rubble but never moving full debris.
