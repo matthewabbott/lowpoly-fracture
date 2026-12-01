@@ -77,6 +77,7 @@ static void lpDestroyDetonated( lpWorld* w, int bodyIndex, int detonator )
 		lpFreePieceSlot( w, pieceIndex );
 	}
 	b->pieces.count = kept;
+	lpFileBody( w, bodyIndex );
 	b->topology += 1;
 	if ( lpPhys_IsDynamic( w->phys, b->id ) )
 	{
@@ -311,44 +312,37 @@ void lpWorld_Step( lpWorld* w, float timeStep, int subStepCount )
 	w->stats.clusteredPieces = 0;
 	w->stats.provisionalStructures = 0;
 	w->stats.auditBacklog = w->audits.count;
-	int pieceCount = 0;
-	for ( int i = 0; i < w->bodies.count; ++i )
+	// Rubble and standing scrap by their classes' kept counts; the other classes walked
+	w->stats.rubbleBodies = w->classBodies[lp_classRubble];
+	w->stats.scrapBodies = w->classBodies[lp_classScrap];
+	int pieceCount = w->classPieces[lp_classRubble] + w->classPieces[lp_classScrap];
+	for ( int i = lpNextFiled( w, lp_classStructure, 0 ); i >= 0; i = lpNextFiled( w, lp_classStructure, i + 1 ) )
 	{
 		lpBody* b = w->bodies.data + i;
-		if ( b->alive == false )
-		{
-			continue;
-		}
 		pieceCount += b->pieces.count;
-		if ( b->kind == lp_kindStructure )
+		w->stats.structureBodies += 1;
+		w->stats.unsettledStructures += b->unsettled ? 1 : 0;
+		w->stats.provisionalStructures += b->provisional ? 1 : 0;
+		for ( int k = 0; k < b->pieces.count && b->clusters > 0; ++k )
 		{
-			w->stats.structureBodies += 1;
-			w->stats.unsettledStructures += b->unsettled ? 1 : 0;
-			w->stats.provisionalStructures += b->provisional ? 1 : 0;
-			for ( int k = 0; k < b->pieces.count && b->clusters > 0; ++k )
-			{
-				w->stats.clusteredPieces += w->pieces.data[b->pieces.data[k]].cluster != 0 ? 1 : 0;
-			}
+			w->stats.clusteredPieces += w->pieces.data[b->pieces.data[k]].cluster != 0 ? 1 : 0;
 		}
-		else if ( b->kind == lp_kindRubble )
-		{
-			w->stats.rubbleBodies += 1;
-		}
-		else if ( b->kind == lp_kindGhost )
-		{
-			w->stats.ghostBodies += 1;
-		}
-		else if ( b->kind == lp_kindScrap )
-		{
-			w->stats.scrapBodies += 1;
-		}
-		else
-		{
-			w->stats.debrisBodies += 1;
-			w->stats.fullDebris += b->tier == lp_tierFull ? 1 : 0;
-			w->stats.lightDebris += b->tier == lp_tierLight ? 1 : 0;
-			w->stats.awakeDebris += lpPhys_IsAwake( w->phys, b->id ) ? 1 : 0;
-		}
+	}
+	for ( int i = lpNextFiled( w, lp_classFlying, 0 ); i >= 0; i = lpNextFiled( w, lp_classFlying, i + 1 ) )
+	{
+		lpBody* b = w->bodies.data + i;
+		pieceCount += b->pieces.count;
+		w->stats.ghostBodies += b->kind == lp_kindGhost ? 1 : 0;
+		w->stats.scrapBodies += b->kind == lp_kindScrap ? 1 : 0; // sinking
+	}
+	for ( int i = lpNextFiled( w, lp_classDebris, 0 ); i >= 0; i = lpNextFiled( w, lp_classDebris, i + 1 ) )
+	{
+		lpBody* b = w->bodies.data + i;
+		pieceCount += b->pieces.count;
+		w->stats.debrisBodies += 1;
+		w->stats.fullDebris += b->tier == lp_tierFull ? 1 : 0;
+		w->stats.lightDebris += b->tier == lp_tierLight ? 1 : 0;
+		w->stats.awakeDebris += lpPhys_IsAwake( w->phys, b->id ) ? 1 : 0;
 	}
 	w->stats.pieceCount = pieceCount;
 	w->stats.bondCount = w->bondCount;
@@ -360,6 +354,9 @@ void lpWorld_Step( lpWorld* w, float timeStep, int subStepCount )
 	w->stats.contacts = counters.contacts;
 	w->stats.awakeContacts = counters.awakeContacts;
 	w->stats.updateMs = lpGetMillisecondsAndReset( &ticks );
+#if !defined( NDEBUG ) || defined( LP_FORCE_ASSERT )
+	lpCheckFiling( w ); // the kept counts against a walk of every body
+#endif
 
 	w->tick += 1;
 }

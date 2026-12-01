@@ -175,6 +175,7 @@ int lpBeginGhost( lpWorld* w, lpWorldTransform xf, lpVec3 v, lpVec3 omega, float
 	b->planTicks = 0;
 	b->landIn = -1;
 	b->sinkTicks = 0;
+	lpFileBody( w, index );
 	return index;
 }
 
@@ -190,6 +191,7 @@ void lpAddLoosePiece( lpWorld* w, int bodyIndex, int pieceIndex )
 	p->anchored = false;
 	lpArray_Push( b->pieces, pieceIndex );
 	b->volume += p->shape->volume;
+	lpFileBody( w, bodyIndex );
 }
 
 void lpFinishLoose( lpWorld* w, int bodyIndex, lpWorldTransform xf )
@@ -235,6 +237,7 @@ static void lpMakeLoose( lpWorld* w, int bodyIndex, uint8_t kind )
 	b->planTicks = 0;
 	b->landIn = -1;
 	b->sinkTicks = 0;
+	lpFileBody( w, bodyIndex );
 	lpGridInsert( w, bodyIndex );
 }
 
@@ -251,6 +254,7 @@ void lpConvertToGhost( lpWorld* w, int bodyIndex )
 		b->planTicks = 0;
 		b->landIn = -1;
 		b->sinkTicks = 0;
+		lpFileBody( w, bodyIndex );
 		return;
 	}
 	lpMakeLoose( w, bodyIndex, lp_kindGhost );
@@ -298,16 +302,14 @@ static float lpHullDepth( const lpWorld* w, const lpBody* b, const lpPhysContact
 void lpSettleBalls( lpWorld* w )
 {
 	int settling = 0;
-	for ( int i = 0; i < w->bodies.count; ++i )
+	for ( int i = lpNextFiled( w, lp_classDebris, 0 ); i >= 0; i = lpNextFiled( w, lp_classDebris, i + 1 ) )
 	{
-		const lpBody* b = w->bodies.data + i;
-		settling += b->alive && b->kind == lp_kindDebris && b->ball == lp_ballSettling ? 1 : 0;
+		settling += w->bodies.data[i].ball == lp_ballSettling ? 1 : 0;
 	}
-	for ( int i = 0; i < w->bodies.count; ++i )
+	for ( int i = lpNextFiled( w, lp_classDebris, 0 ); i >= 0; i = lpNextFiled( w, lp_classDebris, i + 1 ) )
 	{
-		lpBody* b = w->bodies.data + i;
-		if ( b->alive == false || b->kind != lp_kindDebris || b->ball != lp_ballFlying ||
-			 lpPhys_IsAwake( w->phys, b->id ) == false )
+		lpBody* b = w->bodies.data + i; // settling keeps it debris: the walk is not disturbed
+		if ( b->ball != lp_ballFlying || lpPhys_IsAwake( w->phys, b->id ) == false )
 		{
 			continue;
 		}
@@ -352,6 +354,7 @@ void lpConvertToScrap( lpWorld* w, int bodyIndex )
 		b->v = lpVec3_zero;
 		b->omega = lpVec3_zero;
 		b->landIn = -1;
+		lpFileBody( w, bodyIndex );
 		return;
 	}
 	lpMakeLoose( w, bodyIndex, lp_kindScrap );
@@ -408,6 +411,7 @@ void lpConvertToFull( lpWorld* w, int bodyIndex )
 		b->kind = lp_kindDebris;
 		b->tier = lp_tierFull;
 		b->createdTick = w->tick;
+		lpFileBody( w, bodyIndex );
 		for ( int i = 0; i < b->pieces.count; ++i )
 		{
 			lpCreatePieceShape( w, b->pieces.data[i], bodyIndex );
@@ -488,6 +492,7 @@ static void lpLand( lpWorld* w, int bodyIndex )
 	b->kind = lp_kindScrap;
 	b->planTicks = 0;
 	b->landIn = -1;
+	lpFileBody( w, bodyIndex );
 	lpGridUpdate( w, bodyIndex );
 }
 
@@ -497,17 +502,10 @@ void lpStepGhosts( lpWorld* w, float timeStep )
 	int casts = 0;
 	float plan = (float)LP_GHOST_PLAN_TICKS * timeStep;
 
-	for ( int i = 0; i < w->bodies.count; ++i )
+	for ( int i = lpNextFiled( w, lp_classFlying, 0 ); i >= 0; i = lpNextFiled( w, lp_classFlying, i + 1 ) )
 	{
 		lpBody* b = w->bodies.data + i;
-		if ( b->alive == false )
-		{
-			continue;
-		}
-		if ( b->kind == lp_kindGhost || ( b->kind == lp_kindScrap && b->sinkTicks > 0 ) )
-		{
-			lpHashMark( w, i ); // it flies, or sinks
-		}
+		lpHashMark( w, i ); // it flies, or sinks
 
 		if ( b->kind == lp_kindScrap )
 		{
@@ -587,12 +585,14 @@ float lpLooseMass( const lpWorld* w, const lpBody* b )
 	return mass > 0.01f ? mass : 0.01f;
 }
 
-void lpLoosen( lpBody* b )
+void lpLoosen( lpWorld* w, int bodyIndex )
 {
+	lpBody* b = w->bodies.data + bodyIndex;
 	if ( b->kind == lp_kindScrap )
 	{
 		b->kind = lp_kindGhost;
 		b->sinkTicks = 0;
+		lpFileBody( w, bodyIndex );
 	}
 	b->planTicks = 0;
 	b->landIn = -1;
@@ -614,7 +614,7 @@ void lpApplyLooseForce( lpWorld* w, const lpForce* force )
 		}
 		float f = 1.0f - d / force->radius;
 		lpHashMark( w, w->scratchLoose.data[k] );
-		lpLoosen( b );
+		lpLoosen( w, w->scratchLoose.data[k] );
 		if ( force->explosion )
 		{
 			lpVec3 away = d > 1e-4f ? lpMulSV( 1.0f / d, rel ) : (lpVec3){ 0.0f, 1.0f, 0.0f };
@@ -725,7 +725,7 @@ void lpShove( lpWorld* w, float timeStep )
 			out.y = 0.0f;
 			out = lpNormalize( out );
 			lpHashMark( w, w->scratchLoose.data[k] );
-			lpLoosen( b );
+			lpLoosen( w, w->scratchLoose.data[k] );
 			b->v = lpShovePush( v, moverMass, lpLooseMass( w, b ), out );
 			b->omega = lpShoveTumble( b->v, out, b->volume );
 		}
@@ -949,6 +949,7 @@ static void lpFreezeBody( lpWorld* w, lpBody* b, bool onLink )
 	b->frozenOnLink = onLink;
 	b->restTick = w->tick + 1;
 	b->kind = lp_kindRubble;
+	lpFileBody( w, (int)( b - w->bodies.data ) );
 	lpPhys_SetDynamic( w->phys, b->id, false );
 	w->freezesThisStep += 1;
 }
@@ -1202,29 +1203,33 @@ static bool lpIsStandingScrap( const lpBody* b )
 	return b->kind == lp_kindScrap && b->sinkTicks == 0;
 }
 
-// Every body a budget may move down (unlinked debris, ghosts, rubble and scrap), smallest and oldest first, ranked once.
+// The bodies a budget may move down (unlinked debris, ghosts, rubble and scrap), smallest and oldest first, ranked once.
 // Each rung below walks it for the bodies of its tier as they are then, so one demoted by a rung above is ranked again
-// in the next: the order is the same as ranking each tier's bodies alone (a total order on one key).
-static lpBudgetEntry* lpRankBodies( lpWorld* w, int* count )
+// in the next: the order is the same as ranking each tier's bodies alone (a total order on one key). Only the classes of
+// the rungs that run are ranked (`classes`, a bit a class): a rung's bodies are its own class's, or come from a rung
+// above it, which runs and ranked them.
+static lpBudgetEntry* lpRankBodies( lpWorld* w, int classes, int* count )
 {
 	int n = 0;
-	for ( int i = 0; i < w->bodies.count; ++i )
+	for ( int c = lp_classDebris; c < lp_classCount; ++c )
 	{
-		const lpBody* b = w->bodies.data + i;
-		n += b->alive && b->kind != lp_kindStructure && lpBodyLinked( w, b ) == false ? 1 : 0;
+		n += ( classes >> c & 1 ) != 0 ? w->classBodies[c] : 0;
 	}
 	lpBudgetEntry* entries = lpAlloc( sizeof( lpBudgetEntry ) * (size_t)( n > 0 ? n : 1 ) );
 	int k = 0;
-	for ( int i = 0; i < w->bodies.count; ++i )
+	for ( int c = lp_classDebris; c < lp_classCount; ++c )
 	{
-		lpBody* b = w->bodies.data + i;
-		if ( b->alive && b->kind != lp_kindStructure && lpBodyLinked( w, b ) == false )
+		for ( int i = ( classes >> c & 1 ) != 0 ? lpNextFiled( w, c, 0 ) : -1; i >= 0; i = lpNextFiled( w, c, i + 1 ) )
 		{
-			entries[k++] = (lpBudgetEntry){ b->volume, b->createdTick, i };
+			lpBody* b = w->bodies.data + i;
+			if ( lpBodyLinked( w, b ) == false )
+			{
+				entries[k++] = (lpBudgetEntry){ b->volume, b->createdTick, i };
+			}
 		}
 	}
-	qsort( entries, (size_t)n, sizeof( lpBudgetEntry ), lpCompareBudget );
-	*count = n;
+	qsort( entries, (size_t)k, sizeof( lpBudgetEntry ), lpCompareBudget );
+	*count = k;
 	return entries;
 }
 
@@ -1232,49 +1237,51 @@ static lpBudgetEntry* lpRankBodies( lpWorld* w, int* count )
 // scrap sinks away. Per-step caps spread the cost of bursts.
 void lpEnforceBudgets( lpWorld* w )
 {
-	int full = 0, light = 0, ghosts = 0, rubblePieces = 0, scrapPieces = 0, onLinks = 0;
-	for ( int i = 0; i < w->bodies.count; ++i )
+	// Linked bodies are in use (a cart, a hanging sign): outside every budget. Rubble and standing scrap are counted by
+	// their classes' kept counts less what is linked; ghosts and debris walked
+	int full = 0, light = 0, ghosts = 0;
+	int rubblePieces = w->classPieces[lp_classRubble], scrapPieces = w->classPieces[lp_classScrap];
+	int onLinks = w->classOnLinks;
+	for ( int k = 0; k < w->linkedBodies.count; ++k )
+	{
+		const lpBody* b = w->bodies.data + w->linkedBodies.data[k];
+		if ( lpBodyLinked( w, b ) )
+		{
+			rubblePieces -= b->filedClass == lp_classRubble ? b->filedPieces : 0;
+			scrapPieces -= b->filedClass == lp_classScrap ? b->filedPieces : 0;
+			onLinks -= b->filedOnLink ? 1 : 0;
+		}
+	}
+	for ( int i = lpNextFiled( w, lp_classFlying, 0 ); i >= 0; i = lpNextFiled( w, lp_classFlying, i + 1 ) )
+	{
+		ghosts += w->bodies.data[i].kind == lp_kindGhost && lpBodyLinked( w, w->bodies.data + i ) == false ? 1 : 0;
+	}
+	for ( int i = lpNextFiled( w, lp_classDebris, 0 ); i >= 0; i = lpNextFiled( w, lp_classDebris, i + 1 ) )
 	{
 		lpBody* b = w->bodies.data + i;
-		if ( b->alive == false || lpBodyLinked( w, b ) )
+		if ( lpBodyLinked( w, b ) )
 		{
-			continue; // linked bodies are in use (a cart, a hanging sign): outside every budget
+			continue;
 		}
-		if ( b->kind == lp_kindDebris )
+		bool flying = b->ball == lp_ballFlying;
+		if ( flying || b->tier == lp_tierFull )
 		{
-			bool flying = b->ball == lp_ballFlying;
-			if ( flying || b->tier == lp_tierFull )
-			{
-				ghosts += flying ? 1 : 0; // balls are in the ghosts' budget
-				full += flying ? 0 : 1;
-				continue;
-			}
-			// Light debris still moving long after it was made (rolling, jittering) is frozen once slow: the sleep events
-			// lpFreezeOrKill acts on never come for it
-			if ( w->def.freezeRubble && w->tick - b->createdTick >= (uint64_t)w->def.freezeDriftAge &&
-				 w->freezesThisStep < w->def.maxFreezesPerStep &&
-				 lpLength( lpPhys_GetLinearVelocity( w->phys, b->id ) ) < w->def.freezeDriftSpeed &&
-				 lpBodyLinked( w, b ) == false && lpTouchesLinked( w, b ) == false )
-			{
-				lpFreezeBody( w, b, false );
-				rubblePieces += b->pieces.count;
-				continue;
-			}
-			light += 1;
+			ghosts += flying ? 1 : 0; // balls are in the ghosts' budget
+			full += flying ? 0 : 1;
+			continue;
 		}
-		else if ( b->kind == lp_kindGhost )
+		// Light debris still moving long after it was made (rolling, jittering) is frozen once slow: the sleep events
+		// lpFreezeOrKill acts on never come for it
+		if ( w->def.freezeRubble && w->tick - b->createdTick >= (uint64_t)w->def.freezeDriftAge &&
+			 w->freezesThisStep < w->def.maxFreezesPerStep &&
+			 lpLength( lpPhys_GetLinearVelocity( w->phys, b->id ) ) < w->def.freezeDriftSpeed &&
+			 lpBodyLinked( w, b ) == false && lpTouchesLinked( w, b ) == false )
 		{
-			ghosts += 1;
-		}
-		else if ( b->kind == lp_kindRubble )
-		{
+			lpFreezeBody( w, b, false );
 			rubblePieces += b->pieces.count;
-			onLinks += b->frozenOnLink ? 1 : 0;
+			continue;
 		}
-		else if ( b->kind == lp_kindScrap && b->sinkTicks == 0 )
-		{
-			scrapPieces += b->pieces.count;
-		}
+		light += 1;
 	}
 	w->rubbleOnLinks = onLinks;
 
@@ -1283,8 +1290,19 @@ void lpEnforceBudgets( lpWorld* w )
 	{
 		return;
 	}
+	// The rungs that may run, in order: what a rung demotes adds to the next (at most 32 and 128 a step); rubble made
+	// scrap adds to scrap
+	int lightAfter = light + lpMinInt( full - w->def.maxFullDebris > 0 ? full - w->def.maxFullDebris : 0, 32 );
+	int ghostsAfter = ghosts + lpMinInt( lightAfter - w->def.maxLightDebris > 0 ? lightAfter - w->def.maxLightDebris : 0, 128 );
+	int classes = 0;
+	classes |= full > w->def.maxFullDebris || lightAfter > w->def.maxLightDebris || ghostsAfter > w->def.maxGhosts
+				   ? 1 << lp_classDebris
+				   : 0;
+	classes |= ghostsAfter > w->def.maxGhosts ? 1 << lp_classFlying : 0;
+	classes |= rubblePieces > w->def.maxRubblePieces ? 1 << lp_classRubble | 1 << lp_classScrap : 0;
+	classes |= scrapPieces > w->def.maxScrapPieces ? 1 << lp_classScrap : 0;
 	int n;
-	lpBudgetEntry* e = lpRankBodies( w, &n );
+	lpBudgetEntry* e = lpRankBodies( w, classes, &n );
 	if ( full > w->def.maxFullDebris )
 	{
 		int excess = full - w->def.maxFullDebris;
@@ -1353,6 +1371,7 @@ void lpEnforceBudgets( lpWorld* w )
 			{
 				scrapPieces -= b->pieces.count;
 				b->sinkTicks = 20;
+				lpFileBody( w, e[i].body );
 				lpHashMark( w, e[i].body );
 			}
 		}

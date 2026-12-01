@@ -195,6 +195,7 @@ static int lpSplitBody( lpWorld* w, int bodyIndex )
 		}
 	}
 	body->pieces.count = kept;
+	lpFileBody( w, bodyIndex );
 
 	if ( kept == 0 )
 	{

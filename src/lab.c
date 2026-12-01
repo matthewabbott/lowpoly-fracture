@@ -131,6 +131,7 @@ int lpLab_RepairUnit( lpWorld* dst, const lpWorld* src, const int* units, int un
 			to->planTicks = from->planTicks;
 			to->landIn = from->landIn;
 			to->sinkTicks = from->sinkTicks;
+			lpFileBody( dst, i );
 			to->landPoint = from->landPoint;
 			to->landNormal = from->landNormal;
 			bytes += (int)( sizeof( float ) * 19 + sizeof( int ) * 3 );

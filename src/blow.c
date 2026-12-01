@@ -152,7 +152,7 @@ static void lpBlowOne( lpWorld* w, const lpBlowDef* blow, float timeStep )
 		lpVec3 dv = lpMulSV( lpMinFloat( k * area * lpLength( rel ) * timeStep / mass, 1.0f ), rel );
 		if ( loose )
 		{
-			lpLoosen( b );
+			lpLoosen( w, bodyIndex );
 			b->v = lpAdd( b->v, dv );
 		}
 		else

@@ -113,10 +113,10 @@ static void lpChoosePin( lpWorld* w, lpBody* body, int bodyIndex )
 
 void lpTrackMovingBodies( lpWorld* w )
 {
-	for ( int i = 0; i < w->bodies.count; ++i )
+	for ( int i = lpNextFiled( w, lp_classDebris, 0 ); i >= 0; i = lpNextFiled( w, lp_classDebris, i + 1 ) )
 	{
 		lpBody* b = w->bodies.data + i;
-		if ( b->alive == false || b->solveStress == false || b->kind != lp_kindDebris || LP_PHYS_NULL( b->id ) )
+		if ( b->solveStress == false || LP_PHYS_NULL( b->id ) )
 		{
 			continue;
 		}

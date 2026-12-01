@@ -376,7 +376,115 @@ int lpAllocBody( lpWorld* w )
 	b->landIn = -1;
 	b->stressPin = -1;
 	lpHashMark( w, index );
+	lpFileBody( w, index );
 	return index;
+}
+
+static int lpClassOf( const lpBody* b )
+{
+	if ( b->alive == false )
+	{
+		return lp_classNone;
+	}
+	switch ( b->kind )
+	{
+		case lp_kindStructure:
+			return lp_classStructure;
+		case lp_kindDebris:
+			return lp_classDebris;
+		case lp_kindRubble:
+			return lp_classRubble;
+		case lp_kindScrap:
+			return b->sinkTicks > 0 ? lp_classFlying : lp_classScrap;
+		default:
+			return lp_classFlying;
+	}
+}
+
+void lpFileBody( lpWorld* w, int bodyIndex )
+{
+	lpBody* b = w->bodies.data + bodyIndex;
+	int c = lpClassOf( b );
+	bool counted = c == lp_classRubble || c == lp_classScrap;
+	int pieces = counted ? b->pieces.count : 0;
+	bool onLink = c == lp_classRubble && b->frozenOnLink;
+	int old = b->filedClass;
+	if ( old == c && b->filedPieces == pieces && b->filedOnLink == onLink )
+	{
+		return;
+	}
+	uint64_t bit = 1ull << ( bodyIndex & 63 );
+	if ( old != lp_classNone )
+	{
+		w->classBodies[old] -= 1;
+		w->classPieces[old] -= b->filedPieces;
+		w->classOnLinks -= b->filedOnLink ? 1 : 0;
+		w->classBits[old].data[bodyIndex >> 6] &= ~bit;
+	}
+	if ( c != lp_classNone )
+	{
+		lpArray_GrowZeroed( w->classBits[c], ( bodyIndex >> 6 ) + 1 );
+		w->classBits[c].data[bodyIndex >> 6] |= bit;
+		w->classBodies[c] += 1;
+		w->classPieces[c] += pieces;
+		w->classOnLinks += onLink ? 1 : 0;
+	}
+	b->filedClass = (uint8_t)c;
+	b->filedPieces = pieces;
+	b->filedOnLink = onLink;
+}
+
+int lpNextFiled( const lpWorld* w, int bodyClass, int from )
+{
+	int words = w->classBits[bodyClass].count;
+	int k = from >> 6;
+	if ( from < 0 || k >= words )
+	{
+		return -1;
+	}
+	uint64_t word = w->classBits[bodyClass].data[k] & ( ~0ull << ( from & 63 ) );
+	while ( word == 0 )
+	{
+		if ( ++k >= words )
+		{
+			return -1;
+		}
+		word = w->classBits[bodyClass].data[k];
+	}
+	// The lowest set bit's index, portably: a de Bruijn sequence times the bit alone
+	static const uint8_t index64[64] = { 0,	 1,	 56, 2,	 57, 49, 28, 3,	 61, 58, 42, 50, 38, 29, 17, 4,
+										 62, 47, 59, 36, 45, 43, 51, 22, 53, 39, 33, 30, 24, 18, 12, 5,
+										 63, 55, 48, 27, 60, 41, 37, 16, 46, 35, 44, 21, 52, 32, 23, 11,
+										 54, 26, 40, 15, 34, 20, 31, 10, 25, 14, 19, 9,	 13, 8,	 7,	 6 };
+	return ( k << 6 ) + index64[( ( word & ( 0ull - word ) ) * 0x03f79d71b4ca8b09ull ) >> 58];
+}
+
+void lpCheckFiling( const lpWorld* w )
+{
+	int bodies[lp_classCount] = { 0 }, pieces[lp_classCount] = { 0 }, onLinks = 0;
+	for ( int i = 0; i < w->bodies.count; ++i )
+	{
+		const lpBody* b = w->bodies.data + i;
+		int c = lpClassOf( b );
+		LP_ASSERT( b->filedClass == c );
+		for ( int k = 1; k < lp_classCount; ++k )
+		{
+			bool set = ( i >> 6 ) < w->classBits[k].count && ( w->classBits[k].data[i >> 6] >> ( i & 63 ) & 1ull ) != 0;
+			LP_ASSERT( set == ( k == c ) );
+			(void)set;
+		}
+		bodies[c] += 1;
+		pieces[c] += c == lp_classRubble || c == lp_classScrap ? b->pieces.count : 0;
+		onLinks += c == lp_classRubble && b->frozenOnLink ? 1 : 0;
+	}
+	for ( int k = 1; k < lp_classCount; ++k )
+	{
+		LP_ASSERT( bodies[k] == w->classBodies[k] && pieces[k] == w->classPieces[k] );
+	}
+	LP_ASSERT( onLinks == w->classOnLinks );
+	(void)bodies;
+	(void)pieces;
+	(void)onLinks;
 }
 
 // ---- world ----
@@ -462,6 +570,11 @@ void lpDestroyWorld( lpWorld* w )
 	lpArray_Free( w->forces );
 	lpArray_Free( w->pendingWakes );
 	lpArray_Free( w->freezeCandidates );
+	for ( int k = 0; k < lp_classCount; ++k )
+	{
+		lpArray_Free( w->classBits[k] );
+	}
+	lpArray_Free( w->linkedBodies );
 	lpArray_Free( w->pendingDestroy );
 	lpArray_Free( w->detonators );
 	lpArray_Free( w->pools );
@@ -590,6 +703,7 @@ bool lpAttachPiece( lpWorld* w, int pieceIndex, int bodyIndex )
 	lpHashMark( w, bodyIndex );
 	lpHashMarkPiece( w, pieceIndex );
 	lpArray_Push( b->pieces, pieceIndex );
+	lpFileBody( w, bodyIndex );
 	b->volume += p->shape->volume;
 	b->topology += 1;
 	return true;
@@ -799,6 +913,7 @@ void lpDestroyBody( lpWorld* w, int bodyIndex, bool emitDust )
 	}
 	lpFreeStressSystem( b );
 	b->alive = false;
+	lpFileBody( w, bodyIndex );
 	b->id = lp_nullPhysBody;
 	b->nextFree = w->freeBody;
 	w->freeBody = bodyIndex;
@@ -824,6 +939,7 @@ int lpCreateBodyInternal( lpWorld* w, lpWorldTransform xf, bool dynamic, uint8_t
 	b->kind = kind;
 	b->tier = tier;
 	b->gravityScale = gravityScale;
+	lpFileBody( w, index );
 	return index;
 }
 
@@ -1306,6 +1422,7 @@ void lpWakeRubble( lpWorld* w, int bodyIndex )
 	b->kind = lp_kindDebris;
 	b->frozenOnLink = false;
 	b->restTick = 0;
+	lpFileBody( w, bodyIndex );
 	lpPhys_SetDynamic( w->phys, b->id, true );
 	lpApplyMass( w, b );
 	lpPhys_SetAwake( w->phys, b->id, true );

@@ -224,6 +224,7 @@ static void lpIntegrateFractureJob( lpWorld* w, lpFractureJob* job, uint32_t ser
 			memmove( body->pieces.data + i, body->pieces.data + i + 1, sizeof( int ) * (size_t)( body->pieces.count - i - 1 ) );
 			body->pieces.count -= 1;
 			body->topology += 1; // (breaking its bonds did, unless it had none)
+			lpFileBody( w, bodyIndex );
 			break;
 		}
 	}

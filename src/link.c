@@ -621,9 +621,20 @@ void lpDriveMotors( lpWorld* w )
 	}
 }
 
+// Stamps a body as linked this step, and lists it once (the budgets subtract linked bodies from their kept counts)
+static void lpStampLinked( lpWorld* w, int bodyIndex, uint64_t stamp )
+{
+	if ( w->bodies.data[bodyIndex].linkStamp != stamp )
+	{
+		w->bodies.data[bodyIndex].linkStamp = stamp;
+		lpArray_Push( w->linkedBodies, bodyIndex );
+	}
+}
+
 void lpSyncLinks( lpWorld* w )
 {
 	uint64_t stamp = w->tick + 1;
+	w->linkedBodies.count = 0;
 	for ( int i = 0; i < w->links.count; ++i )
 	{
 		lpLink* l = w->links.data + i;
@@ -635,7 +646,7 @@ void lpSyncLinks( lpWorld* w )
 		{
 			// No joint to rebuild. A mount left on a chip would be launched by its spring: the wheel tears off instead.
 			lpBody* mount = w->bodies.data + w->pieces.data[l->ends[0].piece].body;
-			mount->linkStamp = stamp;
+			lpStampLinked( w, w->pieces.data[l->ends[0].piece].body, stamp );
 			lpHashMark( w, w->pieces.data[l->ends[0].piece].body );
 			if ( lpPhys_IsDynamic( w->phys, mount->id ) &&
 				 lpPhys_GetMass( w->phys, mount->id ) < w->wheels.data[l->wheel].def.tearRatio * w->wheels.data[l->wheel].sprungMass )
@@ -649,7 +660,7 @@ void lpSyncLinks( lpWorld* w )
 		{
 			if ( l->ends[k].piece >= 0 )
 			{
-				w->bodies.data[w->pieces.data[l->ends[k].piece].body].linkStamp = stamp;
+				lpStampLinked( w, w->pieces.data[l->ends[k].piece].body, stamp );
 				lpHashMark( w, w->pieces.data[l->ends[k].piece].body );
 			}
 			bodies[k] = lpEndBody( w, l, k );

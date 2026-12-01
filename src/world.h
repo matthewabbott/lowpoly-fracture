@@ -419,6 +419,19 @@ typedef struct lpBondTry
 
 typedef void lpBondHook( void* context, const lpWorld* world, const lpBondTry* tried );
 
+// The classes bodies are filed under (lpFileBody), each walked by its own passes: structures; debris (physics bodies);
+// what flies with no physics body (ghosts, and scrap sinking away); rubble; standing scrap
+enum
+{
+	lp_classNone, // dead
+	lp_classStructure,
+	lp_classDebris,
+	lp_classFlying,
+	lp_classRubble,
+	lp_classScrap,
+	lp_classCount
+};
+
 // A body named for good: its slot index plus the generation of that slot (indices are reused)
 typedef struct lpBodyRef
 {
@@ -446,6 +459,9 @@ typedef struct lpBody
 	bool freezePending;
 	uint8_t ball;	   // lpBallState: a ghost-sized fragment flying on a sphere, or settled on its own hull (debris.c)
 	bool frozenOnLink; // rubble frozen against a resting linked body: woken when one it touches moves (lpFreezeOrKill)
+	uint8_t filedClass; // the class it is filed under (lpFileBody), with what it adds to the class's counts
+	bool filedOnLink;
+	int filedPieces;
 	bool unsettled;	   // structure: still solving, or joints straining toward a break
 	bool solving;	   // structure: a solve is in progress (r, p on the pieces, solveRz here)
 	bool creaking;	   // structure: converged, joints straining but none broken: checks only add strain
@@ -763,6 +779,12 @@ struct lpWorld
 	int stamp;
 	int freezesThisStep;
 	int rubbleOnLinks; // rubble bodies frozenOnLink at the last budget pass: 0 skips the guard in lpFreezeOrKill
+	// The bodies by class (lpFileBody): a bit a body, and counts kept, so the per-step passes walk only their own bodies
+	LP_ARRAY( uint64_t ) classBits[lp_classCount];
+	int classBodies[lp_classCount];
+	int classPieces[lp_classCount]; // rubble and standing scrap only
+	int classOnLinks;				 // rubble bodies frozenOnLink
+	LP_ARRAY( int ) linkedBodies;	 // the bodies lpSyncLinks stamped this step (lpBodyLinked), each once
 	int fpRepairs; // control words put back on the calling thread (lpFpGuard), since the world was made
 	lpStats stats;
 	lpHashCache* hash;
@@ -797,6 +819,12 @@ static inline const lpJointDef* lpJoint( const lpWorld* w, int joint )
 // ---- shared internals (world.c, impact.c, split.c, step.c) ----
 
 int lpAllocBody( lpWorld* w );
+// After anything that changes a body's class (alive, kind, a scrap's sinkTicks) or what it adds to its class's counts (a
+// rubble or scrap body's pieces, frozenOnLink): files it again. lpNextFiled: the first body of the class at an index at
+// or above `from` (-1: none), so a pass walks its class in index order and sees what is filed while it walks.
+void lpFileBody( lpWorld* w, int bodyIndex );
+int lpNextFiled( const lpWorld* w, int bodyClass, int from );
+void lpCheckFiling( const lpWorld* w ); // asserts that the filing is what a walk of every body finds (assert builds)
 int lpAllocPiece( lpWorld* w );
 void lpFreePieceSlot( lpWorld* w, int index );
 bool lpCreatePieceShape( lpWorld* w, int pieceIndex, int bodyIndex );
@@ -1088,7 +1116,7 @@ void lpApplyLooseForce( lpWorld* w, const lpForce* force );
 void lpShove( lpWorld* w, float timeStep );
 // A loose body's mass (at least 10 g); a scrap body loosened to fly as a ghost again
 float lpLooseMass( const lpWorld* w, const lpBody* b );
-void lpLoosen( lpBody* b );
+void lpLoosen( lpWorld* w, int bodyIndex );
 // The blows queued (lpWorld_Blow), applied and cleared (blow.c)
 void lpBlow( lpWorld* w, float timeStep );
 void lpEnforceBudgets( lpWorld* w );

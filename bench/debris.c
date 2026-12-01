@@ -578,6 +578,7 @@ int lpAddRestingRocks( lpWorld* world, int count, bool scrap, lpVec3 centre, uin
 			b->restTick = world->tick + 1;
 			lpPhys_SetDynamic( world->phys, b->id, false );
 			lpHashMark( world, i );
+			lpFileBody( world, i );
 		}
 		placed += 1;
 	}
