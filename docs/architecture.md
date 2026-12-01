@@ -157,6 +157,12 @@ machines in lockstep can check each other every tick and name what differs.
   chassis, a walker's own bodies under a foothold), one body only (a light bounce's sweep), static bodies only (a
   ghost's landing, what shields from the blower), shapes that are no piece, and the shape it starts inside
   (`lpWorld_CastRay` passes through it).
+- Keys: who a thing is on every machine and in any slot, made as it is (`lpMakeKey`, world.h), for the integer core's
+  orders (milestone 12); nothing reads them under Box3D, so they are not hashed. A creation (an object, a link, a
+  vehicle's wheels) made by a player's command is (that peer, its count of creations), else the world's own count; an
+  authored piece is (object, part), packed; a fracture cell hashes its parent's key and its ordinal in the job, with
+  the top bit set (so never an authored piece's); a body is its first piece's key and the tick it got it; a link its
+  creation's key and ordinal. `TestKeys` counts collisions on the ladder's scenes (none).
 - Piece geometry stays in its original **object frame** for its whole life. A split-off body is created at its
   parent's transform, so moving pieces between bodies never transforms geometry: no drift, cached Box3D hulls are
   reused, and procedural interior colours line up across cuts.

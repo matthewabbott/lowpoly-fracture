@@ -353,7 +353,9 @@ void lpApplyCommands( lpWorld* w )
 	for ( int i = 0; i < due; ++i )
 	{
 		lpCommand* c = w->commands.data + i;
+		w->keyPeer = c->peer != LP_PEER_SCENE ? c->peer : -1; // what a player makes is keyed by that player
 		c->dropped = lpApplyCommand( w, c ) == false;
+		w->keyPeer = -1;
 		w->stats.commandsApplied += c->dropped ? 0 : 1;
 		w->stats.commandsDropped += c->dropped ? 1 : 0;
 		lpArray_Push( w->applied, *c );

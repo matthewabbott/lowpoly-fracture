@@ -1062,6 +1062,120 @@ static int TestHashIncremental( void )
 	return 0;
 }
 
+// Every piece, body and link made, once each (by slot and generation): its key, in one of four lists
+typedef struct KeyLog
+{
+	uint32_t* seen[3]; // pieces, bodies, links: per slot, the generation + 1 last logged
+	int slots[3];
+	uint64_t* keys[4]; // authored pieces, fracture cells, bodies, links: two words each
+	int count[4], capacity[4];
+} KeyLog;
+
+static void LogKey( KeyLog* log, int kind, int list, int slot, uint32_t generation, uint64_t a, uint64_t b )
+{
+	if ( slot >= log->slots[kind] )
+	{
+		int slots = 2 * slot + 64;
+		log->seen[kind] = realloc( log->seen[kind], sizeof( uint32_t ) * (size_t)slots );
+		memset( log->seen[kind] + log->slots[kind], 0, sizeof( uint32_t ) * (size_t)( slots - log->slots[kind] ) );
+		log->slots[kind] = slots;
+	}
+	if ( log->seen[kind][slot] != generation + 1 )
+	{
+		log->seen[kind][slot] = generation + 1;
+		if ( log->count[list] == log->capacity[list] )
+		{
+			log->capacity[list] = 2 * log->capacity[list] + 1024;
+			log->keys[list] = realloc( log->keys[list], sizeof( uint64_t ) * 2 * (size_t)log->capacity[list] );
+		}
+		log->keys[list][2 * log->count[list]] = a;
+		log->keys[list][2 * log->count[list]++ + 1] = b;
+	}
+}
+
+static int CompareKeyPairs( const void* a, const void* b )
+{
+	const uint64_t* x = a;
+	const uint64_t* y = b;
+	return x[0] != y[0] ? ( x[0] < y[0] ? -1 : 1 ) : ( x[1] > y[1] ) - ( x[1] < y[1] );
+}
+
+// Keys (lpMakeKey) on the ladder's scenes under their bombardment: authored pieces, bodies and links never collide (by
+// construction); fracture cells are hashed, so theirs are counted
+static int TestKeys( void )
+{
+	const int scenes[13][2] = { { lp_sceneWall, 12 },	{ lp_sceneTown, 12 },  { lp_scenePile, 12 },
+								{ lp_sceneLumber, 12 }, { lp_sceneTower, 12 }, { lp_sceneRuins, 12 },
+								{ lp_sceneYard, 12 },	{ lp_sceneKeep, 12 },  { lp_sceneTown, 3 },
+								{ lp_sceneKeep, 4 },	{ lp_sceneTrack, 30 }, { lp_sceneMech, 30 },
+								{ lp_sceneOverpass, 0 } };
+	KeyLog log = { 0 };
+	for ( int k = 0; k < 13; ++k )
+	{
+		for ( int kind = 0; kind < 3; ++kind )
+		{
+			if ( log.slots[kind] > 0 )
+			{
+				memset( log.seen[kind], 0, sizeof( uint32_t ) * (size_t)log.slots[kind] ); // a new world's slots
+			}
+		}
+		Sim s = CreateSimWorkers( scenes[k][0], 8 );
+		const lpWorld* w = s.world;
+		for ( int tick = 0; tick <= 300; ++tick )
+		{
+			for ( int i = 0; i < w->pieces.count; ++i )
+			{
+				const lpPiece* p = w->pieces.data + i;
+				if ( p->shape != NULL )
+				{
+					LogKey( &log, 0, p->key >> 63 ? 1 : 0, i, p->generation, p->key, (uint64_t)k );
+				}
+			}
+			for ( int i = 0; i < w->bodies.count; ++i )
+			{
+				const lpBody* b = w->bodies.data + i;
+				if ( b->alive && b->keyTick != 0 )
+				{
+					LogKey( &log, 1, 2, i, b->generation, b->key, (uint64_t)k << 32 | b->keyTick );
+				}
+			}
+			for ( int i = 0; i < w->links.count; ++i )
+			{
+				const lpLink* l = w->links.data + i;
+				if ( l->alive )
+				{
+					LogKey( &log, 2, 3, i, l->generation, l->key, (uint64_t)k );
+				}
+			}
+			lpSceneBombard( s.world, scenes[k][0], tick, scenes[k][1] );
+			lpSceneDrive( s.world, scenes[k][0], tick );
+			Run( &s, 1 );
+		}
+		DestroySim( &s );
+	}
+	const char* names[4] = { "authored pieces", "fracture cells", "bodies", "links" };
+	int collisions[4] = { 0 };
+	for ( int list = 0; list < 4; ++list )
+	{
+		if ( log.count[list] > 1 )
+		{
+			qsort( log.keys[list], (size_t)log.count[list], 2 * sizeof( uint64_t ), CompareKeyPairs );
+		}
+		for ( int i = 1; i < log.count[list]; ++i )
+		{
+			collisions[list] += CompareKeyPairs( log.keys[list] + 2 * i, log.keys[list] + 2 * i - 2 ) == 0 ? 1 : 0;
+		}
+		printf( "  %-15s %7d keys, %d collisions\n", names[list], log.count[list], collisions[list] );
+		free( log.keys[list] );
+	}
+	for ( int kind = 0; kind < 3; ++kind )
+	{
+		free( log.seen[kind] );
+	}
+	ENSURE( collisions[0] == 0 && collisions[1] == 0 && collisions[2] == 0 && collisions[3] == 0 );
+	return 0;
+}
+
 // Causal units: bodies that touch (but not through an anchored piece), are linked, or share a detonator are in one
 // unit; the ground keeps the world from being one unit; the units' hashes and the world category add up to the whole
 static int TestCausalUnits( void )
@@ -1986,6 +2100,7 @@ int WorldTest( void )
 	RUN_TEST( TestTemplateSpawn, MECHANISM );
 	RUN_TEST( TestHashIncremental, MECHANISM );
 	RUN_TEST( TestCausalUnits, MECHANISM );
+	RUN_TEST( TestKeys, MECHANISM );
 	RUN_TEST( TestWallDamage, OUTCOME );
 	RUN_TEST( TestDeterminism, DETERMINISM );
 	RUN_TEST( TestTwinWorlds, DETERMINISM );

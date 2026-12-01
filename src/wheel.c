@@ -170,6 +170,7 @@ int lpCreateVehicle( lpWorld* w, const lpVehicleDef* def )
 	{
 		v->links[i] = -1;
 	}
+	uint64_t key = lpMakeKey( w ); // its wheels' links are the vehicle's creation
 
 	for ( int i = 0; i < def->wheelCount; ++i )
 	{
@@ -207,6 +208,7 @@ int lpCreateVehicle( lpWorld* w, const lpVehicleDef* def )
 			return -1;
 		}
 		wh->link = link;
+		w->links.data[link].key = key << 24 | (uint64_t)i;
 		v->links[i] = link;
 		lpPoseWheel( w, wh, xf, b->id );
 	}

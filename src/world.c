@@ -295,6 +295,15 @@ lpPartDef lpDefaultPartDef( void )
 
 // ---- slots ----
 
+uint64_t lpMakeKey( lpWorld* w )
+{
+	if ( w->keyPeer >= 0 )
+	{
+		return 1ull << 38 | (uint64_t)w->keyPeer << 30 | ( w->madeBy[w->keyPeer]++ & 0x3FFFFFFFu );
+	}
+	return w->madeKeys++ & 0x3FFFFFFFFFull;
+}
+
 int lpAllocPiece( lpWorld* w )
 {
 	int index;
@@ -531,6 +540,7 @@ lpWorld* lpCreateWorld( const lpWorldDef* def )
 	w->freeBody = -1;
 	w->freeLink = -1;
 	w->freeWheel = -1;
+	w->keyPeer = -1;
 	w->audit.body = -1;
 	// Box3D's categories and the filter on light shapes alone give the table when it is the default's shape: every pair
 	// of other classes solves and light bodies pass each other. Otherwise every pair asks it (lpPairFilter).
@@ -758,6 +768,11 @@ bool lpAttachPiece( lpWorld* w, int pieceIndex, int bodyIndex )
 	p->cluster = 0; // clusters are its old structure's
 	lpHashMark( w, bodyIndex );
 	lpHashMarkPiece( w, pieceIndex );
+	if ( b->keyTick == 0 )
+	{
+		b->key = p->key;
+		b->keyTick = (uint32_t)w->tick + 1;
+	}
 	lpArray_Push( b->pieces, pieceIndex );
 	lpFileBody( w, bodyIndex );
 	b->volume += p->shape->volume;
@@ -1276,6 +1291,8 @@ int lpCreateObjectFrom( lpWorld* w, const lpObjectDef* def, const lpTemplate* fr
 	w->bodies.data[bodyIndex].solveStress = def->solveStress && def->isStatic == false;
 
 	int first = w->bodies.data[bodyIndex].pieces.count;
+	uint64_t key = lpMakeKey( w );
+	LP_ASSERT( def->partCount < 1 << 24 );
 
 	for ( int i = 0; i < def->partCount; ++i )
 	{
@@ -1291,6 +1308,7 @@ int lpCreateObjectFrom( lpWorld* w, const lpObjectDef* def, const lpTemplate* fr
 		p->joint = lpResolveJoint( w, part->joint, part->material );
 		p->color = part->color;
 		p->seed = (uint32_t)lpMix64( w->def.seed ^ ( (uint64_t)pieceIndex << 20 ) ^ w->pieceSerial++ );
+		p->key = key << 24 | (uint64_t)i;
 		p->userId = def->userId;
 		p->part = (uint16_t)i;
 		p->tag = part->system.tag;

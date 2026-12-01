@@ -323,6 +323,7 @@ static void lpIntegrateFractureJob( lpWorld* w, lpFractureJob* job, uint32_t ser
 		child->depth = (uint8_t)( again ? depth - 1 : ( depth > 255 ? 255 : depth ) );
 		child->seed = (uint32_t)lpMix64( w->def.seed ^ w->pieceSerial++ );
 		child->anchorPlane = anchorPlane;
+		child->key = lpCellKey( identity.key, i );
 		child->userId = identity.userId;
 		child->part = identity.part;
 		child->tag = identity.tag;

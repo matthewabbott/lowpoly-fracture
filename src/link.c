@@ -215,6 +215,7 @@ int lpCreateLink( lpWorld* w, const lpLinkDef* def )
 
 	int index = lpAllocLink( w );
 	lpLink* l = w->links.data + index;
+	l->key = lpMakeKey( w ) << 24;
 	l->def = *def;
 	l->def.motor.jamKnock = l->def.motor.jamKnock > 0.0f ? l->def.motor.jamKnock : 0.25f;
 	if ( def->type == lp_linkRope && l->def.length <= 0.0f )

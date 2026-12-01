@@ -132,6 +132,7 @@ typedef struct lpLink
 	uint32_t generation;
 	int settle; // steps before loads are judged: a rebuilt joint starts cold
 	int wheel;	// its wheel (w->wheels) when it is one, else -1
+	uint64_t key; // its creation's key and its ordinal in it (lpMakeKey)
 	// Motor (hinges and ball joints with def.motor): its target, what was last given to the physics (set again only
 	// when it changes; a rebuilt joint gets it all again), and what it did
 	float target;
@@ -360,6 +361,7 @@ typedef struct lpPiece
 	bool inFront;	   // region solves: in its structure's region while a solve is in progress
 	bool unaudited;	   // its solution came from a reduced system's judgement: an audit starts from it
 	lpVec6 acceptedLoad; // region solves: the load its structure's last judgement solved for here (the drift guard)
+	uint64_t key;	   // who it is on any machine and in any slot (lpMakeKey): unhashed, nothing reads it yet
 	uint32_t userId;   // of the object it came from
 	uint16_t part;	   // index of the part it came from in that object
 	uint16_t tag;	   // that part's system tag
@@ -451,6 +453,8 @@ typedef struct lpBody
 	float gravityScale;	 // multiplies gravity on the body and on whatever breaks off it ("fairy dust")
 	float inertiaRadius; // m: rotational inertia added about every axis, as mass * r^2 (lpObjectDef.inertiaRadius)
 	uint64_t linkStamp;	 // tick + 1 when a link end was on it at this step's sync: never frozen or demoted
+	uint64_t key;		 // with keyTick, who it is (lpMakeKey): the key of the piece it was made with, and the tick
+	uint32_t keyTick;	 // tick + 1 it was made at (0: no piece yet)
 	uint64_t restTick;	 // debris: tick + 1 since which it has been still (lpPhys_IsStill), 0 while it moves; rubble: it froze
 	uint8_t kind;
 	uint8_t tier;
@@ -777,6 +781,9 @@ struct lpWorld
 	uint64_t tick;
 	float lastTimeStep; // of the last physics step, to turn contact impulses into forces
 	uint64_t pieceSerial;
+	uint64_t madeKeys;		  // the world's own creations so far (lpMakeKey)
+	uint32_t madeBy[256];	  // each player's
+	int keyPeer;			  // the player whose command is being applied, else -1
 	uint32_t impactSerial;
 	uint32_t changeSerial; // stamps pieces whose bonds or loads change (lpPiece.changed)
 	int stamp;
@@ -830,6 +837,18 @@ void lpFileBody( lpWorld* w, int bodyIndex );
 int lpNextFiled( const lpWorld* w, int bodyClass, int from );
 void lpCheckFiling( const lpWorld* w ); // asserts that the filing is what a walk of every body finds (assert builds)
 int lpAllocPiece( lpWorld* w );
+// Keys: who a thing is on every machine and in any slot, made as it is (milestone 12's integer core sorts by them;
+// nothing reads them under Box3D, so they are not hashed). A creation (an object, a link, a vehicle's wheels) made by a
+// player's command is (1, peer, that player's count of creations); else (0, the world's own count): 39 bits, packed.
+// An authored piece is (its object's key, its part): 63 bits, packed. A fracture cell is a hash of its parent's key and
+// its ordinal in the job, with the top bit set, so cells collide with authored pieces never and with each other
+// rarely (counted: TestKeys). A body is its first piece's key and the tick it got it. A link is its creation's key and
+// its ordinal in the creation.
+uint64_t lpMakeKey( lpWorld* w );
+static inline uint64_t lpCellKey( uint64_t parent, int ordinal )
+{
+	return lpMix64( parent ^ lpMix64( (uint64_t)ordinal ) ) | 1ull << 63;
+}
 void lpFreePieceSlot( lpWorld* w, int index );
 bool lpCreatePieceShape( lpWorld* w, int pieceIndex, int bodyIndex );
 bool lpAttachPiece( lpWorld* w, int pieceIndex, int bodyIndex );
