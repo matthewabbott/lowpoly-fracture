@@ -287,7 +287,10 @@ A Vulkan runtime (one command buffer per tick, timeline semaphores, readback), e
 C-and-HLSL sources, differential tests against the twin on every GPU to hand, the startup self-test battery in the
 handshake with the twin as the fallback, and the GPU or the twin chosen per tick by body count (they give the same
 bits). Box3D and its patches are deleted at the end if the gate passes, there and on a Pascal-class card and an AMD GPU
-(multiplayer-research.md §4); until then, Box3D stays.
+(multiplayer-research.md §4); until then, Box3D stays. The GPU is the default (the owner, 2026-12-01): all of the
+rigid-body physics on it, balls and hulls in one solver, so neither feels the other late; if one solver costs too
+much, a trick before a compromise (only the balls predicted to reach a larger body join its solve, never ball
+against ball).
 
 From debris at scale ([research/debris-at-scale.md](research/debris-at-scale.md); the 780 Ti measured):
 - bodies are kept sorted by cell (a dense grid, a stable multi-pass radix sort by cell and key); kernels gather and
@@ -301,7 +304,9 @@ From debris at scale ([research/debris-at-scale.md](research/debris-at-scale.md)
 - the sphere tier's kernel comes first: 300k two-way spheres under 16.7 ms on the 780 Ti (the toy: 12.0 ms).
 
 Exit: 5,000 awake bodies under 16.7 ms on the floor machine; 20,000 under 8 ms of GPU time on the 3060; hashes
-identical after a driver update.
+identical after a driver update. And in spirit (the owner, 2026-12-01), a test that feels frankly unrealistic, such
+as the moon (a million bodies started asleep and all set moving, or a tenth of that), chosen by a panel of agents told
+to be outrageously ambitious: missing it does not fail the milestone, not attempting it does.
 
 ## 14. The snapshot
 
@@ -508,6 +513,22 @@ offer for them and what milestone 13's kernels look like.
 
 **Done** (2026-11-30): the record is [research/debris-at-scale.md](research/debris-at-scale.md); its asks are in
 milestones 12, 13 and 15, its questions for the owner in its §5.
+
+### Time dilation: big scenes slow down instead of stuttering
+
+Informs milestones 16 and 17 (the owner, 2026-12-01, after EVE Online). When a scene costs more than a tick's time on
+the slowest machine, the host's clock runs fewer ticks a second, smoothly, so a demolition plays in slow motion
+rather than as lag. Every tick stays the same (the step is fixed, nothing in it reads the clock), so determinism is
+untouched; the caps stay counts, but may be set for a slowed rate. Questions: how the host measures the slowest peer
+and ramps (EVE's floor is 10%); how it feels (camera, own moves, sound); how it meets the bubble and adaptive delay.
+
+### Fragment sizes: finer fracture in a stylized distribution
+
+Informs the fracture work after 11b and milestone 13 (the owner, 2026-12-01). More pieces and smaller ones, of sizes
+on a sliding scale from the largest to the smallest, stylized from how each material really fragments (the size
+laws of glass, stone, concrete, wood and metal) rather than uniform. Questions: the laws, and what our site draws give
+today; how a pattern's sites produce a chosen distribution; what each step finer costs in jobs, bodies (balls), the
+bubble and the floor.
 
 ### Adaptive locomotion: generated and learned gaits for damaged bodies
 

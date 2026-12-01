@@ -16,6 +16,9 @@ written elsewhere:
 - **Snappy:** under normal circumstances, walking around the woods or a town, nobody feels any latency, clients
   included. While large-scale destruction is under way, a player's own moves and hits still never wait (the owner,
   2026-11-30); what may relax is how often the world from outside corrects their view.
+- **Slowed, never stuttering** (the owner, 2026-12-01): a scene too large for real time slows the simulation down
+  smoothly for everyone, as EVE Online's time dilation does, rather than lagging; under 60 Hz is acceptable in such
+  scenes (roadmap.md, "Time dilation").
 - **Determinism is for multiplayer sync, nothing more.** There are two consistencies. The engine's (every machine,
   host or client, computes the same bits) is mandatory. The physical model's (the same situation always plays out the
   same way, or the way the highest-fidelity computation would) is not required. A tree may fall differently because
@@ -182,8 +185,9 @@ Set by the owner on 2026-09-29, for milestone 7's choice of a multiplayer model:
   building that lost a support creaks, then either slumps into a new stable pose and falls quiet, or gives out.
 - **The fracture look.** Jagged low-poly spikes and splintered wood; shattered things break into simple polyhedra.
   Fragments are carved from the object and coloured like it, never grey cubes. Procedural cut-face colours and radial
-  glass are core polish. Coarse holes are fine, even right for the style. Open: whether to bring back finer fragments
-  for a smoother gradient, or keep only big chunks (and glass shards), Valheim-style; decided in the art pass.
+  glass are core polish. Coarse holes are fine, even right for the style. Finer fragments are wanted (the owner,
+  2026-12-01): pieces of many sizes from the largest down to small ones, which feel good flying out of a blast, in a
+  stylized version of how each material really breaks, as far as they can be carried (roadmap.md, "Fragment sizes").
 - **Mess.** Destruction should leave the place dirty: debris lingers as rubble, and later, surfaces darken where it
   lands.
 - **Vehicles.** They crumple rather than shatter, and have innards: a shot engine stops the car, a shattered tank

@@ -202,3 +202,13 @@ rung beside a mech as the bubble's demolition test (15).
    a feel test shows it, may the balls stay in the hull solver at its GPU cost?
 5. **The floor headless:** compute ran over ssh with the console logged on throughout. May one test log it off, to
    prove the floor machine runs with nobody logged on?
+
+The owner's answers (2026-12-01):
+1. The moon's bodies may start asleep, as in the video, but all of them are set moving at some point, slammed by a
+   force or by one another. A tenth of a million is fine if a million is too much, and the moon may wait for the GPU.
+   Under 60 Hz is fine: such a scene slows down (time dilation, roadmap's research queue).
+2. Milestone 13's exit gains, in spirit, a test that feels frankly unrealistic, chosen by a panel of agents.
+3. Finer fracture, yes: many more pieces of varied sizes, small ones above all (roadmap, "Fragment sizes").
+4. All of the physics on the GPU, the GPU the default, balls and hulls in one solver. If that costs too much, a trick
+   first: only the balls predicted to reach a larger body join its solve, never ball against ball.
+5. Open: a logoff needs the owner at the machine to undo, so it waits for him.
