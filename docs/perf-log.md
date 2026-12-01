@@ -33,6 +33,16 @@ What a change cost, before and after. The current numbers are not here: they are
   2.6 ms a frame.
 - **`laptop`**: the old i7-10870H with MSVC, the dev box until 2026-11-27; its file is the last record of it.
 
+## 2026-12-01 the sandbox syncs only what changed; the moving-ball cap measured with the render (no hash changes)
+
+potato-pc, 4 workers, the town's load with 3,000 rain balls, 20,000 rubble and 8,000 scrap in a 1920x1061 window:
+the sandbox's render+sync went 7.7 to about 1.25 ms a frame (p95 10.3 to 1.6). The piece and body walks (2.49 + 2.21
+ms) became a lean piece walk (0.68) and the moving bodies alone (0.26, `lpWorld_GetMovingBodies`); a freed piece no
+longer rewrites its vertex page, so uploads went 14 to 0.7 MB a frame. Per-frame p95 of step + render+sync, two runs
+each, at 3,000 / 3,500 / 4,000 balls: 11.4, 11.3 / 12.8, 12.7 / 13.8, 14.2 ms (headless step p95 9.5 / 10.6 / 12.0).
+Method: the sandbox built with a local patch that lays the bench's floor world (`lpf_bench --rest 20000,8000 --rain N
+--rain-balls`, equal hashes), vsync off, frames 60 to 600 (graveyard research/2026-12-01-floor-caps/raw).
+
 ## 2026-12-01 debris steps 5 to 6 (every hash changes)
 
 The debris branch whole, 4b3af39 against 9e99c5c (steps 1, 2, 4, 5, 5b, the parked chassis and 6; timed at 347e567,

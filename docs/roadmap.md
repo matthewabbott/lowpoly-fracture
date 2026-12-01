@@ -592,9 +592,8 @@ every machine.
 Left, a behaviour change: a heap of balls costs our passes N squared. Past `LP_MAX_SETTLING_HULLS` (256) the rest are
 held, slow and touching, and drain 256 a freeze cycle: 0.57 / 3.44 / 12.2 ms a step at 5,000 / 10,000 / 20,000 balls
 (the Spark, 1 worker). The lever: more hulls settling at once, or held balls freezing as balls.
-Remeasured together at c175ec4 (4 workers, rain landing): 3,000 balls fit (20,000 rubble + 8,000 scrap: 14.7 ms with
-the render; 30,000 + 10,000: 16.66); 4,000 give 17.1 / 20.1, on a render measured before the upload skip. The caps
-stay 4,000 / 20,000 / 8,000 until the render with the upload skip is remeasured on the floor machine.
+Measured with the render (8e842f7, 4 workers, rain landing, 20,000 rubble + 8,000 scrap): 4,000 balls fit, 13.8 /
+14.2 ms at the p95 of a frame's step and render, so the caps stay 4,000 / 20,000 / 8,000 (perf-log, 2026-12-01).
 
 ### Time dilation: big scenes slow down instead of stuttering
 
