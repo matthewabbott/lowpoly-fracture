@@ -41,6 +41,7 @@ static const lpSessionField lp_defFields[] = {
 	LP_DEF_FIELD( fragmentScale, lp_fieldFloat ),
 	LP_DEF_FIELD( debrisScale, lp_fieldFloat ),
 	LP_DEF_FIELD( finerFragments, lp_fieldFloat ),
+	LP_DEF_FIELD( finerSplitsPerStep, lp_fieldInt ),
 	LP_DEF_FIELD( freezeRubble, lp_fieldBool ),
 	LP_DEF_FIELD( maxFractureJobsPerStep, lp_fieldInt ),
 	LP_DEF_FIELD( fullFractureJobsPerStep, lp_fieldInt ),

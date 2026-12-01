@@ -121,6 +121,7 @@ typedef struct lpFractureStats
 	// Chips
 	int ghostsChipped;
 	int chipsMade;
+	int cascadeSplits; // of them, the finer fragments' (lpFractureJob.cascadeBudget)
 
 	// The cuts
 	int exactClips;			 // exact clips of the patterns and the chips

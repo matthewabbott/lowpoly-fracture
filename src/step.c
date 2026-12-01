@@ -202,6 +202,12 @@ void lpWorld_Step( lpWorld* w, float timeStep, int subStepCount )
 	w->stats.ghostCasts = 0;
 	w->particles.count = 0;
 	w->jobsThisStep = 0;
+	// The step's finer splits: fewer in proportion past 500 moving debris bodies (a kept count of filed bodies)
+	int64_t moving = w->classBodies[lp_classDebris] > 500 ? w->classBodies[lp_classDebris] : 500;
+	int64_t splits = lpFloatToInt( (float)w->def.finerSplitsPerStep * w->def.finerFragments );
+	w->splitsLeft = (int)( splits * 500 / moving );
+	w->stats.finerSplits = 0;
+	w->stats.finerCapped = 0;
 	w->fullJobsThisStep = 0;
 	w->fullJobLimit = w->def.fullFractureJobsPerStep;
 	w->freezesThisStep = 0;

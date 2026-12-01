@@ -1039,6 +1039,7 @@ static bool lpCascadeCells( lpFractureJob* job )
 				lpCascadeHull( job, j );
 			}
 			job->stats.chipsMade += 1;
+			job->stats.cascadeSplits += 1;
 			splits += 1;
 			split = true;
 		}

@@ -132,6 +132,14 @@ machines in lockstep can check each other every tick and name what differs.
   real chips (along the grain for wood, across the pane for glass), so a blast leaves a dirty spray of real
   fragments that land as scrap. Only chips smaller than about 1.5 cm become particles; a sliver left on the piece
   still turns to dust.
+- Finer fragments (`lpWorldDef.finerFragments`; stone, concrete and glass, the laws in `lp_finerLaws`, impact.c):
+  after the bonds a job's loose cells split on in two by one exact plane each (`lpXChipCell`), nearest the impact
+  first, each split with a chance q while the cell is over a floor that grows with distance from the impact (a binary
+  cascade: a truncated power law of sizes, finer near the impact; it replaces the chips). A job may make up to its
+  law's count of splits, and a step `finerSplitsPerStep` (64, times `finerFragments`) scaled by
+  500 / max(500, debris-class bodies): reserved by each job as it is prepared (a total order), what a job leaves
+  given back once it has run, a job past them breaking as with the switch off. So a world already full of moving
+  debris fractures coarser, on purpose: the spike guard on the worst step, like `maxFractureJobsPerStep`.
 - Voronoi neighbours are visited nearest first and the search stops once the next site is farther than twice the
   cell radius.
 

@@ -1670,6 +1670,29 @@ static int TestFullJobsShared( void )
 	return 0;
 }
 
+// Finer fragments' splits per step: a blast on the stone wall that splits more than finerSplitsPerStep without the cap
+// splits that many with it, the jobs past it breaking as with the switch off.
+static int TestFinerSplitsCapped( void )
+{
+	int made[2] = { 0, 0 }, capped[2] = { 0, 0 };
+	for ( int pass = 0; pass < 2; ++pass )
+	{
+		lpWorldDef ld = lpDefaultWorldDef();
+		ld.finerFragments = 1.0f;
+		ld.finerSplitsPerStep = pass == 0 ? 100000 : 8;
+		Sim s = CreateSimDef( ld, -1 );
+		AddBlockWall( &s, 0.0f );
+		BlastBlocks( &s, 0.0f, 1.3f );
+		Run( &s, 1 );
+		made[pass] = lpWorld_GetStats( s.world ).finerSplits;
+		capped[pass] = lpWorld_GetStats( s.world ).finerCapped;
+		DestroySim( &s );
+	}
+	ENSURE( made[0] > 8 && capped[0] == 0 );
+	ENSURE( made[1] > 0 && made[1] <= 8 && capped[1] > 0 );
+	return 0;
+}
+
 // A stone block broken generation after generation, its largest piece hit again eight times: no piece past
 // LP_MERGE_MAX_EDGES edges is made and none is lost, every job validated (check/grower.h; lpf_bench --growth on more
 // lineages).
@@ -2686,6 +2709,7 @@ int FractureTest( void )
 	RUN_TEST( TestBlastUnderLoad, OUTCOME );
 	RUN_TEST( TestUnderLoadCounted, MECHANISM );
 	RUN_TEST( TestFullJobsShared, MECHANISM );
+	RUN_TEST( TestFinerSplitsCapped, MECHANISM );
 	RUN_TEST( TestMergedPiecesBounded, OUTCOME );
 	RUN_TEST( TestWeldCensus, MECHANISM );
 	return 0;

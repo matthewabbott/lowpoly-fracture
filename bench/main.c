@@ -140,12 +140,15 @@ static bool s_checkWelds;
 static const char* s_fragCensus;
 // --finer s: lpWorldDef.finerFragments (the finer-fragments prototype; 0, off, by default)
 static float s_finer;
+// --split-cap n: lpWorldDef.finerSplitsPerStep (-1: the default)
+static int s_splitCap = -1;
 
 static Result RunOnce( int scene, int workers, int ticks, int period, float fragmentScale, int maxDebris )
 {
 	lpWorldDef ld = lpDefaultWorldDef();
 	ld.fragmentScale = fragmentScale;
 	ld.finerFragments = s_finer;
+	ld.finerSplitsPerStep = s_splitCap >= 0 ? s_splitCap : ld.finerSplitsPerStep;
 	ld.maxFullDebris = maxDebris;
 	ld.workerCount = workers;
 	ld.fullFractureJobsPerStep = s_fullJobs >= 0 ? s_fullJobs : ld.fullFractureJobsPerStep;
@@ -630,6 +633,11 @@ int main( int argc, char** argv )
 		else if ( strcmp( a, "--finer" ) == 0 )
 		{
 			s_finer = (float)atof( v );
+			++i;
+		}
+		else if ( strcmp( a, "--split-cap" ) == 0 )
+		{
+			s_splitCap = atoi( v );
 			++i;
 		}
 		else if ( strcmp( a, "--frag-census" ) == 0 )

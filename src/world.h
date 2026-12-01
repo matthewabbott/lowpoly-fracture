@@ -758,6 +758,7 @@ struct lpWorld
 	int jobCount;
 	int jobCapacity;
 	int jobsThisStep;
+	int splitsLeft; // finer fragments' splits this step may still make (impact.c: reserved by a job, its unused back)
 	// Fracture under load (impact.c): jobs launched in full this step, how many may be by the end of the impact being
 	// processed (the step's impacts share def.fullFractureJobsPerStep), and each impact's limit
 	int fullJobsThisStep;

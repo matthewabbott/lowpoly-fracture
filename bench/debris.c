@@ -26,7 +26,7 @@ enum
 static const char s_classes[] = "GSRFLN";
 static const char* s_fields[] = { "stepMs", "physMs",  "fracMs", "stressMs",	 "b3stepMs", "b3pairsMs", "b3collideMs",
 								  "b3solveMs", "b3constraintsMs", "b3sleepMs", "full",	 "light",	 "ghost",
-								  "rubble", "awake", "b3bodies", "islands", "awakeContacts", "touching", "points", "balls", "shedFull", "shedLight", "shedBall", "shedRubble", "shedScrap" };
+								  "rubble", "awake", "b3bodies", "islands", "awakeContacts", "touching", "points", "balls", "shedFull", "shedLight", "shedBall", "shedRubble", "shedScrap", "splits", "splitsCapped" };
 #define FIELDS ( (int)( sizeof( s_fields ) / sizeof( s_fields[0] ) ) )
 #define TIMED 10 // the first fields are times
 
@@ -118,7 +118,8 @@ void lpDebrisLog_Tick( lpDebrisLog* log, lpWorld* w, int tick, float stepMs )
 	double v[FIELDS] = { stepMs,		  st.physicsMs,	  st.fractureMs,   st.stressMs,		pf.step,
 						 pf.pairs,		  pf.collide,	  pf.solve,		   pf.constraints,	pf.sleepIslands,
 						 st.fullDebris,	  st.lightDebris, st.ghostBodies,  st.rubbleBodies, st.awakeDebris,
-						 pf.bodies,		  pf.islands,	  st.awakeContacts, touching,		points, st.ballBodies, st.shedThisStep[0], st.shedThisStep[1], st.shedThisStep[2], st.shedThisStep[3], st.shedThisStep[4] };
+						 pf.bodies,		  pf.islands,	  st.awakeContacts, touching,		points, st.ballBodies, st.shedThisStep[0], st.shedThisStep[1], st.shedThisStep[2], st.shedThisStep[3], st.shedThisStep[4],
+						 st.finerSplits, st.finerCapped };
 	fprintf( log->f, "%d", tick );
 	for ( int i = 0; i < FIELDS; ++i )
 	{

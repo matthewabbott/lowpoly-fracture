@@ -61,7 +61,7 @@ static const lpFinerLaw lp_finerLaws[lp_materialCount] = {
 	[lp_glass] = { 0.758f, 0.012f, 2.0f, 32 },
 };
 
-static void lpSetFinerLaw( const lpWorld* w, lpFractureJob* job, int material )
+static void lpSetFinerLaw( lpWorld* w, lpFractureJob* job, int material )
 {
 	float s = w->def.finerFragments;
 	const lpFinerLaw* law = lp_finerLaws + material;
@@ -70,7 +70,11 @@ static void lpSetFinerLaw( const lpWorld* w, lpFractureJob* job, int material )
 	job->cascadeFloor = on ? law->floor * w->def.fragmentScale / sqrtf( s ) : 0.0f;
 	job->cascadeGrowth = on ? law->growth : 0.0f;
 	int budget = on ? lpFloatToInt( (float)law->budget * s ) : 0;
-	job->cascadeBudget = budget > LP_MAX_SITES ? LP_MAX_SITES : budget;
+	budget = budget > LP_MAX_SITES ? LP_MAX_SITES : budget;
+	// the step's splits, reserved in the order jobs are prepared (a total order); what a job leaves is given back
+	w->stats.finerCapped += budget > w->splitsLeft ? 1 : 0;
+	job->cascadeBudget = budget > w->splitsLeft ? w->splitsLeft : budget;
+	w->splitsLeft -= job->cascadeBudget;
 }
 
 void lpPrepareFractureJob( lpWorld* w, lpFractureJob* job, int pieceIndex, lpVec3 localImpact, const lpImpactDef* impact,
@@ -786,6 +790,8 @@ void lpRunFractureJobs( lpWorld* w, uint32_t serial, void* refracture )
 			}
 		}
 		lpIntegrateFractureJob( w, w->jobs + i, serial, refracture );
+		w->splitsLeft += w->jobs[i].cascadeBudget - w->jobs[i].stats.cascadeSplits;
+		w->stats.finerSplits += w->jobs[i].stats.cascadeSplits;
 	}
 	w->jobCount = 0;
 }
