@@ -92,6 +92,43 @@ to 599, without / with, best of 3 on spark2 (a8cf1bf): 1 worker 0.123 / 0.168 (w
 0.130 / 0.180 (worst 0.25 / 0.43). About 20 of the cone's 284 candidates are pushed a step, mostly ghosts and scrap.
 The cuts rung, its script now blowing the axe's chips, steps as at 347e567 (0.03 / 0.04 ms at 1 / 4 workers).
 
+## 2026-12-01 resting and moving debris at scale: bodies filed by class, the freeze backlog (seven hashes change)
+
+The floor-caps study's three cheapest fixes, measured with its switches: `lpf_bench --rain N[,span] --rain-balls` (a
+heap or a spread of balls), `--rest N[,scrap]` (N rocks laid over the town as rubble or standing scrap), `--caps
+full,light,ghosts,rubble,scrap` (each tier's cap raised alone) and the peak-memory line; `sandbox --rest N` (their
+render). spark2, 823f2d7 + the switches (e6236ac) against each fix, step avg / p95 / max ms and lpf_bench's `update`
+(our passes), 4 workers:
+
+| setup | before | after |
+|---|---|---|
+| town + 40k rubble | 3.49 / 7.54 / 10.49, 1.53 | 2.28 / 4.13 / 7.81, 0.33 |
+| town + 40k scrap | 2.46 / 4.27 / 6.60, 0.64 | 1.91 / 3.40 / 5.69, 0.23 |
+| 40k balls spread | 12.90 / 17.97, 5.34 | 9.72 / 17.57, 2.73 |
+| 20k hulls spread | 5.52 / 10.92, 1.51 | 4.87 / 11.03, 1.06 |
+| town | 1.96, 0.18 | 1.93, 0.18 |
+
+- **Bodies filed by class** (structure, debris, flying, rubble, standing scrap: a bit per body and kept counts, in index
+  order): the budget ladder ranks only the classes of the rungs over their caps, and the ghost, tracking, ball-settling,
+  bounce and counter passes walk their own bodies. No hash changes. The rubble and scrap gains are this.
+- **The freeze backlog:** once a step's freezes are spent the other candidates wait unexamined, and
+  `maxFreezesPerStep` goes from 64 to 256. A 20k heap of balls (`--rain 20000,71 --rain-balls`, 900 ticks) has under
+  1,000 bodies awake by tick 209, not 397; after tick 150 its p95 step falls from 11.0 to 6.0 ms (1 worker) and 5.6 to
+  3.1 (4 workers), its worst stays 17.4 against 17.5 and 6.9 against 7.7. Over debris step 6, walls, town, pile,
+  tower, overpass, barrage and siege change hash; S5 does not.
+- **Ball heaps:** past the cap of settling hulls (`LP_MAX_SETTLING_HULLS`, 256) nearly every ball of a heap is slow and
+  touching, held, for as long as the settled hulls take to freeze: about N / 256 freeze cycles of a step's walk of N
+  balls, so our passes grow as N squared. A held ball now asks only whether it touches anything (`lpPhys_IsTouching`),
+  not for its sorted contacts: no hash changes; a heap of 5k / 10k / 20k balls, our passes 0.70 / 4.72 / 20.47 ms
+  against 0.57 / 3.44 / 12.18 a step (1 worker, the Spark). The square law remains: the settling cap sets it.
+- **Sandbox:** the body and piece maps are uploaded only when they changed (a scene at rest uploads nothing: 0.7 MB a
+  frame at 20,000 rocks). On the Spark under xvfb the CPU's sync then costs 0.92 ms at 20,000 resting pieces: the walk
+  of every piece (0.53) and body (0.43) through the public API. An engine list of moved bodies belongs with milestone
+  12, where transforms live on the GPU.
+- **Culling, set aside:** both passes culled by chunks of 3,072 vertices (the camera's frustum, the shadow map's own
+  box) gave identical screenshots and cut a 20,000-rock town seen from the side from 2.31M to 0.87M vertices drawn, the
+  default views about none, for 0.19 ms more CPU. Revisit on a real GPU (the laptop, mid-December).
+
 ## 2026-11-30 the fallen deck comes to rest: still bodies freeze, rubble on links (every hash changes)
 
 spark2 ladder, b15f0b4 / 0506978, best of 3, avg ms at 1 / 4 workers: overpass 2.63 / 2.45, 1.96 / 1.57 (physics
