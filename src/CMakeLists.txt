@@ -1,4 +1,5 @@
 add_library(lpf_core OBJECT
+	blow.c
 	command.c
 	core.c
 	cut.c

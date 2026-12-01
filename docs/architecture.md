@@ -61,6 +61,26 @@ machines in lockstep can check each other every tick and name what differs.
   under a heavy body carries every step while it stays put (0.1 to 1.2 m/s against under 1 mm/s), so one such stone
   kept a fallen deck's island of 177 bodies awake for good. A still candidate that touches a heavier awake debris body
   waits for that one to freeze first: a static stone inside a moving deck would shove it.
+- The blower (`blow.c`; `lpWorld_Blow`, `lp_commandBlow`, the sandbox's leaf blower, a script's `blow` line): air
+  in a cone moves loose things and breaks nothing. Its strength is a gameplay number: real air never beats a
+  stone's friction, so the air's effective density is set by `moveMass`, the heaviest stone cube that the air at the
+  nozzle, on the axis, just slides on flat ground. Drag is k A |u - v| (u - v), A a body's volume^(2/3) (not its
+  frontal area: a cube turned 45 degrees takes 1.4 times the force of one face on, a stone point first 1.7, so no
+  strength would clear 60 kg stones yet hold 100 kg blocks; flat things go no sooner than round ones of their
+  mass). What slides grows as the sixth power of the air's speed, airSpeed x (1 - (d / range)^4) x (1 - t^2) (t
+  from 0 on the axis to 1 at the cone's edge, about the angle squared), so the light go first. At 90 kg the
+  heaviest stone it slides on the axis is 90 kg at 1 m, 88 at 2, 61 at 4, 9 at 6 and none at 8: loose fracture
+  output (18 to 29 cm stone, 20 to 60 kg) is cleared out past half the range and a 100 kg block stays put
+  anywhere. Nothing heavier than `moveMass` moves, whatever its material: by drag alone wood, four times lighter
+  for its size, would slide to about 2.3 t at the nozzle, a felled trunk before a stone block. Candidates come from the
+  cone's bounds (pieces through `lpQueryPieces`, ghosts and scrap through the 2 m grid), nearest first; frozen
+  rubble wakes only where the air at rest beats its friction (a flying ball's: `LP_BALL_ROLLING`) under its weight
+  less the air's own downward push, at most `maxWakes` (32) a step; awake debris, balls and flying ghosts take drag
+  as an impulse, a scrap piece only where it slides (it flies as a ghost again), never past the air's speed; at
+  most `maxBodies` (256) a step, a ray each from the nozzle to the centre, which static pieces and frozen rubble
+  shield. It does not reach structures, linked bodies (vehicles, rigs), what lies behind a static piece or rubble
+  by its centre, or anything past the caps this step (later steps reach it); no recoil on whoever holds it. The
+  defaults (8 m, 20 degrees, 25 m/s, 90 kg) are starting values, the owner's to change.
 - Budgets form a ladder: full over its cap becomes light, light becomes ghost, ghosts and balls (one cap) end as
   particles, rubble over its cap becomes scrap, and scrap over its cap sinks into the ground. Fracture jobs per step are capped too;
   overflow is deferred to the next step, nearest first.

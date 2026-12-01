@@ -784,6 +784,28 @@ void lpWorld_SetGravityScale( lpWorld* world, int body, float scale );
 // heavier than maxMass as maxMass (so a crane can lift a beam but not a house).
 void lpWorld_Pull( lpWorld* world, int piece, lpVec3 localPoint, lpPos target, float maxAccel, float maxMass );
 
+// A blower (the sandbox's leaf blower): air in a cone that moves loose debris, rubble, balls, ghosts and scrap, the
+// light first, and breaks nothing. Call every tick while blowing; applied at the next step. Its strength is moveMass:
+// nothing heavier moves, and a stone cube of it, at the nozzle on the axis, just slides on flat ground; what it slides
+// elsewhere falls as the sixth power of the air's speed, airSpeed x (1 - (d / range)^4) on the axis, less off it.
+// Frozen rubble wakes only where the air beats its friction. What it cannot reach: things behind static pieces or
+// rubble (a ray to each centre), structures, linked bodies (vehicles, rigs), anything past the caps this step.
+typedef struct lpBlowDef
+{
+	lpPos origin;
+	lpVec3 direction; // normalised
+	float range;	  // m
+	float halfAngle;  // radians
+	float airSpeed;	  // m/s at the nozzle: nothing blown leaves faster
+	float moveMass;	  // kg
+	int maxWakes;	  // frozen rubble woken a step, nearest first
+	int maxBodies;	  // bodies blown a step (a ray each), nearest first
+} lpBlowDef;
+
+// 8 m, 20 degrees, 25 m/s, 90 kg, 32 wakes, 256 bodies
+lpBlowDef lpDefaultBlowDef( void );
+void lpWorld_Blow( lpWorld* world, const lpBlowDef* blow );
+
 // ---- commands ----
 //
 // Everything from outside the simulation (a player's tools and controls, a claw, a game's spawns) enters as a command
@@ -820,6 +842,7 @@ typedef enum lpCommandKind
 	lp_commandGravityScale,	  // (lpWorld_SetGravityScale)
 	lp_commandPromote,		  // (lpWorld_PromoteBody)
 	lp_commandCut,			  // (lpWorld_AddCut)
+	lp_commandBlow,			  // (lpWorld_Blow)
 	lp_commandKindCount
 } lpCommandKind;
 
@@ -950,6 +973,7 @@ typedef struct lpCommand
 		lpCommandCreateLink createLink;
 		lpCommandBody body;
 		lpCommandCut cut;
+		lpBlowDef blow;
 	};
 } lpCommand;
 

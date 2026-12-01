@@ -569,8 +569,107 @@ static int TestRubbleLingers( void )
 	return 0;
 }
 
+// A frozen cube of `half` at x along the axis (z across it); its body
+static int FrozenBox( Sim* s, float x, float z, float half, int material )
+{
+	int body = AddBox( s, (lpVec3){ x, half, z }, (lpVec3){ half, half, half }, material, lpVec3_zero );
+	Run( s, 150 );
+	return body;
+}
+
+static float BodyX( Sim* s, int body )
+{
+	lpWorldTransform xf;
+	lpWorld_GetBodyTransform( s->world, body, &xf );
+	return (float)xf.p.x;
+}
+
+// Blowers at x, 0.2 m up, along +x (dir 1) or -x (-1), held for `ticks`
+static lpBlowDef BlowerAt( float x, float dir )
+{
+	lpBlowDef blow = lpDefaultBlowDef();
+	blow.origin = (lpPos){ x, 0.2f, 0.0f };
+	blow.direction = (lpVec3){ dir, 0.0f, 0.0f };
+	return blow;
+}
+
+static void BlowFor( Sim* s, const lpBlowDef* blows, int count, int ticks )
+{
+	for ( int tick = 0; tick < ticks; ++tick )
+	{
+		for ( int i = 0; i < count; ++i )
+		{
+			lpWorld_Blow( s->world, blows + i );
+		}
+		Run( s, 1 );
+	}
+}
+
+// The blower clears loose stones (37 kg) from its nozzle out past half its range, and a 103 kg stone block and a 307 kg
+// wooden one at its nozzle stay put (the second and third blowers)
+static int TestBlowerClears( void )
+{
+	Sim s = CreateSim( -1 );
+	int stones[4], block = FrozenBox( &s, -0.6f, 0.0f, 0.175f, lp_stone );
+	for ( int i = 0; i < 4; ++i )
+	{
+		stones[i] = FrozenBox( &s, 0.5f + (float)i, 0.0f, 0.125f, lp_stone );
+	}
+	int wood = FrozenBox( &s, 0.8f, 3.0f, 0.4f, lp_wood );
+	lpBlowDef blows[3] = { BlowerAt( 0.0f, 1.0f ), BlowerAt( -0.2f, -1.0f ), BlowerAt( 0.0f, 1.0f ) };
+	blows[2].origin.z = 3.0f;
+	BlowFor( &s, blows, 3, 300 );
+	float nearest = 100.0f;
+	for ( int i = 0; i < 4; ++i )
+	{
+		nearest = lpMinFloat( nearest, BodyX( &s, stones[i] ) );
+	}
+	printf( "  stones from 0.5 to 3.5 m: the nearest at %.2f m after 5 s; blocks moved %.3f m (stone), %.3f m (wood)\n",
+			(double)nearest, (double)( -0.6f - BodyX( &s, block ) ), (double)( BodyX( &s, wood ) - 0.8f ) );
+	ENSURE( nearest > 4.0f && lpAbsFloat( BodyX( &s, block ) + 0.6f ) < 0.01f );
+	ENSURE( lpAbsFloat( BodyX( &s, wood ) - 0.8f ) < 0.01f );
+	DestroySim( &s );
+	return 0;
+}
+
+// Frozen rubble the air cannot move does not wake: a heavy block nearer the nozzle leaves the step's one wake to the
+// stone behind it
+static int TestBlowerWakesWhatMoves( void )
+{
+	Sim s = CreateSim( -1 );
+	int block = FrozenBox( &s, 1.0f, 0.3f, 0.3f, lp_stone );
+	int stone = FrozenBox( &s, 2.0f, -0.3f, 0.125f, lp_stone );
+	lpBlowDef blow = BlowerAt( 0.0f, 1.0f );
+	blow.maxWakes = 1;
+	BlowFor( &s, &blow, 1, 1 );
+	ENSURE( s.world->bodies.data[block].kind == lp_kindRubble && s.world->bodies.data[stone].kind == lp_kindDebris );
+	DestroySim( &s );
+	return 0;
+}
+
+// What a wall shields stays put
+static int TestBlowerShielded( void )
+{
+	Sim s = CreateSim( -1 );
+	int stone = FrozenBox( &s, 3.0f, 0.0f, 0.125f, lp_stone );
+	lpPartDef part = lpDefaultPartDef();
+	part.halfExtents = (lpVec3){ 0.1f, 1.0f, 1.0f };
+	part.anchored = true;
+	lpObjectDef def = ObjectDef( &part, 1, true );
+	def.transform.p = (lpPos){ 1.5f, 1.0f, 0.0f };
+	lpCreateObject( s.world, &def );
+	lpBlowDef blow = BlowerAt( 0.0f, 1.0f );
+	BlowFor( &s, &blow, 1, 60 );
+	ENSURE( s.world->bodies.data[stone].kind == lp_kindRubble && lpAbsFloat( BodyX( &s, stone ) - 3.0f ) < 0.01f );
+	DestroySim( &s );
+	return 0;
+}
+
 int DebrisTest( void )
 {
+	RUN_TEST( TestBlowerClears, OUTCOME );
+	RUN_TEST( TestBlowerWakesWhatMoves, MECHANISM );
+	RUN_TEST( TestBlowerShielded, OUTCOME );
 	RUN_TEST( TestRubbleLingers, OUTCOME );
 	RUN_TEST( TestBrokenPiecesKeepMotion, OUTCOME );
 	RUN_TEST( TestLooseBodyFrame, MECHANISM );

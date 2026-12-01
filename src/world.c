@@ -494,12 +494,14 @@ void lpDestroyWorld( lpWorld* w )
 	lpFree( w->weldWork );
 	lpTaskPool_Destroy( w->tasks );
 	lpArray_Free( w->pulls );
+	lpArray_Free( w->blows );
 	lpArray_Free( w->deferred );
 	lpArray_Free( w->impactLimits );
 	lpArray_Free( w->commands );
 	lpArray_Free( w->applied );
 	lpFreeTemplates( w );
 	lpArray_Free( w->scratchLoose );
+	lpArray_Free( w->scratchKeys );
 	lpArray_Free( w->scratchHits );
 	lpArray_Free( w->bounces );
 	lpArray_Free( w->scratchComponents );

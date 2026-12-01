@@ -717,6 +717,7 @@ struct lpWorld
 	LP_ARRAY( lpSupplyWave ) supplyWaves; // changes on their way, by (tick, channel, piece, pool)
 	LP_ARRAY( int ) scratchCarriers;
 	LP_ARRAY( lpPull ) pulls;
+	LP_ARRAY( lpBlowDef ) blows;
 	LP_ARRAY( lpDeferredJob ) deferred;
 	LP_ARRAY( lpCommand ) commands; // queued, by (tick, peer, seq)
 	uint32_t sceneSeq;			   // numbers the scene peer's commands as they are submitted
@@ -727,6 +728,7 @@ struct lpWorld
 	LP_ARRAY( int ) linkScratch; // lpWakeRubbleOnLink's own query (it runs inside loops over scratchPieces)
 	LP_ARRAY( int ) scratchBodies;
 	LP_ARRAY( int ) scratchLoose;
+	LP_ARRAY( uint64_t ) scratchKeys; // the blower's candidates: (distance's bits, body)
 	LP_ARRAY( int ) scratchQueue;
 	LP_ARRAY( lpComponent ) scratchComponents;
 	LP_ARRAY( lpHitCandidate ) scratchHits;
@@ -1084,6 +1086,11 @@ void lpQueryLoose( lpWorld* w, lpAABB box );
 void lpStepGhosts( lpWorld* w, float timeStep );
 void lpApplyLooseForce( lpWorld* w, const lpForce* force );
 void lpShove( lpWorld* w, float timeStep );
+// A loose body's mass (at least 10 g); a scrap body loosened to fly as a ghost again
+float lpLooseMass( const lpWorld* w, const lpBody* b );
+void lpLoosen( lpBody* b );
+// The blows queued (lpWorld_Blow), applied and cleared (blow.c)
+void lpBlow( lpWorld* w, float timeStep );
 void lpEnforceBudgets( lpWorld* w );
 // Debris the physics engine put to sleep is frozen into rubble once old enough; debris below the kill depth goes
 void lpFreezeOrKill( lpWorld* w );

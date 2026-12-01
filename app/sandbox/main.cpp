@@ -61,11 +61,12 @@ enum Tool
 	ToolPull = lp_toolCount,
 	ToolSword, // press, turn the view (the mouse turns it while pressed), release: a stroke (scenes/script.h)
 	ToolAxe,   // a blow where the aim hits within 3 m
+	ToolBlower, // held: the leaf blower (lpWorld_Blow) from just below the eye along the aim, dust along its cone
 	ToolCount
 };
 
 const char* kToolNames[ToolCount] = { "Rifle", "Grenade", "Cannon blast", "Sledgehammer", "Cannonball", "Volatile flask",
-									  "Grab / pull",  "Sword", "Axe" };
+									  "Grab / pull",  "Sword", "Axe", "Leaf blower" };
 
 lpVec3 ToLp( V3 v )
 {
@@ -635,6 +636,34 @@ void QueueGrab()
 	Submit( c );
 }
 
+// While held, one blow command per tick from just below the eye along the aim, and dust drawn along its cone (render
+// only: the dust pushes nothing)
+void QueueBlow()
+{
+	lpCommand c = {};
+	c.kind = lp_commandBlow;
+	c.blow = lpDefaultBlowDef();
+	c.blow.origin = ToLp( app.camPos + V3{ 0.0f, -0.3f, 0.0f } );
+	c.blow.direction = ToLp( Forward() );
+	Submit( c );
+	for ( int i = 0; i < 6 && app.particles.size() < 16000; ++i )
+	{
+		uint32_t h = (uint32_t)( app.tick * 2654435761u ) ^ (uint32_t)( ( i + 1 ) * 2246822519u );
+		V3 jitter = { (float)( h & 255 ) - 127.5f, (float)( ( h >> 8 ) & 255 ) - 127.5f,
+					  (float)( ( h >> 16 ) & 255 ) - 127.5f };
+		Particle p = {};
+		p.position = V3{ c.blow.origin.x, c.blow.origin.y, c.blow.origin.z } + 0.6f * Forward();
+		p.velocity = 0.6f * c.blow.airSpeed * Normalize( Forward() + 0.0025f * jitter );
+		p.size = 0.04f;
+		p.life = 0.5f;
+		p.color = 0x80B0C8D8u;
+		p.kind = lp_particleDust;
+		p.axis = Normalize( jitter );
+		p.seed = (float)( h >> 24 ) / 255.0f;
+		app.particles.push_back( p );
+	}
+}
+
 // The held keys and buttons, read once per tick (not per frame, which would tie what they send to the frame rate: S
 // brakes or reverses by the car's speed, the rifle fires every sixth tick)
 void PollControls()
@@ -668,6 +697,10 @@ void PollControls()
 	if ( app.firing && app.tool == ToolPull )
 	{
 		QueueGrab();
+	}
+	if ( app.firing && app.tool == ToolBlower )
+	{
+		QueueBlow();
 	}
 }
 
@@ -1046,7 +1079,7 @@ void DrawUi()
 	for ( int t = 0; t < ToolCount; ++t )
 	{
 		char label[64];
-		snprintf( label, sizeof( label ), "%d %s", t + 1, kToolNames[t] );
+		snprintf( label, sizeof( label ), "%d %s", ( t + 1 ) % 10, kToolNames[t] );
 		if ( ImGui::RadioButton( label, app.tool == t ) )
 		{
 			app.tool = t;
@@ -1076,7 +1109,7 @@ void DrawUi()
 	ImGui::Checkbox( "shadows", &app.rs.shadows );
 	ImGui::SliderFloat( "fog", &app.rs.fogDensity, 0.0f, 0.04f, "%.3f" );
 	ImGui::Checkbox( "paused (P)", &app.paused );
-	ImGui::TextDisabled( "RMB look, WASD/QE move, shift fast, LMB fire, 1-7 tools" );
+	ImGui::TextDisabled( "RMB look, WASD/QE move, shift fast, LMB fire, 1-0 tools (0: the leaf blower, held)" );
 	ImGui::TextDisabled( "grab: hold LMB, wheel changes grab distance" );
 	ImGui::TextDisabled( "R reload, B bombard, L links, F1 ui, F12 screenshot" );
 	ImGui::TextDisabled( "V drive the nearest car (WASD, space handbrake) or mech (WASD, QE sideways, C crouch," );
@@ -1302,7 +1335,7 @@ std::string StateJson()
 						 .Num( "yaw", app.yaw * degrees )
 						 .Num( "pitch", app.pitch * degrees )
 						 .Done() );
-	j.Str( "tool", kToolNames[app.tool] ).Int( "toolKey", app.tool + 1 );
+	j.Str( "tool", kToolNames[app.tool] ).Int( "toolKey", ( app.tool + 1 ) % 10 );
 	std::vector<std::string> held;
 	for ( int k = 0; k < 512; ++k )
 	{
@@ -1867,7 +1900,11 @@ void HandleInput( const sapp_event* ev )
 			{
 				app.keys[ev->key_code] = true;
 			}
-			if ( ev->key_code >= SAPP_KEYCODE_1 && ev->key_code < SAPP_KEYCODE_1 + (int)ToolCount )
+			if ( ev->key_code == SAPP_KEYCODE_0 )
+			{
+				app.tool = ToolBlower;
+			}
+			if ( ev->key_code >= SAPP_KEYCODE_1 && ev->key_code < SAPP_KEYCODE_1 + (int)ToolCount - 1 )
 			{
 				app.tool = ev->key_code - SAPP_KEYCODE_1;
 			}
@@ -1943,7 +1980,7 @@ void HandleInput( const sapp_event* ev )
 				{
 					QueueAxe();
 				}
-				else if ( app.tool != ToolRifle )
+				else if ( app.tool != ToolRifle && app.tool != ToolBlower )
 				{
 					QueueFire();
 				}

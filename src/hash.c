@@ -113,6 +113,15 @@ static uint64_t lpHashWorldElement( const lpWorld* w )
 		h = lpHashWords( h, ref, sizeof( ref ) );
 		h = lpHashWords( h, v, sizeof( v ) );
 	}
+	for ( int i = 0; i < w->blows.count; ++i )
+	{
+		const lpBlowDef* b = w->blows.data + i;
+		float v[10] = { b->origin.x, b->origin.y, b->origin.z, b->direction.x, b->direction.y, b->direction.z,
+						 b->range, b->halfAngle, b->airSpeed, b->moveMass };
+		int32_t caps[2] = { b->maxWakes, b->maxBodies };
+		h = lpHashWords( h, v, sizeof( v ) );
+		h = lpHashWords( h, caps, sizeof( caps ) );
+	}
 	// Supply changes on their way, and where the next ones start (supplyHopsPerTick)
 	h = lpHashWords( h, w->supplySites.data, sizeof( int ) * (size_t)w->supplySites.count );
 	for ( int i = 0; i < w->supplyWaves.count; ++i )

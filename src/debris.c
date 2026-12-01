@@ -576,7 +576,7 @@ void lpStepGhosts( lpWorld* w, float timeStep )
 
 // ---- pushes ----
 
-static float lpLooseMass( const lpWorld* w, const lpBody* b )
+float lpLooseMass( const lpWorld* w, const lpBody* b )
 {
 	float mass = 0.0f;
 	for ( int i = 0; i < b->pieces.count; ++i )
@@ -587,7 +587,7 @@ static float lpLooseMass( const lpWorld* w, const lpBody* b )
 	return mass > 0.01f ? mass : 0.01f;
 }
 
-static void lpLoosen( lpBody* b )
+void lpLoosen( lpBody* b )
 {
 	if ( b->kind == lp_kindScrap )
 	{

@@ -292,6 +292,26 @@ bool lpScriptParseLine( lpScript* script, const char* line )
 		}
 		return true;
 	}
+	if ( SameWord( name, "blow" ) )
+	{
+		c.kind = lp_commandBlow;
+		lpBlowDef* k = &c.blow;
+		*k = lpDefaultBlowDef();
+		int n = sscanf( rest, "%31s %f %f %f %f %f %f %f %f %f %f %d %d", name, &k->origin.x, &k->origin.y, &k->origin.z,
+						&k->direction.x, &k->direction.y, &k->direction.z, &k->range, &k->halfAngle, &k->airSpeed,
+						&k->moveMass, &k->maxWakes, &k->maxBodies );
+		int held = n == 8 ? (int)k->range : 1; // the short form's count of ticks
+		if ( n == 7 || n == 8 || n == 13 )
+		{
+			k->range = n == 13 ? k->range : lpDefaultBlowDef().range;
+			k->direction = n == 13 ? k->direction : lpNormalize( k->direction );
+			for ( int i = 0; i < held; ++i )
+			{
+				Push( script, &c, t + i, peer );
+			}
+		}
+		return true;
+	}
 	if ( SameWord( name, "release" ) )
 	{
 		char which[16] = { 0 };
@@ -372,7 +392,8 @@ int lpScriptFormat( char* text, int size, const lpCommand* c )
 	bool written = c->peer != LP_PEER_SCENE &&
 				   ( c->kind == lp_commandImpact || c->kind == lp_commandPull || c->kind == lp_commandSpawn ||
 					 c->kind == lp_commandVehicleControl || c->kind == lp_commandRigControl || c->kind == lp_commandLimbTarget ||
-					 c->kind == lp_commandClaw || c->kind == lp_commandRelease || c->kind == lp_commandCut );
+					 c->kind == lp_commandClaw || c->kind == lp_commandRelease || c->kind == lp_commandCut ||
+					 c->kind == lp_commandBlow );
 	if ( written == false )
 	{
 		return 0;
@@ -441,6 +462,15 @@ int lpScriptFormat( char* text, int size, const lpCommand* c )
 			const lpCommandClaw* k = &c->claw;
 			lpLinePrint( &out, " claw %d %d %d %.9g %.9g %.9g", k->rig, k->limb, k->mode, (double)k->maxForce, (double)k->maxTorque,
 					 (double)k->strength );
+			break;
+		}
+		case lp_commandBlow:
+		{
+			const lpBlowDef* k = &c->blow;
+			lpLinePrint( &out, " blow %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %d %d", (double)k->origin.x,
+						 (double)k->origin.y, (double)k->origin.z, (double)k->direction.x, (double)k->direction.y,
+						 (double)k->direction.z, (double)k->range, (double)k->halfAngle, (double)k->airSpeed,
+						 (double)k->moveMass, k->maxWakes, k->maxBodies );
 			break;
 		}
 		case lp_commandCut:

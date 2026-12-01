@@ -315,6 +315,11 @@ static bool lpApplyCommand( lpWorld* w, lpCommand* c )
 			c->result = w->cuts.count - 1;
 			return true;
 		}
+		case lp_commandBlow:
+		{
+			lpWorld_Blow( w, &c->blow );
+			return true;
+		}
 		case lp_commandGravityScale:
 		case lp_commandPromote:
 		{

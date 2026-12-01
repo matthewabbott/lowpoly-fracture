@@ -269,6 +269,7 @@ void lpWorld_Step( lpWorld* w, float timeStep, int subStepCount )
 	lpApplyForces( w );
 	lpApplyPulls( w );
 	lpSyncLinks( w ); // every body of this step exists now
+	lpBlow( w, timeStep );
 	lpApplySupplyWaves( w );
 	lpDrainPools( w, timeStep );
 	lpUpdateSupply( w );

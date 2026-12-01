@@ -21,6 +21,9 @@
 //   tick claw rig limb mode maxForce maxTorque strength   mode: 0 grab, 1 release, 2 toggle
 //   tick release vehicle|rig index       the peer lets go: the scene's drivers take it back
 //   tick cut sx sy sz ex ey ez wx wy wz energy hardness wedge   a cut (lpCutDef): start, edge, sweep, ...; exact
+//   tick blow ox oy oz dx dy dz [ticks]  the blower (lpDefaultBlowDef's), the aim normalised, held that many ticks
+//   tick blow ox oy oz dx dy dz range halfAngle airSpeed moveMass maxWakes maxBodies   exact, this tick (lpBlowDef,
+//                                        halfAngle in radians): as recordings write it
 // The tools are written back as the ray, spawn and cut lines they stand for.
 
 #pragma once
