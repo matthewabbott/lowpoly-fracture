@@ -141,6 +141,9 @@ several agents can each play one player with `coop.py turn pK N`.
   string escapes with the Edit or Write tools. Windows: the tools set up MSVC themselves, but a hand-run
   msvc-asan binary needs the MSVC runtime on PATH (a developer prompt); a sandbox started over ssh has no desktop and
   crashes, so start it through a one-shot scheduled task in the logged-on session.
+- Cut freely: research reports, null results, ideas set aside, and docs or code that is content (not consolidation)
+  go to the sibling `../lowpoly-fracture-graveyard` (its README says where), not here. The repo says what the engine
+  does and will do, not what it won't.
 - Never commit `.env` (API keys), `refs/` (third-party reference art), `build/` or `tools/bin/`.
 - The engine is MIT. The games live in their own repositories under their own, more restrictive licences: never put
   game code, game assets, game-specific policy or game pitches here (docs name the games only neutrally, e.g. "a
