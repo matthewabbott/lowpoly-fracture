@@ -431,6 +431,33 @@ non-destructible (characters, props). No tooling to author or decompose it is bu
 
 Deep dives that need no code and can run whenever agents are free, placed before the milestone they inform.
 
+### Debris at scale: many bodies, cheap proxies, bounded influence
+
+Informs milestones 12, 13 and 15; started 2026-11-30, beside 11b. The owner (2026-11-30): shortcuts that shed debris
+without breaking or damaging anything are welcome, but players will engineer demolitions (charges that bring a crane
+or an overpass down onto a road, many things at once), so the engine optimises both ways: it sheds what does not show,
+and it carries thousands, at best tens of thousands, of bodies in flight, deterministically. And though the world runs
+in lockstep, a player moves at once on their own screen while the world arrives late (the bubble, §15): prediction is
+rollback-like, so each body's sphere of causal influence must stay bounded, or every demolition near a player swells
+the bubble and its corrections.
+
+**The owner's leads:**
+- Small debris as a point or sphere mass at its centre of mass: collision by proximity, the convex shape only drawn
+  (it still spins).
+- The ground as a boundary, not a body: for pieces too slow or small to damage it, an analytic plane or heightfield
+  instead of hull-against-hull contacts.
+- Others to find, as shipped destruction games and deterministic rollback engines carry their counts: one-way
+  coupling (debris the world moves but which moves nothing that matters), particle-based rigid bodies, cheaper
+  flight phases.
+
+**Questions:** the cost per body per tier today, and its curve past the caps on a demolition; which proxies still
+feel right (rolling, piles, impacts on players); what each trick costs in determinism and in the integer core; how
+the tiers cut the causal graph (a body that pushes nothing joins no unit and no bubble); what milestone 12's core must
+offer for them and what milestone 13's kernels look like.
+
+**Output:** `docs/research/debris-at-scale.md`: measurements on a demolition rung, the survey, a recommendation per
+tier (including what could ship on Box3D before milestone 12), and the asks of milestones 12, 13 and 15.
+
 ### Adaptive locomotion: generated and learned gaits for damaged bodies
 
 Informs the creatures milestone that follows the physics-core swap and the character controller (bipeds, organic
