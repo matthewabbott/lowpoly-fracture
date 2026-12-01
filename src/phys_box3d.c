@@ -44,6 +44,11 @@ struct lpPhys
 	LP_ARRAY( uint64_t ) keyScratch;
 	LP_ARRAY( int ) pieces;
 	LP_ARRAY( int ) touched; // bodies a call changed (lpPhys_GetTouched)
+	LP_ARRAY( b3BodyId ) island; // a sleeping island, gathered before a call wakes it (lpPhys_SetDynamic)
+	LP_ARRAY( uint32_t ) islandStamp; // per body index: the gathering that saw it
+	LP_ARRAY( b3JointId ) joints;
+	LP_ARRAY( int ) woken;
+	uint32_t stamp;
 };
 
 // ---- crossing the boundary ----
@@ -216,6 +221,10 @@ void lpPhys_Destroy( lpPhys* p )
 	lpArray_Free( p->keyScratch );
 	lpArray_Free( p->pieces );
 	lpArray_Free( p->touched );
+	lpArray_Free( p->island );
+	lpArray_Free( p->islandStamp );
+	lpArray_Free( p->joints );
+	lpArray_Free( p->woken );
 	lpFree( p );
 }
 
@@ -314,10 +323,99 @@ bool lpPhys_IsDynamic( const lpPhys* p, lpPhysBody body )
 	return b3Body_GetType( lpB3Body( body ) ) == b3_dynamicBody;
 }
 
+// Adds a sleeping dynamic body to the island being gathered, once
+static void lpIslandVisit( lpPhys* p, b3BodyId id )
+{
+	intptr_t data = (intptr_t)b3Body_GetUserData( id );
+	if ( data <= 0 || b3Body_GetType( id ) == b3_staticBody || b3Body_IsAwake( id ) )
+	{
+		return;
+	}
+	int index = (int)( data - 1 );
+	while ( p->islandStamp.count <= index )
+	{
+		lpArray_Push( p->islandStamp, 0u );
+	}
+	if ( p->islandStamp.data[index] != p->stamp )
+	{
+		p->islandStamp.data[index] = p->stamp;
+		lpArray_Push( p->island, id );
+	}
+}
+
+static int lpCompareInts( const void* a, const void* b )
+{
+	int x = *(const int*)a, y = *(const int*)b;
+	return ( x > y ) - ( x < y );
+}
+
+// A body changing type loses all its contacts, and turned static it wakes its whole sleeping island (b3Body_SetType
+// wakes the body's solver set: PATCHES.md). Its contact partners and the island (connected by touching contacts and
+// joints: Box3D splits one before it sleeps) are gathered first, and those it changed are reported as touched, in
+// body-index order, for the state hash: every partner, and the island's bodies it woke
 void lpPhys_SetDynamic( lpPhys* p, lpPhysBody body, bool dynamic )
 {
-	b3Body_SetType( lpB3Body( body ), dynamic ? b3_dynamicBody : b3_staticBody );
-	lpTouch( p, lpB3Body( body ) );
+	b3BodyId id = lpB3Body( body );
+	p->stamp += 1;
+	p->island.count = 0;
+	p->woken.count = 0;
+	int capacity = b3Body_GetContactCapacity( id );
+	lpArray_Reserve( p->contactData, capacity );
+	int count = capacity > 0 ? b3Body_GetContactData( id, p->contactData.data, capacity ) : 0;
+	for ( int k = 0; k < count; ++k )
+	{
+		b3BodyId a = b3Shape_GetBody( p->contactData.data[k].shapeIdA );
+		b3BodyId other = B3_ID_EQUALS( a, id ) ? b3Shape_GetBody( p->contactData.data[k].shapeIdB ) : a;
+		intptr_t data = (intptr_t)b3Body_GetUserData( other );
+		if ( data > 0 )
+		{
+			lpArray_Push( p->woken, (int)( data - 1 ) );
+		}
+	}
+	if ( dynamic == false )
+	{
+		lpIslandVisit( p, id );
+		for ( int i = 0; i < p->island.count; ++i )
+		{
+			b3BodyId at = p->island.data[i];
+			capacity = b3Body_GetContactCapacity( at );
+			lpArray_Reserve( p->contactData, capacity );
+			count = capacity > 0 ? b3Body_GetContactData( at, p->contactData.data, capacity ) : 0;
+			for ( int k = 0; k < count; ++k )
+			{
+				lpIslandVisit( p, b3Shape_GetBody( p->contactData.data[k].shapeIdA ) );
+				lpIslandVisit( p, b3Shape_GetBody( p->contactData.data[k].shapeIdB ) );
+			}
+			int jointCount = b3Body_GetJointCount( at );
+			lpArray_Reserve( p->joints, jointCount );
+			jointCount = b3Body_GetJoints( at, p->joints.data, jointCount );
+			for ( int k = 0; k < jointCount; ++k )
+			{
+				lpIslandVisit( p, b3Joint_GetBodyA( p->joints.data[k] ) );
+				lpIslandVisit( p, b3Joint_GetBodyB( p->joints.data[k] ) );
+			}
+		}
+	}
+	b3Body_SetType( id, dynamic ? b3_dynamicBody : b3_staticBody );
+	lpTouch( p, id );
+	for ( int i = 0; i < p->island.count; ++i )
+	{
+		if ( B3_ID_EQUALS( p->island.data[i], id ) == false && b3Body_IsAwake( p->island.data[i] ) )
+		{
+			lpArray_Push( p->woken, (int)( (intptr_t)b3Body_GetUserData( p->island.data[i] ) - 1 ) );
+		}
+	}
+	if ( p->woken.count > 1 )
+	{
+		qsort( p->woken.data, (size_t)p->woken.count, sizeof( int ), lpCompareInts );
+	}
+	for ( int i = 0; i < p->woken.count; ++i )
+	{
+		if ( i == 0 || p->woken.data[i] != p->woken.data[i - 1] )
+		{
+			lpArray_Push( p->touched, p->woken.data[i] );
+		}
+	}
 }
 
 lpWorldTransform lpPhys_GetTransform( const lpPhys* p, lpPhysBody body )

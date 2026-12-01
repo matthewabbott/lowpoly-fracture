@@ -364,6 +364,31 @@ static int TestFallenDeckRests( void )
 	return 0;
 }
 
+// A box frozen at the bottom of a sleeping stack: the engine wakes the stack and drops the box's contacts as it turns
+// static, and the state hash sees every body that changed (lpPhys_SetDynamic)
+static int TestFreezeWakesIsland( void )
+{
+	Sim s = CreateSim( -1 );
+	s.world->def.freezeRubble = false; // the stack falls asleep whole
+	int box[3];
+	for ( int i = 0; i < 3; ++i )
+	{
+		lpVec3 at = { 0.0f, 0.25f + 0.5f * (float)i, 0.0f };
+		box[i] = AddBox( &s, at, (lpVec3){ 0.25f, 0.25f, 0.25f }, lp_wood, lpVec3_zero );
+	}
+	Run( &s, 120 );
+	char message[256]; // the kept hash, up to date before the freeze
+	ENSURE( lpWorld_CheckHash( s.world, message, (int)sizeof( message ) ) );
+	lpBody* b = s.world->bodies.data + box[0];
+	ENSURE( lpPhys_IsAwake( s.world->phys, s.world->bodies.data[box[2]].id ) == false );
+	b->kind = lp_kindRubble; // as lpFreezeBody does
+	lpPhys_SetDynamic( s.world->phys, b->id, false );
+	lpHashMark( s.world, box[0] ); // checked at once, as a freeze after the physics step is at the end of its step
+	ENSURE( lpWorld_CheckHash( s.world, message, (int)sizeof( message ) ) || printf( "  %s\n", message ) < 0 );
+	DestroySim( &s );
+	return 0;
+}
+
 // With tiny budgets, bodies move down the ladder and the caps hold once the ladder has caught up
 static int TestBudgetLadder( void )
 {
@@ -568,6 +593,7 @@ int DebrisTest( void )
 	RUN_TEST( TestLightIgnoresDebris, MECHANISM );
 	RUN_TEST( TestShove, OUTCOME );
 	RUN_TEST( TestFragileRubble, OUTCOME );
+	RUN_TEST( TestFreezeWakesIsland, MECHANISM );
 	RUN_TEST( TestFallenDeckRests, OUTCOME );
 	RUN_TEST( TestBudgetLadder, OUTCOME );
 	RUN_TEST( TestDeferredFracture, MECHANISM );

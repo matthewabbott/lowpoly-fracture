@@ -163,6 +163,10 @@
 
 ## Known issues at this commit (found in a code audit; not patched, avoided instead)
 
+- `body.c`, `b3Body_SetType`: turning a body static wakes its whole sleeping island (`b3WakeBody` on its solver set) and
+  destroys its contacts without telling anyone, so a freeze changed bodies the state hash never heard of. Not patched:
+  `lpPhys_SetDynamic` gathers the island and the contact partners first and reports them (`TestFreezeWakesIsland`).
+
 - `solver.c`, `b3FinalizeBodiesTask`: the sleep test takes the larger of the body's speed and half the step's position
   correction over the step, so a body pinched under a heavy one (stones under a fallen 1,900-piece deck, 4 to 11 cm
   deep) reads 0.1 to 1.2 m/s while its true speed is under 1 mm/s, and its whole island never sleeps. Not patched: our
