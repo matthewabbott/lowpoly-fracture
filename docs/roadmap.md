@@ -450,6 +450,13 @@ the bubble and its corrections.
   coupling (debris the world moves but which moves nothing that matters), particle-based rigid bodies, cheaper
   flight phases.
 
+**The owner's rulings (2026-11-30):** large and medium debris keeps its own hull; debris small enough for a proxy (a
+baseball, a golf ball) keeps full physics, bouncing off debris, objects and players and pushing them, so a proxy is
+two-way, never cosmetic or one-way. The moon: a million-body demo, deterministic on any GPU and in lockstep, running
+on the floor machine and quiet on a modern one; techniques that look incompatible with our assumptions are wanted,
+with what would fuse them in (particles or a sphere where simpler than a hull, and only there). A research wave
+gathers them (talks, engines, posts, papers, the 780 Ti measured) for `docs/research/debris-at-scale.md`.
+
 **Questions:** the cost per body per tier today, and its curve past the caps on a demolition; which proxies still
 feel right (rolling, piles, impacts on players); what each trick costs in determinism and in the integer core; how
 the tiers cut the causal graph (a body that pushes nothing joins no unit and no bubble); what milestone 12's core must
