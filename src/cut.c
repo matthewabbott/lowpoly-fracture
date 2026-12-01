@@ -364,7 +364,8 @@ static float lpChop( lpCut* c )
 		lpCutFrame* f = c->frames + hit->frame;
 		if ( hit->cut && f->roofOk == false )
 		{
-			lpVec3 apex = lpCutApex( f, t );
+			lpVec3 apex = lpCutApex( f, t ); // on the floor, which may be a face it took instead of its own
+			apex = lpMulAdd( apex, f->offset - lpDot( f->normal, apex ), f->normal );
 			lpVec3 n = lpNeg( lpAdd( lpMulSV( cs.sine, lpNormalize( f->sweep ) ), lpMulSV( cs.cosine, f->normal ) ) );
 			int32_t p[3];
 			f->roofOk = lpGeom_GridPoint( apex.x, apex.y, apex.z, p ) &&

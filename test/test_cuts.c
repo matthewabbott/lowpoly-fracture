@@ -356,6 +356,31 @@ static int TestTreeFelled( void )
 	ENSURE( fell.x < -2.0f && fell.y < -2.0f ); // toward the notch's side, and down
 	ENSURE( same && same2 );
 	ENSURE( blows2 > 0 && blows2 < blows );
+
+	// A blow 1.5 cm above the notch's floor takes that floor: its hinge (where the part above meets the floor) is where
+	// its energy paid to
+	Sim s = CreateSim( -1 );
+	int tree = AddTree( &s );
+	float hinge = 1.0f, paid = 0.0f;
+	for ( int blow = 0; blow < 2; ++blow )
+	{
+		lpCutDef cut = AxeBlow( 300.0f, blow == 0 ? 0.0f : 0.015f, 0.0f );
+		lpWorld_AddCut( s.world, &cut );
+		Run( &s, 1 );
+		paid = (float)cut.start.x + OnlyReport( &s ).depth;
+	}
+	for ( int i = 0; i < s.world->pieces.count; ++i )
+	{
+		const lpShape* shape = s.world->pieces.data[i].body == tree ? s.world->pieces.data[i].shape : NULL;
+		for ( int k = 0; shape != NULL && shape->centroid.y > -2.5f && k < shape->vertexCount; ++k )
+		{
+			bool onFloor = lpAbsFloat( shape->vertices[k].y + 2.5f ) < 1e-4f; // the floor, 0.5 m up
+			hinge = onFloor ? lpMinFloat( hinge, shape->vertices[k].x ) : hinge;
+		}
+	}
+	printf( "  a blow 1.5 cm above the floor: paid to x %.4f, hinge at %.4f\n", (double)paid, (double)hinge );
+	ENSURE_NEAR( hinge, paid, 2e-3f );
+	DestroySim( &s );
 	return 0;
 }
 
