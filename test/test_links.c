@@ -1045,6 +1045,52 @@ static int TestCraneLoadsTower( void )
 	return 0;
 }
 
+// A stone lying on a crane's jib freezes once the crane is at rest (on a linked body at rest), and slewing the crane
+// wakes it: the jib turns with the stone on it as far as it would bare, never jammed
+static int TestCraneSlewsUnderRubble( void )
+{
+	float angles[2];
+	int frozenAt = -1;
+	for ( int k = 0; k < 2; ++k )
+	{
+		Sim s = CreateSim( -1 );
+		lpAddCrane( s.world, (lpVec3){ 0.0f, 0.0f, -5.0f }, 400.0f );
+		lpWorld_SettleStructures( s.world );
+		int slew = -1;
+		for ( int i = 0; i < lpWorld_GetLinkCapacity( s.world ); ++i )
+		{
+			slew = lpWorld_GetLinkState( s.world, i ).userId == lp_linkSlew ? i : slew;
+		}
+		int rock = -1;
+		if ( k == 1 )
+		{
+			lpPartDef part = lpDefaultPartDef();
+			part.halfExtents = (lpVec3){ 0.15f, 0.15f, 0.15f };
+			part.material = lp_stone;
+			lpObjectDef def = ObjectDef( &part, 1, false );
+			def.transform.p = (lpPos){ 2.5f, 10.0f, -5.0f };
+			rock = lpCreateObject( s.world, &def );
+			for ( int t = 0; t < 900 && frozenAt < 0; ++t )
+			{
+				Run( &s, 1 );
+				const lpBody* b = s.world->bodies.data + rock;
+				frozenAt = b->kind == lp_kindRubble && b->frozenOnLink ? t : -1;
+			}
+			ENSURE( frozenAt >= 0 );
+		}
+		lpWorld_SetLinkTarget( s.world, slew, 0.6f );
+		Run( &s, 300 );
+		angles[k] = lpWorld_GetLinkState( s.world, slew ).angle;
+		ENSURE( k == 0 || s.world->bodies.data[rock].kind != lp_kindRubble || s.world->bodies.data[rock].frozenOnLink == false );
+		ENSURE( lpWorld_Validate( s.world ) );
+		DestroySim( &s );
+	}
+	printf( "  slewed to %.3f bare, %.3f with a stone frozen on the jib (frozen after %d ticks)\n", (double)angles[0],
+			(double)angles[1], frozenAt );
+	ENSURE( fabsf( angles[1] - angles[0] ) < 0.05f );
+	return 0;
+}
+
 int LinkTest( void )
 {
 	RUN_TEST( TestLinkCreate, MECHANISM );
@@ -1072,6 +1118,7 @@ int LinkTest( void )
 	RUN_TEST( TestMotorLimpUnsupplied, OUTCOME );
 	RUN_TEST( TestMotorSurvivesSplit, OUTCOME );
 	RUN_TEST( TestBallServo, OUTCOME );
+	RUN_TEST( TestCraneSlewsUnderRubble, OUTCOME );
 	RUN_TEST( TestCraneLoadsTower, OUTCOME );
 	return 0;
 }

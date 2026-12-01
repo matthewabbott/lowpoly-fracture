@@ -39,7 +39,15 @@ machines in lockstep can check each other every tick and name what differs.
 - Rest and promotion: fast heavy full bodies shove light rubble and scrap aside one way (styrofoam: at the mover's own
   velocity, no faster for rubble half its mass or more, and tumbling) and wake full
   rubble so Box3D resolves the collision; hit events wake rubble above `wakeSpeed`; `lpWorld_Pull`,
-  `lpWorld_PromoteBody` and blasts give pieces full physics back.
+  `lpWorld_PromoteBody` and blasts give pieces full physics back. A shove or a hit wakes only rubble it could move: a
+  plastic hit, masses as volumes, would leave it faster than its sleep threshold (`lpCanKnockLoose`; a stone landing on
+  a fallen deck leaves the deck frozen).
+- Freezing: debris that Box3D puts to sleep is a freeze candidate, and so is awake debris still by its own velocities
+  (`lpPhys_IsStill`: its farthest point under its sleep threshold) for `LP_STILL_STEPS` (30, Box3D's wait before sleep;
+  `lpBody.restTick`, hashed). Box3D's sleep test also counts the step's position correction, which a stone pinched
+  under a heavy body carries every step while it stays put (0.1 to 1.2 m/s against under 1 mm/s), so one such stone
+  kept a fallen deck's island of 177 bodies awake for good. A still candidate that touches a heavier awake debris body
+  waits for that one to freeze first: a static stone inside a moving deck would shove it.
 - Budgets form a ladder: full over its cap becomes light, light becomes ghost, ghosts end as particles, rubble over
   its cap becomes scrap, and scrap over its cap sinks into the ground. Fracture jobs per step are capped too;
   overflow is deferred to the next step, nearest first.
@@ -361,7 +369,11 @@ What one input can change in a step is bounded, so repair, rollback and zones ca
 - Structures carry what hangs on them: `lpSampleLoads` adds each link's force at its anchor, and a link whose pull
   changed by a quarter re-checks its structures (at most every 30 steps).
 - Linked bodies, and bodies resting on moving linked ones (a crate in a cart), never freeze into rubble and are
-  outside the debris budgets: frozen, they would hold an assembly rigid or jam it. `maxLinks` caps the count.
+  outside the debris budgets: frozen, they would hold an assembly rigid or jam it. `maxLinks` caps the count. A body
+  resting on linked bodies that are all at rest (asleep or still) freezes, marked `frozenOnLink` (hashed), and wakes
+  with the assembly (`lpWakeRubbleOnLink`: every moving body its links reach, the rubble in their bounds): when it is
+  told to move (a vehicle's controls change, a motor's target changes; asked, not measured, for a jammed body does
+  not move), struck (a hit, a blast's push), pulled, or woken by a joint or its wheels' ground.
 - Gravity scale ("fairy dust") lives on the body and passes to every body made from it (splits, ejecta, ghosts).
 - Motors (`lpMotorDef` on hinges and ball joints: muscles, a crane's slew and luff): a velocity servo on Box3D's own
   joint motor. `lpDriveMotors`, after `lpSyncLinks` and the supply update, sets the speed from the error to the target

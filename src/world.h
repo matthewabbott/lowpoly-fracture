@@ -144,6 +144,14 @@ typedef struct lpLink
 #define LP_LOAD_RECHECK_STEPS 30
 #define LP_JOLT_STEPS 10
 
+// Debris awake and still (lpPhys_IsStill) this many steps counts as asleep for freezing (debris.c): the engine's own
+// wait before sleep (0.5 s at 60 Hz)
+#define LP_STILL_STEPS 30
+// m: rubble frozen on a linked body lies within the body's bounds grown by this (the contact gap), lpWakeRubbleOnLink
+#define LP_LINK_RUBBLE_MARGIN 0.05f
+// The bodies of one linked assembly woken with it (lpWakeRubbleOnLink); a crane has 3 moving ones, a car 1
+#define LP_ASSEMBLY_BODIES 64
+
 // A vehicle's wheel (wheel.c): a link with no joint, end 0 on the mount piece, end 1 on nothing. Its axes are the
 // vehicle's, in the chassis body frame, which every body split off the chassis shares.
 typedef struct lpWheel
@@ -416,11 +424,13 @@ typedef struct lpBody
 	float gravityScale;	 // multiplies gravity on the body and on whatever breaks off it ("fairy dust")
 	float inertiaRadius; // m: rotational inertia added about every axis, as mass * r^2 (lpObjectDef.inertiaRadius)
 	uint64_t linkStamp;	 // tick + 1 when a link end was on it at this step's sync: never frozen or demoted
+	uint64_t restTick;	 // debris: tick + 1 since which it has been still (lpPhys_IsStill), 0 while it moves; rubble: it froze
 	uint8_t kind;
 	uint8_t tier;
 	bool alive;
 	bool dirty;
 	bool freezePending;
+	bool frozenOnLink; // rubble frozen against a resting linked body: woken when one it touches moves (lpFreezeOrKill)
 	bool unsettled;	   // structure: still solving, or joints straining toward a break
 	bool solving;	   // structure: a solve is in progress (r, p on the pieces, solveRz here)
 	bool creaking;	   // structure: converged, joints straining but none broken: checks only add strain
@@ -692,6 +702,7 @@ struct lpWorld
 	LP_ARRAY( lpTemplate ) templates;
 
 	LP_ARRAY( int ) scratchPieces;
+	LP_ARRAY( int ) linkScratch; // lpWakeRubbleOnLink's own query (it runs inside loops over scratchPieces)
 	LP_ARRAY( int ) scratchBodies;
 	LP_ARRAY( int ) scratchLoose;
 	LP_ARRAY( int ) scratchQueue;
@@ -727,6 +738,7 @@ struct lpWorld
 	uint32_t changeSerial; // stamps pieces whose bonds or loads change (lpPiece.changed)
 	int stamp;
 	int freezesThisStep;
+	int rubbleOnLinks; // rubble bodies frozenOnLink at the last budget pass: 0 skips the guard in lpFreezeOrKill
 	int fpRepairs; // control words put back on the calling thread (lpFpGuard), since the world was made
 	lpStats stats;
 	lpHashCache* hash;
@@ -1038,6 +1050,8 @@ void lpShove( lpWorld* w, float timeStep );
 void lpEnforceBudgets( lpWorld* w );
 // Debris the physics engine put to sleep is frozen into rubble once old enough; debris below the kill depth goes
 void lpFreezeOrKill( lpWorld* w );
+void lpWakeRubbleOnLink( lpWorld* w, int bodyIndex );
+bool lpCanKnockLoose( lpWorld* w, const lpBody* rubble, const lpBody* mover, float speed );
 bool lpPairFilter( int pieceA, int pieceB, void* context );
 
 // ---- validation (tests) ----

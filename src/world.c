@@ -455,6 +455,7 @@ void lpDestroyWorld( lpWorld* w )
 	lpArray_Free( w->cutReports );
 	lpArray_Free( w->particles );
 	lpArray_Free( w->scratchPieces );
+	lpArray_Free( w->linkScratch );
 	lpArray_Free( w->scratchBodies );
 	lpArray_Free( w->scratchQueue );
 	lpArray_Free( w->dirtyBodies );
@@ -1287,6 +1288,8 @@ void lpWakeRubble( lpWorld* w, int bodyIndex )
 		return;
 	}
 	b->kind = lp_kindDebris;
+	b->frozenOnLink = false;
+	b->restTick = 0;
 	lpPhys_SetDynamic( w->phys, b->id, true );
 	lpApplyMass( w, b );
 	lpPhys_SetAwake( w->phys, b->id, true );

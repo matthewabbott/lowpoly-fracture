@@ -618,6 +618,10 @@ void lpShove( lpWorld* w, float timeStep )
 				continue;
 			}
 			b->stamp = stamp;
+			if ( lpCanKnockLoose( w, b, mover, speed ) == false )
+			{
+				continue;
+			}
 			lpWakeRubble( w, bi );
 			if ( b->tier == lp_tierLight )
 			{
@@ -705,12 +709,138 @@ static int lpCompareBudget( const void* a, const void* b )
 // ---- freezing ----
 
 // A resting debris body becomes static rubble: it costs nothing to simulate, and wakes when struck (lpWakeRubble)
-static void lpFreezeBody( lpWorld* w, lpBody* b )
+static void lpFreezeBody( lpWorld* w, lpBody* b, bool onLink )
 {
 	b->freezePending = false;
+	b->frozenOnLink = onLink;
+	b->restTick = w->tick + 1;
 	b->kind = lp_kindRubble;
 	lpPhys_SetDynamic( w->phys, b->id, false );
 	w->freezesThisStep += 1;
+}
+
+// A body moving at speed can knock rubble loose only if a plastic hit would leave the rubble faster than its sleep
+// threshold, the masses taken as volumes: a stone landing on a fallen deck leaves the deck frozen
+bool lpCanKnockLoose( lpWorld* w, const lpBody* rubble, const lpBody* mover, float speed )
+{
+	return speed * mover->volume >= lpPhys_GetSleepThreshold( w->phys, rubble->id ) * ( mover->volume + rubble->volume );
+}
+
+// Rubble frozen on a linked body lies within the body's bounds (grown by the contact gap): by bounds, not contacts, for
+// the engine drops a body's contacts when it turns static and makes none between a static body and a sleeping one
+static void lpWakeRubbleOnBody( lpWorld* w, int bodyIndex )
+{
+	lpAABB box = lpPhys_GetBounds( w->phys, w->bodies.data[bodyIndex].id );
+	lpVec3 margin = { LP_LINK_RUBBLE_MARGIN, LP_LINK_RUBBLE_MARGIN, LP_LINK_RUBBLE_MARGIN };
+	box.lowerBound = lpSub( box.lowerBound, margin );
+	box.upperBound = lpAdd( box.upperBound, margin );
+	// the caller may be walking scratchPieces: the query fills the other array
+	LP_ARRAY( int ) walked = { w->scratchPieces.data, w->scratchPieces.count, w->scratchPieces.capacity };
+	w->scratchPieces.data = w->linkScratch.data;
+	w->scratchPieces.count = w->linkScratch.count;
+	w->scratchPieces.capacity = w->linkScratch.capacity;
+	lpQueryPieces( w, box );
+	for ( int k = 0; k < w->scratchPieces.count; ++k )
+	{
+		int other = w->pieces.data[w->scratchPieces.data[k]].body;
+		if ( other >= 0 && w->bodies.data[other].kind == lp_kindRubble && w->bodies.data[other].frozenOnLink )
+		{
+			lpWakeRubble( w, other );
+			lpHashMark( w, other );
+		}
+	}
+	w->linkScratch.data = w->scratchPieces.data;
+	w->linkScratch.count = w->scratchPieces.count;
+	w->linkScratch.capacity = w->scratchPieces.capacity;
+	w->scratchPieces.data = walked.data;
+	w->scratchPieces.count = walked.count;
+	w->scratchPieces.capacity = walked.capacity;
+}
+
+// A linked body woken or pushed wakes the rubble frozen on its assembly (every moving body its links reach; frozen by
+// lpFreezeOrKill): told to move (a vehicle's controls, a motor's target: a car under a fallen deck drives off, a crane
+// slews out of the heap; asked, not measured, for a jammed body does not move), struck (a hit, a blast's push),
+// pulled, or woken by its wheels' ground or a joint. At most LP_ASSEMBLY_BODIES bodies, nearest first through links.
+void lpWakeRubbleOnLink( lpWorld* w, int bodyIndex )
+{
+	if ( w->rubbleOnLinks == 0 || bodyIndex < 0 || w->bodies.data[bodyIndex].kind != lp_kindDebris ||
+		 lpBodyLinked( w, w->bodies.data + bodyIndex ) == false )
+	{
+		return;
+	}
+	int assembly[LP_ASSEMBLY_BODIES] = { bodyIndex };
+	int count = 1;
+	for ( int n = 0; n < count; ++n )
+	{
+		const lpBody* b = w->bodies.data + assembly[n];
+		lpWakeRubbleOnBody( w, assembly[n] );
+		for ( int i = 0; i < b->pieces.count; ++i )
+		{
+			const lpPiece* p = w->pieces.data + b->pieces.data[i];
+			for ( int k = 0; k < p->links.count; ++k )
+			{
+				const lpLink* l = w->links.data + p->links.data[k];
+				for ( int e = 0; e < 2 && l->alive; ++e )
+				{
+					int other = l->ends[e].piece >= 0 ? w->pieces.data[l->ends[e].piece].body : -1;
+					bool seen = other < 0 || w->bodies.data[other].kind != lp_kindDebris;
+					for ( int m = 0; m < count && seen == false; ++m )
+					{
+						seen = assembly[m] == other;
+					}
+					if ( seen == false && count < LP_ASSEMBLY_BODIES )
+					{
+						assembly[count++] = other;
+					}
+				}
+			}
+		}
+	}
+}
+
+// What a freeze candidate touches decides whether it may freeze now (lpFreezeOrKill)
+enum
+{
+	lp_restFree,		// nothing below
+	lp_restOnLink,		// linked bodies, all at rest (asleep, or still: lpPhys_IsStill): it may freeze, and wakes when one moves
+	lp_restLinkMoves,	// a linked body that moves: frozen, it would jam the assembly
+	lp_restUnderHeavier // pinched, against a heavier awake debris body: that one freezes first, or a static piece in it
+						// would shove it (a stone under a fallen deck)
+};
+
+static int lpRestContacts( lpWorld* w, const lpBody* b, bool pinched )
+{
+	if ( w->linkCount == 0 && pinched == false )
+	{
+		return lp_restFree;
+	}
+	const lpPhysContact* contacts;
+	int count = lpPhys_GetBodyContacts( w->phys, b->id, &contacts );
+	float mass = pinched ? lpPhys_GetMass( w->phys, b->id ) : 0.0f;
+	int rest = lp_restFree;
+	for ( int k = 0; k < count; ++k )
+	{
+		int body = contacts[k].other >= 0 ? w->pieces.data[contacts[k].other].body : -1;
+		const lpBody* o = body >= 0 ? w->bodies.data + body : NULL;
+		if ( o == NULL || o == b || o->kind != lp_kindDebris )
+		{
+			continue;
+		}
+		bool awake = lpPhys_IsAwake( w->phys, o->id );
+		if ( lpBodyLinked( w, o ) )
+		{
+			if ( awake && lpPhys_IsStill( w->phys, o->id ) == false )
+			{
+				return lp_restLinkMoves;
+			}
+			rest = rest == lp_restFree ? lp_restOnLink : rest;
+		}
+		else if ( pinched && awake && lpPhys_GetMass( w->phys, o->id ) > mass )
+		{
+			rest = lp_restUnderHeavier;
+		}
+	}
+	return rest;
 }
 
 void lpFreezeOrKill( lpWorld* w )
@@ -731,8 +861,37 @@ void lpFreezeOrKill( lpWorld* w )
 		{
 			lpArray_Push( w->scratchBodies, bodyIndex );
 		}
-		else if ( e->fellAsleep && w->def.freezeRubble && b->freezePending == false )
+		else if ( w->def.freezeRubble == false || lpBodyLinked( w, b ) )
 		{
+			continue;
+		}
+		else if ( e->fellAsleep )
+		{
+			if ( b->freezePending )
+			{
+				continue;
+			}
+			b->freezePending = true;
+			lpHashMark( w, bodyIndex );
+			lpArray_Push( w->freezeCandidates, bodyIndex );
+		}
+		else if ( lpPhys_IsStill( w->phys, b->id ) == false ) // kept for candidates too: one woken moves again
+		{
+			if ( b->restTick != 0 )
+			{
+				b->restTick = 0;
+				lpHashMark( w, bodyIndex );
+			}
+		}
+		else if ( b->restTick == 0 )
+		{
+			b->restTick = w->tick + 1;
+			lpHashMark( w, bodyIndex );
+		}
+		else if ( w->tick + 1 - b->restTick >= LP_STILL_STEPS && b->freezePending == false )
+		{
+			// Still as long as the engine waits before sleep, yet awake: pinched (lpPhys_IsStill). It counts as asleep;
+			// left awake it would keep its whole island awake (a fallen deck on the stones it crushes)
 			b->freezePending = true;
 			lpHashMark( w, bodyIndex );
 			lpArray_Push( w->freezeCandidates, bodyIndex );
@@ -750,16 +909,21 @@ void lpFreezeOrKill( lpWorld* w )
 		{
 			continue;
 		}
-		if ( lpPhys_IsAwake( w->phys, b->id ) || lpBodyLinked( w, b ) || lpTouchesLinked( w, b ) )
+		bool pinched = b->restTick != 0 && w->tick + 1 - b->restTick >= LP_STILL_STEPS;
+		bool awake = lpPhys_IsAwake( w->phys, b->id );
+		int rest = lpBodyLinked( w, b ) ? lp_restLinkMoves : lpRestContacts( w, b, awake );
+		if ( ( awake && pinched == false ) || rest == lp_restLinkMoves || rest == lp_restUnderHeavier )
 		{
-			b->freezePending = false; // linked bodies and what rests on them sleep instead: frozen, they would jam
+			// linked bodies and what rests on moving ones sleep instead: frozen, they would jam. What rests on linked
+			// bodies at rest freezes, and wakes when one of them moves
+			b->freezePending = false;
 			lpHashMark( w, bodyIndex );
 			continue;
 		}
 		uint64_t minAge = (uint64_t)( b->tier == lp_tierLight ? w->def.freezeAgeLight : w->def.freezeAgeFull );
 		if ( w->tick - b->createdTick >= minAge && w->freezesThisStep < w->def.maxFreezesPerStep )
 		{
-			lpFreezeBody( w, b );
+			lpFreezeBody( w, b, rest == lp_restOnLink );
 			continue;
 		}
 		w->freezeCandidates.data[kept++] = bodyIndex;
@@ -831,7 +995,7 @@ static lpBudgetEntry* lpRankBodies( lpWorld* w, int* count )
 // scrap sinks away. Per-step caps spread the cost of bursts.
 void lpEnforceBudgets( lpWorld* w )
 {
-	int full = 0, light = 0, ghosts = 0, rubblePieces = 0, scrapPieces = 0;
+	int full = 0, light = 0, ghosts = 0, rubblePieces = 0, scrapPieces = 0, onLinks = 0;
 	for ( int i = 0; i < w->bodies.count; ++i )
 	{
 		lpBody* b = w->bodies.data + i;
@@ -853,7 +1017,7 @@ void lpEnforceBudgets( lpWorld* w )
 				 lpLength( lpPhys_GetLinearVelocity( w->phys, b->id ) ) < w->def.freezeDriftSpeed &&
 				 lpBodyLinked( w, b ) == false && lpTouchesLinked( w, b ) == false )
 			{
-				lpFreezeBody( w, b );
+				lpFreezeBody( w, b, false );
 				rubblePieces += b->pieces.count;
 				continue;
 			}
@@ -866,12 +1030,14 @@ void lpEnforceBudgets( lpWorld* w )
 		else if ( b->kind == lp_kindRubble )
 		{
 			rubblePieces += b->pieces.count;
+			onLinks += b->frozenOnLink ? 1 : 0;
 		}
 		else if ( b->kind == lp_kindScrap && b->sinkTicks == 0 )
 		{
 			scrapPieces += b->pieces.count;
 		}
 	}
+	w->rubbleOnLinks = onLinks;
 
 	if ( full <= w->def.maxFullDebris && light <= w->def.maxLightDebris && ghosts <= w->def.maxGhosts &&
 		 rubblePieces <= w->def.maxRubblePieces && scrapPieces <= w->def.maxScrapPieces )

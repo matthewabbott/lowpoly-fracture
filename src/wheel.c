@@ -609,6 +609,7 @@ void lpStepVehicles( lpWorld* w, float timeStep )
 			if ( wake )
 			{
 				lpPhys_SetAwake( w->phys, w->bodies.data[lpWheelMountBody( w, wh )].id, true );
+				lpWakeRubbleOnLink( w, lpWheelMountBody( w, wh ) );
 			}
 		}
 	}
@@ -640,6 +641,7 @@ void lpStepVehicles( lpWorld* w, float timeStep )
 			if ( lpGroundLive( w, wh ) == false || ( LP_PHYS_NULL( ground ) == false && lpPhys_IsAwake( w->phys, ground ) ) )
 			{
 				lpPhys_SetAwake( w->phys, id, true );
+				lpWakeRubbleOnLink( w, body );
 			}
 			else
 			{

@@ -138,6 +138,53 @@ static int TestWheelRestHeight( void )
 	return 0;
 }
 
+// A slab resting on a parked car freezes (it rests on a linked body at rest) and comes loose with the car: a stone
+// striking the car's nose wakes it, and so does driving off, which the frozen slab must never jam
+static int TestCarUnderRubbleFree( void )
+{
+	Sim s = CreateSim( -1 );
+	Car car = AddCar( &s, (lpVec3){ 0.0f, 0.0f, 0.0f }, lpQuat_identity, 0.85f, 0.4f, 1, lpVec3_zero );
+	lpPartDef slab = BoxPart( lpVec3_zero, (lpVec3){ 0.7f, 0.1f, 0.7f }, lp_stone );
+	lpObjectDef def = ObjectAt( (lpPos){ 0.0f, 1.5f, 0.0f }, &slab, 1, false );
+	int rock = lpCreateObject( s.world, &def );
+	const lpBody* b = s.world->bodies.data + rock;
+	int frozen[2] = { -1, -1 }, woke[2] = { -1, -1 };
+	for ( int round = 0; round < 2; ++round )
+	{
+		for ( int t = 0; t < 240 && frozen[round] < 0; ++t )
+		{
+			Run( &s, 1 );
+			frozen[round] = b->kind == lp_kindRubble && b->frozenOnLink ? t : -1;
+		}
+		ENSURE( frozen[round] >= 0 );
+		if ( round == 0 ) // a stone dropped on the car's nose, clear of the slab
+		{
+			lpPartDef stone = BoxPart( lpVec3_zero, (lpVec3){ 0.15f, 0.15f, 0.15f }, lp_stone );
+			def = ObjectAt( (lpPos){ 0.0f, 2.5f, 1.6f }, &stone, 1, false );
+			lpCreateObject( s.world, &def );
+		}
+		else
+		{
+			Drive( &s, car.vehicle, 1.0f, 0.0f, 0.0f, false );
+		}
+		for ( int t = 0; t < 40 && woke[round] < 0; ++t )
+		{
+			Run( &s, 1 );
+			woke[round] = b->kind == lp_kindDebris ? t : -1;
+		}
+	}
+	float z0 = (float)Pose( &s, car.body ).p.z;
+	Run( &s, 120 );
+	float moved = (float)Pose( &s, car.body ).p.z - z0;
+	printf( "  slab frozen on the car after %d ticks, woken %d ticks after a stone hit the car; frozen again after %d, woken %d ticks "
+			"after the throttle; the car drove %.2f m in 2 s\n", frozen[0], woke[0], frozen[1], woke[1], (double)moved );
+	ENSURE( woke[0] >= 0 && woke[1] >= 0 );
+	ENSURE( moved > 3.0f );
+	ENSURE( lpWorld_Validate( s.world ) );
+	DestroySim( &s );
+	return 0;
+}
+
 // 40 m/s down a long straight for ten seconds: it stays finite, upright, on course and at speed
 static int TestWheelHighSpeedStable( void )
 {
@@ -691,5 +738,6 @@ int VehicleTest( void )
 	RUN_TEST( TestCarTankShot, OUTCOME );
 	RUN_TEST( TestCarEngineShot, OUTCOME );
 	RUN_TEST( TestWheelCastsCapped, MECHANISM );
+	RUN_TEST( TestCarUnderRubbleFree, OUTCOME );
 	return 0;
 }

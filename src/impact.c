@@ -1003,6 +1003,7 @@ void lpApplyForces( lpWorld* w )
 				float impulse = lpMinFloat( force.impulse * f, w->def.pushSpeedCap * mass );
 				lpPhys_ApplyImpulse( w->phys, b->id, lpMulSV( impulse, force.direction ), center, true );
 			}
+			lpWakeRubbleOnLink( w, p->body );
 		}
 		lpApplyLooseForce( w, &force );
 	}
@@ -1073,6 +1074,10 @@ void lpCollectHits( lpWorld* w )
 			continue;
 		}
 		int pieces[2] = { e->pieceA, e->pieceB };
+		for ( int k = 0; k < 2; ++k )
+		{
+			lpWakeRubbleOnLink( w, pieces[k] >= 0 ? w->pieces.data[pieces[k]].body : -1 ); // a linked body knocked
+		}
 
 		// Something landed on or knocked a structure: its loads changed, so its stresses are checked again
 		for ( int k = 0; k < 2; ++k )
@@ -1107,11 +1112,13 @@ void lpCollectHits( lpWorld* w )
 		{
 			int bodyA = w->pieces.data[pieces[0]].body;
 			int bodyB = w->pieces.data[pieces[1]].body;
-			if ( w->bodies.data[bodyA].kind == lp_kindRubble && w->bodies.data[bodyB].kind == lp_kindDebris )
+			const lpBody* a = w->bodies.data + bodyA;
+			const lpBody* b = w->bodies.data + bodyB;
+			if ( a->kind == lp_kindRubble && b->kind == lp_kindDebris && lpCanKnockLoose( w, a, b, e->speed ) )
 			{
 				lpWakeRubble( w, bodyA );
 			}
-			else if ( w->bodies.data[bodyB].kind == lp_kindRubble && w->bodies.data[bodyA].kind == lp_kindDebris )
+			else if ( b->kind == lp_kindRubble && a->kind == lp_kindDebris && lpCanKnockLoose( w, b, a, e->speed ) )
 			{
 				lpWakeRubble( w, bodyB );
 			}

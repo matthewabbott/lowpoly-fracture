@@ -136,6 +136,7 @@ static void lpApplyPulls( lpWorld* w )
 			b = w->bodies.data + bodyIndex;
 		}
 		lpWakeRubble( w, bodyIndex );
+		lpWakeRubbleOnLink( w, bodyIndex );
 
 		lpPos point = lpTransformWorldPoint( lpPhys_GetTransform( w->phys, b->id ), pull.localPoint );
 		lpVec3 v = lpPhys_GetPointVelocity( w->phys, b->id, point );

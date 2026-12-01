@@ -85,6 +85,7 @@ Serves: "The fracture look", "Mess", "Everything is physical and breaks where it
 | F20 | A volatile object goes off at its own trigger speed, also below the speed where collisions start to damage | `TestDetonatorTrigger` | of two steel crates landing at 3 m/s, the 2.5 m/s trigger goes off and the 3.5 m/s one does not; a trigger below the slowest reported hit (1.5 m/s) is kept as 1.5 |
 | F21 | Under load a blast throws out exactly the cells it throws out in full; a block it only cracks, in reach or not, stays whole and is marked weakened, keeping the crumbs it would drop in full: a shortcut that sheds load by breaking less (owner, 2026-11-30) | `TestBlastUnderLoad` | one blast on a wall of stone blocks, in a world never under load and in one always under load (`lpWorldDef.fullFractureJobsPerStep`), block by block against the first: a block broken under load is broken by the same job to the bit, the same pieces (geometry and volume), nothing leaves the wall that does not leave it in full and every cell the job made debris leaves it in both; a block left whole is marked `weakened` where the blast reached it, and its job in full threw out nothing but crumbs; a second blast breaks a marked block, and its fragments carry the mark. The step's full jobs are shared between its impacts by distance rank (a mechanism test: two blasts, six jobs, three each, the same at 1 and 8 workers) |
 | F22 | Stone broken again and again loses none of itself for want of a physics hull: no piece's hull grows past what a hull holds | `TestMergedPiecesBounded` | a 6 x 3 x 3 m stone block whose largest piece is hit again, eight generations deep, 16 lineages: no cell's hull has more than the 128 edges a hull holds (the largest about 105), none is left without a hull, and no hull is a reduced one (made of fewer of its cell's vertices: every hull is its cell's own faces, welded, since 11a's C6b). The keeper merge refuses a piece past `LP_MERGE_MAX_EDGES` (128 edges of the exact form; it does so here), which is what stops the growth; a cell cut plainly from a piece at that bound can pass it by the cut's faces (132 seen), so the bound asked of every cell is the hull's, on the hull. Before the bound the largest cell grew generation by generation to 122 vertices and 183 edges, and 4 cells in 90,867 jobs turned to dust, 1.64 m^3 of stone (`lpf_bench --growth stone:6,3,3`: 200 lineages, ten generations, the largest exact form by generation; exit 5 when a hull has more edges than a hull holds, or a cell has no hull or a reduced one) |
+| F23 | A fallen deck comes to rest though the stones it crushed never fall asleep in the physics engine, and a blast on it wakes it | `TestFallenDeckRests` | the overpass rung's deck (about 1,900 pieces) is frozen rubble by tick 450 with under 40 debris bodies awake; a blast on it wakes it the next step |
 
 ## Structures
 
@@ -133,6 +134,7 @@ Serves: "links: ropes, hinges, welds, winches, motors, cranes" (the rigging-race
 | L17 | A motor survives its end splitting off, rebuilt on the new body | `TestMotorSurvivesSplit` | holds |
 | L18 | A ball joint's servo turns its arm to a target | `TestBallServo` | yaw 0.8 rad (±0.05) |
 | L19 | A crane's load loads its tower; the slew turns the jib | `TestCraneLoadsTower` | slew 0.6 rad (±0.1); a heavier load gives over 1.5 times the footing load |
+| L20 | A crane slews as it would bare with a stone frozen on its jib | `TestCraneSlewsUnderRubble` | the stone freezes on the crane at rest; slewed to within 0.05 rad of the bare crane's angle, the stone loose |
 
 ## Vehicles
 
@@ -154,6 +156,7 @@ Serves: "Vehicles. They crumple rather than shatter, and have innards" (the rigg
 | V12 | A shot fuel tank goes off and the engine stops | `TestCarTankShot` | the tank goes off; power 0 |
 | V13 | A blow knocks an engine block loose; the rest still drives the car at its share | `TestCarEngineShot` | power 0.5 to 0.9 |
 | V14 | A crash tears the engine off only when it is hard enough | `TestCrashTearsEngine` | nothing off at 10 m/s, at least one engine piece at 30 m/s; the same hash at 1, 4 and 8 workers |
+| V15 | Rubble frozen on a parked car never jams it: a hit on the car or driving off wakes it | `TestCarUnderRubbleFree` | a slab freezes on the car; a stone striking the nose wakes it, and so does the throttle the same step; the car then drives over 3 m in 2 s |
 
 ## Systems: parts, supply and pools
 

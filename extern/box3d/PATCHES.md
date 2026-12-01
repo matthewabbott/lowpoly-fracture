@@ -163,6 +163,11 @@
 
 ## Known issues at this commit (found in a code audit; not patched, avoided instead)
 
+- `solver.c`, `b3FinalizeBodiesTask`: the sleep test takes the larger of the body's speed and half the step's position
+  correction over the step, so a body pinched under a heavy one (stones under a fallen 1,900-piece deck, 4 to 11 cm
+  deep) reads 0.1 to 1.2 m/s while its true speed is under 1 mm/s, and its whole island never sleeps. Not patched: our
+  freeze path counts a body still by its own velocities as asleep (`lpPhys_IsStill`, src/debris.c).
+
 - `simd.h`: other places where a zero's sign still depends on the path, none of which reaches stored state: `b3NegV`
   is `0 - a` on SSE but `-a` in the 3-lane scalar path that ARM64 uses (only the SAT's face separation calls it, and
   only compares the result), and NEON's `b3UnionAABBV` uses `vminq`/`vmaxq` (bounds are only compared).

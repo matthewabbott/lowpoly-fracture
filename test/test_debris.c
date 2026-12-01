@@ -329,6 +329,41 @@ static int TestFragileRubble( void )
 	return 0;
 }
 
+// The overpass's fallen deck, one body of about 1,900 pieces lying on the stones it crushed, is frozen by tick 450 with
+// little else awake (the stones pinched under it never fall asleep in the physics engine: their position correction
+// counts as speed), and a blast on it wakes it
+static int TestFallenDeckRests( void )
+{
+	Sim s = CreateSim( lp_sceneOverpass );
+	for ( int t = 0; t < 450; ++t )
+	{
+		lpSceneDrive( s.world, lp_sceneOverpass, t );
+		Run( &s, 1 );
+	}
+	int deck = 0;
+	for ( int i = 1; i < s.world->bodies.count; ++i )
+	{
+		const lpBody* b = s.world->bodies.data + i;
+		deck = b->alive && b->pieces.count > s.world->bodies.data[deck].pieces.count ? i : deck;
+	}
+	const lpBody* b = s.world->bodies.data + deck;
+	int awake = lpWorld_GetStats( s.world ).awakeDebris;
+	bool frozen = b->kind == lp_kindRubble;
+	int piece = b->pieces.data[b->pieces.count / 2];
+	lpImpactDef im = { .point = lpWorld_ToWorldFrame( s.world, piece, s.world->pieces.data[piece].shape->centroid ),
+					   .direction = { 0.0f, -1.0f, 0.0f }, .radius = 1.0f, .energy = 2000.0f, .impulse = 200.0f };
+	lpWorld_AddImpact( s.world, &im );
+	Run( &s, 1 );
+	printf( "  tick 450: the deck (%d pieces) is %s, %d debris bodies awake; after a blast on it: %s\n", b->pieces.count,
+			frozen ? "rubble" : "moving", awake, b->kind == lp_kindRubble ? "rubble" : "moving" );
+	ENSURE( b->pieces.count > 1000 && frozen );
+	ENSURE( awake < 40 );
+	ENSURE( b->kind == lp_kindDebris );
+	ENSURE( lpWorld_Validate( s.world ) );
+	DestroySim( &s );
+	return 0;
+}
+
 // With tiny budgets, bodies move down the ladder and the caps hold once the ladder has caught up
 static int TestBudgetLadder( void )
 {
@@ -533,6 +568,7 @@ int DebrisTest( void )
 	RUN_TEST( TestLightIgnoresDebris, MECHANISM );
 	RUN_TEST( TestShove, OUTCOME );
 	RUN_TEST( TestFragileRubble, OUTCOME );
+	RUN_TEST( TestFallenDeckRests, OUTCOME );
 	RUN_TEST( TestBudgetLadder, OUTCOME );
 	RUN_TEST( TestDeferredFracture, MECHANISM );
 	return 0;

@@ -133,9 +133,9 @@ static uint64_t lpHashBodyElement( const lpWorld* w, int bi )
 	const lpBody* b = w->bodies.data + bi;
 	uint64_t h = lpElementSeed( lp_hashBodies, bi, b->generation );
 	int32_t head[7] = { b->kind, b->tier, b->pieces.count, (int32_t)b->topology, (int32_t)b->splitTopology, b->gridSlot, 0 };
-	uint8_t flags[4] = { b->freezePending, b->splitChecked, b->solveStress, 0 }; // dirty: the world's list
+	uint8_t flags[4] = { b->freezePending, b->splitChecked, b->solveStress, b->frozenOnLink }; // dirty: the world's list
 	float scalars[3] = { b->volume, b->gravityScale, b->inertiaRadius };
-	uint64_t ticks[2] = { b->createdTick, b->linkStamp };
+	uint64_t ticks[3] = { b->createdTick, b->linkStamp, b->restTick };
 	h = lpHashWords( h, head, sizeof( head ) );
 	h = lpHashWords( h, flags, sizeof( flags ) );
 	h = lpHashWords( h, scalars, sizeof( scalars ) );

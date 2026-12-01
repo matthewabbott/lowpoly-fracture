@@ -450,6 +450,16 @@ static bool lpTearsOff( const lpWorld* w, lpPhysBody a, lpPhysBody b, float rati
 	return lpMinFloat( ma, mb ) < ( ratio > 0.0f ? ratio : LP_LINK_TEAR_RATIO ) * lpMaxFloat( ma, mb );
 }
 
+// A joint woken (a new target, a cap, a strain, a rope's length) wakes its bodies and the rubble frozen against them
+static void lpWakeLink( lpWorld* w, const lpLink* l )
+{
+	lpPhys_WakeJoint( w->phys, l->joint );
+	for ( int k = 0; k < 2; ++k )
+	{
+		lpWakeRubbleOnLink( w, l->ends[k].piece >= 0 ? w->pieces.data[l->ends[k].piece].body : -1 );
+	}
+}
+
 void lpWorld_SetRopeLength( lpWorld* w, int link, float length )
 {
 	if ( link < 0 || link >= w->links.count || w->links.data[link].alive == false || w->links.data[link].def.type != lp_linkRope )
@@ -459,7 +469,7 @@ void lpWorld_SetRopeLength( lpWorld* w, int link, float length )
 	lpLink* l = w->links.data + link;
 	l->def.length = lpMaxFloat( length, 0.01f );
 	lpPhys_SetRopeLength( w->phys, l->joint, l->def.length );
-	lpPhys_WakeJoint( w->phys, l->joint );
+	lpWakeLink( w, l );
 }
 
 void lpWorld_SetLinkTarget( lpWorld* w, int link, float angle )
@@ -596,7 +606,7 @@ void lpDriveMotors( lpWorld* w )
 			lpPhys_SetMotorMaxTorque( w->phys, l->joint, cap );
 			if ( l->motorApplied )
 			{
-				lpPhys_WakeJoint( w->phys, l->joint ); // weaker or stronger (unfed, damaged, fed again): a sleeping limb must react
+				lpWakeLink( w, l ); // weaker or stronger (unfed, damaged, fed again): a sleeping limb must react
 			}
 			l->appliedCap = cap;
 			w->stats.motorSets += 1;
@@ -605,7 +615,7 @@ void lpDriveMotors( lpWorld* w )
 		l->motorCap = cap;
 		if ( l->targetChanged )
 		{
-			lpPhys_WakeJoint( w->phys, l->joint );
+			lpWakeLink( w, l );
 			l->targetChanged = false;
 		}
 	}
@@ -811,6 +821,7 @@ void lpPollLinks( lpWorld* w, float timeStep )
 				if ( lpStrainLink( w, i, timeStep ) == false && l->utilization > 1.0f )
 				{
 					lpPhys_SetAwake( w->phys, mount, true );
+					lpWakeRubbleOnLink( w, w->pieces.data[l->ends[0].piece].body );
 				}
 			}
 			continue;
@@ -856,7 +867,7 @@ void lpPollLinks( lpWorld* w, float timeStep )
 		l->utilization += 0.5f * ( lpLinkLoad( l, held ) - l->utilization );
 		if ( lpStrainLink( w, i, timeStep ) == false && l->utilization > 1.0f )
 		{
-			lpPhys_WakeJoint( w->phys, l->joint ); // keep straining until it holds or gives
+			lpWakeLink( w, l ); // keep straining until it holds or gives
 		}
 	}
 }

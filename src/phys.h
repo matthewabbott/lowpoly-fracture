@@ -123,6 +123,11 @@ void lpPhys_ApplyForce( lpPhys* p, lpPhysBody body, lpVec3 force, lpPos point, b
 void lpPhys_ApplyImpulse( lpPhys* p, lpPhysBody body, lpVec3 impulse, lpPos point, bool wake );
 
 bool lpPhys_IsAwake( const lpPhys* p, lpPhysBody body );
+// The body's own motion is under its sleep threshold: the speed of its farthest point from its velocities alone. The
+// engine's own sleep test also counts the position correction of the step, which a body pinched under a heavy one (a
+// stone under a fallen deck) carries every step while it stays put: such a body is still and never falls asleep.
+bool lpPhys_IsStill( const lpPhys* p, lpPhysBody body );
+float lpPhys_GetSleepThreshold( const lpPhys* p, lpPhysBody body ); // m/s
 // Its transform and velocities at once (cheaper than the three getters)
 void lpPhys_GetMotion( const lpPhys* p, lpPhysBody body, lpWorldTransform* transform, lpVec3* linear, lpVec3* angular );
 // How long the body has been still enough to sleep, s (the engine's hidden state, for the state hash)

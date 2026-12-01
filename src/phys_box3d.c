@@ -616,6 +616,19 @@ bool lpPhys_IsAwake( const lpPhys* p, lpPhysBody body )
 	return b3Body_IsAwake( lpB3Body( body ) );
 }
 
+bool lpPhys_IsStill( const lpPhys* p, lpPhysBody body )
+{
+	b3BodyId id = lpB3Body( body );
+	float speed = b3Length( b3Body_GetLinearVelocity( id ) ) +
+				  b3Length( b3Body_GetAngularVelocity( id ) ) * b3Length( b3Body_GetMaxExtent( id ) );
+	return speed <= b3Body_GetSleepThreshold( id );
+}
+
+float lpPhys_GetSleepThreshold( const lpPhys* p, lpPhysBody body )
+{
+	return b3Body_GetSleepThreshold( lpB3Body( body ) );
+}
+
 void lpPhys_SetAwake( lpPhys* p, lpPhysBody body, bool awake )
 {
 	b3Body_SetAwake( lpB3Body( body ), awake );
