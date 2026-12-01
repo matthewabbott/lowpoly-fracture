@@ -738,6 +738,8 @@ And on the track (the ladder's own run at that commit): a wheel torn off at tick
 car and leaves downward at 58.6 m/s (tick 292). The same class: a light body between heavy ones in the step a body
 is born or dies. At C7b's 108 runs (seed 24) a 0.1 m^3 block born at tick 154 goes from 4.7 to 27.8 m/s in the step
 of tick 168, 2 m up under the falling tower: the same kind, under S5's limit.
+Finer fragments at 1x (seed 30, tick 499, no shot): hulls asleep 5-11 cm in each other (the base too: 0.66 m at
+tick 300) are woken by a chain of shoves (debris.c:710), and 0.03-0.07 m^3 pieces wedged in a block leave at 20-38 m/s.
 
 Where the deep overlap after a split comes from (measured at C6b, `docs/research/m11a-exact-fracture.md`): not the
 physics hull (cells of one fracture job never overlap by more than 2 um at birth without the keeper merge), but
