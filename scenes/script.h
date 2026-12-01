@@ -21,8 +21,6 @@
 //   tick claw rig limb mode maxForce maxTorque strength   mode: 0 grab, 1 release, 2 toggle
 //   tick release vehicle|rig index       the peer lets go: the scene's drivers take it back
 //   tick cut sx sy sz ex ey ez wx wy wz energy hardness wedge   a cut (lpCutDef): start, edge, sweep, ...; exact
-//   tick sword ox oy oz ax ay az bx by bz   the sandbox's sword: from the eye, the press's aim and the release's
-//   tick axe px py pz dx dy dz           the sandbox's axe: a blow at the point (where the aim hit), along the aim
 // The tools are written back as the ray, spawn and cut lines they stand for.
 
 #pragma once

@@ -292,19 +292,6 @@ bool lpScriptParseLine( lpScript* script, const char* line )
 		}
 		return true;
 	}
-	if ( SameWord( name, "sword" ) || SameWord( name, "axe" ) )
-	{
-		lpVec3 b2 = { 0 };
-		int fields = sscanf( rest, "%31s %f %f %f %f %f %f %f %f %f", name, &o.x, &o.y, &o.z, &d.x, &d.y, &d.z, &b2.x,
-							 &b2.y, &b2.z );
-		bool sword = SameWord( name, "sword" );
-		if ( fields == ( sword ? 10 : 7 ) )
-		{
-			c = sword ? lpScriptSwordCommand( o, d, b2 ) : lpScriptAxeCommand( o, d );
-			Push( script, &c, t, peer );
-		}
-		return true;
-	}
 	if ( SameWord( name, "release" ) )
 	{
 		char which[16] = { 0 };
@@ -318,7 +305,7 @@ bool lpScriptParseLine( lpScript* script, const char* line )
 		return true;
 	}
 	fprintf( stderr, "script: unknown command '%s' (expected rifle, grenade, cannon, hammer, ball, flask, impact, ray, point, "
-					 "pull, spawn, drive, walk, reach, grab, claw, release, cut, sword, axe)\n",
+					 "pull, spawn, drive, walk, reach, grab, claw, release, cut)\n",
 			 name );
 	return false;
 }

@@ -182,11 +182,11 @@ energy and a hardness. Cuts run in call order after the step's commands, before 
 - Nothing welds across a cut: a plane a job opened (a piece on both its sides) keeps a cell from re-bonding to a
   neighbour wholly on the plane's other side.
 - Links whose span the patch crosses before the stop break (a rope parts); a cut piece that is a detonator goes off.
-  `lpWorld_GetCutReports` says what each cut of the last step did (pieces, area, depth, energy left, the stop, and
+  `lpWorld_GetCutReports` says what each cut of the last step did (pieces, depth, energy left, the stop, and
   the piece and point it stopped in, for a game that makes its blade stick); the engine holds no blade.
 - The sandbox's sword (press, turn, release: the stroke drawn on screen) and axe (a blow where the aim hits) are
-  script lines (`sword`, `axe`; `cut` for any `lpCutDef`), so their sessions replay; the bench rung `cuts` runs
-  `scripts/lumber_cuts.txt`.
+  recorded and sent as `cut` script lines (`lpScriptSwordCommand`, `lpScriptAxeCommand`), so their sessions replay;
+  the bench rung `cuts` runs `scripts/lumber_cuts.txt`.
 
 ## Stress (`stress.c`, `solve.c`)
 

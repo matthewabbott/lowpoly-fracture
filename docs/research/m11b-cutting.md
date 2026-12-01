@@ -28,8 +28,8 @@ void lpWorld_AddCut( lpWorld* world, const lpCutDef* cut ); // queued in call or
 typedef enum lpCutStop { lp_cutThrough, lp_cutHard, lp_cutSpent, lp_cutWide, lp_cutShort, lp_cutBudget } lpCutStop;
 typedef struct lpCutReport
 {
-	int pieces;			 // pieces cut
-	float area, depth;	 // m^2 opened; m the edge went (a chop: its bite)
+	int pieces;			 // pieces cut (their jobs launched)
+	float depth;		 // m the edge went (a chop: its bite)
 	float energyLeft;	 // J
 	uint8_t stop;		 // lpCutStop
 	int piece;			 // embedded in (-1: through), and its generation
@@ -180,12 +180,10 @@ lines as impact tools are as `ray` lines:
 
 ```
 tick cut sx sy sz ex ey ez wx wy wz energy hardness wedge   exact
-tick sword ox oy oz ax ay az bx by bz                      press and release aims from the eye
-tick axe px py pz dx dy dz
 ```
 
-(Changed from the plan: the axe's line takes the point the aim hit, not the eye: a script is read without a world to
-cast in, and the sandbox casts when the blow is struck. The blow is level along the aim's heading, its floor 1 cm below
+(Changed from the plan: no `sword` or `axe` lines; the tools are recorded and sent as `cut` lines, made by
+`lpScriptSwordCommand` and `lpScriptAxeCommand` in the sandbox, the axe's from the point the aim hit. The blow is level along the aim's heading, its floor 1 cm below
 the point, swept up to 60 cm: along a downward aim the floor held the ray, so the next blow's ray grazed the floor's
 face and struck where the first had, and a 25 cm sweep from the surface capped the notch; level, every blow at one
 point takes the same floor and bites as deep as its energy buys, and the lumber tree falls.)

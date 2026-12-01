@@ -38,7 +38,6 @@ typedef struct lpCutHit
 	int piece, frame;
 	float tMin, tMax, uMin, uMax; // its section's
 	float area;					  // m^2
-	lpVec3 center;				  // its section's, body frame
 	bool cut;
 	int first, count; // a chop: its section in the cut's points
 } lpCutHit;
@@ -80,7 +79,7 @@ static lpVec2 lpCutToUV( const lpCutFrame* f, lpVec3 p )
 	return (lpVec2){ ( f->ww * a - f->ew * b ) / f->det, ( f->ee * b - f->ew * a ) / f->det };
 }
 
-// The polygon's part with t <= tMax (and t >= 0, 0 <= u <= 1 when `patch`); its area in m^2, centroid into *c
+// The polygon's part with t <= tMax (and t >= 0, 0 <= u <= 1 when `patch`); its area in m^2, its least t into c->y
 static float lpCutClip( const lpCutFrame* f, const lpVec2* in, int n, float tMax, bool patch, lpVec2* c )
 {
 	lpVec2 a[LP_POLYGON2_MAX], b[LP_POLYGON2_MAX];
@@ -162,7 +161,6 @@ static bool lpCutSection( const lpShape* shape, const lpCutFrame* f, float lift,
 		uv[i] = lpCutToUV( f, points[i] );
 	}
 	n = lpHull2( uv, n, order, corners );
-	n = n < LP_POLYGON2_MAX ? n : 0; // (more corners than a section of a low-poly piece has: not cut)
 	*count = n;
 	for ( int i = 0; i < n; ++i )
 	{
@@ -172,9 +170,8 @@ static bool lpCutSection( const lpShape* shape, const lpCutFrame* f, float lift,
 		hit->uMin = i == 0 ? hull[i].x : lpMinFloat( hit->uMin, hull[i].x );
 		hit->uMax = i == 0 ? hull[i].x : lpMaxFloat( hit->uMax, hull[i].x );
 	}
-	lpVec2 c = { 0.0f, 0.0f }, entry = { 0.0f, 0.0f };
-	hit->area = n >= 3 ? lpPolygonArea2( hull, n, &c ) * sqrtf( f->det ) : 0.0f;
-	hit->center = lpAdd( f->start, lpAdd( lpMulSV( c.x, f->edge ), lpMulSV( c.y, f->sweep ) ) );
+	lpVec2 entry = { 0.0f, 0.0f };
+	hit->area = n >= 3 ? lpPolygonArea2( hull, n, NULL ) * sqrtf( f->det ) : 0.0f;
 	bool inside = n >= 3 && lpCutClip( f, hull, n, 1.0f, true, &entry ) > 0.0f;
 	hit->entry = lpMaxFloat( entry.y, 0.0f );
 	return inside;
@@ -285,28 +282,20 @@ static float lpSlice( lpCut* c )
 	for ( int i = 0; i < c->count; ++i )
 	{
 		c->report->pieces += c->hits[i].cut ? 1 : 0;
-		c->report->area += c->hits[i].cut ? c->hits[i].area : 0.0f;
 	}
 	c->report->energyLeft = energy;
 	return tStop;
 }
 
 // A chop's cost to bite to t: the area still whole at the floor between the edge's entry and t, over the pieces it
-// reaches before `cap`, by their resistance; their area into *area
-static float lpChopCost( const lpCut* c, float t, float cap, float* area )
+// reaches before t, by their resistance
+static float lpChopCost( const lpCut* c, float t )
 {
 	float cost = 0.0f;
-	*area = 0.0f;
-	for ( int i = 0; i < c->count; ++i )
+	for ( int i = 0; i < c->count && c->hits[i].entry < t; ++i ) // (in entry order)
 	{
 		const lpCutHit* hit = c->hits + i;
-		if ( hit->entry >= cap || hit->entry >= t )
-		{
-			continue;
-		}
-		const lpCutFrame* f = c->frames + hit->frame;
-		float m2 = lpCutClip( f, c->points + hit->first, hit->count, t, false, NULL );
-		*area += m2;
+		float m2 = lpCutClip( c->frames + hit->frame, c->points + hit->first, hit->count, t, false, NULL );
 		cost += m2 * lpMaterial( c->w, c->w->pieces.data[hit->piece].material )->cutResistance;
 	}
 	return cost;
@@ -322,14 +311,14 @@ static float lpChop( lpCut* c )
 	{
 		hard = lpCutHard( c, c->hits + i ) ? c->hits + i : NULL;
 	}
-	float area, cap = hard != NULL ? hard->entry : 1.0f, t = cap;
-	if ( lpChopCost( c, cap, cap, &area ) > c->def.energy )
+	float cap = hard != NULL ? hard->entry : 1.0f, t = cap; // t <= cap: what it reaches before t is softer
+	if ( lpChopCost( c, cap ) > c->def.energy )
 	{
 		float lo = 0.0f, hi = cap;
 		for ( int k = 0; k < 16; ++k )
 		{
 			float mid = 0.5f * ( lo + hi );
-			bool affords = lpChopCost( c, mid, cap, &area ) <= c->def.energy;
+			bool affords = lpChopCost( c, mid ) <= c->def.energy;
 			lo = affords ? mid : lo;
 			hi = affords ? hi : mid;
 		}
@@ -340,7 +329,7 @@ static float lpChop( lpCut* c )
 	for ( int i = 0; i < c->count; ++i )
 	{
 		float key = c->hits[i].entry;
-		if ( key < t && lpCutHard( c, c->hits + i ) == false )
+		if ( key < t )
 		{
 			if ( w->jobsThisStep + jobs >= w->def.maxFractureJobsPerStep )
 			{
@@ -354,7 +343,7 @@ static float lpChop( lpCut* c )
 
 	// What stopped it: the budget, the energy (in the piece the apex is in), a harder piece, the sweep's end in a
 	// piece, or nothing
-	float cost = lpChopCost( c, t, cap, &area );
+	float cost = lpChopCost( c, t );
 	const lpCutHit* in = NULL;
 	for ( int i = 0; i < c->count && in == NULL; ++i )
 	{
@@ -372,7 +361,7 @@ static float lpChop( lpCut* c )
 	for ( int i = 0; i < c->count; ++i )
 	{
 		lpCutHit* hit = c->hits + i;
-		hit->cut = hit->entry < t && lpCutHard( c, hit ) == false;
+		hit->cut = hit->entry < t;
 		lpCutFrame* f = c->frames + hit->frame;
 		if ( hit->cut && f->roofOk == false )
 		{
@@ -386,7 +375,6 @@ static float lpChop( lpCut* c )
 		hit->cut = hit->cut && f->roofOk;
 		c->report->pieces += hit->cut ? 1 : 0;
 	}
-	c->report->area = area;
 	c->report->energyLeft = c->def.energy - cost;
 	return t;
 }
@@ -498,7 +486,7 @@ static void lpCutOne( lpWorld* w, const lpCutDef* given, lpCutReport* report )
 		const lpCutFrame* f = c.frames + hit->frame;
 		lpWakeRubble( w, p->body );
 		lpDetonate( w, hit->piece );
-		lpVec3 at = chop ? lpCutApex( f, t ) : hit->center;
+		lpVec3 at = lpCutApex( f, t );
 		lpWorldTransform xf = lpGetTransform( w, w->bodies.data + p->body );
 		lpImpactDef impact = { 0 }; // no energy: it damages no bond
 		impact.point = lpTransformWorldPoint( xf, at );
@@ -531,7 +519,6 @@ void lpProcessCuts( lpWorld* w )
 
 void lpWorld_AddCut( lpWorld* w, const lpCutDef* cut )
 {
-	lpGuardFp( w ); // between steps, on the caller's thread
 	lpArray_Push( w->cuts, *cut );
 }
 

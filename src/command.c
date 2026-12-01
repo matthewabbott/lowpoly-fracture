@@ -312,7 +312,7 @@ static bool lpApplyCommand( lpWorld* w, lpCommand* c )
 		case lp_commandCut:
 		{
 			lpWorld_AddCut( w, &c->cut.def ); // queued after the cuts added between steps: its report's index
-			c->result = w->cutReports.count + w->cuts.count - 1;
+			c->result = w->cuts.count - 1;
 			return true;
 		}
 		case lp_commandGravityScale:

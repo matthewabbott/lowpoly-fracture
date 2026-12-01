@@ -73,12 +73,10 @@ static uint64_t lpHashWorldElement( const lpWorld* w )
 	{
 		h = lpHashImpact( lpMix64( h ), w->nextImpacts.data + i );
 	}
-	for ( int i = 0; i < w->cuts.count; ++i )
+	_Static_assert( sizeof( lpCutDef ) == 12 * sizeof( float ), "lpCutDef: twelve floats, no padding" );
+	if ( w->cuts.count > 0 )
 	{
-		const lpCutDef* c = w->cuts.data + i;
-		float f[12] = { c->start.x, c->start.y, c->start.z, c->edge.x,	  c->edge.y,	c->edge.z,
-						c->sweep.x, c->sweep.y, c->sweep.z, c->energy, c->hardness, c->wedge };
-		h = lpHashWords( lpMix64( h ^ 0x637574ull ), f, sizeof( f ) );
+		h = lpHashWords( lpMix64( h ^ 0x637574ull ), w->cuts.data, sizeof( lpCutDef ) * (size_t)w->cuts.count );
 	}
 	for ( int i = 0; i < w->pendingDestroy.count; ++i )
 	{
