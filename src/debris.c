@@ -732,6 +732,158 @@ void lpShove( lpWorld* w, float timeStep )
 	}
 }
 
+// Debris step 6: what a bounce may give the heavy body, of its momentum; how much faster than the body the light one
+// may leave
+#define LP_BOUNCE_SHARE 0.05f
+#define LP_BOUNCE_KICK 5.0f
+
+typedef struct lpBounceOnly
+{
+	const lpWorld* w;
+	int body;
+} lpBounceOnly;
+
+static bool lpBounceAccept( int piece, float fraction, void* context )
+{
+	(void)fraction;
+	const lpBounceOnly* only = context;
+	return piece >= 0 && only->w->pieces.data[piece].body == only->body;
+}
+
+// Whether a sphere at c moved by `move` would lie deeper in a static or frozen piece than it does: never placed there
+static bool lpBounceSinks( lpWorld* w, lpPos c, float r, lpVec3 move )
+{
+	lpPos to = lpOffsetPos( c, move );
+	lpVec3 lo = lpMin( lpToVec3( c ), lpToVec3( to ) ), hi = lpMax( lpToVec3( c ), lpToVec3( to ) );
+	lpAABB box = { lpSub( lo, (lpVec3){ r, r, r } ), lpAdd( hi, (lpVec3){ r, r, r } ) };
+	const int* found;
+	int n = lpPhys_OverlapBox( w->phys, box, ( lpPhysFilter ){ LP_CAT_ALL, LP_CAT_STATIC | LP_CAT_FULL }, &found );
+	for ( int k = 0; k < n; ++k )
+	{
+		const lpPiece* q = w->pieces.data + found[k];
+		const lpBody* b = q->body >= 0 ? w->bodies.data + q->body : NULL;
+		if ( b == NULL || ( b->kind != lp_kindStructure && b->kind != lp_kindRubble ) )
+		{
+			continue;
+		}
+		lpWorldTransform xf = lpPhys_GetTransform( w->phys, b->id );
+		float before = lpShape_SignedDistance( q->shape, lpInvTransformWorldPoint( xf, c ) );
+		float after = lpShape_SignedDistance( q->shape, lpInvTransformWorldPoint( xf, to ) );
+		if ( after < r && after < before - 0.001f )
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+// One light body against one heavy body: its bounding sphere swept along its motion relative to the heavy body over
+// the step; on a hit it is put back at the hit and leaves as off a wall moving with the heavy body
+static void lpBounceOne( lpWorld* w, int li, int hi, float timeStep )
+{
+	lpBody* light = w->bodies.data + li;
+	lpBody* heavy = w->bodies.data + hi;
+	lpPos c = lpPhys_GetWorldCenter( w->phys, light->id );
+	float r = lpLength( lpPhys_GetMaxExtent( w->phys, light->id ) );
+	lpVec3 vh = lpPhys_GetPointVelocity( w->phys, heavy->id, c );
+	lpVec3 rel = lpSub( lpPhys_GetLinearVelocity( w->phys, light->id ), vh );
+	lpVec3 move = lpMulSV( timeStep, rel );
+	if ( lpLengthSquared( move ) < 1.0e-8f )
+	{
+		return;
+	}
+	lpPos start = lpOffsetPos( c, lpNeg( move ) );
+	lpBounceOnly only = { w, hi };
+	lpVec3 origin = lpVec3_zero;
+	lpPhysFilter filter = { LP_CAT_ALL, LP_CAT_FULL };
+	lpPhysCastHit cast = lpPhys_CastShape( w->phys, start, &origin, 1, r, move, filter, lpBounceAccept, &only );
+	float approach = -lpDot( rel, cast.normal );
+	// Missed, started inside (left alone: never pushed out, never stuck), or moving apart
+	if ( cast.hit == false || cast.fraction <= 0.0f || approach <= 0.0f )
+	{
+		return;
+	}
+	lpVec3 back = lpMulAdd( lpMulSV( cast.fraction - 1.0f, move ), 0.001f, cast.normal );
+	if ( lpBounceSinks( w, c, r, back ) )
+	{
+		return; // it would be pinched: it passes through this step
+	}
+	const lpPiece* piece = w->pieces.data + light->pieces.data[0];
+	float e = lpMaterial( w, piece->material )->restitution;
+	lpVec3 v = lpAdd( vh, lpMulAdd( rel, ( 1.0f + e ) * approach, cast.normal ) );
+	// never faster than it came or than the body + LP_BOUNCE_KICK: a moving car kicks a stone at rest out, not away
+	float most = lpMaxFloat( lpLength( lpAdd( vh, rel ) ), lpLength( vh ) + LP_BOUNCE_KICK );
+	v = lpLength( v ) > most ? lpMulSV( most / lpLength( v ), v ) : v;
+	lpHashMark( w, li );
+	lpWorldTransform xf = lpPhys_GetTransform( w->phys, light->id );
+	xf.p = lpOffsetPos( xf.p, back );
+	lpPhys_SetTransform( w->phys, light->id, xf );
+	lpPhys_SetLinearVelocity( w->phys, light->id, v );
+	lpBounce bounce = { li, hi };
+	lpArray_Push( w->bounces, bounce );
+	// The heavy body's event: past the damage speed a capped impulse, and a hit at the next tick
+	if ( approach < w->def.hitSpeed )
+	{
+		return;
+	}
+	float m = lpPhys_GetMass( w->phys, light->id );
+	float impulse = lpMinFloat( m * ( 1.0f + e ) * approach,
+								LP_BOUNCE_SHARE * lpPhys_GetMass( w->phys, heavy->id ) * lpLength( vh ) );
+	lpHashMark( w, hi );
+	lpPhys_ApplyImpulse( w->phys, heavy->id, lpMulSV( -impulse, cast.normal ), cast.point, true );
+	// the hit the solver would report for the pair, in the step's one list of hits (lpEmitHits caps it)
+	int lower = lpMinInt( light->pieces.data[0], cast.piece ), higher = lpMaxInt( light->pieces.data[0], cast.piece );
+	float crush;
+	lpHitCandidate hit = { lpHitEnergy( w, light->pieces.data[0], cast.piece, approach, &crush ), cast.point,
+						   ( (uint64_t)( lower + 1 ) << 32 ) | (uint64_t)( higher + 1 ) };
+	if ( hit.energy >= w->def.hitEnergy )
+	{
+		lpArray_Push( w->scratchHits, hit );
+	}
+}
+
+void lpBounceLight( lpWorld* w, float timeStep )
+{
+	w->bounces.count = 0;
+	for ( int hi = 0; hi < w->bodies.count && w->bounces.count < LP_MAX_LIGHT_BOUNCES; ++hi )
+	{
+		const lpBody* heavy = w->bodies.data + hi;
+		if ( heavy->alive == false || heavy->kind != lp_kindDebris || heavy->tier != lp_tierFull ||
+			 lpBodyLinked( w, heavy ) == false ) // asleep too: a parked car
+		{
+			continue;
+		}
+		// Light bodies near it now: where they went this step, a sweep through it ends at most this far past it
+		lpAABB box = lpPhys_GetBounds( w->phys, heavy->id );
+		float grow = lpLength( lpPhys_GetLinearVelocity( w->phys, heavy->id ) ) * timeStep + 0.5f;
+		box.lowerBound = lpSub( box.lowerBound, (lpVec3){ grow, grow, grow } );
+		box.upperBound = lpAdd( box.upperBound, (lpVec3){ grow, grow, grow } );
+		lpQueryPieces( w, box );
+		w->scratchQueue.count = 0;
+		for ( int k = 0; k < w->scratchPieces.count; ++k )
+		{
+			int li = w->pieces.data[w->scratchPieces.data[k]].body;
+			const lpBody* b = w->bodies.data + li;
+			if ( b->kind == lp_kindDebris && b->tier == lp_tierLight )
+			{
+				lpArray_Push( w->scratchQueue, li );
+			}
+		}
+		if ( w->scratchQueue.count > 1 )
+		{
+			qsort( w->scratchQueue.data, (size_t)w->scratchQueue.count, sizeof( int ), lpCompareInt );
+		}
+		for ( int k = 0; k < w->scratchQueue.count && w->bounces.count < LP_MAX_LIGHT_BOUNCES; ++k )
+		{
+			int li = w->scratchQueue.data[k];
+			if ( k == 0 || li != w->scratchQueue.data[k - 1] )
+			{
+				lpBounceOne( w, li, hi, timeStep );
+			}
+		}
+	}
+}
+
 void lpWorld_PromoteBody( lpWorld* w, int body )
 {
 	if ( body >= 0 && body < w->bodies.count && w->bodies.data[body].alive )

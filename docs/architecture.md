@@ -40,6 +40,13 @@ machines in lockstep can check each other every tick and name what differs.
 - Collision filters are set once at shape creation: STATIC collides with everything, FULL with STATIC, FULL,
   VEHICLE and CHARACTER, LIGHT with static bodies only: full rubble keeps its FULL category once frozen, so a custom
   filter lets a moving light piece touch structures and rubble but never moving full debris.
+- Light debris against a moving linked body (a car, a walker; `lpBounceLight`, after the step): no solver contact.
+  Each light body near one has its bounding sphere swept along its motion relative to that body over the step; on a
+  hit it is put back at the hit and leaves as off a wall moving with the body (its restitution; never faster than it
+  came or than the body + 5 m/s). The body gets an event: past `hitSpeed` an impulse capped at 5% of its momentum,
+  and a hit through impact.c at the next tick (a cracked windscreen). At most `LP_MAX_LIGHT_BOUNCES` (64) a step; a
+  sweep that starts inside the body, or a placement deeper into a static or frozen piece, is left alone. A stone a
+  body bounces joins its causal unit for the step. Wheels and feet still pass over light debris on the ground.
 - Ghost flight plans cast the chord of the next 8 ticks against static bodies (structures and rubble), capped per
   step. Loose ghosts and scrap live in a hashed 2 m grid for blasts and shoves.
 - Rest and promotion: fast heavy full bodies shove light rubble and scrap aside one way (styrofoam: at the mover's own
@@ -343,8 +350,8 @@ energy and a hardness. Cuts run in call order after the step's commands, before 
 ## Speeds of propagation and cones
 
 What one input can change in a step is bounded, so repair, rollback and zones can be bounded too:
-- Between bodies, cause travels with matter: contacts, links and the ground under wheels and feet (the causal units,
-  `units.c`).
+- Between bodies, cause travels with matter: contacts, links, the ground under wheels and feet, and light debris
+  bounced off a moving linked body (the causal units, `units.c`).
 - Within a structure, stress reaches `stressHopsPerTick` bonds further a step (the region solve, above).
 - Along carriers, supply reaches `supplyHopsPerTick` carriers further a step (the supply wave, `supply.c`).
 - Queries reach a bounded distance: an impact or a blast at most `maxImpactRadius` from its point, a command's ray

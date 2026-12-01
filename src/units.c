@@ -6,6 +6,7 @@
 //   a fixed boundary, not a join that would make the whole world one unit;
 // - links (a grip is one), and every wheel of a vehicle and every limb of a rig with its torso (they share controls);
 // - the ground under a wheel or a planted foot (they load it), with the same exception;
+// - a light body and the moving linked body it bounced off this step (lpBounceLight moves it from that body's state);
 // - pieces that share a detonator (the first to go off disarms the rest) or a pool (they drain it together).
 // A body holds its pieces, bonds and stress state, so a structure is in one unit, and a supply network crosses bodies
 // only by links.
@@ -137,6 +138,10 @@ int lpWorld_GetUnits( lpWorld* w, int* units, int capacity )
 		{
 			lpJoin( parent, lpLinkBody( w, wh->link ), lpLoadedBody( w, wh->groundPiece ) );
 		}
+	}
+	for ( int i = 0; i < w->bounces.count; ++i )
+	{
+		lpJoin( parent, w->bounces.data[i].light, w->bounces.data[i].heavy );
 	}
 	for ( int i = 0; i < w->vehicles.count; ++i )
 	{

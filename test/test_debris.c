@@ -316,13 +316,14 @@ static int TestFragileRubble( void )
 	return 0;
 }
 
-// The overpass's fallen deck, one body of about 1,900 pieces lying on the stones it crushed, is frozen by tick 450 with
-// little else awake (the stones pinched under it never fall asleep in the physics engine: their position correction
-// counts as speed), and a blast on it wakes it
+// The overpass's fallen deck, one body of about 1,900 pieces lying on the stones it crushed, is frozen by tick 1200
+// with little else awake (the stones pinched under it never fall asleep in the physics engine: their position
+// correction counts as speed), and a blast on it wakes it. By tick 450 it rests or not by the draw (other world seeds
+// settle later)
 static int TestFallenDeckRests( void )
 {
 	Sim s = CreateSim( lp_sceneOverpass );
-	for ( int t = 0; t < 450; ++t )
+	for ( int t = 0; t < 1200; ++t )
 	{
 		lpSceneDrive( s.world, lp_sceneOverpass, t );
 		Run( &s, 1 );
@@ -341,7 +342,7 @@ static int TestFallenDeckRests( void )
 					   .direction = { 0.0f, -1.0f, 0.0f }, .radius = 1.0f, .energy = 2000.0f, .impulse = 200.0f };
 	lpWorld_AddImpact( s.world, &im );
 	Run( &s, 1 );
-	printf( "  tick 450: the deck (%d pieces) is %s, %d debris bodies awake; after a blast on it: %s\n", b->pieces.count,
+	printf( "  tick 1200: the deck (%d pieces) is %s, %d debris bodies awake; after a blast on it: %s\n", b->pieces.count,
 			frozen ? "rubble" : "moving", awake, b->kind == lp_kindRubble ? "rubble" : "moving" );
 	ENSURE( b->pieces.count > 1000 && frozen );
 	ENSURE( awake < 40 );

@@ -339,6 +339,100 @@ static int TestWreckRestsOnPlank( void )
 	return 0;
 }
 
+// At 15 m/s into a curtain of 60 falling light stones: they bounce off the front, none faster than the car + 5 m/s,
+// and the car drives on, upright on four wheels
+static int TestCarThroughLightStones( void )
+{
+	Sim s = CreateSim( -1 );
+	AddStrip( &s, 12.0f, -40.0f, 120.0f );
+	int first = s.world->bodies.count;
+	for ( int k = 0; k < 60; ++k ) // 10 across, 6 high, 4 m ahead
+	{
+		lpVec3 at = { 0.18f * (float)( k % 10 ) - 0.81f, 1.3f + 0.12f * (float)( k / 10 ), 4.0f };
+		lpConvertToLight( s.world, AddBox( &s, at, (lpVec3){ 0.05f, 0.05f, 0.05f }, lp_stone, false ) );
+	}
+	lpVehicleState vs = lpWorld_GetVehicleState( s.world, lpAddCar( s.world, lpVec3_zero, 0.0f, 0 ) ); // vehicle 0
+	lpPhys_SetLinearVelocity( s.world->phys, s.world->bodies.data[vs.body].id, (lpVec3){ 0.0f, 0.0f, 15.0f } );
+	float over = -100.0f;
+	for ( int t = 0; t < 60 * 60; ++t ) // a step, then each stone's speed over the car's
+	{
+		Run( &s, t % 60 == 0 ? 1 : 0 );
+		vs = lpWorld_GetVehicleState( s.world, 0 );
+		lpVec3 v = lpPhys_GetLinearVelocity( s.world->phys, s.world->bodies.data[first + t % 60].id ); // rubble: 0
+		over = fmaxf( over, lpLength( v ) - vs.speed );
+	}
+	printf( "  the fastest stone %.1f m/s over the car; the car at %.1f m/s\n", over, vs.speed );
+	ENSURE( over < 5.0f && vs.speed > 12.0f && vs.attached == 4 && Upright( &s, vs.body ) > 0.9f );
+	DestroySim( &s );
+	return 0;
+}
+
+// A stone's velocity 4096 units in the last place off before it hits a moving car: after the bounce what differs
+// between the two worlds lies in the stone's causal unit, which the bounce joined to the car's
+static Sim StoneBeforeCar( int* stone )
+{
+	Sim s = CreateSimWorkers( -1, 1 );
+	AddStrip( &s, 12.0f, -40.0f, 120.0f );
+	*stone = AddBox( &s, (lpVec3){ 0.0f, 1.4f, 4.0f }, (lpVec3){ 0.05f, 0.05f, 0.05f }, lp_stone, false );
+	lpConvertToLight( s.world, *stone );
+	lpPhys_SetLinearVelocity( s.world->phys, s.world->bodies.data[*stone].id, (lpVec3){ 0.3f, 1.0f, -3.0f } );
+	int car = lpWorld_GetVehicleState( s.world, lpAddCar( s.world, lpVec3_zero, 0.0f, 0 ) ).body;
+	lpPhys_SetLinearVelocity( s.world->phys, s.world->bodies.data[car].id, (lpVec3){ 0.0f, 0.0f, 15.0f } );
+	return s;
+}
+
+static int TestStoneBounceUnit( void )
+{
+	int stone;
+	Sim a = StoneBeforeCar( &stone ), b = StoneBeforeCar( &stone );
+	lpLab_NudgeVelocity( b.world, stone, 4096 );
+	for ( int t = 0; t < 30 && a.world->bounces.count == 0; ++t )
+	{
+		Run( &a, 1 );
+		Run( &b, 1 );
+	}
+	lpLabDiff diffs[16];
+	int count = lpLab_Diff( a.world, b.world, diffs, 16 ), elsewhere = 0, units[256];
+	ENSURE( lpWorld_GetUnits( a.world, units, 256 ) > 0 && a.world->bounces.count > 0 );
+	for ( int k = 0; k < count && k < 16; ++k ) // -1: the world's (the hit, for the next tick)
+	{
+		int unit = lpWorld_GetElementUnit( a.world, units, diffs[k].category, diffs[k].slot );
+		elsewhere += unit != units[stone] && unit != -1 ? 1 : 0;
+	}
+	printf( "  after the bounce %d element(s) differ, %d outside the stone's unit\n", count, elsewhere );
+	ENSURE( count >= 2 && elsewhere == 0 );
+	DestroySim( &a );
+	DestroySim( &b );
+	return 0;
+}
+
+// A light stone thrown at a parked car's windscreen bounces off it: at 15 m/s it cracks the glass (bonds break) and
+// the car moves under 5 cm; at 2 m/s the glass is whole
+static int TestLightStoneHitsCar( void )
+{
+	for ( int fast = 0; fast < 2; ++fast )
+	{
+		Sim s = CreateSim( -1 );
+		AddStrip( &s, 12.0f, -40.0f, 40.0f );
+		int car = lpWorld_GetVehicleState( s.world, lpAddCar( s.world, lpVec3_zero, 0.0f, 0 ) ).body;
+		Run( &s, 60 );
+		lpPos was = Pose( &s, car ).p;
+		int bonds = lpWorld_GetStats( s.world ).bondCount;
+		lpVec3 at = { 0.0f, (float)was.y + 0.8f, fast ? 4.0f : 1.0f }; // level with the windscreen's middle
+		int stone = AddBox( &s, at, (lpVec3){ 0.05f, 0.05f, 0.05f }, lp_stone, false );
+		lpConvertToLight( s.world, stone );
+		lpVec3 v = { 0.0f, 0.0f, fast ? -15.0f : -2.0f };
+		lpPhys_SetLinearVelocity( s.world->phys, s.world->bodies.data[stone].id, v );
+		Run( &s, 120 );
+		float moved = lpLength( lpSubPos( Pose( &s, car ).p, was ) ), z = (float)BodyCenter( s.world, stone ).z;
+		int broke = bonds - lpWorld_GetStats( s.world ).bondCount;
+		printf( "  %.0f m/s: %d bonds broke, the car moved %.3f m, the stone ends at z %.2f\n", -v.z, broke, moved, z );
+		ENSURE( z > 0.5f && ( fast ? broke > 0 && moved < 0.05f : broke == 0 ) ); // the glass is at z 0.5
+		DestroySim( &s );
+	}
+	return 0;
+}
+
 // On a 15 degree slope the handbrake holds it (the rear wheels lock); released, it rolls
 static int TestWheelParkedOnSlope( void )
 {
@@ -798,6 +892,9 @@ int VehicleTest( void )
 	RUN_TEST( TestWheelKerb, OUTCOME );
 	RUN_TEST( TestWheelOverBalls, OUTCOME );
 	RUN_TEST( TestWreckRestsOnPlank, OUTCOME );
+	RUN_TEST( TestCarThroughLightStones, OUTCOME );
+	RUN_TEST( TestLightStoneHitsCar, OUTCOME );
+	RUN_TEST( TestStoneBounceUnit, DETERMINISM );
 	RUN_TEST( TestWheelParkedOnSlope, OUTCOME );
 	RUN_TEST( TestWheelBreaksOnHardLanding, OUTCOME );
 	RUN_TEST( TestWheelFollowsFracture, OUTCOME );

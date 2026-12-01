@@ -501,6 +501,7 @@ void lpDestroyWorld( lpWorld* w )
 	lpFreeTemplates( w );
 	lpArray_Free( w->scratchLoose );
 	lpArray_Free( w->scratchHits );
+	lpArray_Free( w->bounces );
 	lpArray_Free( w->scratchComponents );
 	lpGridFree( w );
 	lpFree( w );

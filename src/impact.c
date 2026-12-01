@@ -1139,18 +1139,9 @@ void lpCollectHits( lpWorld* w )
 			continue;
 		}
 
-		float ma = lpPieceMass( w, pieces[0] );
-		float mb = lpPieceMass( w, pieces[1] );
-		float mass = ( ma > 0.0f && mb > 0.0f ) ? ma * mb / ( ma + mb ) : lpMaxFloat( ma, mb );
-		float energy = 0.5f * mass * e->speed * e->speed;
-		// Crumpling soaks up most of a crash first: the more crushable of the two decides
-		float crush = 0.0f;
-		for ( int k = 0; k < 2; ++k )
-		{
-			crush = pieces[k] >= 0 ? lpMaxFloat( crush, lpMaterial( w, w->pieces.data[pieces[k]].material )->crush ) : crush;
-		}
-		energy *= 1.0f - crush;
-		// and spreads the blow over the face that hit, not the first corner that touched
+		float crush;
+		float energy = lpHitEnergy( w, pieces[0], pieces[1], e->speed, &crush );
+		// Crumpling spreads the blow over the face that hit, not the first corner that touched
 		lpPos point = e->point;
 		if ( crush > 0.0f )
 		{
@@ -1164,7 +1155,26 @@ void lpCollectHits( lpWorld* w )
 		lpHitCandidate hit = { energy, point, e->pair };
 		lpArray_Push( w->scratchHits, hit );
 	}
+}
 
+float lpHitEnergy( const lpWorld* w, int pieceA, int pieceB, float speed, float* crush )
+{
+	float ma = lpPieceMass( w, pieceA );
+	float mb = lpPieceMass( w, pieceB );
+	float mass = ( ma > 0.0f && mb > 0.0f ) ? ma * mb / ( ma + mb ) : lpMaxFloat( ma, mb );
+	float energy = 0.5f * mass * speed * speed;
+	// Crumpling soaks up most of a crash first: the more crushable of the two decides
+	int pieces[2] = { pieceA, pieceB };
+	*crush = 0.0f;
+	for ( int k = 0; k < 2; ++k )
+	{
+		*crush = pieces[k] >= 0 ? lpMaxFloat( *crush, lpMaterial( w, w->pieces.data[pieces[k]].material )->crush ) : *crush;
+	}
+	return energy * ( 1.0f - *crush );
+}
+
+void lpEmitHits( lpWorld* w )
+{
 	if ( w->scratchHits.count > 1 )
 	{
 		qsort( w->scratchHits.data, (size_t)w->scratchHits.count, sizeof( lpHitCandidate ), lpCompareHits );

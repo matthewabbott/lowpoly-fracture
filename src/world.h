@@ -608,6 +608,12 @@ typedef struct lpComponent
 	float largest;
 } lpComponent;
 
+// A light body that bounced off a moving linked body this step (lpBounceLight): the two are one causal unit
+typedef struct lpBounce
+{
+	int light, heavy;
+} lpBounce;
+
 typedef struct lpHitCandidate
 {
 	float energy;
@@ -663,6 +669,7 @@ struct lpWorld
 
 	LP_ARRAY( lpImpactDef ) impacts;	 // to apply at the next step
 	LP_ARRAY( lpImpactDef ) nextImpacts; // collision impacts found during a step
+	LP_ARRAY( lpBounce ) bounces;		  // this step's (lpBounceLight), unhashed: for units.c
 	LP_ARRAY( lpCutDef ) cuts;			 // to apply at the next step (cut.c), before its impacts
 	LP_ARRAY( lpCutReport ) cutReports; // the last step's, in the order applied (output: not hashed)
 	LP_ARRAY( lpParticle ) particles;	 // emitted during the last step
@@ -861,7 +868,10 @@ bool lpBuildTemplateShapes( lpTemplate* t );
 int lpCreateObjectFrom( lpWorld* w, const lpObjectDef* def, const lpTemplate* from );
 // A limb's claw (rig.c): grabs what its reaching foot touches, lets go, or toggles; returns the grip made (-1: none)
 int lpApplyClaw( lpWorld* w, int rig, int limb, int mode, float maxForce, float maxTorque, float strength );
+// The step's hits (lpCollectHits, and lpBounceLight's) gather in scratchHits; lpEmitHits sorts them and makes the
+// strongest maxHitImpacts impacts at the next tick
 void lpCollectHits( lpWorld* w );
+void lpEmitHits( lpWorld* w );
 // Burns the lit fuses by a step, and sets off the charges whose fuse is out
 void lpBurnFuses( lpWorld* w, float timeStep );
 void lpUpdateBody( lpWorld* w, int bodyIndex );
@@ -1052,6 +1062,13 @@ void lpFinishLoose( lpWorld* w, int bodyIndex, lpWorldTransform xf );
 void lpMakeBall( lpWorld* w, int bodyIndex );
 // Slow balls that touch something take their own hulls (count-capped), after the physics step
 void lpSettleBalls( lpWorld* w );
+// Light debris meets a moving linked body (a car, a walker) as a wall moving with it, after the physics step: its
+// motion relative to the body swept, bounced off at the hit; the body gets an event (an impulse, a hit). Count-capped
+#define LP_MAX_LIGHT_BOUNCES 64
+void lpBounceLight( lpWorld* w, float timeStep );
+// A hit's energy as the solver's hits count it (impact.c): the two bodies' reduced mass at that approach speed, less
+// what the more crushable piece soaks up (crush: that share)
+float lpHitEnergy( const lpWorld* w, int pieceA, int pieceB, float speed, float* crush );
 void lpConvertToGhost( lpWorld* w, int bodyIndex );
 void lpConvertToScrap( lpWorld* w, int bodyIndex );
 void lpConvertToLight( lpWorld* w, int bodyIndex );

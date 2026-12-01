@@ -269,7 +269,13 @@ And from debris at scale ([research/debris-at-scale.md](research/debris-at-scale
 - spheres are a first-class body shape: collision by the sphere, mass, inertia and the drawn shape from the exact
   cell, so switching shape is lossless; rolling resistance with it;
 - the per-pair mass ratio is data beside the collision classes: a pair may treat one side as infinitely heavy (light
-  debris against a car or walker), and a body that only receives joins no unit of the body that pushes it;
+  debris against a car or walker), and a body that only receives joins no unit of the body that pushes it; one
+  table of class pairs (solver contact, one-way, event only, nothing) then replaces debris step 6's bounce pass. The
+  solver itself still launches what a much heavier body pinches: after the wheel's reaction cap, the one launch left
+  on seven rungs is a 0.78 kg ball pinched between a 941 kg chassis at 4.4 m/s and the road, 1.4 to 13.6 m/s in a
+  step (overpass, tick 253; a mass ratio of 1200). And a wreck of 1.2 t pinned between the fallen deck (1,008 t) and
+  the stones under its bottomed-out wheels bounces with them at 5 Hz, 0.1-0.2 m/s, for good (overpass, world seed
+  2, ticks 300-1200): the same with the wheels' push replaced by a constant force, so it is the solver's, not ours;
 - a set of bodies smaller than its unit can be stepped with the bodies touching it held as kinematic boundaries at
   their confirmed motion (under a collapse the bubble is the avatar, not its 240-330-body unit);
 - sleep and freeze are the core's own rules from state: full debris freezes by drift, a large slow body sleeps by its
