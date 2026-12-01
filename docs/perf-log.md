@@ -121,6 +121,12 @@ render). spark2, 823f2d7 + the switches (e6236ac) against each fix, step avg / p
   balls, so our passes grow as N squared. A held ball now asks only whether it touches anything (`lpPhys_IsTouching`),
   not for its sorted contacts: no hash changes; a heap of 5k / 10k / 20k balls, our passes 0.70 / 4.72 / 20.47 ms
   against 0.57 / 3.44 / 12.18 a step (1 worker, the Spark). The square law remains: the settling cap sets it.
+- **The budget ladder at a cap's edge:** a town with 30,000 rubble and 10,000 scrap at their caps goes a few pieces
+  over every few steps, and each time the ladder sorted all 40,000 resting bodies to convert a few. The ranking is now a
+  heap popped only as far as the rungs read, in the sort's own order: no hash changes. Our passes on potato-pc, 4
+  workers, avg / p95 / max ms, qsort against the heap: at the caps 4.07 / 7.87 / 8.52 against 0.91 / 2.57 / 3.24; both
+  over (rubble 10,000 past its cap, scrap 9,000, the scrap rung sinking through the rubble's entries) 3.42 / 5.22 / 8.49
+  against 0.93 / 1.93 / 4.32.
 - **Sandbox:** the body and piece maps are uploaded only when they changed (a scene at rest uploads nothing: 0.7 MB a
   frame at 20,000 rocks). On the Spark under xvfb the CPU's sync then costs 0.92 ms at 20,000 resting pieces: the walk
   of every piece (0.53) and body (0.43) through the public API. An engine list of moved bodies belongs with milestone
