@@ -33,6 +33,26 @@ What a change cost, before and after. The current numbers are not here: they are
   2.6 ms a frame.
 - **`laptop`**: the old i7-10870H with MSVC, the dev box until 2026-11-27; its file is the last record of it.
 
+## 2026-11-30 a starving stress solve held through changes (S11; three hashes change)
+
+Past `stressPatience` steps without a judgement a solve runs on through changes on the system it has, taking them in
+every `stressPatience` steps: no rebuild a step after each shot. On spark2 (`spark-95bc`, the same hardware as
+`spark-d683`), fbaf2f5 / fbf7a1e interleaved, medians of seven fragment scales within 3e-5 of 1, ms:
+
+| rung | workers | avg | p95 | worst tick | stress avg | judged | joints broke |
+|---|---|---|---|---|---|---|---|
+| keep | 1 | 2.90 / 3.08 | 5.34 / 5.47 | 12.91 / 12.27 | 1.35 / 1.35 | 11 / 15 | 236 / 780 |
+| keep | 4 | 2.47 / 2.64 | 4.53 / 4.65 | 8.25 / 8.54 | 1.36 / 1.37 | | |
+| siege | 1 | 7.85 / 7.72 | 13.33 / 13.20 | 20.16 / 20.25 | 2.22 / 2.08 | 3 / 6 | 4 / 665 |
+| siege | 4 | 5.33 / 5.14 | 8.87 / 8.66 | 13.10 / 12.79 | 2.27 / 2.13 | | |
+| barrage | 1 | 6.34 / 6.32 | 9.22 / 9.23 | 12.66 / 13.05 | 1.67 / 1.67 | 829 / 833 | 2780 / 2931 |
+| barrage | 4 | 3.95 / 3.95 | 6.23 / 6.11 | 8.91 / 8.61 | 0.79 / 0.78 | | |
+| town | 1 | 2.04 / 2.04 | 4.06 / 4.20 | 7.13 / 7.28 | 0.62 / 0.62 | 543 / 543 | |
+| town | 4 | 1.52 / 1.57 | 3.05 / 3.07 | 5.33 / 5.69 | 0.50 / 0.51 | | |
+
+Stress time is the same or less (siege: held steps build nothing); the keep's average step grows 0.2 ms with the
+joints it now breaks (more debris to step). Town is unchanged to the bit, its rows noise.
+
 ## 2026-11-30 crumbs under load (F21): options timed, none taken
 
 On spark2, siege at 1 worker, worst tick 20.7 ms today: B (decide after the merge, exact) 23.8, A′ and B′ (also no
