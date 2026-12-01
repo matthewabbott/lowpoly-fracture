@@ -245,6 +245,8 @@ exact geometry, and the integer core (milestone 12) is designed knowing what the
 mid-swing, a swept blade, perhaps a blade stuck in a body as a joint). The catalogue gains its outcomes, and a swing is
 a command (milestone 10). It comes before the character controller and the creatures that will swing and lose limbs.
 
+**The plan** (2026-11-30): [research/m11b-cutting.md](research/m11b-cutting.md).
+
 ## 12. The core with its CPU twin
 
 In block-scaled integers, milestone 11's verdict (V4: the toy in `lab/gpu/toy` is the reference for its formats,
