@@ -21,6 +21,8 @@
 #include <string.h>
 #include <vector>
 
+void SetMap( size_t index, uint32_t body );
+
 namespace
 {
 
@@ -69,11 +71,13 @@ struct Page
 	int used = 0;
 	int live = 0;
 	bool dirty = false;
+	std::vector<uint32_t> retired; // draw ids of pieces freed here, hidden by the map until their vertices are gone
 };
 
 struct PieceSlot
 {
 	uint32_t generation = 0;
+	uint32_t id = 0; // its vertices' map slot (a draw id): a wheel's is fixed, a piece's taken anew for each mesh
 	int page = -1;
 	int offset = 0;
 	int count = 0;
@@ -93,7 +97,8 @@ struct State
 	std::vector<PieceSlot> wheelSlots = std::vector<PieceSlot>( kWheelSlots );
 	std::vector<int> wheelLink = std::vector<int>( kWheelSlots, -1 ); // the link each wheel slot draws
 	std::vector<uint32_t> wheelGeneration = std::vector<uint32_t>( kWheelSlots, 0u );
-	std::vector<uint32_t> pieceMap;			 // [piece + 1] -> body slot
+	std::vector<uint32_t> pieceMap;			 // [draw id] -> body slot
+	std::vector<uint32_t> freeIds;			 // draw ids no vertex holds any more
 	std::vector<BodyXf> bodyXf;	 // [body + 1]
 	std::vector<ParticleInst> particleInst;
 	std::vector<lpVertex> scratch;
@@ -173,6 +178,8 @@ Page& NewPage()
 	return s.pages.back();
 }
 
+// A freed piece is hidden by its map slot: its vertices stay, untouched and not uploaded again, until the page is
+// compacted or empties, and only then is its draw id taken again. A wheel's fixed slot is reused at once: zeroed.
 void FreeSlotOf( PieceSlot& slot )
 {
 	if ( slot.page < 0 )
@@ -180,12 +187,26 @@ void FreeSlotOf( PieceSlot& slot )
 		return;
 	}
 	Page& page = s.pages[slot.page];
-	for ( int i = 0; i < slot.count; ++i )
+	if ( slot.id > (uint32_t)kWheelSlots )
 	{
-		page.cpu[slot.offset + i].piece = 0; // hidden until the page is compacted
+		SetMap( slot.id, 0u );
+		page.retired.push_back( slot.id );
+	}
+	else
+	{
+		for ( int i = 0; i < slot.count; ++i )
+		{
+			page.cpu[slot.offset + i].piece = 0;
+		}
+		page.dirty = true;
 	}
 	page.live -= slot.count;
-	page.dirty = true;
+	if ( page.live == 0 ) // nothing left to draw: the page starts over, with nothing to upload
+	{
+		page.used = 0;
+		s.freeIds.insert( s.freeIds.end(), page.retired.begin(), page.retired.end() );
+		page.retired.clear();
+	}
 	slot.page = -1;
 }
 
@@ -216,6 +237,8 @@ void CompactPage( int pageIndex )
 	page.used = used;
 	page.live = used;
 	page.dirty = true;
+	s.freeIds.insert( s.freeIds.end(), page.retired.begin(), page.retired.end() );
+	page.retired.clear();
 }
 
 // Find room for `count` vertices: the last page, else the emptiest compacted page, else a new page.
@@ -480,7 +503,9 @@ void Renderer_Reset()
 		page.used = 0;
 		page.live = 0;
 		page.dirty = false;
+		page.retired.clear();
 	}
+	s.freeIds.clear();
 	s.pieceMap.assign( 1 + kWheelSlots, 0u );
 	s.bodyXf.assign( 1 + kWheelSlots, BodyXf{} );
 	s.mapChanged = true;
@@ -592,7 +617,7 @@ int SyncWheels( const lpWorld* world )
 		int offset = 0;
 		int page = Allocate( kWheelVertices, &offset );
 		BuildWheelMesh( ws.radius, ws.width, (uint32_t)( next + 1 ), s.pages[page].cpu.data() + offset );
-		s.wheelSlots[next] = PieceSlot{ 0, page, offset, kWheelVertices };
+		s.wheelSlots[next] = PieceSlot{ 0, (uint32_t)( next + 1 ), page, offset, kWheelVertices };
 		s.wheelLink[next] = link;
 		s.wheelGeneration[next] = lpWorld_GetLinkState( world, link ).generation;
 	}
@@ -621,9 +646,7 @@ void Renderer_Sync( const lpWorld* world )
 	{
 		s.slots.resize( (size_t)capacity );
 	}
-	s.mapChanged |= s.pieceMap.size() != (size_t)capacity + 1 + kWheelSlots;
-	s.pieceMap.resize( (size_t)capacity + 1 + kWheelSlots );
-	s.pieceMap[0] = 0;
+	s.pieceMap.resize( s.pieceMap.size() < 1 + kWheelSlots ? 1 + kWheelSlots : s.pieceMap.size() );
 	if ( s.scratch.empty() )
 	{
 		s.scratch.resize( (size_t)lpWorld_GetMaxPieceVertices() );
@@ -637,7 +660,6 @@ void Renderer_Sync( const lpWorld* world )
 		if ( info.body < 0 )
 		{
 			FreeSlot( i );
-			SetMap( i + 1 + kWheelSlots, 0u );
 			continue;
 		}
 
@@ -649,6 +671,14 @@ void Renderer_Sync( const lpWorld* world )
 			{
 				int offset = 0;
 				int page = Allocate( count, &offset );
+				if ( s.freeIds.empty() )
+				{
+					s.freeIds.push_back( (uint32_t)s.pieceMap.size() );
+					s.pieceMap.push_back( 0u );
+					s.mapChanged = true;
+				}
+				slot.id = s.freeIds.back();
+				s.freeIds.pop_back();
 				RVertex* dst = s.pages[page].cpu.data() + offset;
 				for ( int k = 0; k < count; ++k )
 				{
@@ -656,7 +686,7 @@ void Renderer_Sync( const lpWorld* world )
 					memcpy( dst[k].pos, src.position, sizeof( dst[k].pos ) );
 					memcpy( dst[k].normal, src.normal, 4 );
 					dst[k].color = src.color;
-					dst[k].piece = (uint32_t)( i + 1 + kWheelSlots );
+					dst[k].piece = slot.id;
 				}
 				slot.page = page;
 				slot.offset = offset;
@@ -664,8 +694,11 @@ void Renderer_Sync( const lpWorld* world )
 			}
 			slot.generation = info.generation;
 		}
-		SetMap( i + 1 + kWheelSlots, (uint32_t)( info.body + 1 + kWheelSlots ) );
-		triangles += slot.count / 3;
+		if ( slot.page >= 0 )
+		{
+			SetMap( slot.id, (uint32_t)( info.body + 1 + kWheelSlots ) );
+			triangles += slot.count / 3;
+		}
 	}
 
 	int bodyCapacity = lpWorld_GetBodyCapacity( world );
