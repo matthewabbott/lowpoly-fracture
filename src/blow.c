@@ -43,21 +43,6 @@ static lpVec3 lpBlowAir( const lpBlowDef* blow, float cosHalf, lpPos point )
 	return lpMulSV( blow->airSpeed * ( 1.0f - x * x * x * x ) * ( 1.0f - t * t ) / lpMaxFloat( d, 1e-4f ), r );
 }
 
-typedef struct lpBlowShield
-{
-	const lpWorld* w;
-	int body;
-} lpBlowShield;
-
-static bool lpBlowShields( int piece, float fraction, void* context )
-{
-	(void)fraction;
-	const lpBlowShield* s = context;
-	int body = piece >= 0 ? s->w->pieces.data[piece].body : -1;
-	return body >= 0 && body != s->body &&
-		   ( s->w->bodies.data[body].kind == lp_kindStructure || s->w->bodies.data[body].kind == lp_kindRubble );
-}
-
 static int lpCompareKeys( const void* a, const void* b )
 {
 	uint64_t x = *(const uint64_t*)a, y = *(const uint64_t*)b;
@@ -135,9 +120,9 @@ static void lpBlowOne( lpWorld* w, const lpBlowDef* blow, float timeStep )
 			continue;
 		}
 		rays += 1;
-		lpBlowShield shield = { w, bodyIndex };
+		lpPhysCastSkip shields = { &bodyIndex, 1, -1, true, false, true }; // static things shield it, not itself
 		lpVec3 ray = lpSubPos( c, blow->origin );
-		if ( lpPhys_CastRay( w->phys, blow->origin, ray, lp_physQueryAll, lpBlowShields, &shield ).hit )
+		if ( lpPhys_CastRay( w->phys, blow->origin, ray, lp_physQueryAll, &shields ).hit )
 		{
 			continue;
 		}

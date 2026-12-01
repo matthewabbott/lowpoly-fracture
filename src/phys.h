@@ -331,14 +331,23 @@ typedef struct lpPhysCastHit
 	int material;
 } lpPhysCastHit;
 
-// Whether a cast hit counts (false: the cast passes through that shape). Called back from the cast, so on the CPU
-// (a GPU backend will take it as data: bodies to skip, start-inside hits ignored).
-typedef bool lpPhysCastAcceptFcn( int piece, float fraction, void* context );
+// What a cast passes through, as data (no callback: a GPU backend takes it whole). A hit counts unless it is on one of
+// the skipped bodies, on another body than `only` (when >= 0), on a moving body when staticOnly (structures, rubble and
+// the ground are the static bodies), on a shape that is no piece unless noPieces, or a shape the cast starts inside
+// (its hit at fraction 0) unless startInside.
+typedef struct lpPhysCastSkip
+{
+	const int* bodies; // body indices
+	int bodyCount;
+	int only;
+	bool staticOnly;
+	bool noPieces;
+	bool startInside;
+} lpPhysCastSkip;
 
-// The closest accepted hit; at equal fractions the lower piece wins, not the engine's traversal order. A NULL accept
-// takes every hit.
+// The closest counted hit; at equal fractions the lower piece wins, not the engine's traversal order
 lpPhysCastHit lpPhys_CastRay( const lpPhys* p, lpPos origin, lpVec3 translation, lpPhysFilter filter,
-							  lpPhysCastAcceptFcn* accept, void* context );
+							  const lpPhysCastSkip* skip );
 // A convex shape (points around origin, rounded by radius) swept along translation; as lpPhys_CastRay
 lpPhysCastHit lpPhys_CastShape( const lpPhys* p, lpPos origin, const lpVec3* points, int count, float radius,
-								lpVec3 translation, lpPhysFilter filter, lpPhysCastAcceptFcn* accept, void* context );
+								lpVec3 translation, lpPhysFilter filter, const lpPhysCastSkip* skip );

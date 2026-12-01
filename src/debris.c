@@ -447,19 +447,6 @@ static lpQuat lpIntegrateRotation( lpQuat q1, lpVec3 deltaRotation )
 	return lpNormalizeQuat( q2 );
 }
 
-// Ghosts land on static things only (structures, rubble, the ground); they fly through moving bodies
-static bool lpStaticAccept( int piece, float fraction, void* context )
-{
-	(void)fraction;
-	const lpWorld* w = context;
-	if ( piece < 0 )
-	{
-		return false;
-	}
-	const lpBody* b = w->bodies.data + w->pieces.data[piece].body;
-	return b->kind == lp_kindStructure || b->kind == lp_kindRubble;
-}
-
 // Settle on the landing surface: the lowest vertex along the normal touches it. Steep surfaces (walls) deflect the
 // ghost downward instead, so it does not stick to them.
 static void lpLand( lpWorld* w, int bodyIndex )
@@ -538,7 +525,9 @@ void lpStepGhosts( lpWorld* w, float timeStep )
 			casts += 1;
 			float n = (float)LP_GHOST_PLAN_TICKS;
 			lpVec3 chord = lpAdd( lpMulSV( plan, b->v ), lpMulSV( 0.5f * timeStep * timeStep * n * ( n + 1.0f ), gb ) );
-			lpPhysCastHit ray = lpPhys_CastRay( w->phys, b->com, chord, lp_physQueryAll, lpStaticAccept, w );
+			// Ghosts land on static things only (structures, rubble, the ground); they fly through moving bodies
+			lpPhysCastSkip moving = { NULL, 0, -1, true, false, true };
+			lpPhysCastHit ray = lpPhys_CastRay( w->phys, b->com, chord, lp_physQueryAll, &moving );
 			b->planTicks = LP_GHOST_PLAN_TICKS;
 			b->landIn = -1;
 			if ( ray.hit )
@@ -740,19 +729,6 @@ void lpShove( lpWorld* w, float timeStep )
 #define LP_BOUNCE_SHARE 0.05f
 #define LP_BOUNCE_KICK 5.0f
 
-typedef struct lpBounceOnly
-{
-	const lpWorld* w;
-	int body;
-} lpBounceOnly;
-
-static bool lpBounceAccept( int piece, float fraction, void* context )
-{
-	(void)fraction;
-	const lpBounceOnly* only = context;
-	return piece >= 0 && only->w->pieces.data[piece].body == only->body;
-}
-
 // Whether a sphere at c moved by `move` would lie deeper in a static or frozen piece than it does: never placed there
 static bool lpBounceSinks( lpWorld* w, lpPos c, float r, lpVec3 move )
 {
@@ -796,10 +772,10 @@ static void lpBounceOne( lpWorld* w, int li, int hi, float timeStep )
 		return;
 	}
 	lpPos start = lpOffsetPos( c, lpNeg( move ) );
-	lpBounceOnly only = { w, hi };
+	lpPhysCastSkip only = { NULL, 0, hi, false, false, true };
 	lpVec3 origin = lpVec3_zero;
 	lpPhysFilter filter = { LP_CAT_ALL, LP_CAT_FULL };
-	lpPhysCastHit cast = lpPhys_CastShape( w->phys, start, &origin, 1, r, move, filter, lpBounceAccept, &only );
+	lpPhysCastHit cast = lpPhys_CastShape( w->phys, start, &origin, 1, r, move, filter, &only );
 	float approach = -lpDot( rel, cast.normal );
 	// Missed, started inside (left alone: never pushed out, never stuck), or moving apart
 	if ( cast.hit == false || cast.fraction <= 0.0f || approach <= 0.0f )

@@ -1367,10 +1367,37 @@ int lpPhys_OverlapBox( lpPhys* p, lpAABB box, lpPhysFilter filter, const int** p
 
 typedef struct lpCastState
 {
-	lpPhysCastAcceptFcn* accept;
-	void* context;
+	const lpPhysCastSkip* skip;
 	lpPhysCastHit hit;
 } lpCastState;
+
+// Whether the skip list passes through this shape
+static bool lpCastSkips( const lpPhysCastSkip* skip, b3ShapeId shapeId, int piece, float fraction )
+{
+	if ( ( piece < 0 && skip->noPieces == false ) || ( fraction == 0.0f && skip->startInside == false ) )
+	{
+		return true;
+	}
+	if ( skip->bodyCount == 0 && skip->only < 0 && skip->staticOnly == false )
+	{
+		return false;
+	}
+	b3BodyId bodyId = b3Shape_GetBody( shapeId );
+	int body = (int)( (intptr_t)b3Body_GetUserData( bodyId ) - 1 );
+	bool moving = b3Body_GetType( bodyId ) != b3_staticBody;
+	if ( ( skip->only >= 0 && body != skip->only ) || ( skip->staticOnly && moving ) )
+	{
+		return true;
+	}
+	for ( int k = 0; k < skip->bodyCount; ++k )
+	{
+		if ( skip->bodies[k] == body )
+		{
+			return true;
+		}
+	}
+	return false;
+}
 
 static float lpCastFcn( b3ShapeId shapeId, b3Pos point, b3Vec3 normal, float fraction, uint64_t userMaterialId,
 						int triangleIndex, int childIndex, void* context )
@@ -1379,7 +1406,7 @@ static float lpCastFcn( b3ShapeId shapeId, b3Pos point, b3Vec3 normal, float fra
 	(void)childIndex;
 	lpCastState* s = context;
 	int piece = lpShapeIndex( shapeId );
-	if ( s->accept != NULL && s->accept( piece, fraction, s->context ) == false )
+	if ( lpCastSkips( s->skip, shapeId, piece, fraction ) )
 	{
 		return -1.0f;
 	}
@@ -1397,15 +1424,15 @@ static float lpCastFcn( b3ShapeId shapeId, b3Pos point, b3Vec3 normal, float fra
 }
 
 lpPhysCastHit lpPhys_CastRay( const lpPhys* p, lpPos origin, lpVec3 translation, lpPhysFilter filter,
-							  lpPhysCastAcceptFcn* accept, void* context )
+							  const lpPhysCastSkip* skip )
 {
-	lpCastState s = { accept, context, { false, FLT_MAX, { 0 }, { 0 }, -1, -1 } };
+	lpCastState s = { skip, { false, FLT_MAX, { 0 }, { 0 }, -1, -1 } };
 	b3World_CastRay( p->world, lpB3Vec( origin ), lpB3Vec( translation ), lpQueryFilter( filter ), lpCastFcn, &s );
 	return s.hit;
 }
 
 lpPhysCastHit lpPhys_CastShape( const lpPhys* p, lpPos origin, const lpVec3* points, int count, float radius,
-								lpVec3 translation, lpPhysFilter filter, lpPhysCastAcceptFcn* accept, void* context )
+								lpVec3 translation, lpPhysFilter filter, const lpPhysCastSkip* skip )
 {
 	LP_ASSERT( count <= LP_PHYS_MAX_POINTS );
 	b3Vec3 copy[LP_PHYS_MAX_POINTS];
@@ -1413,7 +1440,7 @@ lpPhysCastHit lpPhys_CastShape( const lpPhys* p, lpPos origin, const lpVec3* poi
 	{
 		copy[i] = lpB3Vec( points[i] );
 	}
-	lpCastState s = { accept, context, { false, FLT_MAX, { 0 }, { 0 }, -1, -1 } };
+	lpCastState s = { skip, { false, FLT_MAX, { 0 }, { 0 }, -1, -1 } };
 	b3ShapeProxy proxy = { copy, count, radius };
 	b3QueryFilter qf = lpQueryFilter( filter );
 	b3World_CastShape( p->world, lpB3Vec( origin ), &proxy, lpB3Vec( translation ), qf, lpCastFcn, &s );

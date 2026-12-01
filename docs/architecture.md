@@ -146,6 +146,11 @@ machines in lockstep can check each other every tick and name what differs.
 
 ## Pieces and bodies (`world.c`, `impact.c`, `split.c`, `step.c`, `world.h`)
 
+- The physics seam (`src/phys.h`): what the backend reports and finds comes back in piece and body indices, in our own
+  order. A cast takes what it passes through as data, not a callback (`lpPhysCastSkip`): bodies to skip (a wheel's
+  chassis, a walker's own bodies under a foothold), one body only (a light bounce's sweep), static bodies only (a
+  ghost's landing, what shields from the blower), shapes that are no piece, and the shape it starts inside
+  (`lpWorld_CastRay` passes through it).
 - Piece geometry stays in its original **object frame** for its whole life. A split-off body is created at its
   parent's transform, so moving pieces between bodies never transforms geometry: no drift, cached Box3D hulls are
   reused, and procedural interior colours line up across cuts.

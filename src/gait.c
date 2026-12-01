@@ -40,31 +40,6 @@ static lpVec3 lpFlatten( lpVec3 v, lpVec3 up )
 
 // ---- footholds ----
 
-typedef struct lpFootSkip
-{
-	const lpWorld* world;
-	const int* skip; // the rig's bodies
-	int skipCount;
-} lpFootSkip;
-
-static bool lpFootAccept( int piece, float fraction, void* context )
-{
-	(void)fraction;
-	const lpFootSkip* skip = context;
-	if ( piece >= 0 )
-	{
-		int body = skip->world->pieces.data[piece].body;
-		for ( int n = 0; n < skip->skipCount; ++n )
-		{
-			if ( skip->skip[n] == body )
-			{
-				return false;
-			}
-		}
-	}
-	return true;
-}
-
 // The ground under a planned foothold: its landing height is where a sole-sized sphere comes to rest on it
 static void lpCastFoothold( lpWorld* w, const lpRig* r, lpLimb* limb, lpVec3 up )
 {
@@ -84,9 +59,9 @@ static void lpCastFoothold( lpWorld* w, const lpRig* r, lpLimb* limb, lpVec3 up 
 	lpVec3 center = lpVec3_zero;
 	lpPhysFilter filter = { LP_CAT_VEHICLE, LP_CAT_STATIC | LP_CAT_FULL };
 	lpPos from = lpOffsetPos( limb->landing, lpMulSV( g->clearance + g->sole, up ) );
-	lpFootSkip rig = { w, skip, count };
-	lpPhysCastHit cast = lpPhys_CastShape( w->phys, from, &center, 1, g->sole,
-										   lpMulSV( -( g->clearance + g->depth ), up ), filter, lpFootAccept, &rig );
+	lpPhysCastSkip rig = { skip, count, -1, false, true, true }; // the cast passes through the rig's own bodies
+	lpVec3 down = lpMulSV( -( g->clearance + g->depth ), up );
+	lpPhysCastHit cast = lpPhys_CastShape( w->phys, from, &center, 1, g->sole, down, filter, &rig );
 	w->stats.footCasts += 1;
 	limb->grounded = cast.hit;
 	limb->groundPiece = cast.hit ? cast.piece : -1;

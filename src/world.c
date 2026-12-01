@@ -1490,21 +1490,14 @@ static bool lpRayNearSegment( lpVec3 d, lpVec3 p, lpVec3 q, float radius, float*
 	return true;
 }
 
-// A ray that starts inside a shape ignores it
-static bool lpPastOrigin( int piece, float fraction, void* context )
-{
-	(void)piece;
-	(void)context;
-	return fraction != 0.0f;
-}
-
 lpRayHit lpWorld_CastRay( const lpWorld* w, lpPos origin, lpVec3 translation )
 {
 	lpRayHit hit = { 0 };
 	hit.piece = -1;
 	hit.body = -1;
 	hit.link = -1;
-	lpPhysCastHit result = lpPhys_CastRay( w->phys, origin, translation, lp_physQueryAll, lpPastOrigin, NULL );
+	lpPhysCastSkip past = { NULL, 0, -1, false, true, false }; // a ray that starts inside a shape ignores it
+	lpPhysCastHit result = lpPhys_CastRay( w->phys, origin, translation, lp_physQueryAll, &past );
 	float nearest = result.hit ? result.fraction : 2.0f; // a rope at the very end of the ray still counts
 	if ( result.hit )
 	{

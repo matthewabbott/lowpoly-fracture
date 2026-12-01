@@ -258,19 +258,6 @@ void lpSpawnLostWheels( lpWorld* w )
 	w->lostWheels.count = 0;
 }
 
-typedef struct lpWheelSkip
-{
-	const lpWorld* world;
-	int chassis; // its own body: the cast passes through it
-} lpWheelSkip;
-
-static bool lpWheelAccept( int piece, float fraction, void* context )
-{
-	(void)fraction;
-	const lpWheelSkip* skip = context;
-	return piece < 0 || skip->world->pieces.data[piece].body != skip->chassis;
-}
-
 // Where the tyre rolls, world (the chassis turned by q), steered
 static lpVec3 lpWheelHeading( const lpVehicle* v, const lpWheel* wh, lpQuat q )
 {
@@ -298,10 +285,10 @@ static void lpCastWheel( lpWorld* w, lpWheel* wh, int chassis, lpWorldTransform 
 		points[k] = lpAdd( lpMulSV( rim * c[k], heading ), lpMulSV( rim * s[k], down ) );
 	}
 	lpPhysFilter filter = { LP_CAT_VEHICLE, LP_CAT_STATIC | LP_CAT_FULL };
-	lpWheelSkip skip = { w, chassis };
+	lpPhysCastSkip skip = { &chassis, 1, -1, false, true, true }; // its own body: the cast passes through it
 	lpPos mount = lpTransformWorldPoint( xf, l->ends[0].frame.p );
 	lpVec3 sweep = lpMulSV( wh->def.maxLength, down );
-	lpPhysCastHit cast = lpPhys_CastShape( w->phys, mount, points, LP_WHEEL_RIM, halfWidth, sweep, filter, lpWheelAccept, &skip );
+	lpPhysCastHit cast = lpPhys_CastShape( w->phys, mount, points, LP_WHEEL_RIM, halfWidth, sweep, filter, &skip );
 	w->stats.wheelCasts += 1;
 
 	wh->grounded = cast.hit;
