@@ -215,6 +215,14 @@ typedef struct lpFractureJob
 	float lightVolume;
 	float mergeSlack; // and its merge slack and chip splits: the job runs without the world
 	int chipSplits;
+	// Finer fragments (lpWorldDef.finerFragments; off when cascadeBudget is 0): after the bonds each loose cell splits
+	// in two by an exact plane with probability cascadeQ while its edge (cube root of its volume) is over cascadeFloor
+	// grown by cascadeGrowth per break radius from the impact, nearest first, at most cascadeBudget splits a job; the
+	// ghost chips are not made then
+	float cascadeQ;
+	float cascadeFloor;
+	float cascadeGrowth;
+	int cascadeBudget;
 
 	int cellCount;
 	bool leftWhole; // out: the job stopped under load (above); the piece is to be marked as weakened
@@ -266,7 +274,7 @@ uint64_t lpFractureJob_Digest( const lpFractureJob* job );
 // ---- snapshots (read back by check/fcheck.h) ----
 
 // A recording's digests are of this version; only this version reads
-#define LP_JOB_SNAPSHOT_VERSION 7
+#define LP_JOB_SNAPSHOT_VERSION 8
 #define LP_JOB_SNAPSHOT_MAX 8192 // bytes a snapshot takes at most
 
 // Everything lpFracture_RunJob and the integration read of a job, little-endian with exact float bits, behind a magic

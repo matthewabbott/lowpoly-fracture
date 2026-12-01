@@ -155,6 +155,9 @@ typedef struct lpWorldDef
 	int maxScrapPieces;	 // landed render-only scrap pieces
 	float fragmentScale; // multiplies every material's fragment size
 	float debrisScale;	 // multiplies every material's tier volumes (larger = cheaper debris)
+	// Finer fragments (a prototype, off at 0): a fracture's loose cells of stone, concrete and glass split on into a
+	// stylized power law of sizes, finer near the impact; 1, 2, 4: that many times the small pieces (impact.c)
+	float finerFragments;
 	bool freezeRubble;	 // debris that Box3D puts to sleep becomes static rubble (costs nothing to simulate)
 	int maxFractureJobsPerStep; // pieces refractured per step; the rest wait for the next step (spike guard)
 	// Fracture under load: a step's first fullFractureJobsPerStep jobs break their pieces in full, shared out between
@@ -1077,6 +1080,8 @@ typedef struct lpStats
 	int ghostBodies;
 	int scrapBodies;
 	int demotionsThisStep;
+	int shedThisStep[5]; // of them by cap: full to light, light to ghost, balls and ghosts dropped, rubble to scrap, scrap sunk
+	int ballBodies;		 // moving balls (debris bodies, in debrisBodies)
 	int deferredJobs;
 	int ghostCasts;
 	int impactsThisStep;

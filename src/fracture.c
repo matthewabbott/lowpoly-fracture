@@ -940,6 +940,112 @@ int lpFracture_ChipGhost( const lpFractureJob* job, int cell, int cellCount, lpS
 						stats != NULL ? stats : &ignored );
 }
 
+// A cell's hull by its class (a loose ball needs none), counted as the job's own are
+static void lpCascadeHull( lpFractureJob* job, int i )
+{
+	uint8_t cls = job->cellClass[i];
+	lpHullPath path = lp_hullPathNone;
+	bool welded = false;
+	bool needsHull = cls == lp_cellLight || cls == lp_cellFull;
+	job->hulls[i] = needsHull ? lpShape_CreateHull( job->cells[i], &path, &welded ) : NULL;
+	job->hullPaths[i] = (uint8_t)path;
+	job->hullWelded[i] = welded;
+	job->stats.hullsBuilt += job->hulls[i] != NULL ? 1 : 0;
+	job->stats.hullsFaces += path == lp_hullPathFaces ? 1 : 0;
+	job->stats.hullsReduced += path == lp_hullPathReduced ? 1 : 0;
+}
+
+// Finer fragments (lpFractureJob.cascadeBudget): in passes, each loose cell over its floor splits in two by one exact
+// plane near its centroid (lpXChipCell) with probability cascadeQ, nearest the impact first; a cell that does not split
+// stops. The halves take their classes by volume and their hulls; nothing here is bonded. A count, so the same on every
+// machine; the draws are the job's seed's own stream.
+static bool lpCascadeCells( lpFractureJob* job )
+{
+	if ( job->cascadeBudget <= 0 || job->input.cutCount > 0 || job->input.snap )
+	{
+		return false;
+	}
+	lpRandom rng;
+	lpRandom_Seed( &rng, job->input.seed, 0xCA5CADEull );
+	bool oriented = job->input.pattern == lp_breakGrain || job->input.pattern == lp_breakRadial;
+	bool done[LP_MAX_SITES] = { 0 };
+	int order[LP_MAX_SITES];
+	float key[LP_MAX_SITES];
+	float radius = lpMaxFloat( job->input.radius, 1e-3f );
+	int splits = 0;
+	bool split = true;
+	while ( split && splits < job->cascadeBudget && job->cellCount < LP_MAX_SITES )
+	{
+		split = false;
+		// this pass's candidates, nearest the impact first (index on ties)
+		int n = 0;
+		for ( int i = 0; i < job->cellCount; ++i )
+		{
+			uint8_t cls = job->cellClass[i];
+			if ( done[i] || cls == lp_cellKeep || cls == lp_cellPuff )
+			{
+				continue;
+			}
+			float d = lpDistance( job->cells[i]->centroid, job->localImpact );
+			int k = n++;
+			while ( k > 0 && key[k - 1] > d )
+			{
+				order[k] = order[k - 1];
+				key[k] = key[k - 1];
+				k -= 1;
+			}
+			order[k] = i;
+			key[k] = d;
+		}
+		for ( int k = 0; k < n && splits < job->cascadeBudget && job->cellCount < LP_MAX_SITES; ++k )
+		{
+			int i = order[k];
+			float stop = job->cascadeFloor * ( 1.0f + job->cascadeGrowth * key[k] / radius );
+			float edge = lpCbrt( job->cells[i]->volume );
+			float u = lpRandom_Float( &rng );
+			// halves under the floor, or the draw says stop: the cell is done
+			if ( edge < 1.26f * stop || u >= job->cascadeQ )
+			{
+				done[i] = true;
+				continue;
+			}
+			float least = 0.2f * stop * stop * stop;
+			lpShape* halves[2];
+			int count = lpXChipCell( job->cells[i], 1, oriented ? job->input.axis : lpVec3_zero, job->grain,
+									 job->input.interiorMaterial, least, &rng, halves, 2, &job->stats );
+			if ( count != 2 )
+			{
+				for ( int h = 0; h < count; ++h )
+				{
+					lpShape_Destroy( halves[h] );
+				}
+				done[i] = true;
+				continue;
+			}
+			int c = job->cellCount++;
+			lpShape_Destroy( job->cells[i] );
+			if ( job->hulls[i] != NULL )
+			{
+				lpPhys_DestroyHull( job->hulls[i] );
+			}
+			job->cells[i] = halves[0];
+			job->cells[c] = halves[1];
+			job->cellSites[c] = LP_SITE_NONE;
+			done[c] = false;
+			for ( int h = 0; h < 2; ++h )
+			{
+				int j = h == 0 ? i : c;
+				job->cellClass[j] = lpLooseClass( job->cells[j]->volume, job->particleVolume, job->ghostVolume, job->lightVolume );
+				lpCascadeHull( job, j );
+			}
+			job->stats.chipsMade += 1;
+			splits += 1;
+			split = true;
+		}
+	}
+	return true;
+}
+
 // The output cells' sizes, for the bench's histograms
 static void lpJobOutputStats( lpFractureJob* job )
 {
@@ -1124,8 +1230,9 @@ void lpFracture_RunJobIn( lpFractureJob* job, lpFractureWork* work )
 
 	// Ghost ejecta break into a few real chips: a dirtier spray for a few plane clips. After the bonds, which only
 	// keepers use, so the chips need none. Wood splits along the grain, glass across the pane.
+	bool cascaded = lpCascadeCells( job );
 	int original = job->cellCount;
-	for ( int i = 0; i < original && job->chipSplits > 0; ++i )
+	for ( int i = 0; i < original && job->chipSplits > 0 && cascaded == false; ++i )
 	{
 		if ( job->cellClass[i] != lp_cellGhost )
 		{
@@ -1334,6 +1441,10 @@ const lpSnapField lp_snapFields[] = {
 	{ (int)offsetof( lpFractureJob, input.gridImpact ), lp_snapVec3, 0, LP_SNAP_FAR },
 	{ (int)offsetof( lpFractureJob, input.outerRadius ), lp_snapF32, 0, LP_SNAP_FAR },
 	{ (int)offsetof( lpFractureJob, input.planSeed ), lp_snapU64, 0, 0 },
+	{ (int)offsetof( lpFractureJob, cascadeQ ), lp_snapF32, 0, 1 },
+	{ (int)offsetof( lpFractureJob, cascadeFloor ), lp_snapF32, 0, LP_SNAP_FAR },
+	{ (int)offsetof( lpFractureJob, cascadeGrowth ), lp_snapF32, 0, 1e3 },
+	{ (int)offsetof( lpFractureJob, cascadeBudget ), lp_snapInt, 0, LP_MAX_SITES },
 };
 const int lp_snapFieldCount = (int)( sizeof( lp_snapFields ) / sizeof( lp_snapFields[0] ) );
 

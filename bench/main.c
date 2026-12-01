@@ -18,6 +18,7 @@
 #include "debris.h"
 #include "dump.h"
 #include "fractures.h"
+#include "fragcensus.h"
 #include "growth.h"
 #include "pair.h"
 #include "scenes.h"
@@ -135,11 +136,16 @@ static bool s_rainOver;		 // --rain-over x,z: the rain over the scene, about (x,
 static float s_rainX, s_rainZ;
 static int s_caps[5] = { -1, -1, -1, -1, -1 };
 static bool s_checkWelds;
+// --frag-census path: every fracture job's cells (fragcensus.h), from the first worker count's run
+static const char* s_fragCensus;
+// --finer s: lpWorldDef.finerFragments (the finer-fragments prototype; 0, off, by default)
+static float s_finer;
 
 static Result RunOnce( int scene, int workers, int ticks, int period, float fragmentScale, int maxDebris )
 {
 	lpWorldDef ld = lpDefaultWorldDef();
 	ld.fragmentScale = fragmentScale;
+	ld.finerFragments = s_finer;
 	ld.maxFullDebris = maxDebris;
 	ld.workerCount = workers;
 	ld.fullFractureJobsPerStep = s_fullJobs >= 0 ? s_fullJobs : ld.fullFractureJobsPerStep;
@@ -209,6 +215,7 @@ static Result RunOnce( int scene, int workers, int ticks, int period, float frag
 	{
 		r.pieces += lpWorld_GetPieceInfo( world, i ).body >= 0 ? 1 : 0;
 	}
+	lpFragCensus* fragCensus = s_fragCensus != NULL && s_dumped == false ? lpFragCensus_Begin( s_fragCensus, world ) : NULL;
 	const char* recordPath = s_dumped ? NULL : s_recordFractures; // the first worker count's run, as --dump
 	if ( s_checkFractures || recordPath != NULL )
 	{
@@ -354,6 +361,7 @@ static Result RunOnce( int scene, int workers, int ticks, int period, float frag
 	}
 	s_dumped = true;
 	lpDebrisLog_End( debrisLog );
+	lpFragCensus_End( fragCensus, world );
 	lpPredictLog_End( predictLog );
 	for ( int i = 0; i < lpWorld_GetPieceCapacity( world ); ++i )
 	{
@@ -617,6 +625,16 @@ int main( int argc, char** argv )
 		else if ( strcmp( a, "--debris-log" ) == 0 || strcmp( a, "--predict" ) == 0 )
 		{
 			*( a[2] == 'd' ? &s_debrisLog : &s_predictLog ) = v;
+			++i;
+		}
+		else if ( strcmp( a, "--finer" ) == 0 )
+		{
+			s_finer = (float)atof( v );
+			++i;
+		}
+		else if ( strcmp( a, "--frag-census" ) == 0 )
+		{
+			s_fragCensus = v;
 			++i;
 		}
 		else if ( strcmp( a, "--hexapod" ) == 0 )

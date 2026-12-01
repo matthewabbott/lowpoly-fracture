@@ -1277,7 +1277,9 @@ void lpFractureJob_Validate( const lpFractureJob* job, lpFractureCheck* check )
 	// The job again without its chips, from its own snapshot: the cells after the merge and before the chips
 	lpFractureJob* plain = NULL;
 	const lpFractureJob* merged = job;
-	if ( job->chipSplits > 0 )
+	// finer fragments (fracture.c, lpCascadeCells) split the loose cells in place of the chips
+	bool cascade = job->cascadeBudget > 0 && job->input.cutCount == 0 && job->input.snap == false;
+	if ( job->chipSplits > 0 || cascade )
 	{
 		uint8_t* bytes = lpAlloc( LP_JOB_SNAPSHOT_MAX );
 		plain = lpFractureJob_Create();
@@ -1287,8 +1289,10 @@ void lpFractureJob_Validate( const lpFractureJob* job, lpFractureCheck* check )
 		if ( read )
 		{
 			plain->chipSplits = 0;
+			plain->cascadeBudget = 0;
 			lpFracture_RunJob( plain );
 			plain->chipSplits = job->chipSplits;
+			plain->cascadeBudget = job->cascadeBudget;
 			merged = plain;
 		}
 		else
@@ -1312,8 +1316,40 @@ void lpFractureJob_Validate( const lpFractureJob* job, lpFractureCheck* check )
 	lpFractureCheck_Containment( check, keepers, keeperCount, merged->cells, merged->cellCount );
 	lpFree( keepers );
 
+	// f, finer fragments: the job without them keeps its keepers, in place; its loose cells' exact volume is the job's,
+	// which do not overlap (the cascade's halves are exact clips)
+	if ( plain != NULL && cascade )
+	{
+		lpXPoly* room = lpAlloc( sizeof( lpXPoly ) );
+		lpShape** loose = lpAlloc( sizeof( lpShape* ) * LP_MAX_SITES );
+		double before = 0.0, after = 0.0;
+		bool same = plain->cellCount <= job->cellCount;
+		for ( int i = 0; i < plain->cellCount && same; ++i )
+		{
+			bool kept = plain->cellClass[i] == lp_cellKeep;
+			same = kept == false || job->cells[i]->digest == plain->cells[i]->digest;
+			before += kept ? 0.0 : lpXVolume( plain->cells[i], room );
+		}
+		int looseCount = 0;
+		for ( int i = 0; i < job->cellCount; ++i )
+		{
+			if ( job->cellClass[i] != lp_cellKeep )
+			{
+				after += lpXVolume( job->cells[i], room );
+				loose[looseCount++] = job->cells[i];
+			}
+		}
+		lpFree( room );
+		double error = before > 0.0 ? fabs( after - before ) / before : ( after > 0.0 ? 1.0 : 0.0 );
+		check->chipMismatches += same ? 0 : 1;
+		check->chipViolations += error > LP_CHECK_TILING ? 1 : 0;
+		check->chipMaxTilingError = lpMaxD( check->chipMaxTilingError, error );
+		lpFractureCheck_Overlap( check, loose, looseCount );
+		lpFree( loose );
+		check->chipSets += 1;
+	}
 	// f: the chips made again tile their ghost cell, and with the cells left whole they are the job's own, in its order
-	if ( plain != NULL )
+	else if ( plain != NULL )
 	{
 		int cellCount = plain->cellCount;
 		for ( int i = 0; i < plain->cellCount; ++i )

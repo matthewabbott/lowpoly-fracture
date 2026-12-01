@@ -198,6 +198,7 @@ void lpWorld_Step( lpWorld* w, float timeStep, int subStepCount )
 	w->stats.leakingPools = 0;
 	w->stressWork = 0;
 	w->stats.demotionsThisStep = 0;
+	memset( w->stats.shedThisStep, 0, sizeof( w->stats.shedThisStep ) );
 	w->stats.ghostCasts = 0;
 	w->particles.count = 0;
 	w->jobsThisStep = 0;
@@ -309,6 +310,7 @@ void lpWorld_Step( lpWorld* w, float timeStep, int subStepCount )
 	w->stats.lightDebris = 0;
 	w->stats.ghostBodies = 0;
 	w->stats.scrapBodies = 0;
+	w->stats.ballBodies = 0;
 	w->stats.clusteredPieces = 0;
 	w->stats.provisionalStructures = 0;
 	w->stats.auditBacklog = w->audits.count;
@@ -340,6 +342,7 @@ void lpWorld_Step( lpWorld* w, float timeStep, int subStepCount )
 		lpBody* b = w->bodies.data + i;
 		pieceCount += b->pieces.count;
 		w->stats.debrisBodies += 1;
+		w->stats.ballBodies += b->ball ? 1 : 0;
 		w->stats.fullDebris += b->tier == lp_tierFull ? 1 : 0;
 		w->stats.lightDebris += b->tier == lp_tierLight ? 1 : 0;
 		w->stats.awakeDebris += lpPhys_IsAwake( w->phys, b->id ) ? 1 : 0;

@@ -1361,6 +1361,7 @@ void lpEnforceBudgets( lpWorld* w )
 			{
 				lpConvertToLight( w, lpRanked( &ranking, i ) );
 				w->stats.demotionsThisStep += 1;
+				w->stats.shedThisStep[0] += 1;
 				light += 1;
 				done += 1;
 			}
@@ -1375,6 +1376,7 @@ void lpEnforceBudgets( lpWorld* w )
 			{
 				lpConvertToGhost( w, lpRanked( &ranking, i ) );
 				w->stats.demotionsThisStep += 1;
+				w->stats.shedThisStep[1] += 1;
 				ghosts += 1;
 				done += 1;
 			}
@@ -1390,6 +1392,7 @@ void lpEnforceBudgets( lpWorld* w )
 			{
 				lpDestroyBody( w, lpRanked( &ranking, i ), true );
 				w->stats.demotionsThisStep += 1;
+				w->stats.shedThisStep[2] += 1;
 				done += 1;
 			}
 		}
@@ -1408,6 +1411,7 @@ void lpEnforceBudgets( lpWorld* w )
 			scrapPieces += pieces; // counted now, so the scrap cap below holds in this same step
 			lpConvertToScrap( w, lpRanked( &ranking, i ) );
 			w->stats.demotionsThisStep += 1;
+			w->stats.shedThisStep[3] += 1;
 			done += 1;
 		}
 	}
@@ -1419,6 +1423,7 @@ void lpEnforceBudgets( lpWorld* w )
 			if ( b->alive && lpIsStandingScrap( b ) )
 			{
 				scrapPieces -= b->pieces.count;
+				w->stats.shedThisStep[4] += 1;
 				b->sinkTicks = 20;
 				lpFileBody( w, lpRanked( &ranking, i ) );
 				lpHashMark( w, lpRanked( &ranking, i ) );

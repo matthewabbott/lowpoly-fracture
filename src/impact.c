@@ -44,6 +44,35 @@ static float lpBreakRadius( const lpWorld* w, const lpMaterialDef* m, const lpIm
 	return lpMaxFloat( impact->radius * xb, 1.5f * fragment );
 }
 
+// Finer fragments (lpWorldDef.finerFragments, a prototype): a stylized truncated power law of loose sizes per material.
+// A cell splitting in two with probability q at each size gives N(>L) ~ L^-D with D = 3 log2(2q) (a binary Turcotte
+// cascade: D 2.2 for rock, between his 2.0 and 2.6; a pane's cells split across it, so its law is in area,
+// tau = 1 + log2(2q), 1.6 as Kadono's plates). The floor (cube-root edge at the impact, m) grows by `growth` per break
+// radius out: fine near, coarse far. Setting s multiplies the splits a job may make by s and lowers the floor by sqrt(s).
+typedef struct lpFinerLaw
+{
+	float q, floor, growth;
+	int budget;
+} lpFinerLaw;
+
+static const lpFinerLaw lp_finerLaws[lp_materialCount] = {
+	[lp_stone] = { 0.831f, 0.03f, 3.0f, 32 },
+	[lp_concrete] = { 0.831f, 0.03f, 3.0f, 32 },
+	[lp_glass] = { 0.758f, 0.012f, 2.0f, 32 },
+};
+
+static void lpSetFinerLaw( const lpWorld* w, lpFractureJob* job, int material )
+{
+	float s = w->def.finerFragments;
+	const lpFinerLaw* law = lp_finerLaws + material;
+	bool on = s > 0.0f && law->budget > 0;
+	job->cascadeQ = on ? law->q : 0.0f;
+	job->cascadeFloor = on ? law->floor * w->def.fragmentScale / sqrtf( s ) : 0.0f;
+	job->cascadeGrowth = on ? law->growth : 0.0f;
+	int budget = on ? lpFloatToInt( (float)law->budget * s ) : 0;
+	job->cascadeBudget = budget > LP_MAX_SITES ? LP_MAX_SITES : budget;
+}
+
 void lpPrepareFractureJob( lpWorld* w, lpFractureJob* job, int pieceIndex, lpVec3 localImpact, const lpImpactDef* impact,
 						   bool snap, bool underLoad )
 {
@@ -64,6 +93,7 @@ void lpPrepareFractureJob( lpWorld* w, lpFractureJob* job, int pieceIndex, lpVec
 	job->lightVolume = lpLightVolume( w, piece->material );
 	job->mergeSlack = lpMaterial( w, piece->material )->mergeSlack;
 	job->chipSplits = lpMaterial( w, piece->material )->chipSplits;
+	lpSetFinerLaw( w, job, piece->material );
 	job->cellCount = 0;
 	job->bondCount = 0;
 	memset( &job->stats, 0, sizeof( job->stats ) );
