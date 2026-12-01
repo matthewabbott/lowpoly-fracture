@@ -45,8 +45,9 @@ machines in lockstep can check each other every tick and name what differs.
   overflow is deferred to the next step, nearest first.
 - Fracture under load (`lpWorldDef.fullFractureJobsPerStep`, 16): a step's first jobs break their pieces in full,
   shared between the step's impacts by distance rank. Past them a blast leaves whole the pieces it would throw nothing
-  out of (in full they crack into plates that stay) and marks them (`lpPieceInfo.weakened`, hashed); what it throws
-  out is the same to the bit. The rung is a count, fixed job by job before any job runs, the same on every machine.
+  out of (in full they crack into plates that stay) and marks them (`lpPieceInfo.weakened`, hashed), crumbs kept too
+  (in full the crumbs fall); what it throws out is the same to the bit. The rung is a count, fixed job by job before
+  any job runs, the same on every machine.
 
 ## Geometry (`geom.c`, `xpoly.c`, `xpattern.c`, `xvoronoi.c`, `xmerge.c`, `fracture.c`, `poly.c`)
 

@@ -33,6 +33,12 @@ What a change cost, before and after. The current numbers are not here: they are
   2.6 ms a frame.
 - **`laptop`**: the old i7-10870H with MSVC, the dev box until 2026-11-27; its file is the last record of it.
 
+## 2026-11-30 crumbs under load (F21): options timed, none taken
+
+On spark2, siege at 1 worker, worst tick 20.7 ms today: B (decide after the merge, exact) 23.8, A′ and B′ (also no
+out-of-reach shortcut) 27.6 and 30.1; pieces left whole 648 today, 494 / 75 / 322. Not taken: keeping a cracked block
+whole, crumbs and all, is a load-shedding shortcut the owner approves. If the crumbs are ever wanted, B is the exact one.
+
 ## 2026-11-30 grain sites drawn on a frame fitted to the piece (fourteen hashes change)
 
 Grained pieces at an angle (a grain across a slab, the town's rafters, lumber's turned planks) now draw the sites one
