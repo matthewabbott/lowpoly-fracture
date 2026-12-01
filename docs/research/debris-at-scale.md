@@ -211,4 +211,4 @@ The owner's answers (2026-12-01):
 3. Finer fracture, yes: many more pieces of varied sizes, small ones above all (roadmap, "Fragment sizes").
 4. All of the physics on the GPU, the GPU the default, balls and hulls in one solver. If that costs too much, a trick
    first: only the balls predicted to reach a larger body join its solve, never ball against ball.
-5. Open: a logoff needs the owner at the machine to undo, so it waits for him.
+5. Yes (later the same day): one test may log the floor machine off.

@@ -280,6 +280,20 @@ And from debris at scale ([research/debris-at-scale.md](research/debris-at-scale
 - units step at their own rates with count-capped catch-up, and a held unit keeps its velocities (Box3D's wake zeroes
   them): the out-of-sight pause of §18 lives here, not on Box3D.
 
+And from the moon (milestone 13's test in spirit; all three of its panel asked for the first two):
+- no host pass over every body a tick: rubble is compact and keyed, on shared immutable exact shapes, with no full
+  piece record a small body, and the CPU works per event and per list of the changed and the woken;
+- the state hash as order-free integer sums per body, reduced where the bodies live, the same function on the twin,
+  sleep and class state in it, and a dump by key;
+- balls in the one solver: colour-free ball rows, one canonical contact a pair across classes, a ball's swept
+  promotion into a hull's solve and its wake inside the substep;
+- substeps and the colour cap as tick inputs from counted load; capacity counted, and run out deterministically and
+  visibly (a cap on contacts per body, high-water marks per phase, range proofs at 2^20);
+- settling measured before milestone 13: sleep, wake, friction and rolling resistance as rules in the step, a
+  return-to-rest test, no forced sleep;
+- the rung before the GPU: `moon` at 2^14 on the twin and in CI by this milestone's end (2^20 on the twin under about
+  1 s a tick on 8 workers is a target, not a gate).
+
 Exit: the catalogue passes with tolerances on the integer core; the twin at 1 worker within 2.5 times Box3D (1.5 with
 AVX2); identical hashes across the CI matrix.
 
@@ -306,9 +320,34 @@ From debris at scale ([research/debris-at-scale.md](research/debris-at-scale.md)
 - the sphere tier's kernel comes first: 300k two-way spheres under 16.7 ms on the 780 Ti (the toy: 12.0 ms).
 
 Exit: 5,000 awake bodies under 16.7 ms on the floor machine; 20,000 under 8 ms of GPU time on the 3060; hashes
-identical after a driver update. And in spirit (the owner, 2026-12-01), a test that feels frankly unrealistic, such
-as the moon (a million bodies started asleep and all set moving, or a tenth of that), chosen by a panel of agents told
-to be outrageously ambitious: missing it does not fail the milestone, not attempting it does.
+identical after a driver update. And in spirit (the owner, 2026-12-01: a test that feels frankly unrealistic; missing
+it does not fail the milestone, not attempting it does), the moon as a panel of three agents told to be outrageously
+ambitious set it (2026-12-01; their two rounds in the graveyard, research/2026-12-01-m13-exit):
+- **The scene** (rung `moon`, 3,600 ticks): the town block under a bank of N sleeping bodies (90% balls of 5-10 cm,
+  10% hulls, instanced from a few thousand exact cells) behind a bonded wall. At tick 60 charges breach the wall over
+  12 m and the bank drains through the choke into the streets; one player drives across the flood, one walks the
+  hexapod in and grabs; a paddle only chips can reach hangs in the outflow; at tick 600 buried charges go off. Nothing
+  but the engine's own blasts and contacts moves a loose piece.
+- **It passes** when every body has moved its own radius and gone over 0.25 m/s; a share of N is over 0.25 m/s at
+  once for 30 ticks (N/2 at the top tier, N/3 below); the paddle swings 15 degrees or more, and under 2 in a control
+  run with the chips' impulses off (balls that push back, not decoration); the car leaves upright on four wheels and
+  the grab completes; no body outruns the fastest one a blast threw by 10 m/s; 99% are asleep or frozen by the end,
+  none forced, with the tick back under 16.7 ms; the hash matches every tick across the session's GPUs, against the
+  twin and after a driver update; a capacity that runs out is counted and fails the scale (nothing culled or
+  replaced).
+- **The score:** confirmed ticks a second over the slowest 60-tick window from the breach to the end, unpaced and
+  headless, from command intake to the tick's hash fence with the host's work in it; the worst of three runs, the
+  run's mean beside it. Slowed, never stuttering: no tick over 1.5 times the mean of the 30 before it, no submission
+  over 8 ms on the floor. A paced four-peer replay reports the feel (the p99 display gap, the worst stall).
+- **Tiers** (ticks a second on the 780 Ti / the 3060): outrageous, 2^20 bodies at 30 / 60 (a mean of 48 on the
+  780 Ti), 5% of N more born by fracture during the run, in one session of the 780 Ti, a 3060, a Pascal card and an
+  AMD card (a card nobody has is recorded unverified); the bet, 2^20 at 15 / 45; serious, 2^17 at 20 / 60, the
+  780 Ti with one other vendor's GPU. The attempt: the serious tier on the 780 Ti, climbed to the first line missed,
+  published with its bottleneck, one measured intervention and the rerun.
+- **What should break first** (estimates on the kepler lab's measurements): settling (the toy kept 4% of its spheres
+  moving after 120 ticks, the test allows 1%); then hull contacts in the choke (at 2^20 with a third awake, about
+  52-54 ms for hulls that are a tenth of the bodies, against 33 ms for the whole tick); at 2^20 the host's per-body
+  passes, about 50 ms at 50 ns a body (unmeasured: an all-asleep tick, timed, separates it).
 
 ## 14. The snapshot
 
@@ -429,15 +468,15 @@ Candidates logged so far:
   active zones then costs less than every zone at full rate.
 - **Determinism:** activity is derived from shared simulation state (player and car positions), never a camera read.
 - **Views as input** (a bench lab, 2026-12-01; the study and its numbers in the graveyard,
-  research/2026-12-01-observers): each player's view sampled every 6 ticks, quantised (1/16 m, 1/4096 turn) and stamped like a control is
-  deterministic (one hash at 1 and 4 workers, 15 configurations; with no views everything counts as seen). Its lag
-  (4-9 ticks) sets the margin: a cone wider than the screen by turn speed × (delay + 6) ticks, 60° at 360°/s. Uses:
-  the debris caps demote hidden, then off-screen, then cluttered first (town: 59% of awake debris behind houses;
-  a demolition watched head-on: 81-87% clutter); pausing unseen loose debris did not pay on Box3D (siege -22% at 1
-  worker, town and the overpass worse: watched debris joins the collapse's unit, paused debris never settles, 1,604
+  research/2026-12-01-observers): each player's view sampled every 6 ticks, quantised (1/16 m, 1/4096 turn) and stamped
+  like a control is deterministic (one hash at 1 and 4 workers, 15 configurations; with no views everything counts as
+  seen). Its lag (4-9 ticks) sets the margin: a cone wider than the screen by turn speed × (delay + 6) ticks, 60° at
+  360°/s. Uses: the debris caps demote hidden, then off-screen, then cluttered first (town: 59% of awake debris behind
+  houses; a demolition watched head-on: 81-87% clutter); pausing unseen loose debris did not pay on Box3D (siege -22% at
+  1 worker, town and the overpass worse: watched debris joins the collapse's unit, paused debris never settles, 1,604
   bodies resume in one pass) and waits for milestone 12's per-unit rates. Proposed defaults, the owner's to change: a
-  hearing radius counts as seeing; unseen falling debris may be settled where it would land; at most 0.1 s frozen at
-  a fast turn's edge; only loose debris pauses, never structures, charges, vehicles or rigs. Determinism rule 7 changes
+  hearing radius counts as seeing; unseen falling debris may be settled where it would land; at most 0.1 s frozen at a
+  fast turn's edge; only loose debris pauses, never structures, charges, vehicles or rigs. Determinism rule 7 changes
   only when views land. Render culling is per machine and owes nothing to this (the sandbox draws every page today).
 - **Streaming:** add bodies in batches. Rendering LOD is a separate track.
 
