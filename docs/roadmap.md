@@ -631,9 +631,9 @@ way found: a cascade after the job, each loose cell split in two by one exact pl
 split, down to a floor that grows with distance from the impact, a count of splits per job: stone τ 3.35 → 1.91 at
 1x (1.76 at 4x), 0 violations, the same at 1 and 4 workers. It costs physics, not fracture: town +0.13 ms, siege
 5.3 → 7.9 ms average and its worst step doubled (11.9 → 24.3 ms; spark2, 4 workers); from 2x the caps delete what it
-makes. Next: 1x for stone, concrete and glass, on by default once debris-ship's balls and the floor fixes land, with
-a count of splits per step (scaled by the awake bodies) so the worst step stays near the base, measured on the floor
-machine; 2x waits for milestone 12; plaster and wood after.
+makes. 1x is on by default for stone, concrete and glass (f0cb34a), with a count of splits per step that falls as
+the moving debris grows (`finerSplitsPerStep`); its floor timings are in perf-log.md. Next: 2x waits for milestone
+12; plaster and wood after.
 
 ### Adaptive locomotion: generated and learned gaits for damaged bodies
 

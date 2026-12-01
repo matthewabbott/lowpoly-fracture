@@ -135,6 +135,17 @@ render). spark2, 823f2d7 + the switches (e6236ac) against each fix, step avg / p
   box) gave identical screenshots and cut a 20,000-rock town seen from the side from 2.31M to 0.87M vertices drawn, the
   default views about none, for 0.19 ms more CPU. Revisit on a real GPU (the laptop, mid-December).
 
+## 2026-12-01 finer fragments at 1x, on by default, and balls born at their inscribed radius (hashes change)
+
+9b2a50d (floor-fix) to aafbd68 (balls at their inscribed radius, 0x) to a069b0a (finer fragments 1x on), best of 3,
+avg / p95 / max ms. spark2, 4 workers: town 2.00 / 3.5 / 5.6, 1.91 / 3.6 / 6.1, 2.01 / 3.6 / 5.8; siege 5.15 / 8.1 /
+11.3, 5.04 / 8.4 / 12.6, 6.01 / 9.6 / 15.3. spark2, 1 worker: town 2.85 / 5.0 / 8.5, 2.77 / 5.4 / 8.1, 3.01 / 5.3 /
+8.0; siege 7.73 / 12.5 / 17.8, 7.77 / 12.9 / 18.1, 9.49 / 14.4 / 22.0. potato-pc, 4 workers (9b2a50d to a069b0a):
+town 3.10 / 5.58 / 7.99 to 3.25 / 5.75 / 8.65 (p95 +3%), siege 9.11 / 14.61 / 21.13 to 10.63 / 16.64 / 27.96 (+14%).
+Pieces at the end: siege 6517 to 8944, town 7618 to 8881. The split cap (`finerSplitsPerStep` 64, fewer past 500
+moving debris bodies) binds on nearly every siege blast step; without it siege's worst step at 4 workers doubled.
+The worst tick still grows: potato-pc siege's max 21.1 to 28.0 ms, the step time dilation and milestone 12 must answer.
+
 ## 2026-11-30 the fallen deck comes to rest: still bodies freeze, rubble on links (every hash changes)
 
 spark2 ladder, b15f0b4 / 0506978, best of 3, avg ms at 1 / 4 workers: overpass 2.63 / 2.45, 1.96 / 1.57 (physics
