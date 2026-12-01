@@ -138,8 +138,8 @@ static int s_caps[5] = { -1, -1, -1, -1, -1 };
 static bool s_checkWelds;
 // --frag-census path: every fracture job's cells (fragcensus.h), from the first worker count's run
 static const char* s_fragCensus;
-// --finer s: lpWorldDef.finerFragments (the finer-fragments prototype; 0, off, by default)
-static float s_finer;
+// --finer s: lpWorldDef.finerFragments (-1: the default, 1; 0 off)
+static float s_finer = -1.0f;
 // --split-cap n: lpWorldDef.finerSplitsPerStep (-1: the default)
 static int s_splitCap = -1;
 
@@ -147,7 +147,7 @@ static Result RunOnce( int scene, int workers, int ticks, int period, float frag
 {
 	lpWorldDef ld = lpDefaultWorldDef();
 	ld.fragmentScale = fragmentScale;
-	ld.finerFragments = s_finer;
+	ld.finerFragments = s_finer >= 0.0f ? s_finer : ld.finerFragments;
 	ld.finerSplitsPerStep = s_splitCap >= 0 ? s_splitCap : ld.finerSplitsPerStep;
 	ld.maxFullDebris = maxDebris;
 	ld.workerCount = workers;

@@ -234,6 +234,7 @@ lpWorldDef lpDefaultWorldDef( void )
 	def.strainRate = 1.0f;
 	def.maxLinks = 4096;
 	def.maxFractureJobsPerStep = 48;
+	def.finerFragments = 1.0f;
 	def.finerSplitsPerStep = 64;
 	def.fullFractureJobsPerStep = 16;
 	def.maxFreezesPerStep = 256;

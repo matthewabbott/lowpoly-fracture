@@ -155,8 +155,8 @@ typedef struct lpWorldDef
 	int maxScrapPieces;	 // landed render-only scrap pieces
 	float fragmentScale; // multiplies every material's fragment size
 	float debrisScale;	 // multiplies every material's tier volumes (larger = cheaper debris)
-	// Finer fragments (a prototype, off at 0): a fracture's loose cells of stone, concrete and glass split on into a
-	// stylized power law of sizes, finer near the impact; 1, 2, 4: that many times the small pieces (impact.c)
+	// Finer fragments (1 by default; 0 off): a fracture's loose cells of stone, concrete and glass split on into a
+	// stylized power law of sizes, finer near the impact; 2, 4: that many times the small pieces (impact.c)
 	float finerFragments;
 	// Its splits per step at most (64; a count, times finerFragments), fewer in proportion past 500 moving debris
 	// bodies; a job past them breaks as it would with finerFragments 0. A spike guard, like the jobs'

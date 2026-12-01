@@ -44,7 +44,7 @@ static float lpBreakRadius( const lpWorld* w, const lpMaterialDef* m, const lpIm
 	return lpMaxFloat( impact->radius * xb, 1.5f * fragment );
 }
 
-// Finer fragments (lpWorldDef.finerFragments, a prototype): a stylized truncated power law of loose sizes per material.
+// Finer fragments (lpWorldDef.finerFragments, 1 by default): a stylized truncated power law of loose sizes per material.
 // A cell splitting in two with probability q at each size gives N(>L) ~ L^-D with D = 3 log2(2q) (a binary Turcotte
 // cascade: D 2.2 for rock, between his 2.0 and 2.6; a pane's cells split across it, so its law is in area,
 // tau = 1 + log2(2q), 1.6 as Kadono's plates). The floor (cube-root edge at the impact, m) grows by `growth` per break

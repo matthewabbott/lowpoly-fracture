@@ -86,7 +86,7 @@ struct Options
 	std::string hashLog;
 	int bombard = 0;
 	float fragmentScale = 1.0f;
-	float finer = 0.0f; // --finer s: lpWorldDef.finerFragments (the prototype; off)
+	float finer = -1.0f; // --finer s: lpWorldDef.finerFragments (-1: the default, 1)
 	int fullJobs = -1; // --full-jobs N: lpWorldDef.fullFractureJobsPerStep (-1: the default)
 	int maxDebris = 400;
 	int rest = 0; // --rest N: N rocks laid at rest over the scene, static (the render cost of resting pieces: floor-caps.md)
@@ -357,7 +357,7 @@ void LoadScene( int scene )
 	DestroyWorld();
 	lpWorldDef ld = lpDefaultWorldDef();
 	ld.fragmentScale = app.opt.fragmentScale;
-	ld.finerFragments = app.opt.finer;
+	ld.finerFragments = app.opt.finer >= 0.0f ? app.opt.finer : ld.finerFragments;
 	ld.fullFractureJobsPerStep = app.opt.fullJobs >= 0 ? app.opt.fullJobs : ld.fullFractureJobsPerStep;
 	ld.maxFullDebris = app.opt.maxDebris;
 	ld.workerCount = app.opt.workers;
