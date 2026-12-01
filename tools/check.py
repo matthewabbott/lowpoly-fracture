@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The check: one command for the inner loop and for the gate before a commit (Linux; stdlib only).
 
-  python3 tools/check.py                       # fast, about 12 s: gcc-release's tests and its thirteen rungs
+  python3 tools/check.py                       # fast, about 12 s: gcc-release's tests and its fourteen rungs
   python3 tools/check.py --full                # the gate before a commit, about 45 s
   python3 tools/check.py --full --commit REV   # REV in the kept worktree build/check/wt: the main tree stays editable
   python3 tools/check.py --full --potato       # and tools/remote.py test potato-pc at the same commit, alongside
@@ -10,12 +10,12 @@
                                                # town (built binaries; --rungs, --growth CASES, --out DIR, --preset)
   python3 tools/check.py --fractures --all --strict          # 11a's exit check: every rung, S5's script, --growth
 
-fast: gcc-release built; every test ctest knows run as jobs of the pool; the ladder's thirteen rungs (tools/bench.py) at
-workers 1 and 8 with --check-fractures --strict (the fracture check), and their 26 state and solver hashes
+fast: gcc-release built; every test ctest knows run as jobs of the pool; the ladder's fourteen rungs (tools/bench.py) at
+workers 1 and 8 with --check-fractures --strict (the fracture check), and their 28 state and solver hashes
 against bench/hashes.json from those same runs (the fracture hook cannot change the simulation).
 --full adds clang-release, gcc-portable, gcc-asan and gcc-assert, every test on each; the fracture check on gcc and
 clang (the rungs, S5's script and the twelve --growth cases, each worker count a process of its own, their digests
-compared here); clang's 26 hashes; gcc's recorded fracture jobs replayed on clang and on the portable int128 (the same
+compared here); clang's 28 hashes; gcc's recorded fracture jobs replayed on clang and on the portable int128 (the same
 cells, bit for bit); check-determinism.py's three scripted scenes (clang); the assert build's --growth on stone at
 --workers 1,8 in one process (lpf_bench's own comparison of worker counts).
 

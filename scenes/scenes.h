@@ -23,6 +23,10 @@ typedef enum lpSceneId
 	lp_sceneTrack,	// a ring road with kerbs, a hump, a plank bridge and a brick wall, three cars that drive laps, a crane
 	lp_sceneMech,	// a hexapod mech on patrol round a yard: a step, rubble, a hump, crates, a brick wall, a parked car
 	lp_sceneContraption, // a domino run that tips a stone onto a volatile vial by a brick wall, about 20 s after it starts
+	// A demolition: a concrete overpass on six piers over a road, a crane beside it and parked cars under it, brought
+	// down by charges set off together (lpSceneDrive, from tick 30: the piers' feet and heads, then the deck); its own
+	// charges, no bombardment. Not on the ladder (the debris-at-scale lab's rung).
+	lp_sceneOverpass,
 	lp_sceneCount
 } lpSceneId;
 

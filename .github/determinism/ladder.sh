@@ -13,7 +13,8 @@ root="$here"
 mkdir -p "$out/ticks"
 : > "$out/hashes.txt"
 for spec in walls:walls:12 town:town:12 pile:pile:12 lumber:lumber:12 tower:tower:12 ruins:ruins:12 yard:yard:12 \
-	keep:keep:12 barrage:town:3 siege:keep:4 track:track:30 mech:mech:30 cuts:lumber:0:scripts/lumber_cuts.txt; do
+	keep:keep:12 barrage:town:3 siege:keep:4 track:track:30 mech:mech:30 cuts:lumber:0:scripts/lumber_cuts.txt \
+	overpass:overpass:0; do
 	IFS=: read -r rung scene period script <<< "$spec"
 	extra=()
 	[ -n "$script" ] && extra=(--script "$root/$script")

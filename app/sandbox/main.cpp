@@ -277,6 +277,11 @@ void SetSceneCamera( int scene )
 			app.camPos = { 0.0f, 7.5f, 9.0f };
 			app.pitch = -0.65f;
 			break;
+		case lp_sceneOverpass:
+			app.camPos = { 26.0f, 12.0f, 24.0f };
+			app.yaw = -0.25f * 3.14159265f;
+			app.pitch = -0.3f;
+			break;
 		default:
 			break;
 	}

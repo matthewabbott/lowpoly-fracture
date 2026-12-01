@@ -161,7 +161,7 @@ int lpSceneDescribeSession( const lpWorld* world, int scene, int period, float t
 const char* lpSceneName( int scene )
 {
 	static const char* names[lp_sceneCount] = { "walls", "house", "town",	"tower", "pile", "lumber",
-												"ruins", "yard",  "keep", "track", "mech", "contraption" };
+												"ruins", "yard",  "keep", "track", "mech", "contraption", "overpass" };
 	return scene >= 0 && scene < lp_sceneCount ? names[scene] : "?";
 }
 
@@ -1702,9 +1702,143 @@ static void lpDriveMech( lpWorld* world )
 	}
 }
 
+// ---- the overpass: a demolition ----
+
+// The deck runs along z over a road along x at z = 0; piers every LP_OVERPASS_SPAN, the deck from -LP_OVERPASS_HALF to
+// +LP_OVERPASS_HALF
+#define LP_OVERPASS_SPAN 10.0f
+#define LP_OVERPASS_HALF 26.0f
+#define LP_OVERPASS_PIERS 6
+#define LP_OVERPASS_COLUMN_X 3.2f
+#define LP_OVERPASS_DECK_Y 5.4f // the deck's underside, on the pier caps
+#define LP_OVERPASS_DECK_T 0.9f
+
+static float lpOverpassPierZ( int pier )
+{
+	return LP_OVERPASS_SPAN * ( (float)pier - 0.5f * (float)( LP_OVERPASS_PIERS - 1 ) );
+}
+
+// One structure, cast in place (solid joints: concrete's own strength is the limit): six piers of three columns and a cap,
+// a deck of 2 m by 2.1 m slabs, parapets and steel rails. Then a crane beside the road and four parked cars under it.
+static void lpAddOverpass( lpWorld* world )
+{
+	lpAddGround( world, 120.0f );
+	lpBegin();
+	for ( int pier = 0; pier < LP_OVERPASS_PIERS; ++pier )
+	{
+		float z = lpOverpassPierZ( pier );
+		for ( int side = -1; side <= 1; ++side )
+		{
+			for ( int k = 0; k < 2; ++k )
+			{
+				lpPartDef* column = lpBox( (lpVec3){ LP_OVERPASS_COLUMN_X * (float)side, 1.1f + 2.2f * (float)k, z },
+										   (lpVec3){ 0.45f, 1.1f, 0.45f }, lp_concrete, LP_CONCRETE, k == 0 );
+				if ( column != NULL )
+				{
+					column->joint = lp_jointSolid;
+				}
+			}
+		}
+		lpPartDef* cap = lpBox( (lpVec3){ 0.0f, 4.9f, z }, (lpVec3){ 4.2f, 0.5f, 0.6f }, lp_concrete, LP_CONCRETE, false );
+		if ( cap != NULL )
+		{
+			cap->joint = lp_jointSolid;
+		}
+	}
+	float deckTop = LP_OVERPASS_DECK_Y + LP_OVERPASS_DECK_T;
+	int segments = (int)( 2.0f * LP_OVERPASS_HALF / 2.0f );
+	for ( int s = 0; s < segments; ++s )
+	{
+		float z = -LP_OVERPASS_HALF + 2.0f * (float)s + 1.0f;
+		for ( int c = 0; c < 4; ++c )
+		{
+			lpPartDef* slab = lpBox( (lpVec3){ -3.15f + 2.1f * (float)c, LP_OVERPASS_DECK_Y + 0.5f * LP_OVERPASS_DECK_T, z },
+									 (lpVec3){ 1.05f, 0.5f * LP_OVERPASS_DECK_T, 1.0f }, lp_concrete, LP_CONCRETE, false );
+			if ( slab != NULL )
+			{
+				slab->joint = lp_jointSolid;
+			}
+		}
+		for ( int side = -1; side <= 1; side += 2 )
+		{
+			lpPartDef* parapet = lpBox( (lpVec3){ 4.05f * (float)side, deckTop + 0.45f, z }, (lpVec3){ 0.15f, 0.45f, 1.0f },
+										lp_concrete, LP_CONCRETE, false );
+			if ( parapet != NULL )
+			{
+				parapet->joint = lp_jointSolid;
+			}
+			if ( s % 2 == 0 )
+			{
+				lpBox( (lpVec3){ 4.05f * (float)side, deckTop + 0.95f, z + 1.0f }, (lpVec3){ 0.06f, 0.05f, 2.0f }, lp_metal,
+					   0x6F7378u, false );
+			}
+		}
+	}
+	lpCommit( world, lpVec3_zero, 0.0f, true );
+
+	lpAddCrane( world, (lpVec3){ 12.0f, 0.0f, -9.0f }, 2000.0f );
+	lpAddCar( world, (lpVec3){ -2.0f, 0.0f, -1.7f }, 0.5f * LP_PI, 0 );
+	lpAddCar( world, (lpVec3){ 2.5f, 0.0f, 1.7f }, -0.5f * LP_PI, 1 );
+	lpAddCar( world, (lpVec3){ -9.0f, 0.0f, 1.7f }, -0.5f * LP_PI, 2 );
+	lpAddCar( world, (lpVec3){ 9.0f, 0.0f, -1.7f }, 0.5f * LP_PI, 3 );
+}
+
+static void lpOverpassCharge( lpWorld* world, lpVec3 at, float radius, float energy, float speed )
+{
+	lpCommand c = { 0 };
+	c.kind = lp_commandImpact;
+	c.impact.def.point = lpToPos( at );
+	c.impact.def.radius = radius;
+	c.impact.def.energy = energy;
+	c.impact.def.impulse = speed;
+	c.impact.def.explosion = true;
+	lpSceneSubmit( world, &c );
+}
+
+// The charges, set off together over a second: from tick 30 the columns' feet, four a tick (and the crane's), then their
+// heads, then the deck four at a time along its length, every 2 ticks, in the middle of its depth
+static void lpDriveOverpass( lpWorld* world, int tick )
+{
+	int columns = 3 * LP_OVERPASS_PIERS;
+	int ticksPerRound = ( columns + 3 ) / 4;
+	int t = tick - 30;
+	if ( t >= 0 && t < 2 * ticksPerRound )
+	{
+		float y = t < ticksPerRound ? 1.0f : 4.0f;
+		int first = 4 * ( t % ticksPerRound );
+		for ( int k = first; k < first + 4 && k < columns; ++k )
+		{
+			float side = (float)( k % 3 - 1 );
+			lpOverpassCharge( world, (lpVec3){ LP_OVERPASS_COLUMN_X * side, y, lpOverpassPierZ( k / 3 ) }, 1.6f, 250000.0f,
+							  8.0f );
+		}
+		if ( t == 0 )
+		{
+			lpOverpassCharge( world, (lpVec3){ 12.0f, 1.2f, -9.6f }, 1.2f, 150000.0f, 6.0f );
+		}
+		return;
+	}
+	int start = 30 + 2 * ticksPerRound;
+	int wave = ( tick - start ) / 2;
+	int charges = (int)( 2.0f * LP_OVERPASS_HALF / 4.0f ); // every 4 m
+	if ( tick >= start && ( tick - start ) % 2 == 0 && wave < charges )
+	{
+		float z = -LP_OVERPASS_HALF + 2.0f + 4.0f * (float)wave;
+		for ( int across = 0; across < 4; ++across ) // four across, the parapets too: the deck comes apart, not only cratered
+		{
+			lpOverpassCharge( world, (lpVec3){ -3.6f + 2.4f * (float)across, LP_OVERPASS_DECK_Y + 0.5f * LP_OVERPASS_DECK_T, z }, 2.0f,
+							  400000.0f, 6.0f );
+		}
+	}
+}
+
 void lpSceneDrive( lpWorld* world, int scene, int tick )
 {
-	if ( scene == lp_sceneTrack )
+	if ( scene == lp_sceneOverpass )
+	{
+		lpDriveOverpass( world, tick );
+	}
+	else if ( scene == lp_sceneTrack )
 	{
 		lpDriveTrack( world );
 		lpDriveCrane( world, tick );
@@ -1880,6 +2014,10 @@ void lpBuildScene( lpWorld* world, int scene )
 			lpAddContraption( world );
 			break;
 
+		case lp_sceneOverpass:
+			lpAddOverpass( world );
+			break;
+
 		case lp_sceneLumber:
 		{
 			lpAddGround( world, 60.0f );
@@ -1916,7 +2054,7 @@ void lpBuildScene( lpWorld* world, int scene )
 
 bool lpSceneBombard( lpWorld* world, int scene, int tick, int period )
 {
-	if ( period <= 0 || tick % period != period / 2 )
+	if ( period <= 0 || tick % period != period / 2 || scene == lp_sceneOverpass ) // the overpass has its own charges
 	{
 		return false;
 	}

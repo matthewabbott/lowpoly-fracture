@@ -21,7 +21,8 @@ A rung is a scene under the standard bombardment (a blast every 12 ticks), or on
 many structures re-solving at once), siege (the 2000-piece keep every 4), track (three scripted cars on a ring road,
 a blast every 30), mech (the hexapod on patrol, a shot at its legs every 30), cuts (lumber, no blasts, under
 scripts/lumber_cuts.txt: blades, a sword stroke and an axe felling a tree; a rung's script is a path from the repo root,
-which lpf_bench is run in). After a behaviour change a rung's times
+which lpf_bench is run in), overpass (a demolition: 96 charges set off four a tick bring an overpass, a crane and four
+parked cars down at once, the scene's own; no blasts). After a behaviour change a rung's times
 can move because a different amount comes down: compare its pieces and contacts before calling it a regression.
 
 As a module (tools/remote.py, tools/check.py): rungs(), commands(), load_results(), compare() (with hashes_only, no
@@ -42,10 +43,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lpftools  # noqa: E402
 
 SCENES = ['walls', 'town', 'pile', 'lumber', 'tower', 'ruins', 'yard', 'keep', 'barrage', 'siege', 'track', 'mech',
-          'cuts']
+          'cuts', 'overpass']
 # rung: (scene, period, script or None)
 RUNGS = {'barrage': ('town', 3, None), 'siege': ('keep', 4, None), 'track': ('track', 30, None),
-         'mech': ('mech', 30, None), 'cuts': ('lumber', 0, 'scripts/lumber_cuts.txt')}
+         'mech': ('mech', 30, None), 'cuts': ('lumber', 0, 'scripts/lumber_cuts.txt'), 'overpass': ('overpass', 0, None)}
 HASHES = os.path.join(lpftools.ROOT, 'bench', 'hashes.json')
 TIMINGS = os.path.join(lpftools.ROOT, 'bench', 'timings')
 
