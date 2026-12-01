@@ -4,6 +4,7 @@
 #include "debris.h"
 
 #include "lpf/lplab.h"
+#include "phys_extra.h"
 #include "world.h"
 
 #include <stdlib.h>
@@ -33,9 +34,7 @@ struct lpDebrisLog
 {
 	FILE* f;
 	const lpWorld* world; // during a visit
-	int ticks;
-	double sum[FIELDS], max[FIELDS], sumPairs[cls_count][cls_count];
-	int pairs[cls_count][cls_count], points[cls_count][cls_count], maxPairs[cls_count][cls_count];
+	int pairs[cls_count][cls_count], points[cls_count][cls_count];
 };
 
 static int ClassOf( const lpWorld* w, int piece )
@@ -124,51 +123,24 @@ void lpDebrisLog_Tick( lpDebrisLog* log, lpWorld* w, int tick, float stepMs )
 	for ( int i = 0; i < FIELDS; ++i )
 	{
 		fprintf( log->f, i < TIMED ? " %.3f" : " %.0f", v[i] );
-		log->sum[i] += v[i];
-		log->max[i] = v[i] > log->max[i] ? v[i] : log->max[i];
 	}
 	for ( int a = 0; a < cls_count; ++a )
 	{
 		for ( int b = a; b < cls_count; ++b )
 		{
 			fprintf( log->f, " %d", log->pairs[a][b] );
-			log->sumPairs[a][b] += log->pairs[a][b];
-			log->maxPairs[a][b] = log->pairs[a][b] > log->maxPairs[a][b] ? log->pairs[a][b] : log->maxPairs[a][b];
 		}
 	}
 	fprintf( log->f, "\n" );
-	log->ticks += 1;
 }
 
 void lpDebrisLog_End( lpDebrisLog* log )
 {
-	if ( log == NULL )
+	if ( log != NULL )
 	{
-		return;
+		fclose( log->f );
+		free( log );
 	}
-	double n = log->ticks > 0 ? (double)log->ticks : 1.0;
-	printf( "        debris log, mean (max) over %d ticks:\n         ", log->ticks );
-	for ( int i = 0; i < FIELDS; ++i )
-	{
-		int digits = i < TIMED ? 2 : 0;
-		printf( " %s %.*f (%.*f)", s_fields[i], digits, log->sum[i] / n, digits, log->max[i] );
-		printf( "%s", i % 8 == 7 ? "\n         " : "" );
-	}
-	printf( "\n          touching contacts by classes (G ground, S structure, R rubble, F full, L light, N none), "
-			"mean (max):" );
-	for ( int a = 0; a < cls_count; ++a )
-	{
-		for ( int b = a; b < cls_count; ++b )
-		{
-			if ( log->maxPairs[a][b] > 0 )
-			{
-				printf( " %c%c %.0f (%d)", s_classes[a], s_classes[b], log->sumPairs[a][b] / n, log->maxPairs[a][b] );
-			}
-		}
-	}
-	printf( "\n" );
-	fclose( log->f );
-	free( log );
 }
 
 // ---- rain ----
@@ -228,22 +200,21 @@ void lpAddDebrisRain( lpWorld* world, int count, float span, uint64_t seed )
 
 // ---- the bubble under demolition ----
 
-#define DELAYS 3
-#define SETS ( 2 * DELAYS ) // the units holding a seed, and the seeds alone, at each delay
+#define DELAYS 3 // a bubble at each: the units holding a seed
 #define RING 13				// past the longest delay
 static const int s_delays[DELAYS] = { 4, 8, 12 };
 
 typedef struct Window
 {
 	int tick, slots; // tick -1: empty
-	uint64_t *exist, *member[SETS], *counted[SETS]; // per slot: createdTick + 1 (0: none): moving at t, in, counted
-	int crossings[SETS];
+	uint64_t *exist, *member[DELAYS], *counted[DELAYS]; // per slot: createdTick + 1 (0: none): moving at t, in, counted
+	int crossings[DELAYS];
 } Window;
 
 typedef struct PredictTick
 {
-	int size[SETS], crossings[SETS], awake; // size -1: no actor
-	bool done[SETS];
+	int size[DELAYS], crossings[DELAYS], awake; // size -1: no actor
+	bool done[DELAYS];
 } PredictTick;
 
 struct lpPredictLog
@@ -252,7 +223,7 @@ struct lpPredictLog
 	const lpWorld* world;
 	Window ring[RING];
 	int *units, *pairs; // pairs: this tick's touching bodies
-	char *inUnit, *actor, *seed;
+	char *inUnit, *actor;
 	int cap, pairCount, pairCap, tickCount, tickCap;
 	PredictTick* ticks;
 };
@@ -327,7 +298,7 @@ lpPredictLog* lpPredictLog_Begin( const char* path, int workers )
 	if ( log != NULL )
 	{
 		log->f = f;
-		fprintf( f, "tick actorBodies awake units4 seeds4 units8 seeds8 units12 seeds12\n" );
+		fprintf( f, "tick actorBodies awake units4 units8 units12\n" );
 	}
 	return log;
 }
@@ -338,9 +309,9 @@ static void CountCrossings( lpPredictLog* log, const lpWorld* w, int tick )
 	for ( int r = 0; r < RING; ++r )
 	{
 		Window* win = log->ring + r;
-		for ( int set = 0; set < SETS && win->tick >= 0 && win->tick < tick; ++set )
+		for ( int set = 0; set < DELAYS && win->tick >= 0 && win->tick < tick; ++set )
 		{
-			int d = s_delays[set % DELAYS];
+			int d = s_delays[set];
 			for ( int k = 0; k < log->pairCount && tick <= win->tick + d; ++k )
 			{
 				int in = log->pairs[k], out = log->pairs[k ^ 1];
@@ -402,7 +373,6 @@ void lpPredictLog_Tick( lpPredictLog* log, lpWorld* w, int tick )
 		log->units = realloc( log->units, sizeof( int ) * (size_t)log->cap );
 		log->inUnit = realloc( log->inUnit, (size_t)log->cap );
 		log->actor = realloc( log->actor, (size_t)log->cap );
-		log->seed = realloc( log->seed, (size_t)log->cap );
 		log->ticks = realloc( log->ticks, sizeof( PredictTick ) * (size_t)log->tickCap );
 	}
 	memset( log->ticks + log->tickCount, 0, sizeof( PredictTick ) * (size_t)( tick + 1 - log->tickCount ) );
@@ -414,9 +384,9 @@ void lpPredictLog_Tick( lpPredictLog* log, lpWorld* w, int tick )
 	int unitCount = lpWorld_GetUnits( w, log->units, log->cap ), actorBodies = MarkActor( log, w );
 	PredictTick* pt = log->ticks + tick;
 	Window* win = log->ring + tick % RING;
-	for ( int k = 0; k < 2 * SETS + 1 && win->slots < n; ++k )
+	for ( int k = 0; k < 2 * DELAYS + 1 && win->slots < n; ++k )
 	{
-		uint64_t** a = k == 0 ? &win->exist : ( k <= SETS ? win->member + k - 1 : win->counted + k - 1 - SETS );
+		uint64_t** a = k == 0 ? &win->exist : ( k <= DELAYS ? win->member + k - 1 : win->counted + k - 1 - DELAYS );
 		*a = realloc( *a, sizeof( uint64_t ) * (size_t)n );
 	}
 	win->slots = n;
@@ -443,24 +413,21 @@ void lpPredictLog_Tick( lpPredictLog* log, lpWorld* w, int tick )
 		for ( int i = 0; i < n; ++i ) // the seeds: the actor and every moving body whose swept bounds reach it
 		{
 			const lpBody* b = w->bodies.data + i;
-			log->seed[i] = log->actor[i] || ( Moving( b ) && Overlap( SweptBox( w, b, s_delays[d] ), box ) );
-			log->inUnit[log->units[i] >= 0 ? log->units[i] : 0] |= log->seed[i] && log->units[i] >= 0;
+			bool seed = log->actor[i] || ( Moving( b ) && Overlap( SweptBox( w, b, s_delays[d] ), box ) );
+			log->inUnit[log->units[i] >= 0 ? log->units[i] : 0] |= seed && log->units[i] >= 0;
 		}
-		for ( int def = 0; def < 2; ++def )
+		int size = 0;
+		for ( int i = 0; i < n; ++i )
 		{
-			int set = def * DELAYS + d, size = 0;
-			for ( int i = 0; i < n; ++i )
-			{
-				const lpBody* b = w->bodies.data + i;
-				bool in = Moving( b ) && ( def == 0 ? log->units[i] >= 0 && log->inUnit[log->units[i]] : log->seed[i] );
-				win->member[set][i] = in ? b->createdTick + 1 : 0;
-				win->counted[set][i] = 0;
-				size += in ? 1 : 0;
-			}
-			win->crossings[set] = 0;
-			pt->size[set] = actorBodies > 0 ? size : -1;
-			fprintf( log->f, " %d", pt->size[set] );
+			const lpBody* b = w->bodies.data + i;
+			bool in = Moving( b ) && log->units[i] >= 0 && log->inUnit[log->units[i]];
+			win->member[d][i] = in ? b->createdTick + 1 : 0;
+			win->counted[d][i] = 0;
+			size += in ? 1 : 0;
 		}
+		win->crossings[d] = 0;
+		pt->size[d] = actorBodies > 0 ? size : -1;
+		fprintf( log->f, " %d", pt->size[d] );
 	}
 	fprintf( log->f, "\n" );
 }
@@ -477,58 +444,53 @@ void lpPredictLog_End( lpPredictLog* log )
 	{
 		return;
 	}
-	static const char* phases[4] = { "whole run", "before (t < 30)", "collapse (30-299)", "after (300+)" };
 	double* size = malloc( sizeof( double ) * (size_t)( 2 * log->tickCount + 2 ) );
 	double* ratio = size + log->tickCount + 1;
-	printf( "        the bubble under demolition (rig 0 the actor; bubble = moving bodies; crossings by window start; "
-			"re-step = bubble x d per tick, against the awake bodies):\n" );
-	for ( int phase = 0; phase < 4; ++phase )
+	printf( "        the bubble under demolition (rig 0 the actor; bubble = moving bodies in the units the actor's "
+			"swept bounds reach; crossings by window start; re-step = bubble x d per tick, against the awake "
+			"bodies):\n" );
+	for ( int set = 0; set < DELAYS; ++set )
 	{
-		for ( int set = 0; set < SETS; ++set )
+		int d = s_delays[set], m = 0, windows = 0, withCrossing = 0;
+		double total = 0.0, restep = 0.0, awake = 0.0;
+		for ( int t = 0; t < log->tickCount; ++t )
 		{
-			int d = s_delays[set % DELAYS], m = 0, windows = 0, withCrossing = 0;
-			double total = 0.0, restep = 0.0, awake = 0.0;
-			for ( int t = 0; t < log->tickCount; ++t )
+			const PredictTick* pt = log->ticks + t;
+			if ( pt->size[set] < 0 )
 			{
-				const PredictTick* pt = log->ticks + t;
-				if ( ( phase > 0 && 1 + ( t < 30 ? 0 : ( t < 300 ? 1 : 2 ) ) != phase ) || pt->size[set] < 0 )
-				{
-					continue;
-				}
-				ratio[m] = (double)pt->size[set] * d / (double)( pt->awake > 0 ? pt->awake : 1 );
-				size[m++] = pt->size[set];
-				restep += (double)pt->size[set] * d;
-				awake += pt->awake;
-				windows += pt->done[set] ? 1 : 0;
-				total += pt->done[set] ? pt->crossings[set] : 0;
-				withCrossing += pt->done[set] && pt->crossings[set] > 0 ? 1 : 0;
+				continue;
 			}
-			qsort( size, (size_t)m, sizeof( double ), CompareDouble );
-			qsort( ratio, (size_t)m, sizeof( double ), CompareDouble );
-			for ( int out = 0; out < 2 && m > 0; ++out )
-			{
-				fprintf( out == 0 ? stdout : log->f,
-						 "%s%-18s %-6s d %2d: bubble p50 %.0f p95 %.0f max %.0f | crossings %.1f/s, %.1f%% of "
-						 "windows | re-step %.0f body-steps a tick against %.0f awake (x%.2f p50, x%.2f p95)\n",
-						 out == 0 ? "          " : "# ", phases[phase], set < DELAYS ? "units" : "seeds", d,
-						 size[m / 2],
-						 size[( m * 95 ) / 100], size[m - 1], windows > 0 ? 60.0 * total / windows : 0.0,
-						 windows > 0 ? 100.0 * withCrossing / windows : 0.0, restep / m, awake / m, ratio[m / 2],
-						 ratio[( m * 95 ) / 100] );
-			}
+			ratio[m] = (double)pt->size[set] * d / (double)( pt->awake > 0 ? pt->awake : 1 );
+			size[m++] = pt->size[set];
+			restep += (double)pt->size[set] * d;
+			awake += pt->awake;
+			windows += pt->done[set] ? 1 : 0;
+			total += pt->done[set] ? pt->crossings[set] : 0;
+			withCrossing += pt->done[set] && pt->crossings[set] > 0 ? 1 : 0;
+		}
+		qsort( size, (size_t)m, sizeof( double ), CompareDouble );
+		qsort( ratio, (size_t)m, sizeof( double ), CompareDouble );
+		for ( int out = 0; out < 2 && m > 0; ++out )
+		{
+			fprintf( out == 0 ? stdout : log->f,
+					 "%sd %2d: bubble p50 %.0f p95 %.0f max %.0f | crossings %.1f/s, %.1f%% of windows | re-step %.0f "
+					 "body-steps a tick against %.0f awake (x%.2f p50, x%.2f p95)\n",
+					 out == 0 ? "          " : "# ", d, size[m / 2], size[( m * 95 ) / 100], size[m - 1],
+					 windows > 0 ? 60.0 * total / windows : 0.0, windows > 0 ? 100.0 * withCrossing / windows : 0.0,
+					 restep / m, awake / m, ratio[m / 2], ratio[( m * 95 ) / 100] );
 		}
 	}
 	for ( int r = 0; r < RING; ++r )
 	{
 		free( log->ring[r].exist );
-		for ( int set = 0; set < SETS; ++set )
+		for ( int set = 0; set < DELAYS; ++set )
 		{
 			free( log->ring[r].member[set] );
 			free( log->ring[r].counted[set] );
 		}
 	}
 	fclose( log->f );
-	void* owned[] = { size, log->units, log->pairs, log->inUnit, log->actor, log->seed, log->ticks, log };
+	void* owned[] = { size, log->units, log->pairs, log->inUnit, log->actor, log->ticks, log };
 	for ( int i = 0; i < (int)( sizeof( owned ) / sizeof( owned[0] ) ); ++i )
 	{
 		free( owned[i] );

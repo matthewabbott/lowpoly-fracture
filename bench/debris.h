@@ -8,19 +8,17 @@
 
 #include <stdio.h>
 
-// --debris-log path: path.w<workers>.txt, one line a tick (a header first); the run's means and peaks printed at the
-// end
+// --debris-log path: path.w<workers>.txt, one line a tick (a header first)
 typedef struct lpDebrisLog lpDebrisLog;
 lpDebrisLog* lpDebrisLog_Begin( const char* path, int workers ); // NULL if it cannot be opened
 void lpDebrisLog_Tick( lpDebrisLog* log, lpWorld* world, int tick, float stepMs ); // stepMs: lpWorld_Step's wall time
 void lpDebrisLog_End( lpDebrisLog* log );
 
 // --predict path: the bubble under demolition, from one world's history. Each tick t and delay d (4, 8, 12 ticks), the
-// seeds are the actor (rig 0's torso and what links join to it: --hexapod x,z) and every moving body whose bounds,
-// swept over d ticks by its speed and gravity, overlap the actor's. Four bubbles: the units holding a seed, the seeds
-// alone, and the light cone (the seeds and what lies within k * d contact or link hops of them, k = 1 and 4). A
-// crossing: a body moving at t outside the bubble that touches one of its bodies, both moving, within (t, t + d].
-// path.w<workers>.predict.txt holds a line a tick; percentiles by phase (before tick 30, to 300, after) are printed.
+// bubble is every unit holding a seed: the actor (rig 0's torso and what links join to it: --hexapod x,z) or a moving
+// body whose bounds, swept over d ticks by its speed and gravity, overlap the actor's. A crossing: a body moving at t
+// outside the bubble that touches one of its bodies, both moving, within (t, t + d]. path.w<workers>.predict.txt holds
+// a line a tick; the run's percentiles, crossings and re-step cost are printed.
 typedef struct lpPredictLog lpPredictLog;
 lpPredictLog* lpPredictLog_Begin( const char* path, int workers );
 void lpPredictLog_Tick( lpPredictLog* log, lpWorld* world, int tick );
