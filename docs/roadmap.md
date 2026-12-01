@@ -611,9 +611,17 @@ and none, at 60-76% of today's throughput; the rate never reversed. Left: two 50
 slow machine's own frames (its step runs on the render thread). Asks: milestone 16 sets the input delay in time, not
 ticks, recomputed with the rate, keeps the rate and the step and render times in the protocol, and meets onsets with a
 deeper buffer or a faster fall; 16 or the app steps on its own thread; milestone 15's bubble, counted in ticks, shrinks
-with the rate and its cost enters the capacity. Owner's questions: the floor (10% or 25%, and slowing before or after
-coarser destruction), even frames or speed, the own character slowed with the world or not, larger caps for a dilated
-session (chosen up front, or by the host mid-session through a new core call).
+with the rate and its cost enters the capacity.
+
+The owner's answers (2026-12-01). Dilation is a graceful failure that ordinary play should never reach (goals.md);
+the engine still aims for as much debris as real time holds. Each game chooses its setting at launch, fixed for the
+session and agreed in the handshake: the floor, and whether frames stay even. The engine supports every setting; the
+likely defaults, to revisit once games are built on it, are smooth down to 25%, or down to 50% with chugging allowed
+(uneven frames, as the prototype's leaner clock). 10% is too low. Smooth is the default and the one tuned for;
+chugging is supported gracefully for a game that asks for it. A player's own character slows with the world, but
+inputs never feel delayed: a strafe starts at once, only the strafing is slower. A game may leave its player faster
+than the slowed world on purpose (a bullet-time power), never by default. Caps never change mid-session: a game sets
+its own in its world def at launch (more debris for one built around big collapses), so no new core call.
 
 ### Fragment sizes: finer fracture in a stylized distribution
 

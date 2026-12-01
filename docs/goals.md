@@ -18,7 +18,9 @@ written elsewhere:
   2026-11-30); what may relax is how often the world from outside corrects their view.
 - **Slowed, never stuttering** (the owner, 2026-12-01): a scene too large for real time slows the simulation down
   smoothly for everyone, as EVE Online's time dilation does, rather than lagging; under 60 Hz is acceptable in such
-  scenes (roadmap.md, "Time dilation").
+  scenes (roadmap.md, "Time dilation"). Dilation is a graceful failure, not a way of working: the engine aims for
+  as much debris as real time can hold, ordinary play should never dilate, and dilation is the allowance for the
+  extraordinary scenes players will contrive beyond what anyone planned.
 - **Determinism is for multiplayer sync, nothing more.** There are two consistencies. The engine's (every machine,
   host or client, computes the same bits) is mandatory. The physical model's (the same situation always plays out the
   same way, or the way the highest-fidelity computation would) is not required. A tree may fall differently because
