@@ -32,6 +32,33 @@
 
 static const lpVec6 lp_vec6Zero = { { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f } };
 
+// A held job (lpRunStressChecks) uses only what is still there: a node whose piece is the one built on and still in the
+// structure, an edge whose bond is too (bond and piece slots are reused with a new generation)
+static bool lpNodeLive( const lpWorld* w, const lpStressJob* job, int i )
+{
+	const lpStressSystem* s = job->system;
+	const lpPiece* p = w->pieces.data + s->nodes.data[i];
+	return job->held == false || ( p->generation == s->nodeGen.data[i] && p->body == job->body );
+}
+
+static bool lpEdgeLive( const lpWorld* w, const lpStressJob* job, int k )
+{
+	const lpStressSystem* s = job->system;
+	const lpStressEdge* e = s->edges.data + k;
+	const lpBond* bond = w->bonds.data + e->bond;
+	return job->held == false || ( bond->alive && bond->generation == s->edgeGen.data[k] &&
+								   ( e->a < 0 || lpNodeLive( w, job, e->a ) ) && ( e->b < 0 || lpNodeLive( w, job, e->b ) ) );
+}
+
+// What a held job writes to is in its structure: the checks above hold (assert builds)
+static void lpAssertHeld( const lpWorld* w, const lpStressJob* job, int piece, int bond )
+{
+	LP_ASSERT( job->held == false || piece < 0 || w->pieces.data[piece].body == job->body );
+	LP_ASSERT( job->held == false || bond < 0 ||
+			   ( w->bonds.data[bond].alive && w->pieces.data[w->bonds.data[bond].a].body == job->body &&
+				 w->pieces.data[w->bonds.data[bond].b].body == job->body ) );
+}
+
 // Fixed in its body's solve: anchored on a structure, the pin on a moving body
 static inline bool lpFixed( const lpBody* body, int pieceIndex, const lpPiece* p )
 {
@@ -493,16 +520,29 @@ static void lpStressBuild( lpWorld* w, lpStressJob* job )
 			lpSystemFactor( s ); // a correction is solved on the reduced system's blocks
 		}
 		lpSystemIncidence( s );
+		lpArray_Reserve( s->nodeGen, n );
+		lpArray_Reserve( s->edgeGen, s->edges.count );
+		s->nodeGen.count = n;
+		s->edgeGen.count = s->edges.count;
+		for ( int i = 0; i < n; ++i )
+		{
+			s->nodeGen.data[i] = w->pieces.data[s->nodes.data[i]].generation;
+		}
+		for ( int k = 0; k < s->edges.count; ++k )
+		{
+			s->edgeGen.data[k] = w->bonds.data[s->edges.data[k].bond].generation;
+		}
+		s->serial = w->changeSerial;
 		s->topology = body->topology;
 		s->built = true;
 	}
 
 	// Vectors: x (solution) and f (load); r, z, p and q are the solver's. A correction keeps its x, the solution it
-	// corrects, until it is judged.
+	// corrects, until it is judged, and so does a held solve.
 	float scale = s->forceScale;
 	lpVec6* x = s->vectors.data;
 	lpVec6* f = x + n;
-	if ( job->clustered == false || job->cached == false )
+	if ( ( job->clustered == false && job->held == false ) || job->cached == false )
 	{
 		for ( int i = 0; i < n; ++i )
 		{
@@ -714,11 +754,17 @@ static void lpStressUtilizations( lpWorld* w, lpStressJob* job, const lpVec6* x 
 	{
 		const lpStressEdge* e = s->edges.data + k;
 		lpBond* bond = w->bonds.data + e->bond;
+		if ( lpEdgeLive( w, job, k ) == false )
+		{
+			s->rho.data[k] = 0.0f; // gone since a held solve was built: not judged
+			continue;
+		}
 		if ( lpEdgeInRegion( job, e ) == false )
 		{
 			s->rho.data[k] = bond->rho; // past a region solve's region: as it was judged
 			continue;
 		}
+		lpAssertHeld( w, job, -1, e->bond );
 		lpVec3 force, moment;
 		lpEdgeForce( e, x, &force, &moment );
 		bond->force = lpMulSV( s->forceScale, force );
@@ -819,7 +865,7 @@ static void lpStressSlender( lpWorld* w, lpStressJob* job, const lpVec6* x )
 		const lpPiece* p = w->pieces.data + pi;
 		const lpMaterialDef* m = lpMaterial( w, p->material );
 		float lo, hi, w1, w2;
-		if ( lpInRegion( job, i ) == false || p->depth >= w->def.maxDepth || p->bonds.count < 2 ||
+		if ( lpNodeLive( w, job, i ) == false || lpInRegion( job, i ) == false || p->depth >= w->def.maxDepth || p->bonds.count < 2 ||
 			 lpSlenderExtents( w, p, &lo, &hi, &w1, &w2 ) == false )
 		{
 			continue; // not slender (the joints decide), or past a region solve's region
@@ -930,8 +976,9 @@ static int lpStressSnap( lpWorld* w, const lpStressJob* job, bool jointsHold, in
 	const lpStressSystem* s = job->system;
 	for ( int i = 0; i < s->nodes.count; ++i )
 	{
-		if ( lpInRegion( job, i ) )
+		if ( lpInRegion( job, i ) && lpNodeLive( w, job, i ) )
 		{
+			lpAssertHeld( w, job, s->nodes.data[i], -1 );
 			w->pieces.data[s->nodes.data[i]].slenderRho = 0.0f;
 		}
 	}
@@ -939,6 +986,7 @@ static int lpStressSnap( lpWorld* w, const lpStressJob* job, bool jointsHold, in
 	for ( int k = 0; k < job->slender.count; ++k )
 	{
 		const lpSlenderCut* cut = job->slender.data + k;
+		lpAssertHeld( w, job, cut->piece, -1 );
 		lpPiece* p = w->pieces.data + cut->piece;
 		p->slenderRho = cut->worst;
 		p->slenderAt = cut->worstAt;
@@ -1093,6 +1141,73 @@ static void lpStressOracle( lpWorld* w, lpStressJob* job, const lpVec6* x )
 	lpSystemFree( &exact );
 }
 
+// Tests (lpWorld.stressOracle): a held judgement (its utilizations, before it strains anything) against an exact solve
+// of the structure as it is now, loads sampled again; the world is left as it was
+static void lpStressHeldOracle( lpWorld* w, const lpStressJob* job )
+{
+	lpBody* body = w->bodies.data + job->body;
+	int np = body->pieces.count;
+	lpVec6* kept = lpAlloc( ( sizeof( lpVec6 ) + 2 * sizeof( int ) ) * (size_t)np );
+	int* slots = (int*)( kept + np );
+	uint32_t serial = w->changeSerial;
+	for ( int i = 0; i < np; ++i )
+	{
+		const lpPiece* p = w->pieces.data + body->pieces.data[i];
+		kept[i] = p->stressLoad;
+		slots[2 * i] = p->solveSlot;
+		slots[2 * i + 1] = (int)p->changed;
+	}
+	lpSampleLoads( w, job->body );
+	lpStressSystem now = { 0 };
+	lpStressJob exact = { .body = job->body, .system = &now, .xf = lpPhys_GetTransform( w->phys, body->id ) };
+	int groups, reducedEdges;
+	lpStressCount( w, body, &exact.nodeCount, &exact.edgeCount, &groups, &reducedEdges );
+	exact.gravity = lpMulSV( body->gravityScale, lpInvRotateVector( exact.xf.q, w->def.gravity ) );
+	lpStressBuild( w, &exact );
+	lpSolveState state = { 0 };
+	lpSystemSolve( &now, 20000, 1e-6, 0.001f, false, &state );
+	float* rho = lpAlloc( sizeof( float ) * (size_t)w->bonds.count );
+	for ( int b = 0; b < w->bonds.count; ++b )
+	{
+		rho[b] = -1.0f;
+	}
+	for ( int k = 0; k < now.edges.count; ++k )
+	{
+		const lpStressEdge* e = now.edges.data + k;
+		lpVec3 f, m;
+		lpEdgeForce( e, now.vectors.data, &f, &m );
+		rho[e->bond] = lpBondUtilization( w, w->bonds.data + e->bond, e->t1, e->t2, lpMulSV( now.forceScale, f ),
+										  lpMulSV( now.forceScale, m ) );
+	}
+	const lpStressSystem* s = job->system;
+	for ( int k = 0; k < s->edges.count; ++k )
+	{
+		int bi = s->edges.data[k].bond;
+		if ( lpEdgeLive( w, job, k ) && rho[bi] >= 0.0f )
+		{
+			w->heldOracleJoints += 1;
+			w->heldOracleFlips += ( s->rho.data[k] > 1.0f ) != ( rho[bi] > 1.0f ) ? 1 : 0;
+			rho[bi] = -1.0f; // seen
+		}
+	}
+	for ( int k = 0; k < now.edges.count; ++k )
+	{
+		w->heldOracleMissed += rho[now.edges.data[k].bond] > 1.0f ? 1 : 0;
+	}
+	w->heldOracleSolves += 1;
+	lpFree( rho );
+	lpSystemFree( &now );
+	for ( int i = 0; i < np; ++i )
+	{
+		lpPiece* p = w->pieces.data + body->pieces.data[i];
+		p->stressLoad = kept[i];
+		p->solveSlot = slots[2 * i];
+		p->changed = (uint32_t)slots[2 * i + 1];
+	}
+	w->changeSerial = serial;
+	lpFree( kept );
+}
+
 // A region solve's depths on what it solves (0: in the region): the fine system's, and on a reduced system its groups'
 // (a group is in the region with its members). Pieces solved again whole (a fine region at a restart) drop the residual
 // their last judgement accepted, so it is not left out of the new solve.
@@ -1210,7 +1325,10 @@ static void lpRunStressJob( int index, void* context )
 	lpStressSystem* solved = red != NULL ? &red->system : s;
 	if ( job->front )
 	{
-		lpStressFrontDepths( w, job );
+		if ( job->held == false )
+		{
+			lpStressFrontDepths( w, job ); // a held solve keeps the region it had
+		}
 		lpSystemSolveFront( solved, 0, job->budget, job->tolerance, job->nodeTolerance, job->continuing, &job->solve );
 	}
 	else
@@ -1236,8 +1354,9 @@ static void lpRunStressJob( int index, void* context )
 	// converged: a partial one moves clusters rigidly out of balance, and a restart would chase that everywhere.
 	for ( int i = 0; i < n && ( red == NULL || job->solve.converged ); ++i )
 	{
-		if ( lpInRegion( job, i ) )
+		if ( lpInRegion( job, i ) && lpNodeLive( w, job, i ) )
 		{
+			lpAssertHeld( w, job, s->nodes.data[i], -1 );
 			lpPiece* piece = w->pieces.data + s->nodes.data[i];
 			piece->stressX.f = lpMulSV( s->forceScale, x[i].f );
 			piece->stressX.t = lpMulSV( s->forceScale, x[i].t );
@@ -1247,11 +1366,11 @@ static void lpRunStressJob( int index, void* context )
 	job->slender.count = 0;
 	job->dissolved = 0;
 	job->oracleWorst = -1.0f;
-	if ( ( red != NULL || job->front ) && job->solve.converged && w->stressOracle )
+	if ( ( red != NULL || job->front ) && job->solve.converged && w->stressOracle && job->held == false )
 	{
 		lpStressOracle( w, job, x );
 	}
-	if ( red != NULL && job->solve.converged )
+	if ( red != NULL && job->solve.converged && job->held == false ) // a held solve's clusters are as they were
 	{
 		job->dissolved = lpStressMeter( w, job, x );
 		job->solve.converged = job->dissolved == 0; // otherwise solved again, from here, with them resolved finely
@@ -1278,10 +1397,11 @@ static void lpRunStressJob( int index, void* context )
 		}
 		for ( int i = 0; i < n; ++i )
 		{
-			if ( job->front && s->depth.data[i] > 1 )
+			if ( ( job->front && s->depth.data[i] > 1 ) || lpNodeLive( w, job, i ) == false )
 			{
 				continue;
 			}
+			lpAssertHeld( w, job, s->nodes.data[i], -1 );
 			lpVec6* residual = &w->pieces.data[s->nodes.data[i]].stressResidual;
 			residual->f = lpMulSV( s->forceScale, lpSub( f[i].f, kx[i].f ) );
 			residual->t = lpMulSV( s->forceScale, lpSub( f[i].t, kx[i].t ) );
@@ -1407,16 +1527,18 @@ static void lpStressCreakOutside( lpWorld* w, const lpStressJob* job )
 	for ( int k = 0; k < s->edges.count; ++k )
 	{
 		int bi = s->edges.data[k].bond;
-		if ( lpEdgeInRegion( job, s->edges.data + k ) == false && w->bonds.data[bi].rho > 1.0f )
+		if ( lpEdgeLive( w, job, k ) && lpEdgeInRegion( job, s->edges.data + k ) == false && w->bonds.data[bi].rho > 1.0f )
 		{
+			lpAssertHeld( w, job, -1, bi );
 			lpApplyStrain( w, job->xf, bi, w->bonds.data[bi].rho, &strained );
 		}
 	}
 	int broken = lpBreakOverloads( w, job->xf );
 	for ( int i = 0; i < s->nodes.count && broken == 0; ++i )
 	{
-		if ( lpInRegion( job, i ) == false )
+		if ( lpInRegion( job, i ) == false && lpNodeLive( w, job, i ) )
 		{
+			lpAssertHeld( w, job, s->nodes.data[i], -1 );
 			int slender = 0;
 			lpStrainSlender( w, job->xf, s->nodes.data[i], &strained, &slender );
 		}
@@ -1440,15 +1562,22 @@ static void lpStressJudge( lpWorld* w, const lpStressJob* job )
 	w->stats.stressSolves += 1;
 	body->solving = job->solve.converged == false;
 	body->solveRz = job->solve.rz;
-	body->solveTopology = body->topology;
-	body->solveNodes = n;
-	body->solveEdges = edges;
-	body->solveClustered = job->clustered;
+	if ( job->held == false ) // a held solve stays on the structure it was built on: what changed since is solved next
+	{
+		body->solveTopology = body->topology;
+		body->solveNodes = n;
+		body->solveEdges = edges;
+		body->solveClustered = job->clustered;
+	}
 	body->frontGrow = job->notQuiet;
 	for ( int i = 0; job->front && i < n; ++i )
 	{
 		// A region solve's region is kept while it solves, and grows from there
-		w->pieces.data[s->nodes.data[i]].inFront = s->depth.data[i] == 0 && job->solve.converged == false;
+		if ( lpNodeLive( w, job, i ) )
+		{
+			lpAssertHeld( w, job, s->nodes.data[i], -1 );
+			w->pieces.data[s->nodes.data[i]].inFront = s->depth.data[i] == 0 && job->solve.converged == false;
+		}
 	}
 
 	if ( job->oracleWorst >= 0.0f )
@@ -1471,7 +1600,7 @@ static void lpStressJudge( lpWorld* w, const lpStressJob* job )
 		{
 			int bi = s->edges.data[k].bond;
 			const lpBond* bond = w->bonds.data + bi;
-			if ( bond->strain > 0.0f && ( w->tick + (uint64_t)bi ) % 4 == 0 )
+			if ( lpEdgeLive( w, job, k ) && bond->strain > 0.0f && ( w->tick + (uint64_t)bi ) % 4 == 0 )
 			{
 				lpStressDust( w, job->xf, bond, bi, 1 ); // joints that were straining keep creaking while it solves
 			}
@@ -1485,6 +1614,10 @@ static void lpStressJudge( lpWorld* w, const lpStressJob* job )
 	}
 
 	w->stats.stressJudged += 1;
+	if ( job->held && w->stressOracle )
+	{
+		lpStressHeldOracle( w, job );
+	}
 	w->stats.stressReduced += job->clustered ? 1 : 0;
 	body->meterRounds = 0;
 
@@ -1507,15 +1640,19 @@ static void lpStressJudge( lpWorld* w, const lpStressJob* job )
 	}
 
 	// Accepted: the pieces changed since the last judgement were its seeds (a region solve accepts its region, and the
-	// fixed pieces, whose changes reached it through what they hold); a reduced system's region awaits its audit
+	// fixed pieces, whose changes reached it through what they hold); a reduced system's region awaits its audit. A held
+	// solve accepts what it was built on as it was then: a piece new since, or changed since, is still a seed.
 	for ( int i = 0; i < body->pieces.count; ++i )
 	{
 		int pi = body->pieces.data[i];
 		lpPiece* p = w->pieces.data + pi;
 		bool fixed = lpFixed( body, pi, p );
-		if ( job->front == false || fixed || ( p->solveSlot >= 0 && s->depth.data[p->solveSlot] == 0 ) )
+		bool built = job->held == false ||
+					 ( fixed ? p->changed <= s->serial
+							 : p->solveSlot >= 0 && p->solveSlot < n && s->nodes.data[p->solveSlot] == pi && lpNodeLive( w, job, p->solveSlot ) );
+		if ( built && ( job->front == false || fixed || ( p->solveSlot >= 0 && s->depth.data[p->solveSlot] == 0 ) ) )
 		{
-			p->accepted = w->changeSerial;
+			p->accepted = job->held ? ( p->accepted > s->serial ? p->accepted : s->serial ) : w->changeSerial;
 			p->unaudited = job->front && fixed == false ? job->clustered : p->unaudited;
 			p->acceptedLoad = p->stressLoad; // what this judgement solved for: the drift guard compares with it
 		}
@@ -1526,12 +1663,16 @@ static void lpStressJudge( lpWorld* w, const lpStressJob* job )
 	w->scratchOverloads.count = 0;
 	for ( int k = 0; k < edges; ++k )
 	{
-		lpApplyStrain( w, job->xf, s->edges.data[k].bond, s->rho.data[k], &strained ); // past a region: as last judged
+		if ( lpEdgeLive( w, job, k ) )
+		{
+			lpAssertHeld( w, job, -1, s->edges.data[k].bond );
+			lpApplyStrain( w, job->xf, s->edges.data[k].bond, s->rho.data[k], &strained ); // past a region: as last judged
+		}
 	}
 	int broken = lpBreakOverloads( w, job->xf );
 	int slender = 0;
 	int snapped = lpStressSnap( w, job, broken == 0, &strained, &slender ); // slender pieces strain once the joints hold
-	if ( job->clustered == false && n > w->def.stressLargeNodes && body->solveStress == false )
+	if ( job->clustered == false && n > w->def.stressLargeNodes && body->solveStress == false && job->held == false )
 	{
 		lpFormClusters( w, job ); // from an exact solve only: its next corrections move the unloaded parts rigidly
 	}
@@ -1825,6 +1966,17 @@ static void lpRunStressChecks( lpWorld* w, bool settle )
 			continue;
 		}
 
+		// Held: a structure stressPatience steps without a judgement solves on through changes (bonds broken or made,
+		// pieces gone or come, loads) on the system it has, and takes them in only every stressPatience steps, or the
+		// restarts a bombardment brings starve it. It is judged as it was built, on what is still there (lpNodeLive).
+		const lpStressSystem* had = body->system;
+		int patience = w->def.stressPatience;
+		bool held = body->solving && ( body->reloadLoads || body->solveTopology != body->topology ) && settle == false &&
+					body->auditing == false && body->solveStress == false && body->frontGrow == false &&
+					w->def.stressHopsPerTick > 0 && patience > 0 && body->stressSteps >= patience &&
+					body->stressSteps % patience != 0 && had != NULL && had->built && had->nodeGen.count == had->nodes.count &&
+					( body->solveClustered ? body->reduced != NULL && body->reduced->built : had->factored );
+
 		// An audit gives way to a change: the change is solved at the usual fidelity, and the audit waits, first in line
 		if ( body->auditing && body->solving && ( body->reloadLoads || body->solveTopology != body->topology ) )
 		{
@@ -1837,7 +1989,8 @@ static void lpRunStressChecks( lpWorld* w, bool settle )
 		}
 
 		// A clustered structure's changes are seeded, unless a solve is still running on them
-		if ( body->clusters > 0 && ( body->solving == false || body->reloadLoads || body->solveTopology != body->topology ) )
+		if ( body->clusters > 0 && held == false &&
+			 ( body->solving == false || body->reloadLoads || body->solveTopology != body->topology ) )
 		{
 			lpStressSeed( w, body );
 		}
@@ -1847,6 +2000,8 @@ static void lpRunStressChecks( lpWorld* w, bool settle )
 		}
 		int nodes, edges, groups, reducedEdges;
 		lpStressCount( w, body, &nodes, &edges, &groups, &reducedEdges );
+		nodes = held ? had->nodes.count : nodes;
+		edges = held ? had->edges.count : edges;
 		if ( nodes == 0 || edges == 0 )
 		{
 			body->solving = false;
@@ -1862,16 +2017,16 @@ static void lpRunStressChecks( lpWorld* w, bool settle )
 		// The fidelity it is solved at: exact (settling, auditing, a small structure, no clusters left), or on its reduced
 		// system for a correction to its last solution (parts of it moving as rigid clusters), provisional until audited
 		bool exact = settle || body->auditing || nodes <= w->def.stressLargeNodes || body->solveStress;
-		bool clustered = exact == false && groups < nodes && reducedEdges > 0;
+		bool clustered = held ? body->solveClustered : exact == false && groups < nodes && reducedEdges > 0;
 		const lpStressSystem* system = body->system;
 		const lpStressReduced* red = body->reduced;
-		bool continuing = body->solving && body->reloadLoads == false && body->solveTopology == body->topology &&
-						  body->solveNodes == nodes && body->solveEdges == edges;
-		bool cached = continuing && system != NULL && system->built && system->topology == body->topology &&
-					  system->nodes.count == nodes && system->edges.count == edges &&
-					  ( clustered ? red != NULL && red->built && red->topology == body->topology &&
-									   red->clusterStamp == body->clusterStamp
-								  : system->factored );
+		bool continuing = held || ( body->solving && body->reloadLoads == false && body->solveTopology == body->topology &&
+									body->solveNodes == nodes && body->solveEdges == edges );
+		bool cached = held || ( continuing && system != NULL && system->built && system->topology == body->topology &&
+								system->nodes.count == nodes && system->edges.count == edges &&
+								( clustered ? red != NULL && red->built && red->topology == body->topology &&
+												 red->clusterStamp == body->clusterStamp
+											: system->factored ) );
 		// A correction continues only on its reduced system, and a solve only in the mode it started in
 		continuing = continuing && body->solveClustered == clustered && cached;
 		int solvedEdges = clustered ? reducedEdges : edges;
@@ -1958,6 +2113,7 @@ static void lpRunStressChecks( lpWorld* w, bool settle )
 		job->clustered = clustered;
 		job->front = front;
 		job->frontEdges = frontEdges;
+		job->held = held;
 		// Patience: after many steps without a judgement (restarts count too), the tolerances relax so it is judged
 		bool patient = body->stressSteps >= w->def.stressPatience;
 		job->tolerance = patient ? 1e-2 : 1e-3;

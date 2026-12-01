@@ -222,6 +222,14 @@ energy and a hardness. Cuts run in call order after the step's commands, before 
   gather on small fracture cells, whose joints then read absurd utilizations. After `stressPatience` steps without a
   judgement (restarts count too) both relax, 10 and 5 times. Dry and mortar joints carry little or no tension, so an
   overhang's moment opens the tension side, the part above loses its anchor, and Box3D topples it.
+- **A starving solve is held.** Past `stressPatience` steps without a judgement, a change (bonds broken or made, pieces
+  gone or come, loads) no longer restarts the solve in progress: it runs on the system it has and takes the changes in
+  only every `stressPatience` steps, or the restarts a bombardment brings (2 to 5 a shot, each a build) would keep a big
+  structure from ever being judged (catalogue S11). A held judgement is of the structure as it was built, up to
+  `stressPatience` steps ago: what has gone since is skipped (each node and edge keeps its piece's and bond's
+  generation from the build), though its weight and stiffness are still in the solution; joints made since are not
+  judged by it but by the next solve, their pieces still seeds; its clusters are not metered nor formed again.
+  Against an exact solve of the structure as it is then, 0.4 to 1.2% of its joints flip (`TestHeldOracle`).
 - A request for a new check (`lpRequestStressCheck`: a hit, a link's pull) samples the loads again: a solve in progress
   restarts with them from where it was, a settled structure solves again only if they changed. Kept fracture cells
   start from their parent's solution moved rigidly. Each piece carries change stamps (`changed`, `accepted`): what

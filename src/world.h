@@ -74,6 +74,7 @@ typedef struct lpStressJob
 	bool cached;			  // the body's system is still the structure's: no build
 	bool clustered;			  // solved on the body's reduced system for a correction
 	bool front;				  // a region solve (the speed of propagation): only its region moves, the rest is held
+	bool held;				  // a starving solve continuing through changes, on the system it had (lpRunStressChecks)
 	bool notQuiet;			  // it converged, but what it puts on the held nodes past it is not within tolerance: it grows
 	int frontEdges;			  // the edges a region solve runs on (on the reduced system: between its groups)
 	double tolerance;		  // of the whole residual, relative to the whole load
@@ -673,6 +674,9 @@ struct lpWorld
 	int oracleSolves;
 	int oracleFlips; // joints the exact solve would strain and the reduced one not, or the other way round
 	int oracleJoints; // joints checked
+	// and every held judgement against an exact solve of the structure as it is now: its joints, those one strains and
+	// the other not, and the joints made since that the exact solve finds over their limit (the held one never saw them)
+	int heldOracleSolves, heldOracleJoints, heldOracleFlips, heldOracleMissed;
 	LP_ARRAY( lpPendingBlast ) pendingDestroy; // detonated pieces, removed at the start of the next step
 	LP_ARRAY( lpDetonator ) detonators;
 	LP_ARRAY( lpPool ) pools;

@@ -1060,6 +1060,7 @@ typedef struct FireRun
 	int provisionalAfterFire, provisionalAtEnd, backlogAtEnd;
 	float volume; // of the keep at the end
 	uint64_t hash;
+	int heldSolves, heldJoints, heldFlips, heldMissed; // with the oracle on (lpWorld.stressOracle): held judgements checked
 } FireRun;
 
 // What is fired at the keep: the bench's bombardment across the front (a shot every period ticks, rounds and every
@@ -1092,10 +1093,11 @@ static void FireGrenadeAt( lpWorld* w, int shot, float side )
 	lpWorld_Submit( w, &c );
 }
 
-static FireRun KeepUnderFire( lpWorldDef def, KeepFire fire )
+static FireRun KeepUnderFire( lpWorldDef def, KeepFire fire, bool oracle )
 {
 	FireRun r = { 0 };
 	Sim s = CreateSimDef( def, lp_sceneKeep );
+	s.world->stressOracle = oracle;
 	int keep = BiggestStructure( s.world );
 	int firstShot = -1, quiet = 0;
 	for ( int tick = 0; tick < fire.fireTicks + 240; ++tick )
@@ -1129,6 +1131,10 @@ static FireRun KeepUnderFire( lpWorldDef def, KeepFire fire )
 		r.backlogAtEnd = st.auditBacklog;
 	}
 	r.volume = BodyVolume( s.world, keep );
+	r.heldSolves = s.world->heldOracleSolves;
+	r.heldJoints = s.world->heldOracleJoints;
+	r.heldFlips = s.world->heldOracleFlips;
+	r.heldMissed = s.world->heldOracleMissed;
 	r.hash = lpWorld_Hash( s.world );
 	DestroySim( &s );
 	return r;
@@ -1147,30 +1153,54 @@ static void PrintFireRun( const char* name, FireRun run )
 // coming: under the bench's fire never more than 70 steps apart at the full budget. Nine neighbours (the fire shifted
 // by 1 to 9 ticks, a shot every 10, 11, 13 or 14 ticks) are 24 to 46 apart (today 33), judged 4 to 14 times under fire
 // (today 10; the one at 4, shifted 9 ticks, is under the bound of 5, kept as it was). A quarter of the budget is judged
-// 1 to 3 times in the fire's 114 steps, 72 to 107 apart: a bound four times the full budget's would not bind, so it
-// keeps its "at least once". Under 30 grenades at one side, at the full budget: judged 4 to 16 times in nine
-// neighbours (sides, shifts, periods), 78 to 291 steps apart, today 11 and 191. At a quarter it is not judged at all
-// while they last (an engine gap, catalogue S11). A restart that drops the solution it had (x from zero) is judged
-// never under fire, at either budget, and fails the bound.
+// 2 to 4 times in the fire's 114 steps, 43 to 55 apart: a bound four times the full budget's would not bind, so it
+// keeps its "at least once". Under 30 grenades at one side, at the full budget: judged 4 to 26 times in nine
+// neighbours (sides, shifts, periods), 59 to 250 steps apart, today 13 and 151. At a quarter, each shot restarting its
+// solve, it was never judged while they lasted until a starving solve was held through changes (stress.c): now 2 to 5
+// times, 113 to 277 apart, today 3 and 223. A restart that drops the solution it had (x from zero) is judged never
+// under fire, at either budget, and fails the bound.
 static int TestKeepUnderFire( void )
 {
 	lpWorldDef def = lpDefaultWorldDef();
 	lpWorldDef quarter = def;
 	quarter.maxStressWork /= 4;
 	quarter.maxStressStructureWork /= 4;
-	FireRun full = KeepUnderFire( def, lp_benchFire );
-	FireRun pressed = KeepUnderFire( quarter, lp_benchFire );
-	FireRun heavy = KeepUnderFire( def, lp_heavyFire );
+	FireRun full = KeepUnderFire( def, lp_benchFire, false );
+	FireRun pressed = KeepUnderFire( quarter, lp_benchFire, false );
+	FireRun heavy = KeepUnderFire( def, lp_heavyFire, false );
+	FireRun heavyPressed = KeepUnderFire( quarter, lp_heavyFire, false );
 	PrintFireRun( "full budget", full );
 	PrintFireRun( "a quarter  ", pressed );
 	PrintFireRun( "30 grenades", heavy );
+	PrintFireRun( "and at 1/4 ", heavyPressed );
 	ENSURE( full.gap <= 70 );
 	ENSURE( full.judgedUnderFire >= 5 && pressed.judgedUnderFire > 0 );
-	ENSURE( heavy.judgedUnderFire >= 2 );
+	ENSURE( heavy.judgedUnderFire >= 2 && heavyPressed.judgedUnderFire >= 2 );
 
 	quarter.workerCount = 4;
-	FireRun parallel = KeepUnderFire( quarter, lp_benchFire );
+	FireRun parallel = KeepUnderFire( quarter, lp_benchFire, false );
 	ENSURE( parallel.hash == pressed.hash );
+	return 0;
+}
+
+// A held judgement (stress.c: a starving solve holds through changes) against an exact solve of the keep as it is
+// then, under 30 grenades at a quarter of the budget: at most 2% of its joints flipped (strained by one and not the
+// other), as a held judgement is of the keep up to stressPatience steps ago and nine neighbours flip 0.4 to 1.2% (today
+// 0.5%, 2 held judgements). The joints made since are not judged by it (counted, unbounded: the next solve judges
+// them). The oracle leaves the world as it was: the run is the same at 4 workers without it.
+static int TestHeldOracle( void )
+{
+	lpWorldDef quarter = lpDefaultWorldDef();
+	quarter.maxStressWork /= 4;
+	quarter.maxStressStructureWork /= 4;
+	FireRun checked = KeepUnderFire( quarter, lp_heavyFire, true );
+	printf( "  %d held judgements checked: %d of %d joints flipped (%.2f%%), %d made since and over their limit unseen\n",
+			checked.heldSolves, checked.heldFlips, checked.heldJoints,
+			100.0 * (double)checked.heldFlips / (double)lpMaxInt( checked.heldJoints, 1 ), checked.heldMissed );
+	ENSURE( checked.heldSolves >= 1 );
+	ENSURE( 100 * checked.heldFlips <= 2 * checked.heldJoints );
+	quarter.workerCount = 4;
+	ENSURE( KeepUnderFire( quarter, lp_heavyFire, false ).hash == checked.hash );
 	return 0;
 }
 
@@ -1802,6 +1832,7 @@ int StressTest( void )
 	RUN_TEST( TestKeepHoleOracle, MECHANISM );
 	RUN_TEST( TestDriftSmallStructures, MECHANISM );
 	RUN_TEST( TestKeepUnderFire, OUTCOME );
+	RUN_TEST( TestHeldOracle, MECHANISM );
 	RUN_TEST( TestKeepAudit, MECHANISM );
 	RUN_TEST( TestStressCone, MECHANISM );
 	RUN_TEST( TestStressDriftGuard, MECHANISM );

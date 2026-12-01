@@ -378,6 +378,14 @@ Candidates logged so far:
 - the stress system: the cost of an iteration (65 ns per bond: a structure of arrays for the 6-vectors, precomputed
   bond blocks instead of `lpAddBlock` per build), a parallel K·x for the biggest structures, a two-level
   preconditioner reusing the rigid clusters as its coarse space, a nested-iteration settle;
+- the full-budget keep under 30 grenades (catalogue S11, measured 2026-11-30): judged 4 to 26 times in the fire's 6 s
+  (nine neighbours) where a solve with no budget is judged 140 to 253 times and leaves the keep at 618 m^3, not 1035.
+  A judgement of the damaged keep takes about 300 iterations on 4,500 to 7,000 edges, 2 million bond-iterations, where
+  a step's budget is 60,000: no schedule closes that, only about ten times the stress work or a faster solver (the
+  two-level preconditioner above);
+- split cost when a starved keep finally falls: with partial corrections kept across restarts (not built), the keep
+  came down in single steps with 13 ms of split in one tick (siege's worst tick 20 to 34 ms), split's cost and not
+  stress;
 - the creak loop over stored overloads only; budget units calibrated to time;
 - a spinning barrier in the task pool;
 - from milestone 9's review: the tyre solve's per-iteration lookups and its scratch, one motor-capability evaluation,

@@ -59,6 +59,11 @@ typedef struct lpStressSystem
 	LP_ARRAY( int ) activeEdges;
 	LP_ARRAY( int ) boundary;
 	int depthLimit;
+	// The caller's, when it was built: each node's and edge's generation (of its piece and bond) and the change serial;
+	// a solve held through changes (stress.c) skips what has gone since
+	LP_ARRAY( uint32_t ) nodeGen;
+	LP_ARRAY( uint32_t ) edgeGen;
+	uint32_t serial;
 } lpStressSystem;
 
 // A partition of a system's nodes into groups that move rigidly. A group of one is its node; a bigger one is a rigid

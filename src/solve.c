@@ -645,5 +645,7 @@ void lpSystemFree( lpStressSystem* s )
 	lpArray_Free( s->activeNodes );
 	lpArray_Free( s->activeEdges );
 	lpArray_Free( s->boundary );
+	lpArray_Free( s->nodeGen );
+	lpArray_Free( s->edgeGen );
 	s->built = false;
 }
