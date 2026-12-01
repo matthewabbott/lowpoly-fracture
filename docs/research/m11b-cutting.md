@@ -51,13 +51,14 @@ engine holds no blade: to make it stick, a game welds it to `piece` at `point`. 
 their object frame for life: src/world.c:6-10), by constructor c (`lpIPlane_MakeSnapped`, src/geom.h:148) at k = 23
 (src/xpoly.h:145) through the grid point nearest the patch's centre: within 8.4e-8 rad and 8 um of the float plane.
 A body's pieces share one exact plane, so neighbouring halves' cut faces are coplanar. A point off the grid refuses
-that body (counted).
+that body (its pieces are not reached; nothing counts it).
 
 **Which pieces, in what order.** The candidates are the pieces in the patch's box (`lpQueryPieces`,
-src/world.c:1253), at most 1024, lowest index first (a count), on bodies with physics: ghosts and scrap are skipped,
-rubble woken. Each piece's float section by the plane (a new `lpPoly_Section`: the ordered convex polygon, sorted by
-pseudo-angle, no trigonometry) is taken into patch coordinates (u, t). A piece is crossed if the patch touches its
-section, and the crossed are taken as the edge reaches them: by least t, then piece index.
+src/world.c:1253: pieces with a physics shape, so no ghosts or scrap), rubble woken. Each piece's float section by the
+plane (`lpShape_Section`: where the plane crosses its edges, in no order) is taken into patch coordinates (u, t) and
+made a convex polygon by `lpHull2` (poly.c's 2D hull, shared with rig.c). A piece is crossed if the patch touches its
+section, and the crossed are taken as the edge reaches them: by least t, then piece index; at most 1024 of them, the
+nearest first (a count). (Built: the cap after the plane test, not on the box's lowest indices, after review.)
 
 **Through or not at all.** A slice cuts a piece along the whole plane or not at all: a cut ending inside a convex piece
 leaves it non-convex. It is cut when its section lies within the patch: u in [0, 1] (no wider than the edge) and t
@@ -81,8 +82,9 @@ which for a chop is the apex: out of the notch. (Changed from the plan when buil
 whatever its tier, at 2 m/s, the top of a ghost chip's kick: a light chip left lying in the notch took the next blow's
 energy.)
 
-**A blow near a notch deepens it.** A chop takes as its floor the exact plane of a face of a crossed piece within 2 cm
-of the floor at its middle and 3 degrees of its normal. The next blow then clips only B: the roof moves in, the hinge
+**A blow near a notch deepens it.** A chop takes as its floor the exact plane of a face of any piece of the body in the
+patch's box (before the reach test) within 2 cm of the floor at its middle and 3 degrees of its normal; its apex is
+dropped onto that floor, so the hinge is where the energy paid to. The next blow then clips only B: the roof moves in, the hinge
 shrinks, and no slab is left between two nearly equal floors.
 
 **Bounds.** Halves tile the piece exactly (`check/fcheck.h` holds as for any job); the patch's sides are clamped to
@@ -154,9 +156,9 @@ No built-in flesh or bone: games define their materials (`lpWorldDef.materials`)
 
 ### 5. Where it runs
 
-A new `src/cut.c` (about 280 lines) chooses, spends and makes the planes, then calls impact.c's machinery, exposed in
-world.h: `lpPrepareFractureJob` (src/impact.c:47), the run and integration loop (:690-708, made one function) and
-`lpIntegrateFractureJob` (:127). `lpFractureInput` gains `lpIPlane cuts[2]; int cutCount;` (body frame), routed in
+A new `src/cut.c` (planned at about 280 lines; built, about 530) chooses, spends and makes the planes, then calls
+impact.c's machinery, exposed in world.h: `lpPrepareFractureJob` (src/impact.c:47), the run and integration loop
+(`lpRunFractureJobs`, :690-708 made one function), `lpNextJob` and `lpDetonate`; `lpIntegrateFractureJob` stays static. `lpFractureInput` gains `lpIPlane cuts[2]; int cutCount;` (body frame), routed in
 `lpXFracture` before the snap (src/xpattern.c:764); the job's impact has zero energy, so it damages no bond. A cut is
 always in full. The snapshot (version 6 to 7, src/fracture.h:264) writes the planes, so recording, replay,
 `--check-fractures` and the digest cover cut jobs with no new checker.
@@ -230,7 +232,7 @@ the merge order (step 1).
    `TestCutJob`. Edits to fracture.c and xpattern.c stay small and local (the input's fields, the slice's skip of
    `lpFindCellBonds`, the snapshot), as the grain fix in fracture.c's site draws lands first and this branch rebases
    onto it.
-2. **Slices** (about 360, 150 tests): the def, call, command, queue and its hash; `lpPoly_Section`; src/cut.c; the run
+2. **Slices** (about 360, 150 tests): the def, call, command, queue and its hash; `lpShape_Section`; src/cut.c; the run
    loop shared with impact.c; no welds across; ropes, detonators, reports, the step's order; K1, K3, K5,
    `TestCutStops`, `TestCutNoWeldAcross`.
 3. **Chops** (about 160, 80 tests): the V, the floor's section and bisection, the floor taken from a notch; K4.

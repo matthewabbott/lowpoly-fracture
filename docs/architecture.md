@@ -165,7 +165,7 @@ A third way to break things (the design: [research/m11b-cutting.md](research/m11
 (`lpCutDef`, `lpWorld_AddCut` or `lp_commandCut`) is an edge swept along a direction: a bounded patch of a plane, an
 energy and a hardness. Cuts run in call order after the step's commands, before its impacts, and are never deferred.
 - The choice is in floats, once per cut: the pieces the patch reaches, in order of the sweep's distance to them, then
-  piece index. Each costs its section's area on the patch (`lpPoly_Section`, a 2D hull, a clip to the patch) times
+  piece index. Each costs its section's area on the patch (`lpShape_Section`, `lpHull2`, a clip to the patch) times
   its `cutResistance`; the edge stops at a piece not strictly softer than it (`hardness`; unbreakable stops all), one
   it cannot pay for, one wider than the edge (a slice), the stroke's end inside a piece, or the step's fracture jobs
   (`maxFractureJobsPerStep`). What ends within `LP_CUT_SLACK` (1 cm) past the stop is cut all the same (a log sunk into
