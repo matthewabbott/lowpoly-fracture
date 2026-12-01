@@ -5,6 +5,7 @@
 #include "test_macros.h"
 
 #include <math.h>
+#include <string.h>
 
 static lpCutDef Stroke( lpPos start, lpVec3 edge, lpVec3 sweep, float energy, float hardness )
 {
@@ -350,6 +351,208 @@ static int TestTreeFelled( void )
 	return 0;
 }
 
+// The test's flesh and bone in the plaster and glass slots: flesh any edge cuts, bone harder than a sword
+static lpWorldDef FleshAndBone( lpMaterialDef table[lp_materialCount] )
+{
+	memcpy( table, lpDefaultMaterials(), sizeof( lpMaterialDef ) * lp_materialCount );
+	table[lp_plaster].name = "flesh";
+	table[lp_plaster].density = 1000.0f;
+	table[lp_plaster].hardness = 1.0f;
+	table[lp_plaster].cutResistance = 2000.0f;
+	table[lp_plaster].joint = lp_jointSolid;
+	table[lp_glass].name = "bone";
+	table[lp_glass].density = 1900.0f;
+	table[lp_glass].hardness = 6.0f;
+	table[lp_glass].cutResistance = 50000.0f;
+	table[lp_glass].joint = lp_jointSolid;
+	lpWorldDef def = lpDefaultWorldDef();
+	def.materials = table;
+	return def;
+}
+
+// K2: a sword stroke down through an arm welded at the shoulder, flesh over bone over flesh, stops in the bone: the
+// flesh above it is cut and the forearm stays on the arm; a harder edge takes the forearm off
+static int TestSliceStopsAtBone( void )
+{
+	for ( int harder = 0; harder < 2; ++harder )
+	{
+		lpMaterialDef table[lp_materialCount];
+		Sim s = CreateSimDef( FleshAndBone( table ), -1 );
+		// along +x from the shoulder at x 0, 0.8 m long and 0.1 m deep: flesh y 0.03..0.07, bone -0.03..0.03, flesh
+		// -0.07..-0.03, at 2 m
+		lpPartDef parts[3] = {
+			BoxPart( (lpVec3){ 0.4f, 0.05f, 0.0f }, (lpVec3){ 0.4f, 0.02f, 0.05f }, lp_plaster ),
+			BoxPart( (lpVec3){ 0.4f, 0.0f, 0.0f }, (lpVec3){ 0.4f, 0.03f, 0.05f }, lp_glass ),
+			BoxPart( (lpVec3){ 0.4f, -0.05f, 0.0f }, (lpVec3){ 0.4f, 0.02f, 0.05f }, lp_plaster ),
+		};
+		lpObjectDef object = ObjectAt( (lpPos){ 0.0f, 2.0f, 0.0f }, parts, 3, false );
+		int arm = lpCreateObject( s.world, &object );
+		lpLinkDef weld = LinkAt( lp_linkWeld, -1, arm, (lpPos){ 0.02f, 2.0f, 0.0f } );
+		weld.maxForce = 0.0f;
+		weld.maxTorque = 0.0f;
+		ENSURE( arm >= 0 && lpCreateLink( s.world, &weld ) >= 0 );
+		Run( &s, 10 );
+		lpVec3 edge = { 0.0f, 0.0f, 0.4f }, sweep = { 0.0f, -0.6f, 0.0f };
+		lpCutDef cut = Stroke( (lpPos){ 0.5f, 2.3f, -0.2f }, edge, sweep,
+							   harder ? 2000.0f : 150.0f, harder ? 7.0f : 5.5f );
+		lpWorld_AddCut( s.world, &cut );
+		Run( &s, 1 );
+		lpCutReport r = OnlyReport( &s );
+		// the forearm: the outer half of the upper flesh, by a point in it
+		int outer = -1;
+		for ( int i = 0; i < s.world->pieces.count; ++i )
+		{
+			const lpPiece* p = s.world->pieces.data + i;
+			lpVec3 c = p->shape->centroid;
+			outer = p->body >= 0 && p->material == lp_plaster && c.x > 0.5f && c.y > 0.03f ? i : outer;
+		}
+		ENSURE( outer >= 0 );
+		lpPos before = lpWorld_ToWorldFrame( s.world, outer, (lpVec3){ 0.65f, 0.05f, 0.0f } );
+		Run( &s, 59 );
+		lpPos after = lpWorld_ToWorldFrame( s.world, outer, (lpVec3){ 0.65f, 0.05f, 0.0f } );
+		int forearm = s.world->pieces.data[outer].body;
+		printf( "  %s edge: %d pieces cut, stop %d at y %.3f; the forearm on body %d (the arm's: %d), dropped %.2f m\n",
+				harder ? "a harder" : "a sword's", r.pieces, r.stop, (double)r.point.y, forearm, arm,
+				(double)( before.y - after.y ) );
+		ENSURE( lpWorld_Validate( s.world ) );
+		if ( harder )
+		{
+			ENSURE( r.pieces == 3 && forearm != arm && before.y - after.y > 0.5f );
+		}
+		else
+		{
+			ENSURE( r.pieces == 1 && r.stop == lp_cutHard );
+			ENSURE( s.world->pieces.data[r.piece].material == lp_glass );
+			ENSURE_NEAR( r.point.y, 2.03f, 0.01f );
+			ENSURE( forearm == arm && before.y - after.y < 0.05f );
+		}
+		DestroySim( &s );
+	}
+	return 0;
+}
+
+// K6: a stone lintel on mortared stone posts, cut through at mid-span by a hard edge: both halves fall; uncut, it
+// stands
+static int TestSliceLintel( void )
+{
+	for ( int cutIt = 0; cutIt < 2; ++cutIt )
+	{
+		Sim s = CreateSim( -1 );
+		lpPartDef parts[3] = {
+			BoxPart( (lpVec3){ -1.4f, 1.0f, 0.0f }, (lpVec3){ 0.1f, 1.0f, 0.15f }, lp_stone ),
+			BoxPart( (lpVec3){ 1.4f, 1.0f, 0.0f }, (lpVec3){ 0.1f, 1.0f, 0.15f }, lp_stone ),
+			BoxPart( (lpVec3){ 0.0f, 2.15f, 0.0f }, (lpVec3){ 1.6f, 0.15f, 0.15f }, lp_stone ),
+		};
+		parts[0].anchored = true;
+		parts[1].anchored = true;
+		lpObjectDef object = ObjectAt( (lpPos){ 0.0f, 0.0f, 0.0f }, parts, 3, true );
+		ENSURE( lpCreateObject( s.world, &object ) >= 0 );
+		Run( &s, 10 );
+		if ( cutIt )
+		{
+			lpCutDef cut = Stroke( (lpPos){ 0.0f, 2.6f, -0.4f }, (lpVec3){ 0.0f, 0.0f, 0.8f },
+								   (lpVec3){ 0.0f, -0.6f, 0.0f }, 20000.0f, 7.0f );
+			lpWorld_AddCut( s.world, &cut );
+		}
+		Run( &s, 180 );
+		// the lintel's pieces: their highest centroid
+		float highest = -10.0f;
+		int lintel = 0;
+		for ( int i = 0; i < s.world->pieces.count; ++i )
+		{
+			const lpPiece* p = s.world->pieces.data + i;
+			if ( p->body >= 0 && p->part == 2 && p->shape->volume > 0.01f )
+			{
+				highest = lpMaxFloat( highest, (float)lpWorld_ToWorldFrame( s.world, i, p->shape->centroid ).y );
+				lintel += 1;
+			}
+		}
+		printf( "  %s: %d lintel pieces, the highest at y %.2f after 3 s\n", cutIt ? "cut" : "uncut", lintel,
+				(double)highest );
+		ENSURE( lpWorld_Validate( s.world ) );
+		ENSURE( cutIt ? lintel == 2 && highest < 1.0f : lintel == 1 && highest > 2.1f );
+		DestroySim( &s );
+	}
+	return 0;
+}
+
+// The lumber scene with scripted strokes: slices through the log bridge and the two lying logs, and four axe
+// blows at a tree; every tick's hash, and the pieces the strokes cut
+static void CutRun( int workers, uint64_t* hashes, int ticks, int* piecesCut )
+{
+	Sim s = CreateSimWorkers( lp_sceneLumber, workers );
+	struct
+	{
+		int tick;
+		lpCutDef cut;
+	} strokes[] = {
+		{ 5, Stroke( (lpPos){ 1.0f, 2.0f, -3.6f }, (lpVec3){ 0.0f, 0.0f, 1.2f }, (lpVec3){ 0.0f, -1.2f, 0.0f },
+					 3000.0f, 5.5f ) },
+		{ 5, Stroke( (lpPos){ -4.5f, 1.0f, -0.2f }, (lpVec3){ 0.0f, 0.0f, 1.4f }, (lpVec3){ 0.0f, -1.2f, 0.0f },
+					 4000.0f, 5.5f ) },
+		{ 20, Stroke( (lpPos){ 4.8f, 1.0f, -0.7f }, (lpVec3){ 0.0f, 0.0f, 1.4f }, (lpVec3){ 0.0f, -1.2f, 0.0f },
+					  4000.0f, 5.5f ) },
+	};
+	for ( int i = 0; i < (int)( sizeof( strokes ) / sizeof( strokes[0] ) ); ++i )
+	{
+		lpCommand c = { 0 };
+		c.tick = strokes[i].tick;
+		c.peer = LP_PEER_SCENE;
+		c.kind = lp_commandCut;
+		c.cut.def = strokes[i].cut;
+		lpWorld_Submit( s.world, &c );
+	}
+	for ( int blow = 0; blow < 4; ++blow )
+	{
+		lpCommand c = { 0 };
+		c.tick = 30 + 30 * blow;
+		c.peer = LP_PEER_SCENE;
+		c.kind = lp_commandCut;
+		c.cut.def = AxeBlow( 300.0f, 0.0f, 0.0f );
+		c.cut.def.start = (lpPos){ 0.6f, 0.5f, -10.075f };
+		lpWorld_Submit( s.world, &c );
+	}
+	int cut = 0;
+	for ( int t = 0; t < ticks; ++t )
+	{
+		Run( &s, 1 );
+		hashes[t] = lpWorld_Hash( s.world );
+		int count = 0;
+		const lpCutReport* reports = lpWorld_GetCutReports( s.world, &count );
+		for ( int i = 0; i < count; ++i )
+		{
+			cut += reports[i].pieces;
+		}
+	}
+	*piecesCut = cut;
+	DestroySim( &s );
+}
+
+// D14: cuts are the same at any worker count, every tick
+static int TestCutDeterminism( void )
+{
+	enum
+	{
+		ticks = 180
+	};
+	static uint64_t runs[3][ticks];
+	int workers[3] = { 1, 4, 8 }, cut[3];
+	for ( int k = 0; k < 3; ++k )
+	{
+		CutRun( workers[k], runs[k], ticks, cut + k );
+	}
+	int first = -1;
+	for ( int t = 0; t < ticks && first < 0; ++t )
+	{
+		first = runs[0][t] != runs[1][t] || runs[0][t] != runs[2][t] ? t : -1;
+	}
+	printf( "  %d ticks at 1, 4 and 8 workers, %d pieces cut: %s (final %016llx)\n", ticks, cut[0],
+			first < 0 ? "the same" : "differ", (unsigned long long)runs[0][ticks - 1] );
+	ENSURE( cut[0] >= 6 ); // its case happened: three slices and the blows till the tree went, a piece each
+	ENSURE( first < 0 );
+	return 0;
+}
+
 // Each way an edge stops, the order of ties, what it spends; the step's job budget
 static int TestCutStops( void )
 {
@@ -487,6 +690,9 @@ int CutTest( void )
 	RUN_TEST( TestSliceRope, OUTCOME );
 	RUN_TEST( TestSliceInFlight, OUTCOME );
 	RUN_TEST( TestTreeFelled, OUTCOME );
+	RUN_TEST( TestSliceStopsAtBone, OUTCOME );
+	RUN_TEST( TestSliceLintel, OUTCOME );
+	RUN_TEST( TestCutDeterminism, DETERMINISM );
 	RUN_TEST( TestCutStops, MECHANISM );
 	RUN_TEST( TestCutNoWeldAcross, MECHANISM );
 	return 0;

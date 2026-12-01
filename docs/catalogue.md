@@ -209,9 +209,11 @@ Serves: "cutting and chopping (clean slices stopped by what is too hard, axes th
 | id | outcome | pinned by | tolerance |
 |---|---|---|---|
 | K1 | A log sliced through parts in two halves whose cut faces match; a stroke without the energy sticks in it | `TestSliceLog` | a sword stroke into the ground with 1.5 times the section's cost: 2 pieces on 2 bodies, cut faces on one exact plane and its negation with the same corners, volumes summing to the log's (1e-5); at 0.75 times, 1 piece, spent, stuck in the log at its top (1 cm) |
+| K2 | A sword stopped by a bone: the flesh it passed is cut and the arm hangs on by the bone; a harder edge takes the forearm off | `TestSliceStopsAtBone` | an arm welded at a shoulder, flesh over bone over flesh (the test's materials), a stroke down through it: only the upper flesh cut, stuck in the bone within 1 cm of its top, the forearm on the arm's body and not dropping (5 cm in 1 s); a harder edge: the forearm its own body, 0.5 m lower within 1 s |
 | K3 | A cut rope parts; a stroke stopped short of it does not | `TestSliceRope` | L1's sign on two ropes: a level stroke through one parts it and the sign hangs on the other (above 1.5 m); the same stroke stopped first by a metal plate leaves both |
 | K4 | A tree falls after a set number of axe blows, toward the notch | `TestTreeFelled` | a 0.5 m trunk, 300 J blows every 0.5 s at one aim, each a few mm and a degree off the last: standing (top within 5 cm) after 2 blows; fallen by 12 (5 today, printed, not asserted), its top over 2 m toward the notch's side and 2 m lower 8 s after; while it stands, every blow takes the same floor (the stump and the trunk, no slab between floors); twice the energy fells it in fewer blows |
 | K5 | A body sliced in flight goes on as two | `TestSliceInFlight` | a spinning crate through a stroke: two bodies, masses summing to its (1e-4), each within 0.5 m/s of its rigid motion at its centre; the same hash at 1 and 4 workers |
+| K6 | A structure cut through drops what it no longer holds | `TestSliceLintel` | a stone lintel 3.2 m long on mortared stone posts, cut at mid-span by a hard edge: both halves below 1 m within 3 s; uncut, it stands 3 s |
 
 ## Far events
 
@@ -242,3 +244,4 @@ compilers.
 | D11 | A rig standing, and walking and turning | `TestRigDeterminism`, `TestRigWalkDeterminism` | 1, 4 and 8 workers |
 | D12 | Two worlds side by side stay equal; a one-ulp desync injected into one is named (the body, its generation, its unit), and a repair of that unit stays repaired | `TestTwinWorlds`, `TestDesyncNamed` | every tick's hash; exact names |
 | D13 | Two machines in lockstep stay in sync with one's player's commands relayed by the host; a one-ulp desync injected into the peer is named by the host (the body and the first tick) and stops both | `TestLockstepPair` | 240 ticks, every tick's hash; exact names. Over localhost in CI (one Linux leg) |
+| D14 | Cuts are the same on any worker count: slices and axe blows in the lumber scene | `TestCutDeterminism` | 180 ticks at 1, 4 and 8 workers, every tick's hash; the strokes cut 6 pieces at least |
