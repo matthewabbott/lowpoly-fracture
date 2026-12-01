@@ -459,6 +459,13 @@ on the floor machine and quiet on a modern one; techniques that look incompatibl
 with what would fuse them in (particles or a sphere where simpler than a hull, and only there). A research wave
 gathers them (talks, engines, posts, papers, the 780 Ti measured) for `docs/research/debris-at-scale.md`.
 
+**Later the same day:** most small debris becomes balls (a baseball, a golf ball), physical, drawn as its own spinning
+polyhedron: the ghost tier turns into real balls. Light debris (chunks of 20-30 cm) collides with cars and walkers but
+barely moves them: across a large mass ratio the small piece meets the heavy body as an immovable wall in that body's
+frame, and the heavy body takes only a cheap event, an impulse and damage through the hit path (a cracked windshield)
+when the hit is fast. Cars drive and walkers step over or through debris on the ground as if it weighed nothing, never
+stuck on it. This keeps light debris out of the heavy body's unit and so out of its bubble.
+
 **Questions:** the cost per body per tier today, and its curve past the caps on a demolition; which proxies still
 feel right (rolling, piles, impacts on players); what each trick costs in determinism and in the integer core; how
 the tiers cut the causal graph (a body that pushes nothing joins no unit and no bubble); what milestone 12's core must
