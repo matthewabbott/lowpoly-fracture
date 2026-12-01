@@ -18,6 +18,9 @@ typedef struct lpSiteParams
 	int maxSites;
 	lpVec3 grainAxis; // ring sites stay out of a 25 degree cone around this axis; zero for none
 	float stretch;	  // the parent is squashed along grainAxis by this (> 1): distances along it count this much more
+	lpMatrix3 frame;	  // stretch > 1: the square axes the sites are drawn on, in real space (its columns: lpGrainFrame)
+	lpAABB frameBox;	  // the real parent's extents on them
+	lpMatrix3 toParent; // a point on them into the squashed parent
 	int ringSites;	  // how many ring sites to aim for (0 for none: a broken log end is one piece)
 	int firstDraws;	  // a loop of draws with no site yet gives up after this many (LP_SITE_FIRST_DRAWS)
 } lpSiteParams;
@@ -62,22 +65,110 @@ static bool lpIsTooClose( lpVec3 p, const lpVec3* sites, int count, float spacin
 	return false;
 }
 
-static float lpOverlap1( float lo, float hi, float a, float b )
+// Half the polyhedron's least width across its faces
+static float lpHalfWidth( const lpPoly* poly )
 {
-	float l = lo > a ? lo : a;
-	float h = hi < b ? hi : b;
-	return h > l ? h - l : 0.0f;
+	float least = FLT_MAX;
+	for ( int f = 0; f < poly->faceCount; ++f )
+	{
+		const lpPlane* plane = &poly->faces[f].plane;
+		float deepest = 0.0f;
+		for ( int v = 0; v < poly->vertexCount; ++v )
+		{
+			deepest = lpMinFloat( deepest, lpDot( plane->normal, poly->vertices[v] ) - plane->offset );
+		}
+		least = lpMinFloat( least, -deepest );
+	}
+	return 0.5f * least;
 }
 
-// Distance from the focus in unsquashed (real) space, so the damage sphere stays a sphere on a grained piece
-static float lpSiteDistance( const lpSiteParams* params, lpVec3 p, lpVec3 focus )
+// A point drawn on the frame's axes (real space) moved into the squashed parent; without a grain the axes are the
+// parent's own
+static lpVec3 lpFramePoint( const lpSiteParams* params, lpVec3 f )
 {
-	lpVec3 v = lpSub( p, focus );
-	if ( params->stretch > 1.0f )
+	return params->stretch > 1.0f ? lpMulMV( params->toParent, f ) : f;
+}
+
+// The polyhedron's extents on a frame's axes
+static lpAABB lpFrameBox( const lpPoly* poly, lpMatrix3 frame )
+{
+	lpAABB box = { { FLT_MAX, FLT_MAX, FLT_MAX }, { -FLT_MAX, -FLT_MAX, -FLT_MAX } };
+	for ( int v = 0; v < poly->vertexCount; ++v )
 	{
-		v = lpMulAdd( v, ( params->stretch - 1.0f ) * lpDot( v, params->grainAxis ), params->grainAxis );
+		lpVec3 p = lpVec3_zero;
+		p.x = lpDot( frame.cx, poly->vertices[v] );
+		p.y = lpDot( frame.cy, poly->vertices[v] );
+		p.z = lpDot( frame.cz, poly->vertices[v] );
+		box.lowerBound = lpMin( box.lowerBound, p );
+		box.upperBound = lpMax( box.upperBound, p );
 	}
-	return lpLength( v );
+	return box;
+}
+
+// The box the inner sites are drawn in on a frame (the damage sphere's, clipped to the parent's extents), and the
+// impact's point on the frame clamped to them in focus
+static lpAABB lpDamageBox( lpAABB box, lpVec3 impact, float radius, lpVec3* focus )
+{
+	*focus = lpClamp( impact, box.lowerBound, box.upperBound );
+	lpVec3 reach = { radius, radius, radius };
+	lpAABB inner = { lpMax( box.lowerBound, lpSub( *focus, reach ) ), lpMin( box.upperBound, lpAdd( *focus, reach ) ) };
+	return inner;
+}
+
+// The axes a grained piece's sites are drawn on (its columns), and the piece's extents on them in box. Of two: its own
+// axes, which fit a piece lying along them whatever its grain (a slab cut at an angle to it), and the grain's, which
+// fit a plank along its grain however it lies in its object (a roof's, a brace's): the grain, the piece's face normal
+// made square to it whose box across the grain is smallest, and the third. The one whose damage box is smaller: both
+// hold all the damage that reaches the piece, so the smaller wastes fewer draws.
+static lpMatrix3 lpGrainFrame( const lpPoly* poly, lpVec3 grain, lpVec3 impact, float radius, lpAABB* box )
+{
+	lpMatrix3 own = { { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f } };
+	lpVec3 fallback = lpAbsFloat( grain.x ) < 0.6f ? (lpVec3){ 1.0f, 0.0f, 0.0f } : (lpVec3){ 0.0f, 1.0f, 0.0f };
+	lpMatrix3 along = { grain, lpNormalize( lpCross( grain, fallback ) ), lpVec3_zero };
+	along.cz = lpCross( grain, along.cy );
+	float best = FLT_MAX;
+	for ( int f = 0; f < poly->faceCount; ++f )
+	{
+		lpVec3 n = poly->faces[f].plane.normal;
+		lpVec3 b = lpMulSub( n, lpDot( n, grain ), grain );
+		float length = lpLength( b );
+		if ( length < 0.1f )
+		{
+			continue; // an end of the plank
+		}
+		b = lpMulSV( 1.0f / length, b );
+		lpVec3 c = lpCross( grain, b );
+		float lo1 = FLT_MAX, hi1 = -FLT_MAX, lo2 = FLT_MAX, hi2 = -FLT_MAX;
+		for ( int v = 0; v < poly->vertexCount; ++v )
+		{
+			float s1 = lpDot( b, poly->vertices[v] ), s2 = lpDot( c, poly->vertices[v] );
+			lo1 = lpMinFloat( lo1, s1 );
+			hi1 = lpMaxFloat( hi1, s1 );
+			lo2 = lpMinFloat( lo2, s2 );
+			hi2 = lpMaxFloat( hi2, s2 );
+		}
+		float area = ( hi1 - lo1 ) * ( hi2 - lo2 );
+		if ( area < best )
+		{
+			best = area;
+			along.cy = b;
+			along.cz = c;
+		}
+	}
+	const lpMatrix3 frames[2] = { own, along };
+	lpAABB boxes[2];
+	float volume[2];
+	for ( int k = 0; k < 2; ++k )
+	{
+		lpVec3 focus;
+		boxes[k] = lpFrameBox( poly, frames[k] );
+		lpAABB inner = lpDamageBox( boxes[k], lpMulMV( lpTranspose( frames[k] ), impact ), radius, &focus );
+		lpVec3 e = lpMax( lpSub( inner.upperBound, inner.lowerBound ), lpVec3_zero );
+		volume[k] = e.x * e.y * e.z;
+	}
+	int k = volume[1] < volume[0] ? 1 : 0;
+	*box = boxes[k];
+	return frames[k];
 }
 
 // Each loop of draws (inner, ring, far) gives up when its first params->firstDraws draws place no site: on a piece the
@@ -90,31 +181,32 @@ static int lpGenerateImpactSites( const lpPoly* parent, const lpSiteParams* para
 	float radius = params->radius;
 	float fragmentSize = params->fragmentSize;
 	lpAABB bounds = lpPoly_ComputeBounds( parent );
-	lpVec3 focus = lpClamp( params->impact, bounds.lowerBound, bounds.upperBound );
 	lpVec3 extent = lpSub( bounds.upperBound, bounds.lowerBound );
 
+	// A grained piece's inner and far sites are drawn in real space, where the damage reaches as a sphere, on a frame
+	// fitted to the piece (lpGrainFrame), and squashed into the parent after: the frame is square and the squash
+	// linear, so draws even on the frame are even in the squashed parent. (In the squashed parent's axes the sphere is
+	// an ellipsoid along the grain, and a box around one at an angle to them is mostly outside it.)
+	bool squashed = params->stretch > 1.0f;
+	lpAABB space = squashed ? params->frameBox : bounds; // the parent's extents on the axes drawn on
+	lpVec3 impact = squashed ? lpMulMV( lpTranspose( params->frame ), params->impact ) : params->impact;
+	lpVec3 realFocus;
+	lpAABB innerBox = lpDamageBox( space, impact, radius, &realFocus );
+	lpVec3 focus = lpFramePoint( params, realFocus );
+	float volumeScale = squashed ? 1.0f / params->stretch : 1.0f; // real volumes to squashed ones
+
 	// Sites too close to the surface make thin slivers against it; keep them in by a margin, but never so much that
-	// a thin plank or pane has no room left.
+	// a thin plank or pane has no room left. A squashed piece's bounds overstate how thin it is when the grain is at an
+	// angle to its faces (a squashed box is no box), and so do a piece's at an angle to its axes: its width across its
+	// faces says.
 	float spacing = 0.7f * fragmentSize;
-	float thinnest = 0.5f * lpMinFloat( extent.x, lpMinFloat( extent.y, extent.z ) );
+	float thinnest = squashed ? lpHalfWidth( parent ) : 0.5f * lpMinFloat( extent.x, lpMinFloat( extent.y, extent.z ) );
 	float margin = lpMinFloat( 0.5f * spacing, 0.45f * thinnest );
 	float minRadius = lpMaxFloat( 0.15f * radius, spacing );
 
-	// Box around the damage sphere: an ellipsoid with semi-axis radius / stretch along the grain when squashed
-	lpVec3 reach = { radius, radius, radius };
-	if ( params->stretch > 1.0f )
-	{
-		lpVec3 a = params->grainAxis;
-		float f = 1.0f - 1.0f / ( params->stretch * params->stretch );
-		reach = (lpVec3){ radius * sqrtf( 1.0f - f * a.x * a.x ), radius * sqrtf( 1.0f - f * a.y * a.y ),
-						  radius * sqrtf( 1.0f - f * a.z * a.z ) };
-	}
-
-	// Damaged volume: that box clipped to the bounds, scaled to an ellipsoid.
-	float ox = lpOverlap1( bounds.lowerBound.x, bounds.upperBound.x, focus.x - reach.x, focus.x + reach.x );
-	float oy = lpOverlap1( bounds.lowerBound.y, bounds.upperBound.y, focus.y - reach.y, focus.y + reach.y );
-	float oz = lpOverlap1( bounds.lowerBound.z, bounds.upperBound.z, focus.z - reach.z, focus.z + reach.z );
-	float damagedVolume = 0.5236f * ox * oy * oz;
+	// Damaged volume: that box scaled to a sphere (and squashed)
+	lpVec3 damaged = lpMax( lpSub( innerBox.upperBound, innerBox.lowerBound ), lpVec3_zero );
+	float damagedVolume = 0.5236f * damaged.x * damaged.y * damaged.z * volumeScale;
 	float cellVolume = fragmentSize * fragmentSize * fragmentSize;
 
 	// A few ring and plate sites are always reserved; the inner (ejecta) sites get the rest of the budget.
@@ -124,10 +216,6 @@ static int lpGenerateImpactSites( const lpPoly* parent, const lpSiteParams* para
 	innerTarget = innerTarget < 2 ? 2 : innerTarget;
 
 	int count = 0;
-	lpAABB innerBox = {
-		lpMax( bounds.lowerBound, lpSub( focus, reach ) ),
-		lpMin( bounds.upperBound, lpAdd( focus, reach ) ),
-	};
 
 	int draws = 0, giveUps = 0;
 	int attempts = 30 * innerTarget + 64;
@@ -137,8 +225,8 @@ static int lpGenerateImpactSites( const lpPoly* parent, const lpSiteParams* para
 	{
 		draws += 1;
 		refused += 1;
-		lpVec3 p = lpRandomInBox( rng, innerBox );
-		float d = lpSiteDistance( params, p, focus );
+		lpVec3 r = lpRandomInBox( rng, innerBox );
+		float d = lpDistance( realFocus, r );
 		if ( d > radius )
 		{
 			continue;
@@ -149,6 +237,7 @@ static int lpGenerateImpactSites( const lpPoly* parent, const lpSiteParams* para
 		{
 			continue;
 		}
+		lpVec3 p = lpFramePoint( params, r );
 		if ( lpPoly_OutsideMargin( parent, p, margin ) || lpIsTooClose( p, sites, count, spacing * spacing ) )
 		{
 			continue;
@@ -194,15 +283,13 @@ static int lpGenerateImpactSites( const lpPoly* parent, const lpSiteParams* para
 	// Grained pieces get an anchor site on the grain line through the middle, just past the damage radius on each
 	// side. Each claims the whole remaining end of a log or plank, which then breaks off as one piece whose broken
 	// face is the few jagged planes it shares with the splinter sites.
-	if ( params->stretch > 1.0f )
+	if ( squashed )
 	{
-		lpVec3 a = params->grainAxis;
-		lpVec3 center = lpLerp( bounds.lowerBound, bounds.upperBound, 0.5f );
-		float along = lpDot( lpSub( focus, center ), a );
+		lpVec3 center = lpLerp( space.lowerBound, space.upperBound, 0.5f );
 		for ( int side = -1; side <= 1 && count < maxSites; side += 2 )
 		{
-			float t = along + (float)side * lpRandom_Range( rng, 1.15f, 1.4f ) * radius / params->stretch;
-			lpVec3 p = lpMulAdd( center, t, a );
+			float along = realFocus.x + (float)side * lpRandom_Range( rng, 1.15f, 1.4f ) * radius;
+			lpVec3 p = lpFramePoint( params, (lpVec3){ along, center.y, center.z } );
 			if ( lpPoly_OutsideMargin( parent, p, margin ) || lpIsTooClose( p, sites, count, spacing * spacing ) )
 			{
 				continue;
@@ -212,7 +299,8 @@ static int lpGenerateImpactSites( const lpPoly* parent, const lpSiteParams* para
 	}
 
 	// At most three far sites: the rest of the piece stays in a few large plates (a log keeps two whole ends)
-	float totalVolume = extent.x * extent.y * extent.z;
+	lpVec3 spaceExtent = lpSub( space.upperBound, space.lowerBound );
+	float totalVolume = spaceExtent.x * spaceExtent.y * spaceExtent.z * volumeScale;
 	float plate = lpMaxFloat( lpMaxFloat( 3.0f * fragmentSize, 1.2f * radius ), params->plateSize );
 	int farTarget = lpFloatToInt( ( totalVolume - damagedVolume ) / ( plate * plate * plate ) );
 	farTarget = farTarget < 0 ? 0 : ( farTarget > 3 ? 3 : farTarget );
@@ -224,11 +312,12 @@ static int lpGenerateImpactSites( const lpPoly* parent, const lpSiteParams* para
 	{
 		draws += 1;
 		refused += 1;
-		lpVec3 p = lpRandomInBox( rng, bounds );
-		if ( lpSiteDistance( params, p, focus ) < 1.4f * radius )
+		lpVec3 r = lpRandomInBox( rng, space );
+		if ( lpDistance( realFocus, r ) < 1.4f * radius )
 		{
 			continue;
 		}
+		lpVec3 p = lpFramePoint( params, r );
 		if ( lpPoly_OutsideMargin( parent, p, margin ) || lpIsTooClose( p, sites, count, farSpacing * farSpacing ) )
 		{
 			continue;
@@ -260,8 +349,7 @@ int lpFracture_VoronoiSitesWithin( const lpFractureInput* input, lpVec3* sites, 
 	lpRandom_Seed( &rng, input->seed, 0x5EEDu );
 	const lpPoly* parent = input->parent;
 	lpPoly* squashed = NULL;
-	lpVec3 impact = input->impact;
-	lpMatrix3 unsquash = { 0 };
+	lpMatrix3 squash = { 0 }, unsquash = { 0 };
 	bool grain = input->pattern == lp_breakGrain && input->stretch > 1.0f;
 	if ( grain )
 	{
@@ -271,7 +359,7 @@ int lpFracture_VoronoiSitesWithin( const lpFractureInput* input, lpVec3* sites, 
 		lpVec3 a = input->axis;
 		float s = 1.0f / input->stretch;
 		float k = s - 1.0f;
-		lpMatrix3 squash = {
+		squash = (lpMatrix3){
 			{ 1.0f + k * a.x * a.x, k * a.y * a.x, k * a.z * a.x },
 			{ k * a.x * a.y, 1.0f + k * a.y * a.y, k * a.z * a.y },
 			{ k * a.x * a.z, k * a.y * a.z, 1.0f + k * a.z * a.z },
@@ -283,10 +371,15 @@ int lpFracture_VoronoiSitesWithin( const lpFractureInput* input, lpVec3* sites, 
 			{ g * a.x * a.z, g * a.y * a.z, 1.0f + g * a.z * a.z },
 		};
 		lpPoly_ApplyLinear( squashed, squash );
-		impact = lpMulMV( squash, impact );
 	}
 	lpSiteParams params = { 0 };
-	params.impact = impact;
+	params.impact = input->impact;
+	if ( grain )
+	{
+		params.frame = lpGrainFrame( input->parent, input->axis, input->impact, input->radius, &params.frameBox );
+		params.toParent = (lpMatrix3){ lpMulMV( squash, params.frame.cx ), lpMulMV( squash, params.frame.cy ),
+									   lpMulMV( squash, params.frame.cz ) };
+	}
 	params.radius = input->radius;
 	params.fragmentSize = input->fragmentSize;
 	params.plateSize = grain ? input->plateSize / input->stretch : input->plateSize;

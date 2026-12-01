@@ -64,14 +64,15 @@ machines in lockstep can check each other every tick and name what differs.
   --check-fractures` proves it on every job of a run).
 - Patterns: **impact Voronoi** (sites dense near the hit, a ring at the damage radius, a few far sites for big plates),
   **grain Voronoi** (the same in space squashed along the grain, then unsquashed: long convex splinters; distances to
-  the hit are still measured in real space, and an anchor site on each side keeps a log end whole), **radial** (wedges
-  and concentric chords around the hit, for glass), **masonry** (brick: along the mortar of a course grid shared by the
-  whole wall, in band zones from the impact alone: bricks inside a noisy inner oval come loose or shatter, bands in an
-  outer oval crack at head joints into bonded runs of three to six bricks, nothing is cut beyond, and a plan over 128
-  cells leaves whole courses for the same impact to break later; the new bonds are mortar), and a **snap** (one tilted
-  cut across an overloaded beam). Every cell is convex because it is an intersection of half-spaces, so it is directly a
-  Box3D hull: no convex decomposition at runtime and no quickhull: the hull is the cell's own faces, with the vertices
-  of one corner (closer than 0.1 mm along an edge) welded (`src/whull.h`).
+  the hit are still measured in real space, where the sites are drawn too, on the piece's axes or the grain's, whichever
+  box fits the damage tighter, so a grain or a plank at an angle draws as many; an anchor site on each side keeps a log
+  end whole), **radial** (wedges and concentric chords around the hit, for glass), **masonry** (brick: along the mortar
+  of a course grid shared by the whole wall, in band zones from the impact alone: bricks inside a noisy inner oval come
+  loose or shatter, bands in an outer oval crack at head joints into bonded runs of three to six bricks, nothing is cut
+  beyond, and a plan over 128 cells leaves whole courses for the same impact to break later; the new bonds are mortar),
+  and a **snap** (one tilted cut across an overloaded beam). Every cell is convex because it is an intersection of
+  half-spaces, so it is directly a Box3D hull: no convex decomposition at runtime and no quickhull: the hull is the
+  cell's own faces, with the vertices of one corner (closer than 0.1 mm along an edge) welded (`src/whull.h`).
 - Sliver absorption: tiny cells outside the damage radius have their sites dropped and the cells recomputed, which
   keeps the tiling exact.
 - Keeper merging (`lpXMerge_Cells`): cells that stay on the piece merge while the convex hull of the pair (exact,
