@@ -337,7 +337,14 @@ static void lpIntegrateFractureJob( lpWorld* w, lpFractureJob* job, uint32_t ser
 		else
 		{
 			uint8_t tier = cls == lp_cellLight ? lp_tierLight : lp_tierFull;
-			int debris = lpCreateBodyInternal( w, xf, true, lp_kindDebris, tier, originV, omega, gravityScale );
+			lpVec3 bodyV = originV;
+			if ( job->input.cutCount > 0 )
+			{
+				// A cut's chip flies out of the notch, so the next blow finds wood and not it
+				lpVec3 away = lpNormalize( lpSub( cell->centroid, job->localImpact ) );
+				bodyV = lpAdd( bodyV, lpRotateVector( xf.q, lpMulSV( 2.0f, away ) ) );
+			}
+			int debris = lpCreateBodyInternal( w, xf, true, lp_kindDebris, tier, bodyV, omega, gravityScale );
 			if ( lpAttachPiece( w, childIndex, debris ) )
 			{
 				lpApplyMass( w, w->bodies.data + debris );

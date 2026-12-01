@@ -210,6 +210,7 @@ Serves: "cutting and chopping (clean slices stopped by what is too hard, axes th
 |---|---|---|---|
 | K1 | A log sliced through parts in two halves whose cut faces match; a stroke without the energy sticks in it | `TestSliceLog` | a sword stroke into the ground with 1.5 times the section's cost: 2 pieces on 2 bodies, cut faces on one exact plane and its negation with the same corners, volumes summing to the log's (1e-5); at 0.75 times, 1 piece, spent, stuck in the log at its top (1 cm) |
 | K3 | A cut rope parts; a stroke stopped short of it does not | `TestSliceRope` | L1's sign on two ropes: a level stroke through one parts it and the sign hangs on the other (above 1.5 m); the same stroke stopped first by a metal plate leaves both |
+| K4 | A tree falls after a set number of axe blows, toward the notch | `TestTreeFelled` | a 0.5 m trunk, 300 J blows every 0.5 s at one aim, each a few mm and a degree off the last: standing (top within 5 cm) after 2 blows; fallen by 12 (5 today, printed, not asserted), its top over 2 m toward the notch's side and 2 m lower 8 s after; while it stands, every blow takes the same floor (the stump and the trunk, no slab between floors); twice the energy fells it in fewer blows |
 | K5 | A body sliced in flight goes on as two | `TestSliceInFlight` | a spinning crate through a stroke: two bodies, masses summing to its (1e-4), each within 0.5 m/s of its rigid motion at its centre; the same hash at 1 and 4 workers |
 
 ## Far events

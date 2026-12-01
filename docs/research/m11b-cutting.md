@@ -75,8 +75,9 @@ edge x sweep (a game turns the V by the edge's sign; the tilt from `lpComputeCos
 three ways: below the floor (A), above it beyond the roof (B), and the chip between. Two pieces and a chip, not the
 roadmap's three and a chip: below the floor needs no split, and one fewer piece is one fewer bond to judge. A and B keep
 the bond the job finds where the floor holds both, behind the apex: the hinge, which the stress check judges. The chip
-is ejected (`LP_SITE_LOOSE`), debris by its volume, kicked if a ghost away from the job's impact point
-(src/impact.c:306-308), which for a chop is the apex: out of the notch.
+is ejected (`LP_SITE_LOOSE`), debris by its volume, kicked away from the job's impact point (src/impact.c:306-308),
+which for a chop is the apex: out of the notch. (Built: a cut's chip is kicked whatever its tier, 2 m/s; a light chip
+left lying on the floor took the next blow's energy.)
 
 **A blow near a notch deepens it.** A chop takes as its floor the exact plane of a face of a crossed piece within 2 cm
 of the floor at its middle and 3 degrees of its normal. The next blow then clips only B: the roof moves in, the hinge

@@ -261,6 +261,95 @@ static int TestSliceInFlight( void )
 	return 0;
 }
 
+// A tree: a wooden trunk 0.5 m square and 6 m tall, standing in the ground; its body
+static int AddTree( Sim* s )
+{
+	return AddBox( s, (lpVec3){ 0.0f, 3.0f, 0.0f }, (lpVec3){ 0.25f, 3.0f, 0.25f }, lp_wood, true );
+}
+
+// An axe's blow at the trunk from -x, 0.5 m up: a 15 cm edge, level, swept 0.8 m into it, the notch opening upward;
+// `rise` m higher and tilted down by `tilt` radians
+static lpCutDef AxeBlow( float energy, float rise, float tilt )
+{
+	lpCutDef cut = Stroke( (lpPos){ -0.35f, 0.5f + rise, -0.075f }, (lpVec3){ 0.0f, 0.0f, 0.15f },
+						   (lpVec3){ 0.8f, -0.8f * tilt, 0.0f }, energy, 5.0f );
+	cut.wedge = 0.6f;
+	return cut;
+}
+
+// Where the trunk's top is (world): its piece's centre of the top face; the trunk's pieces on the stump's body
+static lpPos TreeTop( const Sim* s, int tree, int* standing )
+{
+	lpPos top = { 0.0f, -100.0f, 0.0f };
+	*standing = 0;
+	for ( int i = 0; i < s->world->pieces.count; ++i )
+	{
+		const lpPiece* p = s->world->pieces.data + i;
+		if ( p->body < 0 || p->material != lp_wood )
+		{
+			continue;
+		}
+		*standing += p->body == tree ? 1 : 0;
+		if ( p->shape->bounds.upperBound.y > 3.0f - 1e-3f )
+		{
+			top = lpWorld_ToWorldFrame( s->world, i, (lpVec3){ 0.0f, 3.0f, 0.0f } );
+		}
+	}
+	return top;
+}
+
+// Blows every 0.5 s until the tree goes (the trunk off the stump's body, or its top moved 5 cm); the blows it took
+// (0: it stood 12), and how far its top went in 8 s after
+static int FellTree( float energy, lpPos* fell, bool* sameFloor, bool* stoodTwo )
+{
+	Sim s = CreateSim( -1 );
+	int tree = AddTree( &s );
+	Run( &s, 10 );
+	int standing;
+	lpPos top0 = TreeTop( &s, tree, &standing );
+	int blows = 0;
+	*sameFloor = true;
+	*stoodTwo = false;
+	for ( int blow = 1; blow <= 12 && blows == 0; ++blow )
+	{
+		// a swing is not a machine: each a few millimetres off the last, and a degree
+		float rise = blow % 2 == 0 ? 0.004f : -0.003f;
+		lpCutDef cut = AxeBlow( energy, blow == 1 ? 0.0f : rise, blow == 1 ? 0.0f : 0.017f * (float)( blow % 3 - 1 ) );
+		lpWorld_AddCut( s.world, &cut );
+		Run( &s, 1 );
+		lpCutReport r = OnlyReport( &s );
+		Run( &s, 29 );
+		lpPos top = TreeTop( &s, tree, &standing );
+		float moved = lpLength( lpSubPos( top, top0 ) );
+		printf( "  %.0f J blow %d: %d pieces, bite to %.3f m (stop %d), top moved %.3f m, %d pieces standing\n",
+				(double)energy, blow, r.pieces, (double)r.depth, r.stop, (double)moved, standing );
+		*stoodTwo = *stoodTwo || ( blow == 2 && moved < 0.05f );
+		// still standing: the stump and the trunk above its notch, no slab between floors; else it goes
+		*sameFloor = *sameFloor && standing <= 2;
+		blows = standing < 2 || moved > 0.05f ? blow : 0;
+	}
+	Run( &s, 450 );
+	*fell = lpSubPos( TreeTop( &s, tree, &standing ), top0 );
+	DestroySim( &s );
+	return blows;
+}
+
+// K4: a tree falls after a number of axe blows, toward the notch
+static int TestTreeFelled( void )
+{
+	lpPos fell, fell2;
+	bool same, same2, stood, stood2;
+	int blows = FellTree( 300.0f, &fell, &same, &stood );
+	int blows2 = FellTree( 600.0f, &fell2, &same2, &stood2 );
+	printf( "  felled in %d blows of 300 J (top moved %.2f, %.2f m), %d of 600 J\n", blows, (double)fell.x,
+			(double)fell.y, blows2 );
+	ENSURE( stood && blows > 2 && blows <= 12 );
+	ENSURE( fell.x < -2.0f && fell.y < -2.0f ); // toward the notch's side, and down
+	ENSURE( same && same2 );
+	ENSURE( blows2 > 0 && blows2 < blows );
+	return 0;
+}
+
 // Each way an edge stops, the order of ties, what it spends; the step's job budget
 static int TestCutStops( void )
 {
@@ -369,6 +458,26 @@ static int TestCutNoWeldAcross( void )
 	Run( &s, 60 );
 	ENSURE( lpWorld_Validate( s.world ) );
 	DestroySim( &s );
+
+	// A second blow on a notch, a little higher: it takes the notch's floor and opens only the roof, so the trunk's
+	// part beyond the new roof is tried against the stump again, and their hinge holds
+	s = CreateSim( -1 );
+	int tree = AddTree( &s );
+	for ( int blow = 0; blow < 2; ++blow )
+	{
+		lpCutDef cut = AxeBlow( 300.0f, blow == 0 ? 0.0f : 0.005f, blow == 0 ? 0.0f : 0.017f );
+		lpWorld_AddCut( s.world, &cut );
+		Run( &s, 1 );
+		int standing;
+		TreeTop( &s, tree, &standing );
+		BondsBySide( &s, lp_wood, 0.5f, &same, &across );
+		printf( "  blow %d on a notch: %d pieces cut, bite %.3f m, %d trunk pieces standing, %d bonds across it\n",
+				blow + 1, OnlyReport( &s ).pieces, (double)OnlyReport( &s ).depth, standing, across );
+		ENSURE( OnlyReport( &s ).pieces == 1 && standing == 2 && across == 1 );
+	}
+	Run( &s, 30 );
+	ENSURE( lpWorld_Validate( s.world ) );
+	DestroySim( &s );
 	return 0;
 }
 
@@ -377,6 +486,7 @@ int CutTest( void )
 	RUN_TEST( TestSliceLog, OUTCOME );
 	RUN_TEST( TestSliceRope, OUTCOME );
 	RUN_TEST( TestSliceInFlight, OUTCOME );
+	RUN_TEST( TestTreeFelled, OUTCOME );
 	RUN_TEST( TestCutStops, MECHANISM );
 	RUN_TEST( TestCutNoWeldAcross, MECHANISM );
 	return 0;
