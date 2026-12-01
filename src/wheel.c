@@ -657,15 +657,23 @@ void lpStepVehicles( lpWorld* w, float timeStep )
 		}
 		if ( lpPhys_IsAwake( w->phys, id ) == false )
 		{
-			// Parked: nothing moves, but the ground under it may go (it holds no physics contact to wake it)
+			// Parked: nothing moves, but the ground under it may go (it holds no physics contact to wake it). An awake
+			// ground still carries the wheel's last load, so a stone the wheel held stands as it was held, and the car
+			// wakes when its ground moves, not while it only lies awake under the load
 			lpPhysBody ground = lpGroundLive( w, wh ) ? lpGroundBody( w, wh ) : lp_nullPhysBody;
-			if ( lpGroundLive( w, wh ) == false || ( LP_PHYS_NULL( ground ) == false && lpPhys_IsAwake( w->phys, ground ) ) )
+			bool loaded = wh->grounded && LP_PHYS_NULL( ground ) == false && lpPhys_IsAwake( w->phys, ground );
+			if ( lpGroundLive( w, wh ) == false || ( loaded && lpPhys_IsStill( w->phys, ground ) == false ) )
 			{
 				lpPhys_SetAwake( w->phys, id, true );
 				lpWakeRubbleOnLink( w, body );
 			}
 			else
 			{
+				if ( loaded )
+				{
+					lpVec3 load = lpGroundReaction( w, ground, id, wh->contactPoint, w->links.data[wh->link].force, timeStep );
+					lpPhys_ApplyForce( w->phys, ground, load, wh->contactPoint, false );
+				}
 				continue;
 			}
 		}

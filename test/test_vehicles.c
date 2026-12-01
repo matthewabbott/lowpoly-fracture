@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Vehicles: wheels that hold a chassis up, grip, stay stable at speed, and come off when they should.
 
+#include "lpf/lplab.h"
 #include "test_machines.h"
 #include "test_macros.h"
 
@@ -294,6 +295,46 @@ static int TestWheelOverBalls( void )
 	lpVehicleState vs = lpWorld_GetVehicleState( s.world, car.vehicle );
 	printf( "  fastest ball %.1f m/s, car %.1f m/s, %d wheels on\n", fastest, vs.speed, vs.attached );
 	ENSURE( fastest < vs.speed + 5.0f && Upright( &s, car.body ) > 0.9f && vs.attached == 4 );
+	DestroySim( &s );
+	return 0;
+}
+
+// A car that lost its back wheels, loaded, one front wheel holding down a hinged plank against its counterweight
+static int WreckOnPlank( Sim* s, int* plank )
+{
+	lpPartDef parts[2] = { BoxPart( lpVec3_zero, (lpVec3){ 0.25f, 0.03f, 0.8f }, lp_wood ),
+						   BoxPart( (lpVec3){ 0.0f, 0.13f, -0.6f }, (lpVec3){ 0.2f, 0.1f, 0.15f }, lp_stone ) };
+	lpObjectDef def = ObjectAt( (lpPos){ -0.78f, 0.23f, 0.85f }, parts, 2, false );
+	*plank = lpCreateObject( s->world, &def );
+	lpLinkDef hinge = LinkAt( lp_linkHinge, -1, *plank, (lpPos){ -0.78f, 0.2f, 0.85f } );
+	hinge.axis = (lpVec3){ 1.0f, 0.0f, 0.0f };
+	lpCreateLink( s->world, &hinge );
+	int vehicle = lpAddCar( s->world, (lpVec3){ 0.0f, 0.3f, 0.0f }, 0.0f, 0 );
+	Run( s, 30 );
+	lpBreakLink( s->world, s->world->vehicles.data[vehicle].links[0], false );
+	lpBreakLink( s->world, s->world->vehicles.data[vehicle].links[1], false );
+	AddBox( s, (lpVec3){ 0.0f, 2.2f, -0.3f }, (lpVec3){ 0.7f, 0.15f, 0.7f }, lp_stone, false );
+	return lpWorld_GetVehicleState( s->world, vehicle ).body;
+}
+
+// Parked, the wreck's weight stays on the plank (in one causal unit), and it rests within 5 s for good
+static int TestWreckRestsOnPlank( void )
+{
+	Sim s = CreateSim( -1 );
+	AddStrip( &s, 12.0f, -40.0f, 40.0f );
+	int plank, car = WreckOnPlank( &s, &plank ), settled = -1, held = 0, apart = 0, units[64];
+	for ( int t = 0; t < 600; ++t )
+	{
+		Run( &s, 1 );
+		bool parked = lpPhys_IsAwake( s.world->phys, s.world->bodies.data[car].id ) == false;
+		bool loaded = parked && lpPhys_IsAwake( s.world->phys, s.world->bodies.data[plank].id );
+		settled = parked == false ? -1 : ( settled < 0 ? t : settled );
+		held += loaded && lpWorld_GetUnits( s.world, units, 64 ) > 0 ? 1 : 0;
+		apart += loaded && units[car] != units[plank] ? 1 : 0;
+	}
+	printf( "  the car rests from step %d of 600; %d steps parked on the awake plank, %d of them apart\n", settled, held,
+			apart );
+	ENSURE( settled >= 0 && settled < 300 && held > 0 && apart == 0 );
 	DestroySim( &s );
 	return 0;
 }
@@ -756,6 +797,7 @@ int VehicleTest( void )
 	RUN_TEST( TestWheelSteerNoFlip, OUTCOME );
 	RUN_TEST( TestWheelKerb, OUTCOME );
 	RUN_TEST( TestWheelOverBalls, OUTCOME );
+	RUN_TEST( TestWreckRestsOnPlank, OUTCOME );
 	RUN_TEST( TestWheelParkedOnSlope, OUTCOME );
 	RUN_TEST( TestWheelBreaksOnHardLanding, OUTCOME );
 	RUN_TEST( TestWheelFollowsFracture, OUTCOME );

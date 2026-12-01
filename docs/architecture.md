@@ -423,7 +423,9 @@ What one input can change in a step is bounded, so repair, rollback and zones ca
   Structures carry the wheels standing on them (`lpSampleLoads`), and a wheel whose load changed by a quarter, or that
   moved onto another structure, re-checks them (at most every 30 steps).
 - A parked chassis falls asleep (its forces never wake it); a changed control wakes it, and so does losing the ground
-  under a wheel, which holds no Box3D contact to do it.
+  under a wheel, which holds no Box3D contact to do it, or that ground moving (not `lpPhys_IsStill`). While it lies
+  awake, the parked wheel keeps its last load on it (the link's force, without waking it): a stone the wheel held
+  stands as it was held, instead of toppling the moment the car sleeps and waking it again.
 - Controls (`lpWorld_SetVehicleControl`) are persistent simulation state and hashed; so are the wheels' steering,
   suspension and contact state, only when vehicles exist. The sandbox turns keys into control commands when the
   controls change; scripted drivers (`lpSceneDrive`, the track's lap drivers) submit the scene's control commands from
