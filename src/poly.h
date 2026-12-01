@@ -108,6 +108,19 @@ float lpShape_FaceArea( const lpShape* shape, int faceIndex, lpVec3* centroid );
 // section's corners, each at least once (at most capacity of them); the count
 int lpShape_Section( const lpShape* shape, lpVec3 n, float d, lpVec3* out, int capacity );
 
+// 2D polygons (convex, counterclockwise; at most LP_POLYGON2_MAX corners). lpHull2: the convex hull of n points as
+// indices into p (order: n of scratch; hull: room for 2n), counterclockwise from the least x, then y; 0 if it has
+// fewer than three corners. lpClipPolygon2: the part left of a -> b (right: sign -1). lpPolygonArea2: the signed area,
+// and the centroid if not 0.
+#define LP_POLYGON2_MAX 96
+typedef struct lpVec2
+{
+	float x, y;
+} lpVec2;
+int lpHull2( const lpVec2* p, int n, int* order, int* hull );
+int lpClipPolygon2( const lpVec2* in, int count, lpVec2 a, lpVec2 b, float sign, lpVec2* out );
+float lpPolygonArea2( const lpVec2* p, int count, lpVec2* centroid );
+
 // True if the boxes overlap or are within `margin` of each other on every axis
 static inline bool lpBoxesTouch( lpAABB a, lpAABB b, float margin )
 {

@@ -441,64 +441,24 @@ lpPos lpRigCenter( const lpWorld* w, const lpRig* r )
 }
 
 // How far the point lies inside the convex hull of the feet, seen along up (negative outside; -FLT_MAX with fewer than
-// three feet). Feet are 2D in the plane across up; the hull is a monotone chain over a total order.
+// three feet). Feet are 2D in the plane across up (lpHull2).
 float lpSupportMargin( const lpPos* feet, const bool* use, int count, lpPos point, lpVec3 up )
 {
 	lpVec3 e1 = lpAbs( up ).x < 0.9f ? lpNormalize( lpCross( up, (lpVec3){ 1.0f, 0.0f, 0.0f } ) )
 									 : lpNormalize( lpCross( up, (lpVec3){ 0.0f, 0.0f, 1.0f } ) );
 	lpVec3 e2 = lpCross( up, e1 );
-	float px[LP_MAX_RIG_LIMBS], py[LP_MAX_RIG_LIMBS];
-	int order[LP_MAX_RIG_LIMBS];
+	lpVec2 p[LP_MAX_RIG_LIMBS];
 	int n = 0;
 	for ( int i = 0; i < count; ++i )
 	{
 		if ( use[i] )
 		{
 			lpVec3 d = lpSubPos( feet[i], point );
-			px[n] = lpDot( d, e1 );
-			py[n] = lpDot( d, e2 );
-			order[n] = n;
-			n += 1;
+			p[n++] = (lpVec2){ lpDot( d, e1 ), lpDot( d, e2 ) };
 		}
 	}
-	if ( n < 3 )
-	{
-		return -FLT_MAX;
-	}
-	// Insertion sort by x, then y, then index
-	for ( int i = 1; i < n; ++i )
-	{
-		int k = order[i];
-		int j = i - 1;
-		while ( j >= 0 && ( px[order[j]] > px[k] || ( px[order[j]] == px[k] && ( py[order[j]] > py[k] || ( py[order[j]] == py[k] && order[j] > k ) ) ) ) )
-		{
-			order[j + 1] = order[j];
-			j -= 1;
-		}
-		order[j + 1] = k;
-	}
-	int hull[2 * LP_MAX_RIG_LIMBS];
-	int h = 0;
-	for ( int pass = 0; pass < 2; ++pass )
-	{
-		int start = h;
-		for ( int s = 0; s < n; ++s )
-		{
-			int k = order[pass == 0 ? s : n - 1 - s];
-			while ( h >= start + 2 )
-			{
-				int a = hull[h - 2], b = hull[h - 1];
-				float cross = ( px[b] - px[a] ) * ( py[k] - py[a] ) - ( py[b] - py[a] ) * ( px[k] - px[a] );
-				if ( cross > 0.0f )
-				{
-					break;
-				}
-				h -= 1;
-			}
-			hull[h++] = k;
-		}
-		h -= 1; // the last point of each pass starts the other
-	}
+	int order[LP_MAX_RIG_LIMBS], hull[2 * LP_MAX_RIG_LIMBS];
+	int h = lpHull2( p, n, order, hull );
 	if ( h < 3 )
 	{
 		return -FLT_MAX;
@@ -507,12 +467,12 @@ float lpSupportMargin( const lpPos* feet, const bool* use, int count, lpPos poin
 	float margin = FLT_MAX;
 	for ( int e = 0; e < h; ++e )
 	{
-		int a = hull[e], b = hull[( e + 1 ) % h];
-		float ex = px[b] - px[a], ey = py[b] - py[a];
+		lpVec2 a = p[hull[e]], b = p[hull[( e + 1 ) % h]];
+		float ex = b.x - a.x, ey = b.y - a.y;
 		float length = sqrtf( ex * ex + ey * ey );
 		if ( length > 1e-6f )
 		{
-			margin = lpMinFloat( margin, ( ex * ( -py[a] ) - ey * ( -px[a] ) ) / length );
+			margin = lpMinFloat( margin, ( ex * ( -a.y ) - ey * ( -a.x ) ) / length );
 		}
 	}
 	return margin;

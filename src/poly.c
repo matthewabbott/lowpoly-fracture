@@ -511,20 +511,53 @@ lpPhysHull* lpShape_CreateHullFromFaces( const lpShape* shape )
 	return lpPhys_CreateHullFromFaces( shape->vertices, shape->vertexCount, planes, sizes, shape->faceCount, indices );
 }
 
-// ---- contact area between coplanar opposing faces ----
-
-typedef struct lpVec2
-{
-	float x, y;
-} lpVec2;
+// ---- 2D polygons; contact area between coplanar opposing faces ----
 
 enum
 {
-	lp_maxPolygon2 = 96
+	lp_maxPolygon2 = LP_POLYGON2_MAX
 };
 
-// Clip a convex 2D polygon by the half-plane on the left of edge (a -> b) scaled by orientation sign.
-static int lpClipPolygon2( const lpVec2* in, int count, lpVec2 a, lpVec2 b, float sign, lpVec2* out )
+int lpHull2( const lpVec2* p, int n, int* order, int* hull )
+{
+	if ( n < 3 )
+	{
+		return 0;
+	}
+	for ( int i = 0; i < n; ++i ) // insertion sort by x, then y: stable, so ties keep index order
+	{
+		int k = order[i] = i, j = i - 1;
+		while ( j >= 0 && ( p[order[j]].x > p[k].x || ( p[order[j]].x == p[k].x && p[order[j]].y > p[k].y ) ) )
+		{
+			order[j + 1] = order[j];
+			j -= 1;
+		}
+		order[j + 1] = k;
+	}
+	int h = 0;
+	for ( int pass = 0; pass < 2; ++pass ) // the lower chain, then the upper
+	{
+		int start = h;
+		for ( int s = 0; s < n; ++s )
+		{
+			int k = order[pass == 0 ? s : n - 1 - s];
+			while ( h >= start + 2 )
+			{
+				lpVec2 a = p[hull[h - 2]], b = p[hull[h - 1]];
+				if ( ( b.x - a.x ) * ( p[k].y - a.y ) - ( b.y - a.y ) * ( p[k].x - a.x ) > 0.0f )
+				{
+					break;
+				}
+				h -= 1;
+			}
+			hull[h++] = k;
+		}
+		h -= 1; // the last point of each chain starts the other
+	}
+	return h < 3 ? 0 : h;
+}
+
+int lpClipPolygon2( const lpVec2* in, int count, lpVec2 a, lpVec2 b, float sign, lpVec2* out )
 {
 	int n = 0;
 	for ( int i = 0; i < count; ++i )
@@ -552,7 +585,7 @@ static int lpClipPolygon2( const lpVec2* in, int count, lpVec2 a, lpVec2 b, floa
 	return n;
 }
 
-static float lpPolygonArea2( const lpVec2* p, int count, lpVec2* centroid )
+float lpPolygonArea2( const lpVec2* p, int count, lpVec2* centroid )
 {
 	float a2 = 0.0f;
 	float cx = 0.0f;
