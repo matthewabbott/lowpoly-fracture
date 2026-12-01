@@ -587,6 +587,19 @@ rather than as lag. Every tick stays the same (the step is fixed, nothing in it 
 untouched; the caps stay counts, but may be set for a slowed rate. Questions: how the host measures the slowest peer
 and ramps (EVE's floor is 10%); how it feels (camera, own moves, sound); how it meets the bubble and adaptive delay.
 
+Done 2026-12-01 as a prototype outside the core (the record in the graveyard, research/2026-12-01-tidi; branch
+`tidi`, local): the host's clock aims at the slowest machine's capacity from every machine's step and render times
+(sent with the hashes), falls at up to 4/s, holds 2 s, rises at 0.15/s, floor 10%, waits out a lockstep block rather
+than catching up; the rate rides on each packet and peers draw between the last two ticks at it. Hashes as undilated
+in every run. On spark2 with one peer slowed 3x (siege): today's clock judders 82% with 118 ms freezes, dilated 0.03%
+and none, at 60-76% of today's throughput; the rate never reversed. Left: two 50 ms freezes at sudden onsets, and the
+slow machine's own frames (its step runs on the render thread). Asks: milestone 16 sets the input delay in time, not
+ticks, recomputed with the rate, keeps the rate and the step and render times in the protocol, and meets onsets with a
+deeper buffer or a faster fall; 16 or the app steps on its own thread; milestone 15's bubble, counted in ticks, shrinks
+with the rate and its cost enters the capacity. Owner's questions: the floor (10% or 25%, and slowing before or after
+coarser destruction), even frames or speed, the own character slowed with the world or not, larger caps for a dilated
+session (chosen up front, or by the host mid-session through a new core call).
+
 ### Fragment sizes: finer fracture in a stylized distribution
 
 Informs the fracture work after 11b and milestone 13 (the owner, 2026-12-01). More pieces and smaller ones, of sizes
