@@ -754,7 +754,7 @@ typedef enum lpCutStop
 
 typedef struct lpCutReport
 {
-	int pieces;			 // pieces cut
+	int pieces;			 // pieces it set out to cut and paid for: their jobs launched (a job may leave one whole)
 	float area;			 // m^2 of section opened
 	float depth;		 // m the edge went along the sweep (a chop: the notch's bite)
 	float energyLeft;	 // J

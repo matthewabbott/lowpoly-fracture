@@ -258,7 +258,7 @@ static int lpXSnap( lpXCut* cut, const lpXPoly* parent, lpRandom* rng, lpXPoly* 
 }
 
 // A cut's cells (fracture.h, lpFractureInput.cuts): a slice's two halves; a chop's part inside the floor, the part
-// outside it and inside the roof, and the chip outside both, each only where the piece has some
+// outside it and inside the roof, and the chip outside both, each only where the piece has some; all or nothing
 static int lpXCutBy( lpXCut* cut, const lpXPoly* parent, lpXPoly* polys )
 {
 	const lpFractureInput* input = cut->input;
@@ -269,20 +269,27 @@ static int lpXCutBy( lpXCut* cut, const lpXPoly* parent, lpXPoly* polys )
 	}
 	lpIPlane floor = input->cuts[0], roof = input->cuts[1];
 	lpIPlane above = lpIPlane_Negate( floor ), chipSide = lpIPlane_Negate( roof );
-	lpClipResult made;
-	if ( lpXKeepResult( cut, parent, &floor, LP_TAG_CUT, polys, &made ) && made == lp_clipCut )
+	lpClipResult made[4] = { lp_clipEmpty, lp_clipEmpty, lp_clipEmpty, lp_clipEmpty };
+	if ( lpXKeepResult( cut, parent, &floor, LP_TAG_CUT, polys, made ) && made[0] == lp_clipCut )
 	{
 		lpXEmit( cut, polys, LP_SITE_KEEP );
 	}
-	if ( lpXKeepResult( cut, parent, &above, LP_TAG_CUT, polys + 1, &made ) )
+	if ( lpXKeepResult( cut, parent, &above, LP_TAG_CUT, polys + 1, made + 1 ) )
 	{
-		if ( lpXKeepResult( cut, polys + 1, &roof, LP_TAG_CUT, polys + 2, &made ) )
+		if ( lpXKeepResult( cut, polys + 1, &roof, LP_TAG_CUT, polys + 2, made + 2 ) )
 		{
 			lpXEmit( cut, polys + 2, LP_SITE_KEEP );
 		}
-		if ( lpXKeepResult( cut, polys + 1, &chipSide, LP_TAG_CUT, polys + 3, &made ) )
+		if ( lpXKeepResult( cut, polys + 1, &chipSide, LP_TAG_CUT, polys + 3, made + 3 ) )
 		{
 			lpXEmit( cut, polys + 3, LP_SITE_LOOSE );
+		}
+	}
+	for ( int k = 0; k < 4; ++k ) // a clip ran out of room or failed (counted): the piece stays whole, losing no part
+	{
+		while ( made[k] > lp_clipEmpty && cut->count > 0 ) // lp_clipOverflow, lp_clipFailed
+		{
+			lpShape_Destroy( cut->cells[--cut->count] );
 		}
 	}
 	return cut->count;

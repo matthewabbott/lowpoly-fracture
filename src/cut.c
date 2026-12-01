@@ -9,7 +9,7 @@
 #include <math.h>
 #include <string.h>
 
-#define LP_CUT_MAX_PIECES 1024 // candidates a cut looks at, lowest piece index first
+#define LP_CUT_MAX_PIECES 1024 // pieces a cut's plane reaches that it takes, the nearest (by entry) first
 #define LP_CUT_MAX_POINTS 512  // a section's points
 // An edge stopped at t still cuts what it passed by then, and what ends within this of it along the sweep (m): a log
 // resting on the ground that stops the edge, sunk into it by the contact's slop
@@ -114,12 +114,12 @@ static int lpCutFrameOf( lpWorld* w, const lpCutDef* def, lpCutFrame* frames, in
 		}
 	}
 	lpCutFrame* f = frames + ( *count )++;
+	*f = (lpCutFrame){ 0 };
 	lpWorldTransform xf = lpGetTransform( w, w->bodies.data + body );
 	lpCutPatch( f, lpInvTransformWorldPoint( xf, def->start ), lpInvRotateVector( xf.q, def->edge ),
 				lpInvRotateVector( xf.q, def->sweep ) );
 	f->body = body;
 	f->reuse = LP_CUT_REUSE;
-	f->roofOk = false;
 	lpVec3 c = lpAdd( f->start, lpMulSV( 0.5f, lpAdd( f->edge, f->sweep ) ) );
 	int32_t p[3];
 	f->ok = lpGeom_GridPoint( c.x, c.y, c.z, p ) &&
@@ -404,7 +404,7 @@ static void lpCutOne( lpWorld* w, const lpCutDef* given, lpCutReport* report )
 	def->edge = edgeLength > range ? lpMulSV( range / edgeLength, def->edge ) : def->edge;
 	if ( chop && edgeLength > 0.0f ) // a chop bites square to its edge
 	{
-		lpVec3 e = lpMulSV( 1.0f / edgeLength, def->edge );
+		lpVec3 e = lpMulSV( 1.0f / lpMinFloat( edgeLength, range ), def->edge ); // the clamped edge's direction
 		def->sweep = lpSub( def->sweep, lpMulSV( lpDot( def->sweep, e ), e ) );
 	}
 	float sweepLength = lpLength( def->sweep );
@@ -420,7 +420,7 @@ static void lpCutOne( lpWorld* w, const lpCutDef* given, lpCutReport* report )
 		return; // no patch, or a notch that does not close
 	}
 
-	// The candidates: the pieces in the patch's box, with physics, at most LP_CUT_MAX_PIECES, lowest index first
+	// The pieces in the patch's box; those its plane reaches, at most LP_CUT_MAX_PIECES of them, the nearest first
 	lpVec3 lo = lpMin( lpMin( lpVec3_zero, def->edge ), lpMin( def->sweep, lpAdd( def->edge, def->sweep ) ) );
 	lpVec3 hi = lpMax( lpMax( lpVec3_zero, def->edge ), lpMax( def->sweep, lpAdd( def->edge, def->sweep ) ) );
 	lpVec3 s = lpToVec3( def->start );
@@ -428,7 +428,7 @@ static void lpCutOne( lpWorld* w, const lpCutDef* given, lpCutReport* report )
 	lo = lpSub( lo, (lpVec3){ grow, grow, grow } );
 	hi = lpAdd( hi, (lpVec3){ grow, grow, grow } );
 	lpQueryPieces( w, (lpAABB){ lpAdd( s, lo ), lpAdd( s, hi ) } );
-	int count = w->scratchPieces.count < LP_CUT_MAX_PIECES ? w->scratchPieces.count : LP_CUT_MAX_PIECES;
+	int count = w->scratchPieces.count;
 	c.hits = lpAlloc( sizeof( lpCutHit ) * (size_t)( count > 0 ? count : 1 ) );
 	c.frames = lpAlloc( sizeof( lpCutFrame ) * (size_t)( count > 0 ? count : 1 ) );
 	int frameCount = 0, n = 0;
@@ -472,12 +472,12 @@ static void lpCutOne( lpWorld* w, const lpCutDef* given, lpCutReport* report )
 			}
 		}
 	}
-	c.count = n;
 	c.points = points.data;
 	if ( n > 1 )
 	{
 		qsort( c.hits, (size_t)n, sizeof( lpCutHit ), lpCompareCutHits );
 	}
+	c.count = n < LP_CUT_MAX_PIECES ? n : LP_CUT_MAX_PIECES;
 
 	float t = chop ? lpChop( &c ) : lpSlice( &c );
 	report->depth = t * lpLength( def->sweep );
