@@ -232,6 +232,40 @@ lpPhysCounters lpPhys_GetCounters( const lpPhys* p )
 	return out;
 }
 
+lpPhysProfile lpPhys_GetProfile( const lpPhys* p )
+{
+	b3Profile f = b3World_GetProfile( p->world );
+	b3Counters c = b3World_GetCounters( p->world );
+	return (lpPhysProfile){ f.step,			 f.pairs,		 f.collide,	  f.solve,
+							f.constraints, f.sleepIslands, c.bodyCount, c.islandCount };
+}
+
+typedef struct lpContactVisit
+{
+	lpPhysContactVisitFcn* fcn;
+	void* context;
+} lpContactVisit;
+
+static void lpVisitContactState( void* shapeA, void* shapeB, void* bodyA, void* bodyB, const b3ContactState* s,
+								 void* context )
+{
+	(void)bodyA;
+	(void)bodyB;
+	const lpContactVisit* v = context;
+	int points = 0;
+	for ( int m = 0; m < s->manifoldCount; ++m )
+	{
+		points += s->manifolds[m].pointCount;
+	}
+	v->fcn( (int)(intptr_t)shapeA - 1, (int)(intptr_t)shapeB - 1, s->staticA, s->staticB, points, v->context );
+}
+
+void lpPhys_VisitContacts( const lpPhys* p, lpPhysContactVisitFcn* fcn, void* context )
+{
+	lpContactVisit v = { fcn, context };
+	b3World_VisitContactState( p->world, false, lpVisitContactState, &v );
+}
+
 // ---- bodies ----
 
 lpPhysBodyDef lpPhys_DefaultBodyDef( void )

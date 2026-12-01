@@ -273,7 +273,9 @@ And from debris at scale ([research/debris-at-scale.md](research/debris-at-scale
 - a set of bodies smaller than its unit can be stepped with the bodies touching it held as kinematic boundaries at
   their confirmed motion (under a collapse the bubble is the avatar, not its 240-330-body unit);
 - sleep and freeze are the core's own rules from state: full debris freezes by drift, a large slow body sleeps by its
-  speed, not its angular speed times its extent; sleeping bodies stay colliders;
+  speed, not its angular speed times its extent; sleeping bodies stay colliders. For full debris the still rule
+  (`debris-ship`'s step 2: still by its own velocities for 30 steps counts as asleep) replaces the drift freeze, which
+  froze a felled tower mid-topple;
 - Box3D's 2026 collision savings carry over (contact recycling, the inscribed-sphere cull of SAT);
 - before the image format is fixed, stacking and settling are measured with no pair-wise persistent state under
   substeps: if they hold, a unit's image is its bodies.
@@ -379,9 +381,10 @@ perceive, on a client as on the host and on the floor machine. A player's own hi
 large-scale destruction your own moves and hits still never wait; what may relax is how often the world from outside
 corrects the bubble. The debris lab measured that (overpass collapse beside a mech, 4 and 12 ticks): the bubble's units
 swell to 240-330 bodies and something crosses into it on 66-81% of ticks, until full debris freezes by drift (then
-about 20 bodies, no crossings). So under a collapse the bubble shrinks to the avatar and what it holds (the count cap
-falls back to a smaller bubble, never to the delayed world) and takes eased corrections. The feel test wants a
-third-person humanoid stand-in to run around as (the owner, 2026-10-04: a first-person fly camera was confusing).
+about 20 bodies, no crossings); that figure was measured with the drift freeze and has to be measured again here. So
+under a collapse the bubble shrinks to the avatar and what it holds (the count cap falls back to a smaller bubble, never
+to the delayed world) and takes eased corrections. The feel test wants a third-person humanoid stand-in to run around
+as (the owner, 2026-10-04: a first-person fly camera was confusing).
 
 ## 16. Networking
 

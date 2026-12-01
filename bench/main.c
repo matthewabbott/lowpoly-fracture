@@ -15,6 +15,7 @@
 // between worker counts, 5 when they find an exactness violation (a fracture's, or a pair within the weld margin that
 // the exact weld test refused), 1 on bad input.
 
+#include "debris.h"
 #include "dump.h"
 #include "fractures.h"
 #include "growth.h"
@@ -116,6 +117,14 @@ static bool s_checkFractures;
 static const char* s_recordFractures;
 
 // --check-welds: the weld census of each run (check/wcensus.h)
+// Debris at scale (debris.h): --debris-log path, --predict path (with --hexapod x,z: the hexapod standing there, rig 0,
+// the actor), --rain N[,span] (N rocks thrown over a ground instead of the scene's objects and drivers)
+static const char* s_debrisLog;
+static const char* s_predictLog;
+static bool s_addHexapod;
+static lpVec3 s_hexapod;
+static int s_rain;
+static float s_rainSpan = 16.0f;
 static bool s_checkWelds;
 
 static Result RunOnce( int scene, int workers, int ticks, int period, float fragmentScale, int maxDebris )
@@ -135,7 +144,21 @@ static Result RunOnce( int scene, int workers, int ticks, int period, float frag
 		r.welds = lpWeldCensus_Create( world ); // before the scene, for its own welds
 	}
 	uint64_t loadTicks = lpGetTicks();
-	lpBuildScene( world, scene );
+	if ( s_rain > 0 )
+	{
+		lpAddGround( world, 60.0f );
+		lpAddDebrisRain( world, s_rain, s_rainSpan, 7u );
+	}
+	else
+	{
+		lpBuildScene( world, scene );
+	}
+	if ( s_addHexapod )
+	{
+		lpAddHexapod( world, s_hexapod, 0.0f, 0 );
+	}
+	lpDebrisLog* debrisLog = s_debrisLog != NULL ? lpDebrisLog_Begin( s_debrisLog, workers ) : NULL;
+	lpPredictLog* predictLog = s_predictLog != NULL ? lpPredictLog_Begin( s_predictLog, workers ) : NULL;
 	r.loadMs = lpGetMilliseconds( loadTicks );
 	if ( s_sessionPath != NULL )
 	{
@@ -207,8 +230,11 @@ static Result RunOnce( int scene, int workers, int ticks, int period, float frag
 	{
 		// Commands for this tick: the script's, then the scene's (the bombardment, and the drivers of what no script drives)
 		next = lpScriptPlay( world, &s_script, next );
-		lpSceneBombard( world, scene, tick, period );
-		lpSceneDrive( world, scene, tick );
+		if ( s_rain == 0 )
+		{
+			lpSceneBombard( world, scene, tick, period );
+			lpSceneDrive( world, scene, tick );
+		}
 		if ( r.bf != NULL )
 		{
 			r.bf->tick = tick;
@@ -216,6 +242,8 @@ static Result RunOnce( int scene, int workers, int ticks, int period, float frag
 		uint64_t t0 = lpGetTicks();
 		lpWorld_Step( world, 1.0f / 60.0f, 4 );
 		total[tick] = lpGetMilliseconds( t0 );
+		lpDebrisLog_Tick( debrisLog, world, tick, (float)total[tick] );
+		lpPredictLog_Tick( predictLog, world, tick );
 		lpStats st = lpWorld_GetStats( world );
 		fracture[tick] = st.fractureMs;
 		if ( st.fractureMs > r.worst.fractureMs )
@@ -297,6 +325,8 @@ static Result RunOnce( int scene, int workers, int ticks, int period, float frag
 		}
 	}
 	s_dumped = true;
+	lpDebrisLog_End( debrisLog );
+	lpPredictLog_End( predictLog );
 	for ( int i = 0; i < lpWorld_GetPieceCapacity( world ); ++i )
 	{
 		lpPieceInfo p = lpWorld_GetPieceInfo( world, i );
@@ -556,6 +586,22 @@ int main( int argc, char** argv )
 			s_hashLog = v;
 			++i;
 		}
+		else if ( strcmp( a, "--debris-log" ) == 0 || strcmp( a, "--predict" ) == 0 )
+		{
+			*( a[2] == 'd' ? &s_debrisLog : &s_predictLog ) = v;
+			++i;
+		}
+		else if ( strcmp( a, "--hexapod" ) == 0 )
+		{
+			s_addHexapod = sscanf( v, "%f,%f", &s_hexapod.x, &s_hexapod.z ) == 2;
+			++i;
+		}
+		else if ( strcmp( a, "--rain" ) == 0 )
+		{
+			s_rain = atoi( v );
+			s_rainSpan = strchr( v, ',' ) != NULL ? (float)atof( strchr( v, ',' ) + 1 ) : s_rainSpan;
+			++i;
+		}
 		else if ( strcmp( a, "--tick-log" ) == 0 )
 		{
 			s_tickLog = v;
@@ -589,6 +635,7 @@ int main( int argc, char** argv )
 					"                 [--host [127.0.0.1:]port [--peers N] | --join host:port] [--input-delay N] [--inject-desync tick]\n"
 					"                 [--net-delay ms[,jitter]] [--net-stall tick,ms] [--leave-at tick]\n"
 					"                 [--check-fractures] [--record-fractures path.lpfr] [--check-welds]\n"
+					"                 [--debris-log path] [--predict path [--hexapod x,z]] [--rain N[,span]]\n"
 					"       lpf_bench --replay-fractures path.lpfr [--job k] [--repeat n] [--check-fractures]\n"
 					"       lpf_bench --growth material:x,y,z [--hit radius,energy] [--lineages n] [--generations n] [--workers 1,8] "
 					"[--check-fractures]\n" );

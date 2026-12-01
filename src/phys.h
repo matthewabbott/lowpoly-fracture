@@ -82,6 +82,20 @@ void lpPhys_Destroy( lpPhys* p );
 void lpPhys_Step( lpPhys* p, float timeStep, int subStepCount );
 lpPhysCounters lpPhys_GetCounters( const lpPhys* p );
 
+// Measurement only (lpf_bench --debris-log, --predict): where the last step's time went inside the engine, ms (wall
+// clock, never read by the simulation), and its sizes
+typedef struct lpPhysProfile
+{
+	float step, pairs, collide, solve, constraints, sleepIslands; // the step; broadphase; narrowphase; the solver
+	int bodies, islands;
+} lpPhysProfile;
+lpPhysProfile lpPhys_GetProfile( const lpPhys* p );
+
+// Measurement only: every touching contact, once, in no particular order (counts, never acted on): its pieces (-1 for
+// a shape that is none), whether each side's body is static, and its manifold points
+typedef void lpPhysContactVisitFcn( int pieceA, int pieceB, bool staticA, bool staticB, int points, void* context );
+void lpPhys_VisitContacts( const lpPhys* p, lpPhysContactVisitFcn* fcn, void* context );
+
 // ---- bodies ----
 
 typedef struct lpPhysBodyDef

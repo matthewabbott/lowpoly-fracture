@@ -120,7 +120,9 @@ size, ms a tick:
 **Full hull (medium and large debris, pieces of structures).**
 - *Before milestone 12, on Box3D:* full debris freezes by the drift rule by default (overpass awake mean 2,225 to
   1,189 with everything two-way); a large slow body sleeps by its speed, not angular speed times extent, so the deck
-  sleeps. Both under way, with the overpass rung on the ladder. Caps stay counts.
+  sleeps. Both under way, with the overpass rung on the ladder. Caps stay counts. The still rule (`debris-ship`'s
+  step 2: still by its own velocities for 30 steps counts as asleep) replaces the drift freeze for full debris, which
+  froze a felled tower mid-topple.
 - *In the integer core:* the soft step as planned, with Box3D's 2026 collision savings carried over (contact
   recycling, the inscribed-sphere cull of SAT); the drift and large-body rules as core rules from state; a mass from
   the exact cell. Later, measured against today: no pair-wise persistent state under substeps (A, card 6), breaking
@@ -151,7 +153,8 @@ size, ms a tick:
 
 **Frozen and rubble.**
 - *Before milestone 12:* the drift freeze above is the biggest single lever: it is what empties the bubble after a
-  collapse (209 bodies to 20). Frozen rubble stays a solid, fragile collider.
+  collapse (209 bodies to 20). Frozen rubble stays a solid, fragile collider. That figure was measured with the drift
+  freeze and has to be measured again in milestone 15.
 - *In the integer core:* sleeping bodies stay colliders. The ground and static world as a boundary for small slow
   bodies (a grid of exact planes, survey §6) pays only once collision is ours; frozen rubble of a tile can bake into
   one static compound.
