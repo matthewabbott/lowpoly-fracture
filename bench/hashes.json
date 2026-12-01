@@ -1,5 +1,5 @@
 {
-  "commit": "c166903+",
+  "commit": "f9d230b+",
   "date": "2026-11-30",
   "ticks": 600,
   "period": 12,
@@ -417,7 +417,7 @@
       "settleIterations": 167,
       "pieces": 81,
       "bonds": 120,
-      "hash": "5e6e7a103bd4fd23",
+      "hash": "208840d66181a00d",
       "solverHash": "0a7013536df3fc2e"
     }
   }

@@ -170,6 +170,8 @@ energy and a hardness. Cuts run in call order after the step's commands, before 
   it cannot pay for, one wider than the edge (a slice), the stroke's end inside a piece, or the step's fracture jobs
   (`maxFractureJobsPerStep`). What ends within `LP_CUT_SLACK` (1 cm) past the stop is cut all the same (a log sunk into
   the ground by the contact's slop). Pieces the stop left part-cut are left whole, unless the stop was the budget.
+  A piece below its material's `ghostVolume` (split.c's floor for loose debris) is passed through, neither cut nor a
+  stop. A cut is not a generation: its cells keep the piece's depth, so cut pieces still break (`maxDepth`).
 - The cut is exact: each body gets one integer plane (its pieces' cut faces coplanar, matching to the bit), a
   fracture job with given planes (`lpXCutBy`), run and integrated with the impacts' (`lpRunFractureJobs`). A slice
   cuts a piece through into two kept halves with no bond between them, or not at all. A chop (`wedge` > 0) is a V: a

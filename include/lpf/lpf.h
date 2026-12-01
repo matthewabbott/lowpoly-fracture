@@ -729,7 +729,8 @@ void lpWorld_AddImpact( lpWorld* world, const lpImpactDef* impact );
 // piece it crosses through, along the plane, or not at all, in the order the edge reaches them; a chop (wedge > 0)
 // bites a notch: a floor along the edge's path and a roof at `wedge` radians from it (on the side of edge x sweep),
 // as deep as the energy buys, at most the sweep's length. An edge cuts only what is strictly softer than its hardness
-// (lpMaterialDef.hardness), paying cutResistance J per m^2 of section it opens.
+// (lpMaterialDef.hardness), paying cutResistance J per m^2 of section it opens. A piece smaller than its material's
+// ghostVolume is not cut and does not stop the edge: it passes through (the floor loose debris has too).
 typedef struct lpCutDef
 {
 	lpPos start;	// the edge's first end, world
@@ -764,7 +765,8 @@ typedef struct lpCutReport
 } lpCutReport;
 
 // Queued, in call order, for the next step (a cut command calls this as its step begins, so it cuts in that step):
-// cuts run before the step's impacts, and are never deferred
+// cuts run before the step's impacts, and are never deferred. A cut is not a generation: its pieces keep their
+// depth (lpWorldDef.maxDepth), so cut wood still breaks; pieces below ghostVolume are passed through
 void lpWorld_AddCut( lpWorld* world, const lpCutDef* cut );
 // The last step's cuts, in the order they were applied (a cut command's result is its index here)
 const lpCutReport* lpWorld_GetCutReports( const lpWorld* world, int* count );

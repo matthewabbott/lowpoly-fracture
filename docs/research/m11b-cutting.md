@@ -91,7 +91,9 @@ shrinks, and no slab is left between two nearly equal floors.
 ### 3. Resistance
 
 A piece costs its opened area times its material's `cutResistance`. An edge cuts only what is strictly softer than its
-`hardness` (a Mohs-like 0 to 10); unbreakable materials stop every edge.
+`hardness` (a Mohs-like 0 to 10); unbreakable materials stop every edge. (Changed after review: a cut is not a
+generation, its cells keep the piece's depth, so cut wood still breaks; and a piece below its material's `ghostVolume`,
+split.c's floor for loose debris, is passed through, neither cut nor a stop: depth no longer bounds slicing one piece.)
 
 **A slice** walks its crossed pieces in order, spending: the first harder than the edge, wider, past the stroke's end,
 or dearer than what is left stops it (`lp_cutHard`, `_Wide`, `_Short`, `_Spent`) at that piece's least t; only pieces

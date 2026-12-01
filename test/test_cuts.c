@@ -380,6 +380,26 @@ static int TestTreeFelled( void )
 	}
 	printf( "  a blow 1.5 cm above the floor: paid to x %.4f, hinge at %.4f\n", (double)paid, (double)hinge );
 	ENSURE_NEAR( hinge, paid, 2e-3f );
+
+	// A cut is not a generation: after a third blow a blast still breaks the trunk; a chip smaller than a ghost is not
+	// cut (the edge passes through it)
+	lpCutDef cut = AxeBlow( 300.0f, 0.0f, 0.0f );
+	lpWorld_AddCut( s.world, &cut );
+	Run( &s, 1 );
+	int chip = AddBox( &s, (lpVec3){ -1.5f, 0.08f, 0.0f }, (lpVec3){ 0.08f, 0.08f, 0.08f }, lp_wood, true );
+	ENSURE( 0.16f * 0.16f * 0.16f < lpGhostVolume( s.world, lp_wood ) );
+	lpCutDef past = Stroke( (lpPos){ -1.5f, 0.3f, -0.5f }, (lpVec3){ 0.0f, 0.0f, 1.0f }, (lpVec3){ 0.0f, -0.4f, 0.0f },
+							1000.0f, 5.5f );
+	lpWorld_AddCut( s.world, &past );
+	Run( &s, 1 );
+	lpCutReport r = OnlyReport( &s );
+	ENSURE( r.pieces == 0 && r.stop == lp_cutHard && lpWorld_GetPieceInfo( s.world, r.piece ).body != chip );
+	int pieces = s.world->pieces.count;
+	lpImpactDef blast = Blast( (lpPos){ 0.0f, 3.0f, 0.0f }, 1.4f, 20000.0f, 0.0f );
+	lpWorld_AddImpact( s.world, &blast );
+	Run( &s, 1 );
+	printf( "  after 3 blows a blast makes %d pieces\n", s.world->pieces.count - pieces );
+	ENSURE( s.world->pieces.count > pieces );
 	DestroySim( &s );
 	return 0;
 }

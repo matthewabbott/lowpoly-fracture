@@ -200,7 +200,7 @@ static void lpIntegrateFractureJob( lpWorld* w, lpFractureJob* job, uint32_t ser
 	lpVec3 axis = piece->axis;
 	int8_t grain[3] = { piece->grain[0], piece->grain[1], piece->grain[2] };
 	uint8_t weakened = piece->weakened;
-	int depth = piece->depth + 1;
+	int depth = piece->depth + ( job->input.cutCount > 0 ? 0 : 1 ); // a cut is not a generation
 	bool anchored = piece->anchored;
 	lpIPlane anchorPlane = piece->anchorPlane;
 	lpVec6 parentX = piece->stressX; // kept cells start their stress solve where the parent was, moved rigidly

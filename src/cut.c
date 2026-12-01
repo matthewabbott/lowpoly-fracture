@@ -427,7 +427,7 @@ static void lpCutOne( lpWorld* w, const lpCutDef* given, lpCutReport* report )
 		for ( int i = 0; i < count; ++i )
 		{
 			const lpPiece* p = w->pieces.data + w->scratchPieces.data[i];
-			if ( p->body < 0 || LP_PHYS_NULL( w->bodies.data[p->body].id ) ) // ghosts and scrap
+			if ( p->shape->volume < lpGhostVolume( w, p->material ) ) // split.c's floor: the edge passes through
 			{
 				continue;
 			}
