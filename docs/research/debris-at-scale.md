@@ -211,4 +211,6 @@ The owner's answers (2026-12-01):
 3. Finer fracture, yes: many more pieces of varied sizes, small ones above all (roadmap, "Fragment sizes").
 4. All of the physics on the GPU, the GPU the default, balls and hulls in one solver. If that costs too much, a trick
    first: only the balls predicted to reach a larger body join its solve, never ball against ball.
-5. Yes (later the same day): one test may log the floor machine off.
+5. Yes (later the same day): one test may log the floor machine off. Done that night: the GPU runs headless match the
+   logged-on ones bit for bit, with no driver reset ([m11-gpu-lab.md](m11-gpu-lab.md)). The sandbox still needs a
+   logged-on user.

@@ -1228,7 +1228,7 @@ static void gpu_setup( VkGpu* g, GpuPipes* p, GpuRun* r, const Data* d, int step
 
 	VkQueryPoolCreateInfo qci = { VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO };
 	qci.queryType = VK_QUERY_TYPE_TIMESTAMP;
-	qci.queryCount = (uint32_t)( steps + 1 );
+	qci.queryCount = (uint32_t)( 2 * steps + 2 );
 	VK_CHECK( vkCreateQueryPool( g->device, &qci, NULL, &r->query ) );
 }
 
@@ -1321,6 +1321,8 @@ typedef struct GpuResult
 	double msPerStepMin;  // fastest step seen
 	double msReadback;	  // wall time per step with a per-step submit, wait and readback of bodies+poses
 	int firstDivergence;  // first step whose hash differs from the CPU twin (readback mode), -1 if none
+	int batch;			  // --submit-ms: steps a submission (0: all of them in one)
+	double probeMs;		  // --submit-ms: the one step timed first
 	Snapshot final;
 	uint32_t counters[4];
 } GpuResult;
@@ -1330,6 +1332,10 @@ static int cmp_double( const void* a, const void* b )
 	double x = *(const double*)a, y = *(const double*)b;
 	return x < y ? -1 : x > y ? 1 : 0;
 }
+
+// --submit-ms M: the batched timing split into submissions of K steps, K from one step timed first so that a submission
+// stays under M ms (Windows resets a GPU that runs one submission for 2 s). 0 (the default): every step in one.
+static double g_submitMs = 0.0;
 
 static GpuResult run_gpu( VkGpu* g, GpuPipes* p, const Data* d, const Dispatch* list, int dispatchCount, int steps, int reps,
 						  const uint64_t* cpuHash )
@@ -1343,8 +1349,57 @@ static GpuResult run_gpu( VkGpu* g, GpuPipes* p, const Data* d, const Dispatch* 
 	// Batched: all steps in one command buffer, timestamps between steps. Rep 0 is a warm-up.
 	double* repMeans = (double*)malloc( (size_t)( reps + 1 ) * sizeof( double ) );
 	double best = 1e30;
-	uint64_t* ts = (uint64_t*)malloc( (size_t)( steps + 1 ) * sizeof( uint64_t ) );
-	for ( int rep = 0; rep <= reps; ++rep )
+	uint64_t* ts = (uint64_t*)malloc( (size_t)( 2 * steps + 2 ) * sizeof( uint64_t ) );
+	uint64_t tsMask = g->timestampValidBits >= 64 ? ~0ULL : ( ( 1ULL << g->timestampValidBits ) - 1 );
+	if ( g_submitMs > 0.0 )
+	{
+		// one step alone first, then K steps a submission; a timestamp before and after every step, so the gaps
+		// between submissions are not counted
+		gpu_upload( g, &r, d );
+		VkCommandBuffer cb = vku_begin( g );
+		vkCmdResetQueryPool( cb, r.query, 0, 2 );
+		vku_barrier( cb );
+		vkCmdWriteTimestamp( cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, r.query, 0 );
+		record_step( p, &r, cb, list, dispatchCount );
+		vkCmdWriteTimestamp( cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, r.query, 1 );
+		vku_submit_wait( g, cb );
+		VK_CHECK( vkGetQueryPoolResults( g->device, r.query, 0, 2, 16, ts, 8, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT ) );
+		res.probeMs = (double)( ( ts[1] - ts[0] ) & tsMask ) * (double)g->timestampPeriod * 1e-6;
+		res.batch = (int)( g_submitMs / ( res.probeMs > 1e-3 ? res.probeMs : 1e-3 ) );
+		res.batch = res.batch < 1 ? 1 : res.batch > steps ? steps : res.batch;
+	}
+	for ( int rep = 0; rep <= reps && res.batch > 0; ++rep )
+	{
+		gpu_upload( g, &r, d );
+		double sum = 0.0;
+		for ( int s0 = 0; s0 < steps; s0 += res.batch )
+		{
+			int s1 = s0 + res.batch < steps ? s0 + res.batch : steps;
+			VkCommandBuffer cb = vku_begin( g );
+			vkCmdResetQueryPool( cb, r.query, (uint32_t)( 2 * s0 ), (uint32_t)( 2 * ( s1 - s0 ) ) );
+			vku_barrier( cb );
+			for ( int s = s0; s < s1; ++s )
+			{
+				vkCmdWriteTimestamp( cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, r.query, (uint32_t)( 2 * s ) );
+				record_step( p, &r, cb, list, dispatchCount );
+				vkCmdWriteTimestamp( cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, r.query, (uint32_t)( 2 * s + 1 ) );
+			}
+			vku_submit_wait( g, cb );
+			VK_CHECK( vkGetQueryPoolResults( g->device, r.query, (uint32_t)( 2 * s0 ), (uint32_t)( 2 * ( s1 - s0 ) ),
+											 (size_t)( 2 * ( s1 - s0 ) ) * 8, ts, 8, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT ) );
+			for ( int s = 0; s < s1 - s0; ++s )
+			{
+				double ms = (double)( ( ts[2 * s + 1] - ts[2 * s] ) & tsMask ) * (double)g->timestampPeriod * 1e-6;
+				sum += ms;
+				if ( rep > 0 && ms < best )
+				{
+					best = ms;
+				}
+			}
+		}
+		repMeans[rep] = sum / steps;
+	}
+	for ( int rep = 0; rep <= reps && res.batch == 0; ++rep )
 	{
 		gpu_upload( g, &r, d );
 		VkCommandBuffer cb = vku_begin( g );
@@ -1632,6 +1687,8 @@ int main( int argc, char** argv )
 			tCount = parse_list( v, threads, 4 ), ++i;
 		else if ( strcmp( a, "--steps" ) == 0 )
 			steps = atoi( v ), ++i;
+		else if ( strcmp( a, "--submit-ms" ) == 0 )
+			g_submitMs = atof( v ), ++i;
 		else if ( strcmp( a, "--reps" ) == 0 )
 			reps = atoi( v ), ++i;
 		else if ( strcmp( a, "--seed" ) == 0 )
@@ -1780,6 +1837,11 @@ int main( int argc, char** argv )
 			Compare c = compare_snapshots( &ref.final, &gr->final, &d );
 			fprintf( log, "  gpu %s: %.4f ms/step (timestamps, median of %d reps; fastest step %.4f), %.4f ms/step with per-step submit+readback; first divergent step %d; range counter %u\n",
 					 g->vendor, gr->msPerStep, reps, gr->msPerStepMin, gr->msReadback, gr->firstDivergence, gr->counters[0] );
+			if ( gr->batch > 0 )
+			{
+				fprintf( log, "    submissions: one step timed alone first (%.4f ms), then %d steps a submission (--submit-ms %.0f)\n",
+						 gr->probeMs, gr->batch, g_submitMs );
+			}
 			char lab[64];
 			snprintf( lab, sizeof( lab ), "cpu vs %s", g->vendor );
 			print_compare( log, lab, &c );

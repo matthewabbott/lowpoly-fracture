@@ -45,7 +45,12 @@ The floor machine's GTX 780 Ti (Kepler, driver 456.71, Vulkan 1.2), the gate bef
 gates 1, 3 and 5 (16 of 16 runs identical in F and V4); the twins there are clang-cl only. Its 2 s watchdog (TDR) ends
 a submission that batches many 100k-contact steps: V4's and I64's first 100k runs exited 1 on it (`exits.json`; the
 summary's "Failures: none" predates them), and their reruns at 100k (`solve_*_100k_*.txt`) are exact, so a tick's GPU
-work goes out in short submissions. Pending: a Pascal-class card and an AMD GPU, which gate deleting Box3D.
+work goes out in short submissions (the harness's `--submit-ms`: one step timed alone, then as many a submission as
+fit). With nobody logged on (2026-12-01, the owner allowing one logoff) the machine ran the same E11 and sphere-toy
+runs over ssh in submissions of at most 300 ms: every hash equal to the logged-on run's, timings within 0.5%, no
+driver reset, still reachable after 30 idle minutes; V4 and I64 at 100k completed their 60 steps on the GPU there for
+the first time (the logs: the graveyard's `research/2026-11-30-debris/kepler/results/potato-pc/headless-2026-12-01`).
+Pending: a Pascal-class card and an AMD GPU, which gate deleting Box3D.
 
 ## Bit agreement (E11's full solve, 60 steps; mismatching words against the twin at 1k / 10k / 100k contacts)
 
