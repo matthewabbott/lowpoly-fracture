@@ -33,6 +33,14 @@ What a change cost, before and after. The current numbers are not here: they are
   2.6 ms a frame.
 - **`laptop`**: the old i7-10870H with MSVC, the dev box until 2026-11-27; its file is the last record of it.
 
+## 2026-11-30 the fallen deck comes to rest: still bodies freeze, rubble on links (every hash changes)
+
+spark2 ladder, b15f0b4 / 0506978, best of 3, avg ms at 1 / 4 workers: overpass 2.63 / 2.45, 1.96 / 1.57 (physics
+-10% / -27%, awake contacts 3783 / 2747); keep 3.37 / 2.92, 2.75 / 2.45; lumber -24% / -20%; walls, tower, yard, cuts
+the same or less. Town +8% / +9% and pile +3% / +6% do more: 718 fractures against 637 and 8026 pieces against 7765
+(town), rubble frozen sooner is struck and broken where it was knocked loose. Past tick 450 the overpass steps in
+0.06 ms against 0.97, 3 to 8 bodies awake against 184 (900 ticks, one worker, spark-d683).
+
 ## 2026-11-30 a starving stress solve held through changes (S11; three hashes change)
 
 Past `stressPatience` steps without a judgement a solve runs on through changes on the system it has, taking them in
