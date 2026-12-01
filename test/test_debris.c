@@ -720,6 +720,53 @@ static int TestBlowerShielded( void )
 	return 0;
 }
 
+// The class-pair table decides every pair when it is not the default's shape: two structures that never meet set to
+// nothing make it so, and the worlds stay the same bit for bit; the session names the entry, and only that one
+static int TestPairTable( void )
+{
+	const int scenes[2][2] = { { lp_sceneTrack, 30 }, { lp_sceneYard, 12 } };
+	for ( int k = 0; k < 2; ++k )
+	{
+		lpWorldDef def = lpDefaultWorldDef();
+		def.pairModes[lp_pairStructure][lp_pairStructure] = lp_modeNothing;
+		Sim a = CreateSim( scenes[k][0] );
+		Sim b = CreateSimDef( def, scenes[k][0] );
+		ENSURE( a.world->pairFiltersAll == false && b.world->pairFiltersAll );
+		for ( int tick = 0; tick < 240; ++tick )
+		{
+			lpSceneBombard( a.world, scenes[k][0], tick, scenes[k][1] );
+			lpSceneBombard( b.world, scenes[k][0], tick, scenes[k][1] );
+			lpSceneDrive( a.world, scenes[k][0], tick );
+			lpSceneDrive( b.world, scenes[k][0], tick );
+			lpWorld_Step( a.world, 1.0f / 60.0f, 4 );
+			lpWorld_Step( b.world, 1.0f / 60.0f, 4 );
+			ENSURE( lpWorld_Hash( a.world ) == lpWorld_Hash( b.world ) );
+		}
+		static char textA[16384], textB[16384];
+		ENSURE( lpWorld_DescribeSession( a.world, textA, sizeof( textA ) ) < (int)sizeof( textA ) );
+		ENSURE( lpWorld_DescribeSession( b.world, textB, sizeof( textB ) ) < (int)sizeof( textB ) );
+		char key[64];
+		ENSURE( strstr( textA, "pair." ) == NULL && lpSessionCompare( textA, textB, key, sizeof( key ) ) == false );
+		ENSURE( strcmp( key, "pair.structure.structure" ) == 0 );
+		printf( "  %-6s 240 ticks: the same with every pair asking the table\n", lpSceneName( scenes[k][0] ) );
+		DestroySim( &a );
+		DestroySim( &b );
+	}
+	// Tables Box3D cannot honour are refused: rubble yielding, a car bounced off the ground, half a solve, no mode
+	const int bad[4][4] = { { lp_pairRubble, lp_pairChassis, lp_modeOneWay, lp_modeNothing },
+							{ lp_pairChassis, lp_pairGround, lp_modeOneWay, lp_modeNothing },
+							{ lp_pairChassis, lp_pairLimb, lp_modeNothing, lp_modeSolve },
+							{ lp_pairFull, lp_pairFull, 3, 3 } };
+	for ( int k = 0; k < 4; ++k )
+	{
+		lpWorldDef def = lpDefaultWorldDef();
+		def.pairModes[bad[k][0]][bad[k][1]] = (uint8_t)bad[k][2];
+		def.pairModes[bad[k][1]][bad[k][0]] = (uint8_t)bad[k][3];
+		ENSURE( lpCreateWorld( &def ) == NULL );
+	}
+	return 0;
+}
+
 int DebrisTest( void )
 {
 	RUN_TEST( TestBlowerClears, OUTCOME );
@@ -734,6 +781,7 @@ int DebrisTest( void )
 	RUN_TEST( TestLogEnds, OUTCOME );
 	RUN_TEST( TestBallsLand, OUTCOME );
 	RUN_TEST( TestLightIgnoresDebris, MECHANISM );
+	RUN_TEST( TestPairTable, MECHANISM );
 	RUN_TEST( TestShove, OUTCOME );
 	RUN_TEST( TestFragileRubble, OUTCOME );
 	RUN_TEST( TestFreezeWakesIsland, MECHANISM );

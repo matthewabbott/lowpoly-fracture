@@ -38,10 +38,16 @@ machines in lockstep can check each other every tick and name what differs.
   corner of the hull would lie deeper than `LP_BALL_SETTLE_DEPTH` in what it touches (it would pop out), or
   `LP_MAX_SETTLING_HULLS` are settling: one held over that cap rolls on with `LP_BALL_ROLLING_HELD`. A settling hull
   pinched under a moving body still freezes.
-- Collision filters are set once at shape creation: STATIC collides with everything, FULL with STATIC, FULL,
-  VEHICLE and CHARACTER, LIGHT with static bodies only: full rubble keeps its FULL category once frozen, so a custom
-  filter lets a moving light piece touch structures and rubble but never moving full debris.
-- Light debris against a moving linked body (a car, a walker; `lpBounceLight`, after the step): no solver contact.
+- How two bodies meet is data: a class each (`lpPairClass`: ground, structure, full, light, ball, rubble, scrap, and a
+  full body a link holds: chassis, limb, free) and a mode a pair of classes (`lpWorldDef.pairModes`: solve, one-way,
+  nothing; session state, a line for each entry not the default's). The default: everything solves except a light
+  body (moving or frozen), which meets static things, passes by light bodies, full debris and balls, and meets moving
+  linked bodies one-way. On Box3D the table's default shape is its categories, set once at shape creation (STATIC
+  collides with everything, FULL with STATIC, FULL, LIGHT and VEHICLE queries, LIGHT with STATIC and FULL; full rubble
+  keeps FULL once frozen), and a custom filter that asks the table (`lpPairFilter`) for light shapes; any other table
+  is asked for every pair. One-way pairs are not the engine's contacts: the bounce below.
+- Light debris against a moving linked body (a car, a walker; `lpBounceLight`, after the step; the pairs the table
+  makes one-way): no solver contact.
   Each light body near one has its bounding sphere swept along its motion relative to that body over the step; on a
   hit it is put back at the hit and leaves as off a wall moving with the body (its restitution; never faster than it
   came or than the body + 5 m/s). The body gets an event: past `hitSpeed` an impulse capped at 5% of its momentum,

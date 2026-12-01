@@ -828,7 +828,8 @@ void lpBounceLight( lpWorld* w, float timeStep )
 		  hi = lpNextFiled( w, lp_classDebris, hi + 1 ) )
 	{
 		const lpBody* heavy = w->bodies.data + hi;
-		if ( heavy->tier != lp_tierFull || lpBodyLinked( w, heavy ) == false ) // asleep too: a parked car
+		int heavyClass = lpPairClassOf( w, hi );
+		if ( ( w->oneWayHeavy >> heavyClass & 1 ) == 0 ) // asleep too: a parked car
 		{
 			continue;
 		}
@@ -843,7 +844,7 @@ void lpBounceLight( lpWorld* w, float timeStep )
 		{
 			int li = w->pieces.data[w->scratchPieces.data[k]].body;
 			const lpBody* b = w->bodies.data + li;
-			if ( b->kind == lp_kindDebris && b->tier == lp_tierLight )
+			if ( b->kind == lp_kindDebris && w->def.pairModes[lpPairClassOf( w, li )][heavyClass] == lp_modeOneWay )
 			{
 				lpArray_Push( w->scratchQueue, li );
 			}
@@ -1411,9 +1412,74 @@ void lpEnforceBudgets( lpWorld* w )
 
 // ---- collision filter ----
 
+// A linked body's class: a vehicle's chassis carries a wheel's link, a rig's torso and limbs are its own
+static int lpLinkedClass( const lpWorld* w, int bodyIndex )
+{
+	for ( int i = 0; i < w->rigs.count; ++i )
+	{
+		const lpRig* r = w->rigs.data + i;
+		for ( int k = 0; r->alive && k < r->limbCount; ++k )
+		{
+			for ( int j = 0; j < r->limbs[k].joints; ++j )
+			{
+				const lpLink* l = w->links.data + r->limbs[k].def.links[j];
+				int piece = l->ends[1 - r->limbs[k].prox[j]].piece;
+				if ( l->alive && piece >= 0 && w->pieces.data[piece].body == bodyIndex )
+				{
+					return lp_pairLimb;
+				}
+			}
+		}
+		if ( r->alive && r->body == bodyIndex )
+		{
+			return lp_pairLimb;
+		}
+	}
+	for ( int i = 0; i < w->vehicles.count; ++i )
+	{
+		const lpVehicle* v = w->vehicles.data + i;
+		for ( int k = 0; v->alive && k < v->wheelCount; ++k )
+		{
+			const lpLink* l = v->links[k] >= 0 ? w->links.data + v->links[k] : NULL;
+			if ( l != NULL && l->alive && l->ends[0].piece >= 0 && w->pieces.data[l->ends[0].piece].body == bodyIndex )
+			{
+				return lp_pairChassis;
+			}
+		}
+	}
+	return lp_pairFree;
+}
+
+int lpPairClassOf( const lpWorld* w, int bodyIndex )
+{
+	const lpBody* b = w->bodies.data + bodyIndex;
+	if ( b->kind == lp_kindStructure )
+	{
+		bool ground = b->pieces.count > 0 && w->pieces.data[b->pieces.data[0]].material == lp_ground;
+		return ground ? lp_pairGround : lp_pairStructure;
+	}
+	if ( b->kind == lp_kindGhost || b->kind == lp_kindScrap )
+	{
+		return lp_pairScrap;
+	}
+	if ( b->tier == lp_tierLight )
+	{
+		return lp_pairLight;
+	}
+	if ( b->kind == lp_kindRubble )
+	{
+		return lp_pairRubble;
+	}
+	if ( lpBodyLinked( w, b ) )
+	{
+		return lpLinkedClass( w, bodyIndex );
+	}
+	return b->ball == lp_ballFlying ? lp_pairBall : lp_pairFull;
+}
+
 // Runs on the physics engine's worker threads when a pair is created; reads only our own arrays, which do not change
-// during a step. A light piece touches only static things (structures, rubble); a full piece touches light pieces only
-// while the full piece is frozen rubble. Everything else follows the category masks.
+// during a step. Asked for pairs with a light shape, or for every pair when the table is not the default's shape
+// (lpWorld.pairFiltersAll); the category masks decide the rest. One-way pairs are not the engine's: lpBounceLight.
 bool lpPairFilter( int pieceA, int pieceB, void* context )
 {
 	const lpWorld* w = context;
@@ -1421,16 +1487,7 @@ bool lpPairFilter( int pieceA, int pieceB, void* context )
 	{
 		return true;
 	}
-	const lpBody* ba = w->bodies.data + w->pieces.data[pieceA].body;
-	const lpBody* bb = w->bodies.data + w->pieces.data[pieceB].body;
-	bool lightA = ba->kind != lp_kindStructure && ba->tier == lp_tierLight;
-	bool lightB = bb->kind != lp_kindStructure && bb->tier == lp_tierLight;
-	if ( lightA == lightB )
-	{
-		return true;
-	}
-	const lpBody* light = lightA ? ba : bb;
-	const lpBody* other = lightA ? bb : ba;
-	bool otherStatic = other->kind == lp_kindStructure || other->kind == lp_kindRubble;
-	return otherStatic && light->kind == lp_kindDebris;
+	int a = lpPairClassOf( w, w->pieces.data[pieceA].body );
+	int b = lpPairClassOf( w, w->pieces.data[pieceB].body );
+	return w->def.pairModes[a][b] == lp_modeSolve;
 }

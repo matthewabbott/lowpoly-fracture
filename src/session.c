@@ -29,7 +29,8 @@ typedef struct lpSessionField
 #define LP_DEF_FIELD( name, type ) { #name, offsetof( lpWorldDef, name ), type }
 
 // lpWorldDef's simulation settings, a line each. Left out: materials and joints (a digest per entry instead), debugLog
-// (it only prints) and workerCount (results do not depend on it).
+// (it only prints), workerCount (results do not depend on it) and pairModes (a line for each entry that is not the
+// default's, so a default table adds none).
 static const lpSessionField lp_defFields[] = {
 	LP_DEF_FIELD( gravity, lp_fieldVec3 ),
 	LP_DEF_FIELD( seed, lp_fieldU64 ),
@@ -85,7 +86,8 @@ static const lpSessionField lp_defFields[] = {
 
 // A field added to one of these defs must go into its line or digest below, or be left out with a reason; these sizes
 // (on 64-bit targets) fail to compile until it is
-_Static_assert( sizeof( void* ) != 8 || sizeof( lpWorldDef ) == 240, "lpWorldDef changed: describe the new field in lp_defFields" );
+_Static_assert( sizeof( void* ) != 8 || sizeof( lpWorldDef ) == 496,
+				"lpWorldDef changed: describe the new field in lp_defFields" );
 _Static_assert( sizeof( void* ) != 8 || sizeof( lpMaterialDef ) == 120, "lpMaterialDef changed: digest the new field" );
 _Static_assert( sizeof( void* ) != 8 || sizeof( lpJointDef ) == 24, "lpJointDef changed: digest the new field" );
 _Static_assert( sizeof( void* ) != 8 || sizeof( lpObjectDef ) == 104, "lpObjectDef changed: digest the new field" );
@@ -208,6 +210,20 @@ int lpWorld_DescribeSession( const lpWorld* w, char* buffer, int size )
 			snprintf( line, sizeof( line ), "%s %.9g %.9g %.9g\n", f->key, (double)v.x, (double)v.y, (double)v.z );
 		}
 		lpAppend( &t, line );
+	}
+	static const char* const classes[lp_pairClassCount] = { "ground", "structure", "full",	"light", "ball",
+															"rubble", "scrap",	   "chassis", "limb",	"free" };
+	lpWorldDef standard = lpDefaultWorldDef();
+	for ( int a = 0; a < lp_pairClassCount; ++a )
+	{
+		for ( int b = 0; b < lp_pairClassCount; ++b )
+		{
+			if ( w->def.pairModes[a][b] != standard.pairModes[a][b] )
+			{
+				snprintf( line, sizeof( line ), "pair.%s.%s %d\n", classes[a], classes[b], w->def.pairModes[a][b] );
+				lpAppend( &t, line );
+			}
+		}
 	}
 	for ( int i = 0; i < lp_materialCount; ++i )
 	{

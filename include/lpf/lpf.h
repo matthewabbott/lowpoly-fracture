@@ -138,6 +138,36 @@ const lpJointDef* lpDefaultJoints( void );
 
 // ---- world ----
 
+// Collision classes: what a body is when it meets another (lpWorldDef.pairModes); at most LP_PAIR_CLASSES
+typedef enum lpPairClass
+{
+	lp_pairGround,	  // a structure of the ground material
+	lp_pairStructure, // any other structure
+	lp_pairFull,	  // full debris
+	lp_pairLight,	  // a light body, moving or frozen
+	lp_pairBall,	  // a ball: a ghost-sized fragment on a sphere
+	lp_pairRubble,	  // frozen full debris
+	lp_pairScrap,	  // ghosts and scrap: no physics body, never asked
+	lp_pairChassis,	  // a full body a link holds this step, carrying a vehicle's wheel
+	lp_pairLimb,	  // the same, a rig's torso or a limb
+	lp_pairFree,	  // the same, any other (a crane's boom, a door on its hinge)
+	lp_pairClassCount
+} lpPairClass;
+
+#define LP_PAIR_CLASSES 16
+
+// How class a meets class b (pairModes[a][b]): solve (a two-way contact; [b][a] is solve too), one-way (a is moved by b
+// as by a wall and b feels nothing; [b][a] is nothing) or nothing (they pass through each other). Two static bodies
+// never meet, whatever their mode. On Box3D a one-way pair is no contact: the debris body of class a yields to b
+// through lpBounceLight after the step, so neither side may be ground, structure, rubble or scrap. lpCreateWorld
+// refuses (NULL) a table that breaks these rules or holds another value.
+typedef enum lpPairMode
+{
+	lp_modeSolve,
+	lp_modeOneWay,
+	lp_modeNothing,
+} lpPairMode;
+
 typedef struct lpWorldDef
 {
 	lpVec3 gravity; // m/s^2 (the physics world is the lpf world's own)
@@ -227,6 +257,10 @@ typedef struct lpWorldDef
 	int maxLinks;		   // live links; bodies with links are exempt from freezing and the debris budgets
 	int maxWheelCastsPerStep; // wheel suspension casts per step; a wheel not cast keeps its last contact
 	int maxFootCastsPerStep;  // rig foothold casts per step; a foot not cast lands where it was planned
+	// How each pair of classes meets (lpPairMode by lpPairClass). The default: everything solves except light bodies,
+	// which meet static things (the ground, structures, rubble), pass by light bodies, full debris and balls, and meet
+	// moving linked bodies one-way (lpBounceLight, after the step)
+	uint8_t pairModes[LP_PAIR_CLASSES][LP_PAIR_CLASSES];
 } lpWorldDef;
 
 lpWorldDef lpDefaultWorldDef( void );

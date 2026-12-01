@@ -737,6 +737,8 @@ struct lpWorld
 	LP_ARRAY( lpDeferredJob ) deferred;
 	LP_ARRAY( lpCommand ) commands; // queued, by (tick, peer, seq)
 	uint32_t sceneSeq;			   // numbers the scene peer's commands as they are submitted
+	bool pairFiltersAll;		   // the class-pair table asked for every pair, not only light ones (lpCreateWorld)
+	uint32_t oneWayHeavy;		   // the classes some class meets one-way: lpBounceLight's heavy sides
 	LP_ARRAY( lpCommand ) applied;	 // by the last step
 	LP_ARRAY( lpTemplate ) templates;
 
@@ -1126,6 +1128,8 @@ void lpEnforceBudgets( lpWorld* w );
 void lpFreezeOrKill( lpWorld* w );
 void lpWakeRubbleOnLink( lpWorld* w, int bodyIndex );
 bool lpCanKnockLoose( lpWorld* w, const lpBody* rubble, const lpBody* mover, float speed );
+// Its collision class (lpPairClass) now; the pair filter asks it on the physics engine's threads, during the step
+int lpPairClassOf( const lpWorld* w, int bodyIndex );
 bool lpPairFilter( int pieceA, int pieceB, void* context );
 
 // ---- validation (tests) ----

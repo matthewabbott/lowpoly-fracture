@@ -241,6 +241,21 @@ lpWorldDef lpDefaultWorldDef( void )
 	def.maxGhostCastsPerStep = 2048;
 	def.maxWheelCastsPerStep = 1024;
 	def.maxFootCastsPerStep = 256;
+	for ( int a = 0; a < LP_PAIR_CLASSES; ++a )
+	{
+		for ( int b = 0; b < LP_PAIR_CLASSES; ++b )
+		{
+			bool none = a == lp_pairScrap || b == lp_pairScrap || ( a == lp_pairLight ) != ( b == lp_pairLight );
+			def.pairModes[a][b] = none ? lp_modeNothing : lp_modeSolve;
+		}
+	}
+	def.pairModes[lp_pairLight][lp_pairLight] = lp_modeNothing;
+	int meets[6] = { lp_pairGround, lp_pairStructure, lp_pairRubble, lp_pairChassis, lp_pairLimb, lp_pairFree };
+	for ( int k = 0; k < 6; ++k )
+	{
+		def.pairModes[lp_pairLight][meets[k]] = k < 3 ? lp_modeSolve : lp_modeOneWay;
+		def.pairModes[meets[k]][lp_pairLight] = k < 3 ? lp_modeSolve : lp_modeNothing;
+	}
 	return def;
 }
 
@@ -517,6 +532,29 @@ lpWorld* lpCreateWorld( const lpWorldDef* def )
 	w->freeLink = -1;
 	w->freeWheel = -1;
 	w->audit.body = -1;
+	// Box3D's categories and the filter on light shapes alone give the table when it is the default's shape: every pair
+	// of other classes solves and light bodies pass each other. Otherwise every pair asks it (lpPairFilter).
+	w->pairFiltersAll = def->pairModes[lp_pairLight][lp_pairLight] == lp_modeSolve;
+	const uint32_t still = 1u << lp_pairGround | 1u << lp_pairStructure | 1u << lp_pairRubble | 1u << lp_pairScrap;
+	bool refused = false;
+	for ( int a = 0; a < LP_PAIR_CLASSES; ++a )
+	{
+		for ( int b = 0; b < LP_PAIR_CLASSES; ++b )
+		{
+			int mode = def->pairModes[a][b], back = def->pairModes[b][a];
+			refused |= mode > lp_modeNothing || ( mode == lp_modeSolve ) != ( back == lp_modeSolve );
+			refused |= mode == lp_modeOneWay && ( back != lp_modeNothing || ( still >> a & 1 ) || ( still >> b & 1 ) );
+			bool other = a != lp_pairLight && b != lp_pairLight && a != lp_pairScrap && b != lp_pairScrap;
+			w->pairFiltersAll |= other && mode != lp_modeSolve;
+			w->oneWayHeavy |= mode == lp_modeOneWay ? 1u << b : 0u;
+		}
+	}
+	if ( refused )
+	{
+		fprintf( stderr, "lpCreateWorld: pairModes is not a table the physics can honour (lpPairMode, lpf.h)\n" );
+		lpFree( w );
+		return NULL;
+	}
 	lpGuardFp( w );
 	int failures = 0;
 	lpDeterminismSelfTest( &failures );
@@ -664,6 +702,11 @@ static lpPhysShapeDef lpMakeShapeDef( const lpWorld* w, int pieceIndex, uint8_t 
 		def.filter = ( lpPhysFilter ){ LP_CAT_FULL,
 									   LP_CAT_STATIC | LP_CAT_FULL | LP_CAT_LIGHT | LP_CAT_VEHICLE };
 		def.hitEvents = true; // also wakes fragile rubble it bumps into
+	}
+	if ( w->pairFiltersAll )
+	{
+		def.filter.mask = LP_CAT_ALL; // the table decides every pair
+		def.customFilter = true;
 	}
 	return def;
 }
