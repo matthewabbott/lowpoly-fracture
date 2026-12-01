@@ -206,6 +206,7 @@ void lpWorld_Step( lpWorld* w, float timeStep, int subStepCount )
 	w->stats.commandsDropped = 0;
 
 	// This tick's commands, in (peer, seq) order, before anything else the step does
+	w->cutReports.count = 0;
 	lpApplyCommands( w );
 
 	uint64_t ticks = lpGetTicks();
@@ -227,6 +228,9 @@ void lpWorld_Step( lpWorld* w, float timeStep, int subStepCount )
 	}
 	w->pendingDestroy.count = 0;
 	lpSpawnLostWheels( w ); // wheels that came off last step
+
+	// Cuts, in the order they were added: a swing never waits behind a barrage
+	lpProcessCuts( w );
 
 	// Fracture work deferred by earlier steps' budgets
 	lpProcessDeferred( w );

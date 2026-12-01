@@ -1,0 +1,383 @@
+// SPDX-License-Identifier: MIT
+// Cuts (lpCutDef): a blade slices what is softer than its edge through, or sticks; what it parts stays parted.
+
+#include "test_machines.h"
+#include "test_macros.h"
+
+#include <math.h>
+
+static lpCutDef Stroke( lpPos start, lpVec3 edge, lpVec3 sweep, float energy, float hardness )
+{
+	lpCutDef cut = { 0 };
+	cut.start = start;
+	cut.edge = edge;
+	cut.sweep = sweep;
+	cut.energy = energy;
+	cut.hardness = hardness;
+	return cut;
+}
+
+// The last step's only report
+static lpCutReport OnlyReport( const Sim* s )
+{
+	int count = 0;
+	const lpCutReport* reports = lpWorld_GetCutReports( s->world, &count );
+	lpCutReport none = { 0 };
+	none.stop = 255;
+	return count == 1 ? reports[0] : none;
+}
+
+// Pieces of a material, live, into `pieces` (at most 16); how many
+static int PiecesOf( const Sim* s, int material, int* pieces )
+{
+	int n = 0;
+	for ( int i = 0; i < s->world->pieces.count; ++i )
+	{
+		const lpPiece* p = s->world->pieces.data + i;
+		if ( p->body >= 0 && p->material == material && n < 16 )
+		{
+			pieces[n++] = i;
+		}
+	}
+	return n;
+}
+
+// Bonds between live pieces of a material: on one side of the height y (world, by centroid), across it
+static void BondsBySide( const Sim* s, int material, float y, int* same, int* across )
+{
+	*same = 0;
+	*across = 0;
+	for ( int i = 0; i < lpWorld_GetBondCapacity( s->world ); ++i )
+	{
+		lpBondInfo b = lpWorld_GetBondInfo( s->world, i );
+		if ( b.alive == false || s->world->pieces.data[b.pieceA].material != material )
+		{
+			continue;
+		}
+		const lpShape* a = s->world->pieces.data[b.pieceA].shape;
+		const lpShape* c = s->world->pieces.data[b.pieceB].shape;
+		bool aAbove = lpWorld_ToWorldFrame( s->world, b.pieceA, a->centroid ).y > y;
+		bool cAbove = lpWorld_ToWorldFrame( s->world, b.pieceB, c->centroid ).y > y;
+		*same += aAbove == cAbove ? 1 : 0;
+		*across += aAbove != cAbove ? 1 : 0;
+	}
+}
+
+// The face of `a` on a plane `b` has the negation of, with the same corners: the cut faces of two halves
+static bool CutFacesMatch( const lpShape* a, const lpShape* b )
+{
+	for ( int f = 0; f < a->faceCount; ++f )
+	{
+		lpIPlane flipped = lpIPlane_Negate( a->planes[f] );
+		int g = 0;
+		while ( g < b->faceCount && lpIPlane_Equal( b->planes + g, &flipped ) == false )
+		{
+			g += 1;
+		}
+		if ( g == b->faceCount )
+		{
+			continue;
+		}
+		const lpFace* fa = a->faces + f;
+		const lpFace* fb = b->faces + g;
+		bool same = fa->count == fb->count;
+		for ( int i = 0; i < fa->count && same; ++i )
+		{
+			lpVec3 v = a->vertices[a->indices[fa->first + i]];
+			bool found = false;
+			for ( int k = 0; k < fb->count && found == false; ++k )
+			{
+				lpVec3 u = b->vertices[b->indices[fb->first + k]];
+				found = u.x == v.x && u.y == v.y && u.z == v.z;
+			}
+			same = found;
+		}
+		return same;
+	}
+	return false;
+}
+
+// K1: a log on the ground sliced through by a sword (the stroke ends in the ground, which stops it) falls in two halves
+// whose cut faces match; with half the energy the sword sticks in the log
+static int TestSliceLog( void )
+{
+	for ( int half = 0; half < 2; ++half )
+	{
+		Sim s = CreateSim( -1 );
+		int log = AddBox( &s, (lpVec3){ 0.0f, 0.075f, 0.0f }, (lpVec3){ 0.6f, 0.075f, 0.075f }, lp_wood, false );
+		Run( &s, 30 );
+		int pieces[16];
+		ENSURE( PiecesOf( &s, lp_wood, pieces ) == 1 );
+		float volume = s.world->pieces.data[pieces[0]].shape->volume;
+		float cost = 0.15f * 0.15f * lpDefaultMaterials()[lp_wood].cutResistance;
+		float energy = ( half ? 0.75f : 1.5f ) * cost;
+		lpVec3 edge = { 0.0f, 0.0f, 0.6f }, sweep = { 0.0f, -0.6f, 0.0f };
+		lpCutDef cut = Stroke( (lpPos){ 0.1f, 0.5f, -0.3f }, edge, sweep, energy, 5.5f );
+		lpWorld_AddCut( s.world, &cut );
+		Run( &s, 1 );
+		lpCutReport r = OnlyReport( &s );
+		int n = PiecesOf( &s, lp_wood, pieces );
+		printf( "  %.0f J for %.0f J of section: %d pieces cut, stop %d, %.0f J left, %d wood pieces\n", (double)energy,
+				(double)cost, r.pieces, r.stop, (double)r.energyLeft, n );
+		if ( half )
+		{
+			ENSURE( r.stop == lp_cutSpent && r.pieces == 0 && n == 1 && r.piece == pieces[0] );
+			ENSURE( lpWorld_GetPieceInfo( s.world, r.piece ).body == log );
+			ENSURE_NEAR( r.point.x, 0.1f, 1e-3f );
+			ENSURE_NEAR( r.point.y, 0.15f, 0.01f ); // at the log's top
+		}
+		else
+		{
+			ENSURE( r.stop == lp_cutHard && r.pieces == 1 && n == 2 ); // the ground stopped it
+			const lpShape* a = s.world->pieces.data[pieces[0]].shape;
+			const lpShape* b = s.world->pieces.data[pieces[1]].shape;
+			ENSURE( s.world->pieces.data[pieces[0]].body != s.world->pieces.data[pieces[1]].body );
+			ENSURE( CutFacesMatch( a, b ) );
+			ENSURE_REL( a->volume + b->volume, volume, 1e-5 );
+		}
+		Run( &s, 60 );
+		ENSURE( lpWorld_Validate( s.world ) );
+		DestroySim( &s );
+	}
+	return 0;
+}
+
+// A sign on two ropes (1000 N each) from a fixed beam; its body
+static int SignOnRopes( Sim* s, int* left, int* right )
+{
+	int beam = AddBox( s, (lpVec3){ 0.0f, 4.0f, 0.0f }, (lpVec3){ 1.0f, 0.1f, 0.1f }, lp_wood, true );
+	int sign = AddBox( s, (lpVec3){ 0.0f, 2.5f, 0.0f }, (lpVec3){ 0.6f, 0.3f, 0.025f }, lp_wood, false );
+	int ends[2];
+	for ( int k = 0; k < 2; ++k )
+	{
+		float x = k == 0 ? -0.5f : 0.5f;
+		lpLinkDef def = LinkAt( lp_linkRope, beam, sign, (lpPos){ x, 3.9f, 0.0f } );
+		def.anchorB = (lpPos){ x, 2.8f, 0.0f };
+		def.maxForce = 1000.0f;
+		ends[k] = lpCreateLink( s->world, &def );
+	}
+	*left = ends[0];
+	*right = ends[1];
+	return sign;
+}
+
+// K3: a level stroke through a rope parts it and the sign swings on the other; the same stroke stopped first by a
+// metal plate leaves both
+static int TestSliceRope( void )
+{
+	for ( int plate = 0; plate < 2; ++plate )
+	{
+		Sim s = CreateSim( -1 );
+		int left, right;
+		int sign = SignOnRopes( &s, &left, &right );
+		if ( plate )
+		{
+			AddBox( &s, (lpVec3){ -0.5f, 3.35f, 0.25f }, (lpVec3){ 0.4f, 0.2f, 0.03f }, lp_metal, true );
+		}
+		Run( &s, 10 );
+		lpVec3 edge = { 0.6f, 0.0f, 0.0f }, sweep = { 0.0f, 0.0f, -1.0f };
+		lpCutDef cut = Stroke( (lpPos){ -0.8f, 3.35f, 0.5f }, edge, sweep, 150.0f, 5.5f );
+		lpWorld_AddCut( s.world, &cut );
+		Run( &s, 1 );
+		lpCutReport r = OnlyReport( &s );
+		Run( &s, 60 );
+		bool l = lpWorld_GetLinkState( s.world, left ).alive, rr = lpWorld_GetLinkState( s.world, right ).alive;
+		printf( "  %s: stop %d at depth %.2f m; ropes %s, %s; the sign at y %.2f\n",
+				plate ? "behind a plate" : "in the open", r.stop, (double)r.depth, l ? "holds" : "cut",
+				rr ? "holds" : "cut", (double)BodyY( &s, sign ) );
+		ENSURE( lpWorld_Validate( s.world ) );
+		ENSURE( rr && l == ( plate == 1 ) );
+		ENSURE( r.stop == ( plate ? lp_cutHard : lp_cutThrough ) );
+		ENSURE( BodyY( &s, sign ) > 1.5f ); // hanging, or swinging on one
+		DestroySim( &s );
+	}
+	return 0;
+}
+
+typedef struct InFlight
+{
+	uint64_t hash;
+	int bodies;
+	float mass, massBefore;
+	float worstSpeed; // m/s off the crate's rigid motion at a half's centre
+} InFlight;
+
+// A spinning wooden crate thrown through a stroke
+static InFlight SliceInFlight( int workers )
+{
+	InFlight out = { 0 };
+	Sim s = CreateSimWorkers( -1, workers );
+	lpPartDef part = BoxPart( lpVec3_zero, (lpVec3){ 0.2f, 0.2f, 0.2f }, lp_wood );
+	lpObjectDef def = ObjectAt( (lpPos){ 0.0f, 4.0f, 0.0f }, &part, 1, false );
+	def.linearVelocity = (lpVec3){ 3.0f, 0.0f, 0.0f };
+	def.angularVelocity = (lpVec3){ 2.0f, 5.0f, 1.0f };
+	int crate = lpCreateObject( s.world, &def );
+	Run( &s, 5 );
+	lpBodyInfo before = lpWorld_GetBodyInfo( s.world, crate );
+	lpPos com = BodyCenter( s.world, crate );
+	out.massBefore = lpPhys_GetMass( s.world->phys, s.world->bodies.data[crate].id );
+	lpCutDef cut = Stroke( (lpPos){ com.x + 0.05f, com.y + 1.0f, com.z - 1.0f }, (lpVec3){ 0.0f, 0.0f, 2.0f },
+						   (lpVec3){ 0.0f, -2.0f, 0.0f }, 5000.0f, 5.5f );
+	lpWorld_AddCut( s.world, &cut );
+	Run( &s, 1 );
+	int pieces[16];
+	int n = PiecesOf( &s, lp_wood, pieces );
+	for ( int i = 0; i < n; ++i )
+	{
+		int body = s.world->pieces.data[pieces[i]].body;
+		bool seen = false;
+		for ( int k = 0; k < i; ++k )
+		{
+			seen = seen || s.world->pieces.data[pieces[k]].body == body;
+		}
+		if ( seen )
+		{
+			continue;
+		}
+		out.bodies += 1;
+		out.mass += lpPhys_GetMass( s.world->phys, s.world->bodies.data[body].id );
+		lpBodyInfo b = lpWorld_GetBodyInfo( s.world, body );
+		lpVec3 r = lpSubPos( BodyCenter( s.world, body ), com );
+		lpVec3 rigid = lpAdd( before.linearVelocity, lpCross( before.angularVelocity, r ) );
+		out.worstSpeed = lpMaxFloat( out.worstSpeed, lpLength( lpSub( b.linearVelocity, rigid ) ) );
+	}
+	Run( &s, 60 );
+	out.hash = lpWorld_Validate( s.world ) ? lpWorld_Hash( s.world ) : 0;
+	DestroySim( &s );
+	return out;
+}
+
+// K5: a spinning crate sliced in flight goes on as two bodies, each with the crate's rigid motion at its centre
+static int TestSliceInFlight( void )
+{
+	InFlight one = SliceInFlight( 1 ), four = SliceInFlight( 4 );
+	printf( "  %d bodies, %.4f of %.4f kg; worst %.3f m/s off the rigid motion; hashes %016llx %016llx\n", one.bodies,
+			(double)one.mass, (double)one.massBefore, (double)one.worstSpeed, (unsigned long long)one.hash,
+			(unsigned long long)four.hash );
+	ENSURE( one.bodies == 2 );
+	ENSURE_REL( one.mass, one.massBefore, 1e-4 );
+	ENSURE( one.worstSpeed < 0.5f );
+	ENSURE( one.hash != 0 && one.hash == four.hash );
+	return 0;
+}
+
+// Each way an edge stops, the order of ties, what it spends; the step's job budget
+static int TestCutStops( void )
+{
+	// A plank, 0.2 m wide and 0.1 m thick, held fixed at 1 m; strokes down across it, 1 m long
+	struct
+	{
+		float energy, hardness, edge, sweep;
+		int material;
+		int stop;
+		int pieces;
+	} cases[] = {
+		{ 400.0f, 5.5f, 0.6f, 1.0f, lp_wood, lp_cutThrough, 1 },
+		{ 400.0f, 5.5f, 0.6f, 1.0f, lp_stone, lp_cutHard, 0 },
+		{ 1e12f, 11.0f, 0.6f, 1.0f, lp_metal, lp_cutHard, 0 }, // unbreakable
+		{ 100.0f, 5.5f, 0.6f, 1.0f, lp_wood, lp_cutSpent, 0 },
+		{ 400.0f, 5.5f, 0.1f, 1.0f, lp_wood, lp_cutWide, 0 },
+		{ 400.0f, 5.5f, 0.6f, 0.5f, lp_wood, lp_cutShort, 0 },
+		{ 400.0f, 3.0f, 0.6f, 1.0f, lp_wood, lp_cutHard, 0 }, // as hard as the wood
+	};
+	for ( int c = 0; c < (int)( sizeof( cases ) / sizeof( cases[0] ) ); ++c )
+	{
+		Sim s = CreateSim( -1 );
+		int plank = AddBox( &s, (lpVec3){ 0.0f, 1.0f, 0.0f }, (lpVec3){ 0.5f, 0.05f, 0.1f }, cases[c].material, true );
+		lpCutDef cut = Stroke( (lpPos){ 0.05f, 1.5f, -0.5f * cases[c].edge }, (lpVec3){ 0.0f, 0.0f, cases[c].edge },
+							   (lpVec3){ 0.0f, -cases[c].sweep, 0.0f }, cases[c].energy, cases[c].hardness );
+		lpWorld_AddCut( s.world, &cut );
+		Run( &s, 1 );
+		lpCutReport r = OnlyReport( &s );
+		float spent = cases[c].pieces * 0.02f * lpDefaultMaterials()[cases[c].material].cutResistance;
+		printf( "  case %d: stop %d, %d pieces, %.1f J left, depth %.3f m, in piece %d\n", c, r.stop, r.pieces,
+				(double)r.energyLeft, (double)r.depth, r.piece );
+		ENSURE( r.stop == cases[c].stop && r.pieces == cases[c].pieces );
+		ENSURE_REL( r.energyLeft, cases[c].energy - spent, 1e-3 );
+		ENSURE( r.stop == lp_cutThrough ? r.piece == -1 : lpWorld_GetPieceInfo( s.world, r.piece ).body == plank );
+		ENSURE_NEAR( r.depth, r.stop == lp_cutThrough ? cases[c].sweep : 0.45f, 1e-3f );
+		ENSURE( lpWorld_Validate( s.world ) );
+		DestroySim( &s );
+	}
+
+	// Three planks of one body side by side, reached at once: with two jobs a step, the first two by index are cut,
+	// and the edge stops at the third for the budget; the next step's stroke cuts it
+	lpWorldDef def = lpDefaultWorldDef();
+	def.maxFractureJobsPerStep = 2;
+	def.fullFractureJobsPerStep = 2;
+	Sim s = CreateSimDef( def, -1 );
+	lpPartDef parts[3];
+	for ( int k = 0; k < 3; ++k )
+	{
+		parts[k] = BoxPart( (lpVec3){ 0.0f, 0.0f, 0.5f * (float)( k - 1 ) }, (lpVec3){ 0.5f, 0.05f, 0.1f }, lp_wood );
+		parts[k].anchored = true;
+	}
+	lpObjectDef object = ObjectAt( (lpPos){ 0.0f, 1.0f, 0.0f }, parts, 3, true );
+	ENSURE( lpCreateObject( s.world, &object ) >= 0 );
+	lpCutDef cut = Stroke( (lpPos){ 0.05f, 1.5f, -0.8f }, (lpVec3){ 0.0f, 0.0f, 1.6f }, (lpVec3){ 0.0f, -1.0f, 0.0f },
+						   1000.0f, 5.5f );
+	int before[16], after[16];
+	ENSURE( PiecesOf( &s, lp_wood, before ) == 3 );
+	lpWorld_AddCut( s.world, &cut );
+	Run( &s, 1 );
+	lpCutReport r = OnlyReport( &s );
+	int n = PiecesOf( &s, lp_wood, after );
+	bool third = false; // the third plank whole
+	for ( int i = 0; i < n; ++i )
+	{
+		third = third || after[i] == before[2];
+	}
+	printf( "  budget of 2: stop %d, %d pieces, %d wood pieces\n", r.stop, r.pieces, n );
+	ENSURE( r.stop == lp_cutBudget && r.pieces == 2 && r.piece == -1 && n == 5 && third );
+	ENSURE_REL( r.energyLeft, 1000.0f - 2.0f * 0.02f * lpDefaultMaterials()[lp_wood].cutResistance, 1e-3 );
+	lpWorld_AddCut( s.world, &cut );
+	Run( &s, 1 );
+	r = OnlyReport( &s );
+	ENSURE( r.stop == lp_cutThrough && r.pieces == 1 && PiecesOf( &s, lp_wood, after ) == 6 );
+	ENSURE( lpWorld_Validate( s.world ) );
+	DestroySim( &s );
+	return 0;
+}
+
+// What one cut parts is not welded back: two bricks side by side, bonded, sliced level through both. Each half meets
+// the other brick's halves along an edge on the plane, within the weld margin: only the halves on one side are bonded.
+static int TestCutNoWeldAcross( void )
+{
+	Sim s = CreateSim( -1 );
+	lpPartDef parts[2];
+	for ( int k = 0; k < 2; ++k )
+	{
+		lpVec3 at = { k == 0 ? -0.15f : 0.15f, 0.0f, 0.0f };
+		parts[k] = BoxPart( at, (lpVec3){ 0.15f, 0.075f, 0.05f }, lp_brick );
+		parts[k].anchored = true;
+	}
+	lpObjectDef object = ObjectAt( (lpPos){ 0.0f, 1.0f, 0.0f }, parts, 2, true );
+	ENSURE( lpCreateObject( s.world, &object ) >= 0 );
+	int same, across;
+	BondsBySide( &s, lp_brick, 0.0f, &same, &across );
+	ENSURE( same == 1 && across == 0 );
+	lpCutDef cut = Stroke( (lpPos){ -0.5f, 1.01f, 0.3f }, (lpVec3){ 1.0f, 0.0f, 0.0f }, (lpVec3){ 0.0f, 0.0f, -0.6f },
+						   10000.0f, 7.0f );
+	lpWorld_AddCut( s.world, &cut );
+	Run( &s, 1 );
+	int pieces[16];
+	int n = PiecesOf( &s, lp_brick, pieces );
+	BondsBySide( &s, lp_brick, 1.01f, &same, &across );
+	printf( "  %d brick pieces after the slice: %d bonds on one side of it, %d across\n", n, same, across );
+	ENSURE( OnlyReport( &s ).pieces == 2 && n == 4 );
+	ENSURE( across == 0 && same == 2 ); // the upper halves hold each other, as do the lower
+	Run( &s, 60 );
+	ENSURE( lpWorld_Validate( s.world ) );
+	DestroySim( &s );
+	return 0;
+}
+
+int CutTest( void )
+{
+	RUN_TEST( TestSliceLog, OUTCOME );
+	RUN_TEST( TestSliceRope, OUTCOME );
+	RUN_TEST( TestSliceInFlight, OUTCOME );
+	RUN_TEST( TestCutStops, MECHANISM );
+	RUN_TEST( TestCutNoWeldAcross, MECHANISM );
+	return 0;
+}

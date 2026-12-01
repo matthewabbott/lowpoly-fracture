@@ -1,6 +1,7 @@
 add_library(lpf_core OBJECT
 	command.c
 	core.c
+	cut.c
 	core.h
 	debris.c
 	facet.c

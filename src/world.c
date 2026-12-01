@@ -451,6 +451,8 @@ void lpDestroyWorld( lpWorld* w )
 	lpArray_Free( w->bodies );
 	lpArray_Free( w->impacts );
 	lpArray_Free( w->nextImpacts );
+	lpArray_Free( w->cuts );
+	lpArray_Free( w->cutReports );
 	lpArray_Free( w->particles );
 	lpArray_Free( w->scratchPieces );
 	lpArray_Free( w->scratchBodies );

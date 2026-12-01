@@ -104,6 +104,9 @@ bool lpShape_HasFaceOn( const lpShape* shape, const lpIPlane* plane );
 // The largest signed face-plane distance: exact inside and outside faces, a lower bound near edges and corners
 float lpShape_SignedDistance( const lpShape* shape, lpVec3 point );
 float lpShape_FaceArea( const lpShape* shape, int faceIndex, lpVec3* centroid );
+// Where the plane n.x = d crosses the shape's edges (a vertex on it once for each of its edges), in no order: its
+// section's corners, each at least once (at most capacity of them); the count
+int lpShape_Section( const lpShape* shape, lpVec3 n, float d, lpVec3* out, int capacity );
 
 // True if the boxes overlap or are within `margin` of each other on every axis
 static inline bool lpBoxesTouch( lpAABB a, lpAABB b, float margin )

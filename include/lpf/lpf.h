@@ -722,6 +722,53 @@ typedef struct lpImpactDef
 // that step)
 void lpWorld_AddImpact( lpWorld* world, const lpImpactDef* impact );
 
+// ---- cuts ----
+
+// A blade's stroke: the edge, from start to start + edge, moves by sweep, so the cut is the patch start + u edge +
+// t sweep (u and t in [0, 1]) on the plane they span, and t says when the edge gets there. A slice (wedge 0) cuts each
+// piece it crosses through, along the plane, or not at all, in the order the edge reaches them; a chop (wedge > 0)
+// bites a notch: a floor along the edge's path and a roof at `wedge` radians from it (on the side of edge x sweep),
+// as deep as the energy buys, at most the sweep's length. An edge cuts only what is strictly softer than its hardness
+// (lpMaterialDef.hardness), paying cutResistance J per m^2 of section it opens.
+typedef struct lpCutDef
+{
+	lpPos start;	// the edge's first end, world
+	lpVec3 edge;	// to its other end, m
+	lpVec3 sweep;	// how far the edge moves in the stroke, m
+	float energy;	// J the edge can spend
+	float hardness; // it cuts what is strictly softer
+	float wedge;	// 0: a slice; > 0: a chop, the notch's opening, rad
+} lpCutDef;
+
+// What stopped an edge
+typedef enum lpCutStop
+{
+	lp_cutThrough, // nothing: the stroke ran its length
+	lp_cutHard,	   // a piece as hard as the edge or harder, or unbreakable
+	lp_cutSpent,   // a piece dearer than the energy left
+	lp_cutWide,	   // a slice: a piece wider than the edge (its section passes the edge's ends)
+	lp_cutShort,   // the stroke ended inside a piece (a chop: its bite reached the sweep's length)
+	lp_cutBudget,  // the step's fracture jobs ran out (lpWorldDef.maxFractureJobsPerStep)
+} lpCutStop;
+
+typedef struct lpCutReport
+{
+	int pieces;			 // pieces cut
+	float area;			 // m^2 of section opened
+	float depth;		 // m the edge went along the sweep (a chop: the notch's bite)
+	float energyLeft;	 // J
+	uint8_t stop;		 // lpCutStop
+	int piece;			 // the piece it stopped in, -1 for none: a game makes a blade stick there with a weld
+	uint32_t generation; // of that piece
+	lpPos point;		 // the edge's middle where it stopped (a chop: on the notch's apex)
+} lpCutReport;
+
+// Queued, in call order, for the next step (a cut command calls this as its step begins, so it cuts in that step):
+// cuts run before the step's impacts, and are never deferred
+void lpWorld_AddCut( lpWorld* world, const lpCutDef* cut );
+// The last step's cuts, in the order they were applied (a cut command's result is its index here)
+const lpCutReport* lpWorld_GetCutReports( const lpWorld* world, int* count );
+
 // Make a body full physics again (a thrown or launched piece). Ghost and scrap bodies get a Box3D body back.
 void lpWorld_PromoteBody( lpWorld* world, int body );
 
@@ -770,6 +817,7 @@ typedef enum lpCommandKind
 	lp_commandDestroyLink,	  // (lpDestroyLink)
 	lp_commandGravityScale,	  // (lpWorld_SetGravityScale)
 	lp_commandPromote,		  // (lpWorld_PromoteBody)
+	lp_commandCut,			  // (lpWorld_AddCut)
 	lp_commandKindCount
 } lpCommandKind;
 
@@ -862,6 +910,11 @@ typedef struct lpCommandCreateLink
 	uint32_t generationA, generationB; // of def.bodyA and def.bodyB
 } lpCommandCreateLink;
 
+typedef struct lpCommandCut
+{
+	lpCutDef def;
+} lpCommandCut;
+
 typedef struct lpCommandBody
 {
 	int body;
@@ -878,7 +931,7 @@ typedef struct lpCommand
 	uint8_t kind; // lpCommandKind
 	// Filled when applied (lpWorld_GetAppliedCommands)
 	bool dropped; // a stale reference, or a scene's control of what a player drives
-	int result;	  // the body a spawn made, the link a claw or a link command made (-1: none)
+	int result;	  // the body a spawn made, the link a claw or a link command made (-1: none), a cut's report
 	union
 	{
 		lpCommandImpact impact;
@@ -894,6 +947,7 @@ typedef struct lpCommand
 		lpCommandLink link;
 		lpCommandCreateLink createLink;
 		lpCommandBody body;
+		lpCommandCut cut;
 	};
 } lpCommand;
 

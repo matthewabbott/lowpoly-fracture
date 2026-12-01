@@ -637,6 +637,8 @@ struct lpWorld
 
 	LP_ARRAY( lpImpactDef ) impacts;	 // to apply at the next step
 	LP_ARRAY( lpImpactDef ) nextImpacts; // collision impacts found during a step
+	LP_ARRAY( lpCutDef ) cuts;			 // to apply at the next step (cut.c), before its impacts
+	LP_ARRAY( lpCutReport ) cutReports; // the last step's, in the order applied (output: not hashed)
 	LP_ARRAY( lpParticle ) particles;	 // emitted during the last step
 	LP_ARRAY( lpWake ) pendingWakes;
 	LP_ARRAY( lpForce ) forces;
@@ -795,6 +797,18 @@ void lpPlanImpacts( lpWorld* w );
 // Returns what is left over.
 int lpShareFullJobs( const int* counts, int impactCount, int budget, int* shares );
 void lpApplyForces( lpWorld* w );
+// The fracture jobs impact.c runs, shared with cut.c: the job for a piece (its pattern's, or a cut's when the caller
+// sets input.cuts after), the next free one (w->jobs[w->jobCount++]), and phase 2 and 3 of w->jobs[0, jobCount):
+// run in parallel, seen by the fracture hook, integrated in job order (cells a pattern left for refracturing pushed
+// onto `refracture`, which may be NULL when there are none); jobCount is 0 after
+void lpPrepareFractureJob( lpWorld* w, lpFractureJob* job, int pieceIndex, lpVec3 localImpact, const lpImpactDef* impact,
+						   bool snap, bool underLoad );
+lpFractureJob* lpNextJob( lpWorld* w );
+void lpRunFractureJobs( lpWorld* w, uint32_t serial, void* refracture );
+// An armed piece's detonator goes off (or its fuse is lit)
+void lpDetonate( lpWorld* w, int pieceIndex );
+// Cuts (cut.c): the queue, applied after the commands, before deferred work and impacts
+void lpProcessCuts( lpWorld* w );
 // For tools (impact.c): fn( context, job ) sees every fracture job in phase 3, in job order, once it ran and before its
 // cells become pieces; NULL removes it. It cannot change the simulation: the job is const, and its output digest is
 // checked unchanged after the call (a hard failure in every build).

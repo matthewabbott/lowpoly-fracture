@@ -309,6 +309,12 @@ static bool lpApplyCommand( lpWorld* w, lpCommand* c )
 			c->result = lpCreateLink( w, def );
 			return true;
 		}
+		case lp_commandCut:
+		{
+			lpWorld_AddCut( w, &c->cut.def ); // queued after the cuts added between steps: its report's index
+			c->result = w->cutReports.count + w->cuts.count - 1;
+			return true;
+		}
 		case lp_commandGravityScale:
 		case lp_commandPromote:
 		{

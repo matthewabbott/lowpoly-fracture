@@ -44,8 +44,8 @@ static float lpBreakRadius( const lpWorld* w, const lpMaterialDef* m, const lpIm
 	return lpMaxFloat( impact->radius * xb, 1.5f * fragment );
 }
 
-static void lpPrepareFractureJob( lpWorld* w, lpFractureJob* job, int pieceIndex, lpVec3 localImpact, const lpImpactDef* impact,
-								  bool snap, bool underLoad )
+void lpPrepareFractureJob( lpWorld* w, lpFractureJob* job, int pieceIndex, lpVec3 localImpact, const lpImpactDef* impact,
+						   bool snap, bool underLoad )
 {
 	lpPiece* piece = w->pieces.data + pieceIndex;
 	const lpMaterialDef* m = lpMaterial( w, piece->material );
@@ -119,6 +119,24 @@ static void lpLeaveWhole( lpWorld* w, int pieceIndex )
 	w->stats.piecesLeftWhole += 1;
 }
 
+// A cut's cell and a neighbour of its piece, kept apart: the weld margin would rejoin them across the cut. So for each
+// plane the cut opened, a cell on one side of it (closed) is not tried against a neighbour with no vertex strictly on
+// that side, exactly: the halves of a neighbour the same cut crossed lie on the plane, never strictly beyond it.
+static bool lpCutParts( const lpWorld* w, const lpFractureJob* job, int opened, int cell, int neighbor )
+{
+	const lpShape* a = w->pieces.data[cell].shape;
+	const lpShape* b = w->pieces.data[neighbor].shape;
+	for ( int k = 0; k < job->input.cutCount; ++k )
+	{
+		int side = ( opened >> k & 1 ) != 0 ? lpShape_Side( a, job->input.cuts + k ) : 3;
+		if ( side != 3 && ( lpShape_Side( b, job->input.cuts + k ) & side ) == 0 )
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 // Phase 3: replace the parent piece by its cells. Ownership of cells and hulls moves to the new pieces. Cells the
 // pattern left whole for refracturing (masonry over the cell limit) are pushed onto `refracture`: they keep the parent's
 // depth, and their bonds take no damage (the cells the impact refractures them into do), marked as damaged by it.
@@ -189,6 +207,12 @@ static void lpIntegrateFractureJob( lpWorld* w, lpFractureJob* job, uint32_t ser
 	lpVec3 parentCenter = piece->shape->centroid;
 	lpPiece identity = *piece; // who it was: its object, part and channels go to its cells
 	float parentVolume = piece->shape->volume;
+
+	int opened = 0; // the cut planes that part the piece (a deepening chop's floor does not)
+	for ( int k = 0; k < job->input.cutCount; ++k )
+	{
+		opened |= lpShape_Side( piece->shape, job->input.cuts + k ) == 3 ? 1 << k : 0;
+	}
 
 	uint64_t shapeTicks = lpGetTicks();
 	lpDetachPieceShape( w, pieceIndex );
@@ -286,7 +310,7 @@ static void lpIntegrateFractureJob( lpWorld* w, lpFractureJob* job, uint32_t ser
 			}
 			cellToPiece[i] = childIndex;
 			children[childCount++] = childIndex;
-			if ( again )
+			if ( again && refracture != NULL )
 			{
 				lpArray_Push( *refracture, childIndex );
 			}
@@ -379,7 +403,10 @@ static void lpIntegrateFractureJob( lpWorld* w, lpFractureJob* job, uint32_t ser
 	{
 		for ( int n = 0; n < neighborCount; ++n )
 		{
-			lpTryBond( w, children[i], neighbors[n], pieceIndex );
+			if ( opened == 0 || lpCutParts( w, job, opened, children[i], neighbors[n] ) == false )
+			{
+				lpTryBond( w, children[i], neighbors[n], pieceIndex );
+			}
 		}
 	}
 	w->stats.bondMs += lpGetMilliseconds( bondTicks );
@@ -399,7 +426,7 @@ static void lpIntegrateFractureJob( lpWorld* w, lpFractureJob* job, uint32_t ser
 // its fuse instead (lpBurnFuses sets it off).
 static void lpDetonateNow( lpWorld* w, int pieceIndex );
 
-static void lpDetonate( lpWorld* w, int pieceIndex )
+void lpDetonate( lpWorld* w, int pieceIndex )
 {
 	const lpPiece* piece = w->pieces.data + pieceIndex;
 	if ( piece->detonator == 0 || piece->body < 0 || w->detonators.data[piece->detonator - 1].armed == false )
@@ -505,7 +532,7 @@ static int lpCompareFractureCandidates( const void* a, const void* b )
 	return ( x->piece > y->piece ) - ( x->piece < y->piece );
 }
 
-static lpFractureJob* lpNextJob( lpWorld* w )
+lpFractureJob* lpNextJob( lpWorld* w )
 {
 	if ( w->jobCount == w->jobCapacity )
 	{
@@ -689,6 +716,19 @@ static void lpFractureCandidates( lpWorld* w, const lpImpactDef* impact, uint32_
 	w->jobsThisStep += w->jobCount;
 
 	lpIntArray refracture = { 0 };
+	lpRunFractureJobs( w, serial, &refracture );
+
+	// What the jobs left whole for refracturing goes at once, as this impact's next wave (within the step's job
+	// budget: the rest waits in the deferred queue). A masonry plan only leaves single courses, which always fit.
+	if ( refracture.count > 0 )
+	{
+		lpFractureCandidates( w, impact, serial, refracture.data, refracture.count, snap, spill );
+	}
+	lpArray_Free( refracture );
+}
+
+void lpRunFractureJobs( lpWorld* w, uint32_t serial, void* refracture )
+{
 	uint64_t cellTicks = lpGetTicks();
 	lpTaskPool_ParallelForWorkers( w->tasks, w->jobCount, lpRunFractureJob, w );
 	w->stats.cellMs += lpGetMilliseconds( cellTicks );
@@ -706,17 +746,9 @@ static void lpFractureCandidates( lpWorld* w, const lpImpactDef* impact, uint32_
 				lpAssertFailed( "a fracture hook changed its job", __FILE__, __LINE__ ); // in every build
 			}
 		}
-		lpIntegrateFractureJob( w, w->jobs + i, serial, &refracture );
+		lpIntegrateFractureJob( w, w->jobs + i, serial, refracture );
 	}
 	w->jobCount = 0;
-
-	// What the jobs left whole for refracturing goes at once, as this impact's next wave (within the step's job
-	// budget: the rest waits in the deferred queue). A masonry plan only leaves single courses, which always fit.
-	if ( refracture.count > 0 )
-	{
-		lpFractureCandidates( w, impact, serial, refracture.data, refracture.count, snap, spill );
-	}
-	lpArray_Free( refracture );
 }
 
 void lpWorld_SetFractureHook( lpWorld* world, lpFractureHook* fn, void* context )

@@ -406,6 +406,40 @@ bool lpShape_HasFaceOn( const lpShape* shape, const lpIPlane* plane )
 	return false;
 }
 
+int lpShape_Section( const lpShape* shape, lpVec3 n, float d, lpVec3* out, int capacity )
+{
+	int count = 0;
+	for ( int f = 0; f < shape->faceCount; ++f )
+	{
+		const lpFace* face = shape->faces + f;
+		for ( int i = 0; i < face->count && count < capacity; ++i )
+		{
+			int a = shape->indices[face->first + i];
+			int b = shape->indices[face->first + ( i + 1 ) % face->count];
+			if ( a > b )
+			{
+				continue; // each edge once: the face across it has it the other way round
+			}
+			lpVec3 va = shape->vertices[a], vb = shape->vertices[b];
+			float sa = lpDot( n, va ) - d;
+			float sb = lpDot( n, vb ) - d;
+			if ( sa == 0.0f )
+			{
+				out[count++] = va;
+			}
+			else if ( sb == 0.0f )
+			{
+				out[count++] = vb;
+			}
+			else if ( ( sa < 0.0f ) != ( sb < 0.0f ) )
+			{
+				out[count++] = lpAdd( va, lpMulSV( sa / ( sa - sb ), lpSub( vb, va ) ) );
+			}
+		}
+	}
+	return count;
+}
+
 float lpShape_SignedDistance( const lpShape* shape, lpVec3 point )
 {
 	float m = -FLT_MAX;

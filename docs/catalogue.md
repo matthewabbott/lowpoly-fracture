@@ -201,6 +201,17 @@ Serves: "Creatures and machines. They adapt on their own" and "Bodies taken down
 | R20 | The look of the gait, and of a crawl on three legs | sheets [R20-gait](catalogue/R20-gait.png) and [R20-crawl](catalogue/R20-crawl.png) (`scripts/mech_crawl.txt`: three legs shot through) | judged by eye: the legs swing in turn, the feet plant where they land, the body level; maimed, it drops onto its belly and drags itself on |
 | R21 | A rig a game walks itself (no built-in walker) stands on its foot targets, lifts a foot where it is sent, and its legs push the torso after its pose | `TestRigNoWalker` | sinks under 3 cm with feet within 3 cm of their targets; a foot sent 0.25 m up gets within 4 cm while the others hold within 3 cm; pushed 0.1 m, the torso follows 0.07 to 0.13 m; the same at 1 and 8 workers |
 
+## Cuts
+
+Serves: "cutting and chopping (clean slices stopped by what is too hard, axes that notch)" (the design:
+[research/m11b-cutting.md](research/m11b-cutting.md)).
+
+| id | outcome | pinned by | tolerance |
+|---|---|---|---|
+| K1 | A log sliced through parts in two halves whose cut faces match; a stroke without the energy sticks in it | `TestSliceLog` | a sword stroke into the ground with 1.5 times the section's cost: 2 pieces on 2 bodies, cut faces on one exact plane and its negation with the same corners, volumes summing to the log's (1e-5); at 0.75 times, 1 piece, spent, stuck in the log at its top (1 cm) |
+| K3 | A cut rope parts; a stroke stopped short of it does not | `TestSliceRope` | L1's sign on two ropes: a level stroke through one parts it and the sign hangs on the other (above 1.5 m); the same stroke stopped first by a metal plate leaves both |
+| K5 | A body sliced in flight goes on as two | `TestSliceInFlight` | a spinning crate through a stroke: two bodies, masses summing to its (1e-4), each within 0.5 m/s of its rigid motion at its centre; the same hash at 1 and 4 workers |
+
 ## Far events
 
 Serves: "Scale. Big maps, big events, and things left running far away that still happen."
