@@ -211,6 +211,15 @@ void lpWorld_Step( lpWorld* w, float timeStep, int subStepCount )
 	w->fullJobsThisStep = 0;
 	w->fullJobLimit = w->def.fullFractureJobsPerStep;
 	w->freezesThisStep = 0;
+	// The bodies that may move in this step: those filed to move now; lpFileBody adds those filed so in it
+	for ( int k = 0; k < w->movedBits.count; ++k )
+	{
+		w->movedBits.data[k] = 0;
+		for ( int c = lp_classStructure; c <= lp_classFlying; ++c )
+		{
+			w->movedBits.data[k] |= k < w->classBits[c].count ? w->classBits[c].data[k] : 0ull;
+		}
+	}
 	w->stats.commandsApplied = 0;
 	w->stats.commandsDropped = 0;
 

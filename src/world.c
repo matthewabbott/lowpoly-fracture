@@ -427,6 +427,11 @@ void lpFileBody( lpWorld* w, int bodyIndex )
 	{
 		lpArray_GrowZeroed( w->classBits[c], ( bodyIndex >> 6 ) + 1 );
 		w->classBits[c].data[bodyIndex >> 6] |= bit;
+		if ( c == lp_classStructure || c == lp_classDebris || c == lp_classFlying || old == lp_classNone )
+		{
+			lpArray_GrowZeroed( w->movedBits, ( bodyIndex >> 6 ) + 1 );
+			w->movedBits.data[bodyIndex >> 6] |= bit;
+		}
 		w->classBodies[c] += 1;
 		w->classPieces[c] += pieces;
 		w->classOnLinks += onLink ? 1 : 0;
@@ -436,22 +441,22 @@ void lpFileBody( lpWorld* w, int bodyIndex )
 	b->filedOnLink = onLink;
 }
 
-int lpNextFiled( const lpWorld* w, int bodyClass, int from )
+// The first set bit at or above `from` (-1: none)
+static int lpNextBit( const uint64_t* bits, int words, int from )
 {
-	int words = w->classBits[bodyClass].count;
 	int k = from >> 6;
 	if ( from < 0 || k >= words )
 	{
 		return -1;
 	}
-	uint64_t word = w->classBits[bodyClass].data[k] & ( ~0ull << ( from & 63 ) );
+	uint64_t word = bits[k] & ( ~0ull << ( from & 63 ) );
 	while ( word == 0 )
 	{
 		if ( ++k >= words )
 		{
 			return -1;
 		}
-		word = w->classBits[bodyClass].data[k];
+		word = bits[k];
 	}
 	// The lowest set bit's index, portably: a de Bruijn sequence times the bit alone
 	static const uint8_t index64[64] = { 0,	 1,	 56, 2,	 57, 49, 28, 3,	 61, 58, 42, 50, 38, 29, 17, 4,
@@ -459,6 +464,11 @@ int lpNextFiled( const lpWorld* w, int bodyClass, int from )
 										 63, 55, 48, 27, 60, 41, 37, 16, 46, 35, 44, 21, 52, 32, 23, 11,
 										 54, 26, 40, 15, 34, 20, 31, 10, 25, 14, 19, 9,	 13, 8,	 7,	 6 };
 	return ( k << 6 ) + index64[( ( word & ( 0ull - word ) ) * 0x03f79d71b4ca8b09ull ) >> 58];
+}
+
+int lpNextFiled( const lpWorld* w, int bodyClass, int from )
+{
+	return lpNextBit( w->classBits[bodyClass].data, w->classBits[bodyClass].count, from );
 }
 
 void lpCheckFiling( const lpWorld* w )
@@ -576,6 +586,7 @@ void lpDestroyWorld( lpWorld* w )
 	{
 		lpArray_Free( w->classBits[k] );
 	}
+	lpArray_Free( w->movedBits );
 	lpArray_Free( w->linkedBodies );
 	lpArray_Free( w->pendingDestroy );
 	lpArray_Free( w->detonators );
@@ -1554,6 +1565,27 @@ lpPieceInfo lpWorld_GetPieceInfo( const lpWorld* w, int piece )
 	info.weakened = p->weakened;
 	info.centroid = p->body >= 0 ? p->shape->centroid : lpVec3_zero;
 	return info;
+}
+
+int lpWorld_GetPieceBody( const lpWorld* w, int piece, uint32_t* generation )
+{
+	*generation = w->pieces.data[piece].generation;
+	return w->pieces.data[piece].body;
+}
+
+int lpWorld_GetMovingBodies( const lpWorld* w, int* bodies, int capacity )
+{
+	int count = 0;
+	for ( int i = lpNextBit( w->movedBits.data, w->movedBits.count, 0 ); i >= 0;
+		  i = lpNextBit( w->movedBits.data, w->movedBits.count, i + 1 ) )
+	{
+		if ( count < capacity )
+		{
+			bodies[count] = i;
+		}
+		count += 1;
+	}
+	return count;
 }
 
 int lpWorld_GetBodyCapacity( const lpWorld* w )

@@ -584,6 +584,46 @@ static int TestRubbleLingers( void )
 	return 0;
 }
 
+// lpWorld_GetMovingBodies lists every body a step moved: under the siege's shots each body that lived through a step
+// with its transform changed is in the list read after it, the ones that froze into rubble or landed as scrap too
+static int TestMovingBodiesListed( void )
+{
+	Sim s = CreateSimWorkers( lp_sceneKeep, 4 );
+	int cap = 1 << 16, missed = 0, moved = 0;
+	lpBodyInfo* was = calloc( (size_t)cap, sizeof( lpBodyInfo ) );
+	int* list = malloc( sizeof( int ) * (size_t)cap );
+	char* listed = malloc( (size_t)cap );
+	for ( int tick = 0; tick < 300; ++tick )
+	{
+		lpSceneBombard( s.world, lp_sceneKeep, tick, 4 );
+		Run( &s, 1 );
+		int n = lpWorld_GetMovingBodies( s.world, list, cap ), bodies = lpWorld_GetBodyCapacity( s.world );
+		ENSURE( n <= cap && bodies <= cap );
+		memset( listed, 0, (size_t)cap );
+		for ( int k = 0; k < n; ++k )
+		{
+			ENSURE( k == 0 || list[k] > list[k - 1] ); // index order
+			listed[list[k]] = 1;
+		}
+		for ( int i = 0; i < bodies; ++i )
+		{
+			lpBodyInfo now = lpWorld_GetBodyInfo( s.world, i );
+			bool same = now.alive && was[i].alive && now.generation == was[i].generation;
+			bool changed = same && memcmp( &now.transform, &was[i].transform, sizeof( now.transform ) ) != 0;
+			moved += changed ? 1 : 0;
+			missed += changed && listed[i] == 0 ? 1 : 0;
+			was[i] = now;
+		}
+	}
+	printf( "  %d moves of a body over 300 steps, %d not listed\n", moved, missed );
+	ENSURE( moved > 10000 && missed == 0 );
+	free( was );
+	free( list );
+	free( listed );
+	DestroySim( &s );
+	return 0;
+}
+
 // A frozen cube of `half` at x along the axis (z across it); its body
 static int FrozenBox( Sim* s, float x, float z, float half, int material )
 {
@@ -686,6 +726,7 @@ int DebrisTest( void )
 	RUN_TEST( TestBlowerWakesWhatMoves, MECHANISM );
 	RUN_TEST( TestBlowerShielded, OUTCOME );
 	RUN_TEST( TestRubbleLingers, OUTCOME );
+	RUN_TEST( TestMovingBodiesListed, MECHANISM );
 	RUN_TEST( TestBrokenPiecesKeepMotion, OUTCOME );
 	RUN_TEST( TestLooseBodyFrame, MECHANISM );
 	RUN_TEST( TestGravityScale, OUTCOME );

@@ -1273,6 +1273,8 @@ typedef struct lpPieceInfo
 
 int lpWorld_GetPieceCapacity( const lpWorld* world );
 lpPieceInfo lpWorld_GetPieceInfo( const lpWorld* world, int piece );
+// A piece slot's body (-1 when free) and generation alone, cheaply: a renderer walks every slot each frame with it
+int lpWorld_GetPieceBody( const lpWorld* world, int piece, uint32_t* generation );
 // How well a supply channel is fed at a piece, 0 to 1: the sum of the shares of the sources its carriers reach
 float lpWorld_GetPieceSupply( const lpWorld* world, int piece, int channel );
 // What is left in the pool of the source part a piece came from, 0 to 1 (-1: no pool); leaking, how fast (share/s)
@@ -1280,6 +1282,12 @@ float lpWorld_GetPiecePool( const lpWorld* world, int piece, float* leak );
 
 int lpWorld_GetBodyCapacity( const lpWorld* world );
 bool lpWorld_GetBodyTransform( const lpWorld* world, int body, lpWorldTransform* transform );
+// The bodies whose transform may have changed since the last step began, in index order: those made since, or filed as
+// structures, debris or flying at any time since (frozen or landed in it too; dead ones may be listed). Rubble and
+// standing scrap that were so all along are not: they keep their transforms. It covers the last step only: a caller
+// that stepped more than once since it last looked reads every body's transform. Returns how many there are; only
+// the first `capacity` are written, so a caller with too little room calls again.
+int lpWorld_GetMovingBodies( const lpWorld* world, int* bodies, int capacity );
 
 // Triangles (3 vertices each, no index buffer). Returns the vertex count, or -1 if capacity is too small.
 int lpWorld_BuildPieceMesh( const lpWorld* world, int piece, lpVertex* vertices, int capacity );

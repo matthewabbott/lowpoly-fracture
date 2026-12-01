@@ -782,6 +782,7 @@ struct lpWorld
 	int rubbleOnLinks; // rubble bodies frozenOnLink at the last budget pass: 0 skips the guard in lpFreezeOrKill
 	// The bodies by class (lpFileBody): a bit a body, and counts kept, so the per-step passes walk only their own bodies
 	LP_ARRAY( uint64_t ) classBits[lp_classCount];
+	LP_ARRAY( uint64_t ) movedBits; // made, or filed structure, debris or flying, since the last step began
 	int classBodies[lp_classCount];
 	int classPieces[lp_classCount]; // rubble and standing scrap only
 	int classOnLinks;				 // rubble bodies frozenOnLink
