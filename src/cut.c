@@ -232,35 +232,47 @@ static void lpCutStopAt( lpCut* c, int stop, const lpCutHit* hit )
 	c->report->generation = hit != NULL ? c->w->pieces.data[hit->piece].generation : 0;
 }
 
-// A slice walks the pieces as the edge reaches them, cutting through each it can, until one stops it: the t it
-// stopped at
+// A slice: the first piece that stops the edge whatever it has left (too hard, too wide, or the stroke ends in it);
+// then the pieces before it, as the edge reaches them, each cut through if it ends before that stop and the edge can
+// pay, until it cannot or the step's jobs run out. The t it stopped at.
 static float lpSlice( lpCut* c )
 {
 	lpWorld* w = c->w;
-	float energy = c->def.energy, tStop = 1.0f;
-	int chosen = 0;
-	for ( int i = 0; i < c->count; ++i )
+	float energy = c->def.energy, tStop = 1.0f, slack = LP_CUT_SLACK / lpLength( c->def.sweep );
+	int end = 0, chosen = 0;
+	for ( ; end < c->count; ++end )
 	{
-		lpCutHit* hit = c->hits + i;
-		float cost = hit->area * lpMaterial( w, w->pieces.data[hit->piece].material )->cutResistance;
-		int stop = lpCutHard( c, hit )										   ? lp_cutHard
-				   : hit->uMin < 0.0f || hit->uMax > 1.0f						   ? lp_cutWide
-				   : hit->tMin < 0.0f || hit->tMax > 1.0f						   ? lp_cutShort
-				   : cost > energy												   ? lp_cutSpent
-				   : w->jobsThisStep + chosen >= w->def.maxFractureJobsPerStep ? lp_cutBudget
-																			   : -1;
+		const lpCutHit* hit = c->hits + end;
+		int stop = lpCutHard( c, hit )							 ? lp_cutHard
+				   : hit->uMin < 0.0f || hit->uMax > 1.0f ? lp_cutWide
+				   : hit->tMin < 0.0f || hit->tMax > 1.0f ? lp_cutShort
+														  : -1;
 		if ( stop >= 0 )
 		{
 			tStop = hit->entry;
-			lpCutStopAt( c, stop, stop == lp_cutBudget ? NULL : hit );
+			lpCutStopAt( c, stop, hit );
+			break;
+		}
+	}
+	for ( int i = 0; i < end; ++i )
+	{
+		lpCutHit* hit = c->hits + i;
+		float cost = hit->area * lpMaterial( w, w->pieces.data[hit->piece].material )->cutResistance;
+		if ( hit->tMax > tStop + slack )
+		{
+			continue; // it reaches past the stop: flesh beside a bone stays whole, for nothing
+		}
+		if ( cost > energy || w->jobsThisStep + chosen >= w->def.maxFractureJobsPerStep )
+		{
+			tStop = hit->entry;
+			lpCutStopAt( c, cost > energy ? lp_cutSpent : lp_cutBudget, cost > energy ? hit : NULL );
 			break;
 		}
 		hit->cut = true;
 		energy -= cost;
 		chosen += 1;
 	}
-	// What the edge has not passed when something stopped it stays whole: flesh beside a bone (the budget is no blade)
-	float slack = LP_CUT_SLACK / lpLength( c->def.sweep );
+	// What the edge has not passed where it was spent stays whole (the budget is no blade)
 	for ( int i = 0; i < c->count && c->report->stop != lp_cutBudget; ++i )
 	{
 		lpCutHit* hit = c->hits + i;

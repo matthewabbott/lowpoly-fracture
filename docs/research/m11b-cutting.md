@@ -97,7 +97,8 @@ split.c's floor for loose debris, is passed through, neither cut nor a stop: dep
 
 **A slice** walks its crossed pieces in order, spending: the first harder than the edge, wider, past the stroke's end,
 or dearer than what is left stops it (`lp_cutHard`, `_Wide`, `_Short`, `_Spent`) at that piece's least t; only pieces
-whose section ends before the stop are cut, so flesh beside a bone the edge has not passed stays whole. (Changed from
+whose section ends before the stop are cut, so flesh beside a bone the edge has not passed stays whole. (Changed after review: the stop that needs no energy is found first, and only pieces ending before it are
+paid for; walking and refunding after let a long piece beside the stop spend the energy the next one needed.) (Changed from
 the plan: what ends within 1 cm of the stop along the sweep is cut too, `LP_CUT_SLACK`, as a log resting on the ground
 sinks into it by the contact's slop and its stroke stops in the ground, K1; and a stop by the step's fracture jobs,
 `lp_cutBudget`, keeps what it cut: the budget is no blade.)

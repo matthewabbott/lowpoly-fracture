@@ -424,21 +424,25 @@ static lpWorldDef FleshAndBone( lpMaterialDef table[lp_materialCount] )
 }
 
 // K2: a sword stroke down through an arm welded at the shoulder, flesh over bone over flesh, stops in the bone: the
-// flesh above it is cut and the forearm stays on the arm; a harder edge takes the forearm off
+// flesh above it is cut and the forearm stays on the arm; a harder edge takes the forearm off. With a slab of flesh
+// beside the bone reaching past it (dearer than the stroke has left after the flesh above), the flesh above is cut all
+// the same: what reaches past the stop costs nothing.
 static int TestSliceStopsAtBone( void )
 {
-	for ( int harder = 0; harder < 2; ++harder )
+	for ( int k = 0; k < 3; ++k )
 	{
+		bool harder = k == 1, beside = k == 2;
 		lpMaterialDef table[lp_materialCount];
 		Sim s = CreateSimDef( FleshAndBone( table ), -1 );
 		// along +x from the shoulder at x 0, 0.8 m long and 0.1 m deep: flesh y 0.03..0.07, bone -0.03..0.03, flesh
 		// -0.07..-0.03, at 2 m
-		lpPartDef parts[3] = {
-			BoxPart( (lpVec3){ 0.4f, 0.05f, 0.0f }, (lpVec3){ 0.4f, 0.02f, 0.05f }, lp_plaster ),
+		lpPartDef parts[4] = {
+			BoxPart( (lpVec3){ 0.4f, 0.0f, 0.07f }, (lpVec3){ 0.4f, 0.09f, 0.02f }, lp_plaster ), // the slab: 14 J
+			BoxPart( (lpVec3){ 0.4f, 0.05f, 0.0f }, (lpVec3){ 0.4f, 0.02f, 0.05f }, lp_plaster ), // 8 J
 			BoxPart( (lpVec3){ 0.4f, 0.0f, 0.0f }, (lpVec3){ 0.4f, 0.03f, 0.05f }, lp_glass ),
 			BoxPart( (lpVec3){ 0.4f, -0.05f, 0.0f }, (lpVec3){ 0.4f, 0.02f, 0.05f }, lp_plaster ),
 		};
-		lpObjectDef object = ObjectAt( (lpPos){ 0.0f, 2.0f, 0.0f }, parts, 3, false );
+		lpObjectDef object = ObjectAt( (lpPos){ 0.0f, 2.0f, 0.0f }, parts + ( beside ? 0 : 1 ), beside ? 4 : 3, false );
 		int arm = lpCreateObject( s.world, &object );
 		lpLinkDef weld = LinkAt( lp_linkWeld, -1, arm, (lpPos){ 0.02f, 2.0f, 0.0f } );
 		weld.maxForce = 0.0f;
@@ -447,7 +451,7 @@ static int TestSliceStopsAtBone( void )
 		Run( &s, 10 );
 		lpVec3 edge = { 0.0f, 0.0f, 0.4f }, sweep = { 0.0f, -0.6f, 0.0f };
 		lpCutDef cut = Stroke( (lpPos){ 0.5f, 2.3f, -0.2f }, edge, sweep,
-							   harder ? 2000.0f : 150.0f, harder ? 7.0f : 5.5f );
+							   harder ? 2000.0f : beside ? 20.0f : 150.0f, harder ? 7.0f : 5.5f );
 		lpWorld_AddCut( s.world, &cut );
 		Run( &s, 1 );
 		lpCutReport r = OnlyReport( &s );
@@ -457,7 +461,7 @@ static int TestSliceStopsAtBone( void )
 		{
 			const lpPiece* p = s.world->pieces.data + i;
 			lpVec3 c = p->shape->centroid;
-			outer = p->body >= 0 && p->material == lp_plaster && c.x > 0.5f && c.y > 0.03f ? i : outer;
+			outer = p->body >= 0 && p->material == lp_plaster && c.x > 0.5f && c.y > 0.03f && c.z < 0.05f ? i : outer;
 		}
 		ENSURE( outer >= 0 );
 		lpPos before = lpWorld_ToWorldFrame( s.world, outer, (lpVec3){ 0.65f, 0.05f, 0.0f } );
@@ -465,8 +469,8 @@ static int TestSliceStopsAtBone( void )
 		lpPos after = lpWorld_ToWorldFrame( s.world, outer, (lpVec3){ 0.65f, 0.05f, 0.0f } );
 		int forearm = s.world->pieces.data[outer].body;
 		printf( "  %s edge: %d pieces cut, stop %d at y %.3f; the forearm on body %d (the arm's: %d), dropped %.2f m\n",
-				harder ? "a harder" : "a sword's", r.pieces, r.stop, (double)r.point.y, forearm, arm,
-				(double)( before.y - after.y ) );
+				harder ? "a harder" : beside ? "beside the bone, a sword's" : "a sword's", r.pieces, r.stop,
+				(double)r.point.y, forearm, arm, (double)( before.y - after.y ) );
 		ENSURE( lpWorld_Validate( s.world ) );
 		if ( harder )
 		{
