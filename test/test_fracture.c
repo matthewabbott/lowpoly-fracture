@@ -975,6 +975,112 @@ static void RoundTripHook( void* context, const lpFractureJob* job )
 	rt->failures += ok ? 0 : 1;
 }
 
+// A cut's job (fracture.h, lpFractureInput.cuts) on a tilted block: a slice clips it into two halves on the plane and its
+// negation, kept and unbonded; a chop into the part below the floor, the part beyond the roof, bonded only where the
+// floor holds both (the hinge), and a loose chip; a second chop with the same floor and a deeper roof bites only the
+// part beyond the roof. Every job fractures exactly (fcheck.h) and its snapshot reads back to the same output.
+static lpFractureJob* CutJob( const lpShape* shape, int count, const lpIPlane* planes )
+{
+	lpFractureJob* job = lpFractureJob_Create();
+	const int8_t grain[3] = { 1, 0, 0 };
+	lpFractureJob_SetPiece( job, shape, grain, shape->centroid );
+	job->input.fragmentSize = 0.2f;
+	job->input.maxCells = 16;
+	job->input.interiorMaterial = lp_stone;
+	job->particleVolume = 3.4e-6f;
+	job->ghostVolume = 7.3e-4f;
+	job->lightVolume = 1.06e-2f;
+	job->input.cutCount = count;
+	memcpy( job->input.cuts, planes, sizeof( lpIPlane ) * (size_t)count );
+	lpFracture_RunJob( job );
+	return job;
+}
+
+// The job ran exactly, and its snapshot replays to the same cells
+static bool CutJobChecks( const lpFractureJob* job )
+{
+	lpFractureCheck check;
+	lpFractureCheck_Init( &check );
+	lpFractureJob_Validate( job, &check );
+	uint8_t bytes[LP_JOB_SNAPSHOT_MAX];
+	int size = lpFractureJob_Write( job, bytes, (int)sizeof( bytes ) );
+	lpFractureJob* copy = lpFractureJob_Create();
+	bool ok = lpFractureCheck_Violations( &check ) == 0 && lpFractureJob_Read( copy, bytes, size );
+	if ( ok )
+	{
+		lpFracture_RunJob( copy );
+		ok = lpFractureJob_Digest( copy ) == lpFractureJob_Digest( job ) && copy->input.cutCount == job->input.cutCount;
+	}
+	lpFractureJob_Destroy( copy );
+	return ok;
+}
+
+static bool MakeCutPlane( lpVec3 normal, lpVec3 point, lpIPlane* plane )
+{
+	int32_t p[3];
+	return lpGeom_GridPoint( point.x, point.y, point.z, p ) && lpIPlane_MakeSnapped( normal, LP_XPOLY_SNAP_BITS, p, plane, NULL );
+}
+
+static int TestCutJob( void )
+{
+	lpPoly block;
+	lpQuat q = lpMakeQuatFromAxisAngle( lpNormalize( (lpVec3){ 0.2f, 1.0f, 0.1f } ), 0.4f );
+	lpPoly_MakeBox( &block, (lpVec3){ 1.0f, 0.3f, 0.25f }, (lpTransform){ lpVec3_zero, q }, lp_stone );
+	lpShape* shape = ExactShape( block.vertices, block.vertexCount, lp_stone );
+	ENSURE( shape != NULL );
+
+	// The slice
+	lpIPlane plane;
+	ENSURE( MakeCutPlane( lpNormalize( (lpVec3){ 1.0f, 0.3f, -0.2f } ), (lpVec3){ 0.1f, 0.0f, 0.05f }, &plane ) );
+	lpFractureJob* job = CutJob( shape, 1, &plane );
+	ENSURE( job->cellCount == 2 && job->bondCount == 0 && CutJobChecks( job ) );
+	lpIPlane flipped = lpIPlane_Negate( plane );
+	ENSURE( job->cellClass[0] == lp_cellKeep && job->cellClass[1] == lp_cellKeep );
+	ENSURE( lpShape_HasFaceOn( job->cells[0], &plane ) && lpShape_HasFaceOn( job->cells[1], &flipped ) );
+	ENSURE( lpShape_Side( job->cells[0], &plane ) == 1 && lpShape_Side( job->cells[1], &plane ) == 2 );
+	ENSURE_REL( job->cells[0]->volume + job->cells[1]->volume, shape->volume, 1e-5 );
+	lpFractureJob_Destroy( job );
+
+	// The chop: a level floor through the block's middle and a roof at 0.6 rad from it, the notch opening to -x (in
+	// the block's frame), its apex 0.3 m past the middle
+	lpVec3 up = lpRotateVector( q, (lpVec3){ 0.0f, 1.0f, 0.0f } ), along = lpRotateVector( q, (lpVec3){ 1.0f, 0.0f, 0.0f } );
+	lpCosSin cs = lpComputeCosSin( 0.6f );
+	lpVec3 toB = lpAdd( lpMulSV( cs.sine, along ), lpMulSV( cs.cosine, up ) ); // from the roof into the part beyond it
+	lpIPlane planes[2];
+	ENSURE( MakeCutPlane( up, lpVec3_zero, planes ) );
+	ENSURE( MakeCutPlane( lpNeg( toB ), lpMulSV( 0.3f, along ), planes + 1 ) );
+	job = CutJob( shape, 2, planes );
+	ENSURE( job->cellCount == 3 && CutJobChecks( job ) );
+	ENSURE( job->cellSites[0] == LP_SITE_KEEP && job->cellSites[1] == LP_SITE_KEEP && job->cellSites[2] == LP_SITE_LOOSE );
+	ENSURE( job->cellClass[2] != lp_cellKeep );
+	int kept = 0; // bonds between kept cells (the integration makes no other)
+	lpCellBond hinge = { 0 };
+	for ( int i = 0; i < job->bondCount; ++i )
+	{
+		bool keeps = job->cellClass[job->bonds[i].a] == lp_cellKeep && job->cellClass[job->bonds[i].b] == lp_cellKeep;
+		hinge = keeps ? job->bonds[i] : hinge;
+		kept += keeps ? 1 : 0;
+	}
+	ENSURE( kept == 1 && hinge.a == 0 && hinge.b == 1 && lpDot( hinge.contact.normal, up ) > 0.999f );
+	ENSURE( lpDot( lpSub( hinge.contact.centroid, lpMulSV( 0.3f, along ) ), along ) > 0.0f ); // behind the apex
+
+	// A second blow on the notch: the same floor, the roof 0.2 m deeper. Only the part beyond the roof is cut: a chip
+	// and what is left of it, still holding the floor beyond the new apex
+	lpShape* beyond = lpShape_Clone( job->cells[1] );
+	lpFractureJob_Destroy( job );
+	ENSURE( MakeCutPlane( lpNeg( toB ), lpMulSV( 0.5f, along ), planes + 1 ) );
+	job = CutJob( beyond, 2, planes );
+	ENSURE( job->cellCount == 2 && CutJobChecks( job ) );
+	ENSURE( job->cellSites[0] == LP_SITE_KEEP && job->cellSites[1] == LP_SITE_LOOSE );
+	ENSURE( lpShape_Side( job->cells[0], planes ) == 2 );
+	lpIPlane floorAbove = lpIPlane_Negate( planes[0] );
+	ENSURE( lpShape_HasFaceOn( job->cells[0], &floorAbove ) );
+	lpFractureJob_Destroy( job );
+	lpShape_Destroy( beyond );
+	lpShape_Destroy( shape );
+	return 0;
+}
+
 // A job's snapshot reads back into a job that runs to the same digest, in memory; truncated or corrupt bytes are refused
 static int TestJobSnapshotRoundTrip( void )
 {
@@ -2574,6 +2680,7 @@ int FractureTest( void )
 	RUN_TEST( TestAnchorFollowsFace, MECHANISM );
 	RUN_TEST( TestCheckCatchesFaults, MECHANISM );
 	RUN_TEST( TestJobSnapshotRoundTrip, MECHANISM );
+	RUN_TEST( TestCutJob, MECHANISM );
 	RUN_TEST( TestFractureHookChangesNothing, MECHANISM );
 	RUN_TEST( TestSiteDrawsGiveUp, MECHANISM );
 	RUN_TEST( TestBlastUnderLoad, OUTCOME );

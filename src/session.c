@@ -84,7 +84,7 @@ static const lpSessionField lp_defFields[] = {
 // A field added to one of these defs must go into its line or digest below, or be left out with a reason; these sizes
 // (on 64-bit targets) fail to compile until it is
 _Static_assert( sizeof( void* ) != 8 || sizeof( lpWorldDef ) == 232, "lpWorldDef changed: describe the new field in lp_defFields" );
-_Static_assert( sizeof( void* ) != 8 || sizeof( lpMaterialDef ) == 112, "lpMaterialDef changed: digest the new field" );
+_Static_assert( sizeof( void* ) != 8 || sizeof( lpMaterialDef ) == 120, "lpMaterialDef changed: digest the new field" );
 _Static_assert( sizeof( void* ) != 8 || sizeof( lpJointDef ) == 24, "lpJointDef changed: digest the new field" );
 _Static_assert( sizeof( void* ) != 8 || sizeof( lpObjectDef ) == 104, "lpObjectDef changed: digest the new field" );
 _Static_assert( sizeof( void* ) != 8 || sizeof( lpPartDef ) == 120, "lpPartDef changed: digest the new field" );
@@ -92,10 +92,10 @@ _Static_assert( sizeof( void* ) != 8 || sizeof( lpPartDef ) == 120, "lpPartDef c
 // A material's simulation fields (its name and interior colour are looks)
 static uint64_t lpMaterialDigest( const lpMaterialDef* m )
 {
-	float f[18] = { m->density,		   m->bondStrength,	  m->fractureEnergy, m->fragmentSize,		 m->friction,
+	float f[20] = { m->density,		   m->bondStrength,	  m->fractureEnergy, m->fragmentSize,		 m->friction,
 					m->restitution,	   m->grainStretch,	  m->particleVolume, m->ghostVolume,		 m->lightVolume,
 					m->plateSize,	   m->mergeSlack,	  m->tensileStrength, m->compressiveStrength, m->shearStrength,
-					m->courseHeight,   m->brickLength,	  m->crush };
+					m->courseHeight,   m->brickLength,	  m->crush,			  m->hardness,			 m->cutResistance };
 	int32_t i[7] = { m->pattern, m->maxCells, m->particleKind, m->chipSplits, m->breakable ? 1 : 0, m->joint, m->cellJoint };
 	uint64_t h = lpHashWords( LP_HASH_INIT, f, sizeof( f ) );
 	return lpMix64( lpHashWords( h, i, sizeof( i ) ) );

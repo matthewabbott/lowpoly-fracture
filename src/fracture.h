@@ -29,6 +29,11 @@ typedef struct lpFractureInput
 	uint64_t seed;
 
 	bool snap; // overloaded beam: one tilted cut across `axis` through `impact` instead of the pattern
+	// A cut (cut.c) instead of the pattern, its planes in the body frame: a slice's one plane, the piece clipped into
+	// its two halves (kept, unbonded); or a chop's floor and roof, into the part inside the floor, the part outside it
+	// and inside the roof (both kept, bonded where they meet), and the chip outside both (loose)
+	int cutCount;
+	lpIPlane cuts[2];
 
 	// Masonry pattern: courses and bricks of this size, bricks running along `axis`, the grid anchored at gridOrigin
 	// (the object frame's origin in the parent's frame) so every piece of a wall shares it
@@ -261,7 +266,7 @@ uint64_t lpFractureJob_Digest( const lpFractureJob* job );
 // ---- snapshots (read back by check/fcheck.h) ----
 
 // A recording's digests are of this version; only this version reads
-#define LP_JOB_SNAPSHOT_VERSION 6
+#define LP_JOB_SNAPSHOT_VERSION 7
 #define LP_JOB_SNAPSHOT_MAX 8192 // bytes a snapshot takes at most
 
 // Everything lpFracture_RunJob and the integration read of a job, little-endian with exact float bits, behind a magic

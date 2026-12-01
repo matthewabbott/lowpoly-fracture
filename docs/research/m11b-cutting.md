@@ -124,10 +124,14 @@ No built-in flesh or bone: games define their materials (`lpWorldDef.materials`)
 
 - **Bonds.** Integration retires the piece's bonds and tries its halves against its old neighbours (src/impact.c:160,
   :382). The weld test would rejoin what the cut parted: pieces meeting only along an edge on the cut plane are within
-  the 3 cm weld margin (src/world.h:379, src/world.c:699). So in a cut's job a half is not tried against a neighbour
-  strictly on the other side of the job's first plane (exact, on its vertices: a new `lpShape_Side`). The same rule
-  keeps a stump from welding to the trunk part above a notch cut near their seam; the hinge, a bond between the job's
-  own cells, is untouched.
+  the 3 cm weld margin (src/world.h:379, src/world.c:699). So a half is not tried against a neighbour with no vertex
+  strictly on the half's own side of a plane the job opened (one that cut its piece in two), exactly (`lpShape_Side`,
+  on vertices). The neighbour lying in the closed opposite half-space is what counts: the halves of a crossed
+  neighbour lie on the plane, never strictly beyond it, and an upper half of one brick must not weld to the lower half
+  of the next. Only the planes the job opened count: a deepening chop reuses the floor and opens only the roof, and
+  against the roof the stump (which reaches past the apex) is tried again, so the hinge bond is found again; measured
+  against the floor, the hinge would go at the second blow. The same rule keeps a stump from welding to the trunk part
+  above a notch cut near their seam. Bonds between the job's own cells (the hinge) are the job's.
 - **Bodies split** later in the step (src/step.c:259, marked at src/impact.c:394): what lost its anchor falls, what
   stays a structure gets the stress check (src/split.c:113), which fells a notched tree. A body sliced in flight splits
   with the rigid motion at each half's centre (src/impact.c:149-154, F18's rule); nothing pushes them apart.
@@ -180,17 +184,18 @@ A catalogue section "Cuts", K1 to K6, outcome tests, each first shown failing on
 | K1 | A log sliced through falls in two halves whose cut faces match; a stroke without the energy sticks in it | `TestSliceLog` | 2 pieces on 2 bodies, cut faces on one exact plane and its negation with the same vertices, volumes summing to the log's (1e-5); at half the energy 1 piece, spent, embedded in the log |
 | K2 | A sword stopped by a bone: the flesh it passed is cut and the arm hangs by the bone; a harder edge takes it off | `TestSliceStopsAtBone` | an arm hinged at a shoulder, flesh over bone over flesh (the test's materials): only the upper flesh cut, embedded in the bone within 1 cm of its top, the forearm on the arm's body; a harder edge: the forearm its own body, 0.5 m lower within 1 s |
 | K3 | A cut rope parts; a stroke stopped short of it does not | `TestSliceRope` | L1's sign on two ropes: a stroke through one breaks it and the sign swings on the other; the same stroke stopped by a plate first leaves both |
-| K4 | A tree falls after a set number of axe blows, toward the notch | `TestTreeFelled` | a blow every 0.5 s at one aim: standing (top within 5 cm) after half the blows; after all (today's count, printed) its top over 2 m toward the notch's side and 2 m lower within 8 s; every blow after the first takes the same floor; twice the energy fells it in fewer blows |
+| K4 | A tree falls after a set number of axe blows, toward the notch | `TestTreeFelled` | a blow every 0.5 s at one aim: standing (top within 5 cm) after 2 blows; fallen by 12 (the count printed, not asserted), its top over 2 m toward the notch's side and 2 m lower within 8 s of the felling blow; every blow after the first takes the same floor; twice the energy fells it in fewer blows |
 | K5 | A body sliced in flight goes on as two | `TestSliceInFlight` | a spinning crate through a stroke: two bodies, masses summing to its (1e-4), each within 0.5 m/s of its rigid motion at its centre; the same hash at 1 and 4 workers |
 | K6 | A structure cut through drops what it no longer holds | `TestSliceLintel` | a stone lintel on mortared posts, cut at mid-span by a hard edge: both halves fall within 3 s; uncut, it stands 3 s |
 
 D14, `TestCutDeterminism`: scripted slices and chops in the lumber scene, every tick's hash at 1, 4 and 8 workers and
 on replay. Mechanism: `TestCutJob` (cells tile the piece exactly, cut faces on a plane and its negation, no bond
 between halves, the hinge a chop's only bond, the snapshot read back digests the same); `TestCutStops` (each stop, the
-order's ties, energy left, the budget); `TestCutNoWeldAcross` (a brick panel cut on a slant: no bond across, the top
-falls). Sheets for K1 and K4. One rung, `cuts` (lumber with `scripts/lumber_cuts.txt`: logs sliced, a tree felled, a
-rope cut), fracture-checked by `tools/check.py` and its hash compared on every CI leg: the proof that cuts are the
-same on every OS and compiler. No new scene.
+order's ties, energy left, the budget); `TestCutNoWeldAcross` (two adjacent bricks crossed by one slice: no bond
+between an upper and a lower half; a second blow on a notch: the A-B' hinge still bonded). Sheets for K1 and K4.
+One rung, `cuts` (lumber with `scripts/lumber_cuts.txt`: logs sliced, a tree felled, a rope cut), fracture-checked
+by `tools/check.py` and its hash compared on every CI leg: the proof that cuts are the same on every OS and
+compiler. No new scene.
 
 ### 8. What it asks of milestone 12
 
@@ -202,11 +207,16 @@ same on every OS and compiler. No new scene.
 
 ### 9. Steps
 
-Each a commit with its tests and `python3 tools/check.py --full` green; the 24 hashes the same until step 5.
+Each a commit with its tests and `python3 tools/check.py --full` green; the 24 hashes the same until step 5. Gauges
+are outcome bounds, never a tuned count (catalogue.md, "Test rules"): a count is printed, not asserted. Approved by
+the lead 2026-11-30 with three amendments, worked in above: the weld rule's two holes (section 4), K4's bounds, and
+the merge order (step 1).
 
 1. **The cut job** (about 170 lines, 80 of them tests): the two material fields, table, materials.md and digest; the
    job's planes, the shared two-clip, a chop's three clips, no sibling bonds for a slice; snapshot v7; `lpShape_Side`;
-   `TestCutJob`.
+   `TestCutJob`. Edits to fracture.c and xpattern.c stay small and local (the input's fields, the slice's skip of
+   `lpFindCellBonds`, the snapshot), as the grain fix in fracture.c's site draws lands first and this branch rebases
+   onto it.
 2. **Slices** (about 360, 150 tests): the def, call, command, queue and its hash; `lpPoly_Section`; src/cut.c; the run
    loop shared with impact.c; no welds across; ropes, detonators, reports, the step's order; K1, K3, K5,
    `TestCutStops`, `TestCutNoWeldAcross`.

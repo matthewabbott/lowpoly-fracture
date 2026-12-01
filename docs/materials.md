@@ -26,6 +26,7 @@ is `lpMaterialDef` in `include/lpf/lpf.h`. Every world holds its own copy: a gam
 | | `mergeSlack` | cells that stay merge while their hull is at most this much bigger (chunky ends) |
 | | `courseHeight`, `brickLength` | masonry: the course grid (brick: 15 cm courses of 30 cm bricks) |
 | tiers | `particleVolume`, `ghostVolume`, `lightVolume` | size thresholds for puff / ghost / light / full debris |
+| cuts | `hardness`, `cutResistance` | an edge cuts only what is strictly softer (a Mohs-like 0 to 10), at `cutResistance` J per m² of section it opens (`lpCutDef`; values below, "Cuts") |
 | look | `interiorColor`, `particleKind` | colour of fresh cuts; dust, chip, splinter, leaf or glint particles |
 
 ## Properties to add (proposed)
@@ -35,8 +36,8 @@ Each is listed with the problem it solves. Add one when a scene or game needs it
 **Hardness vs toughness.** One number per level (`fractureEnergy`, `bondStrength`) decides both whether a hit
 does anything and how much it breaks. Real materials separate the two:
 
-- `hardness`: energy density below which a hit does nothing at all: no chips, no bond damage. High for glass,
-  stone and metal; near zero for plaster and foam.
+- `hitThreshold` (not cuts' `hardness`): energy density below which a hit does nothing at all: no chips, no bond
+  damage. High for glass, stone and metal; near zero for plaster and foam.
 - `toughness`: how hard it is for damage to spread once it starts. It scales the break radius and the fragment
   count. Low toughness means a hit that gets through shatters the whole piece.
 - Glass is **hard and fragile**: high hardness (small knocks bounce off), very low toughness (a real hit shatters
@@ -74,10 +75,29 @@ does anything and how much it breaks. Real materials separate the two:
 - `electricalConductivity`: metal carries current (sparks near a volatile reagent).
 - `reactivity` tags: acid-soluble (stone, metal), magnetic (iron), volatile (reagents), inert (glass).
 
+## Cuts
+
+A blade or an axe (`lpCutDef`, docs/research/m11b-cutting.md) cuts a piece whose `hardness` is below its own and
+pays `cutResistance` per m² of the section it opens. Anchors: a sword (150 J, hardness 5.5) halves a 15 cm wooden
+post but sticks in a 30 cm log; an axe (300 J, hardness 5) fells a tree in about half a dozen blows.
+
+| material | hardness | cutResistance (J/m²) | why |
+|---|---|---|---|
+| foliage | 0.5 | 300 | any stroke |
+| plaster | 2 | 5,000 | soft, crumbly |
+| rubber | 2.5 | 25,000 | soft but tough: a tyre resists |
+| wood | 3 | 8,000 | the anchors above |
+| sheet metal | 4 | 30,000 | thin mild steel: a steel edge cuts it, dearly |
+| glass | 5.5 | 20,000 | as hard as steel: a steel edge stops |
+| brick, concrete | 6 | 60,000; 120,000 | a steel edge stops; a harder one cuts dearly |
+| stone | 6.5 | 150,000 | |
+| armor | 7 | 300,000 | hardened plate stops a sword |
+| metal, ground | 10 | 1e9 | unbreakable: no edge cuts them |
+
 ## Material table (starting values and intended feel)
 
-"Now" rows are in the engine; the rest are candidates. Strengths are relative (1 = plaster), and hardness and
-toughness are 0 to 5.
+"Now" rows are in the engine; the rest are candidates. Strengths are relative (1 = plaster), and hardness (the
+proposed hit threshold's, not cuts') and toughness are 0 to 5.
 
 | material | density | strength (rel.) | hardness | toughness | pattern | feel |
 |---|---|---|---|---|---|---|

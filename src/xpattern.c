@@ -212,7 +212,24 @@ int lpXChipCell( const lpShape* cell, int splits, lpVec3 grainAxis, const int8_t
 	return written;
 }
 
-// ---- snap ----
+// ---- snap and cuts ----
+
+// The piece's two halves by a plane, emitted with this site; false (counted as a failure) when the plane does not cut it
+// in two or a clip ran out of room
+static bool lpXHalves( lpXCut* cut, const lpXPoly* parent, const lpIPlane* plane, int site, lpXPoly* halves )
+{
+	lpIPlane flipped = lpIPlane_Negate( *plane );
+	uint8_t material = cut->input->interiorMaterial;
+	if ( lpXPoly_ClipCounted( parent, plane, material, LP_TAG_CUT, halves, &cut->clips ) == lp_clipCut &&
+		 lpXPoly_ClipCounted( parent, &flipped, material, LP_TAG_CUT, halves + 1, &cut->clips ) == lp_clipCut )
+	{
+		lpXEmit( cut, halves, site );
+		lpXEmit( cut, halves + 1, site );
+		return true;
+	}
+	cut->stats->failureCount += 1;
+	return false;
+}
 
 // lpFractureSnap's cut: the same two draws, the plane through the grid point nearest the overloaded point
 static int lpXSnap( lpXCut* cut, const lpXPoly* parent, lpRandom* rng, lpXPoly* halves )
@@ -236,16 +253,37 @@ static int lpXSnap( lpXCut* cut, const lpXPoly* parent, lpRandom* rng, lpXPoly* 
 		cut->stats->failureCount += 1;
 		return 0;
 	}
-	lpIPlane flipped = lpIPlane_Negate( plane );
-	if ( lpXPoly_ClipCounted( parent, &plane, input->interiorMaterial, LP_TAG_CUT, halves, &cut->clips ) == lp_clipCut &&
-		 lpXPoly_ClipCounted( parent, &flipped, input->interiorMaterial, LP_TAG_CUT, halves + 1, &cut->clips ) == lp_clipCut )
+	lpXHalves( cut, parent, &plane, LP_SITE_NONE, halves );
+	return cut->count;
+}
+
+// A cut's cells (fracture.h, lpFractureInput.cuts): a slice's two halves; a chop's part inside the floor, the part
+// outside it and inside the roof, and the chip outside both, each only where the piece has some
+static int lpXCutBy( lpXCut* cut, const lpXPoly* parent, lpXPoly* polys )
+{
+	const lpFractureInput* input = cut->input;
+	if ( input->cutCount == 1 )
 	{
-		lpXEmit( cut, halves, LP_SITE_NONE );
-		lpXEmit( cut, halves + 1, LP_SITE_NONE );
+		lpXHalves( cut, parent, input->cuts, LP_SITE_KEEP, polys );
+		return cut->count;
 	}
-	else
+	lpIPlane floor = input->cuts[0], roof = input->cuts[1];
+	lpIPlane above = lpIPlane_Negate( floor ), chipSide = lpIPlane_Negate( roof );
+	lpClipResult made;
+	if ( lpXKeepResult( cut, parent, &floor, LP_TAG_CUT, polys, &made ) && made == lp_clipCut )
 	{
-		cut->stats->failureCount += 1;
+		lpXEmit( cut, polys, LP_SITE_KEEP );
+	}
+	if ( lpXKeepResult( cut, parent, &above, LP_TAG_CUT, polys + 1, &made ) )
+	{
+		if ( lpXKeepResult( cut, polys + 1, &roof, LP_TAG_CUT, polys + 2, &made ) )
+		{
+			lpXEmit( cut, polys + 2, LP_SITE_KEEP );
+		}
+		if ( lpXKeepResult( cut, polys + 1, &chipSide, LP_TAG_CUT, polys + 3, &made ) )
+		{
+			lpXEmit( cut, polys + 3, LP_SITE_LOOSE );
+		}
 	}
 	return cut->count;
 }
@@ -761,6 +799,12 @@ int lpXFracture( const lpFractureJob* job, const lpFractureInput* input, lpFract
 	lpRandom_Seed( &rng, input->seed, 0x5EEDu ); // the site draws' too (lpFracture_VoronoiSitesWithin)
 	lpXCut cut = { input, job->center, stats, { 0 }, cells, cellSites, 0, capacity };
 
+	if ( input->cutCount > 0 )
+	{
+		int count = lpXCutBy( &cut, parent, work->polys );
+		lpXCut_Finish( &cut );
+		return count;
+	}
 	if ( input->snap )
 	{
 		int count = lpXSnap( &cut, parent, &rng, work->polys );

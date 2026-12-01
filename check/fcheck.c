@@ -223,6 +223,15 @@ bool lpFractureJob_Read( lpFractureJob* job, const uint8_t* bytes, int size )
 		}
 		r->bad = r->bad || lpIVertex_FromPlanes( job->planes + t[0], job->planes + t[1], job->planes + t[2], &met ) == false;
 	}
+	for ( int c = 0; c < job->input.cutCount && r->bad == false; ++c )
+	{
+		for ( int k = 0; k < 3; ++k )
+		{
+			job->input.cuts[c].n[k] = (int32_t)lpGetU32( r );
+		}
+		job->input.cuts[c].d = (int64_t)lpGetU64( r );
+		r->bad = r->bad || lpIPlane_IsValid( job->input.cuts + c ) == false;
+	}
 	uint32_t underLoad = lpGetU8( r );
 	r->bad = r->bad || underLoad > 1u;
 	job->underLoad = underLoad == 1u;

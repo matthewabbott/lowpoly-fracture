@@ -1333,3 +1333,18 @@ const char* lpXPoly_Validate( const lpXPoly* poly )
 	}
 	return NULL;
 }
+
+int lpShape_Side( const lpShape* shape, const lpIPlane* plane )
+{
+	int side = 0;
+	for ( int i = 0; i < shape->vertexCount && side != 3; ++i )
+	{
+		const uint8_t* t = shape->triples[i];
+		lpIVertex v;
+		bool met = lpIVertex_FromPlanes( shape->planes + t[0], shape->planes + t[1], shape->planes + t[2], &v );
+		LP_ASSERT( met );
+		int c = met ? lpIVertex_Classify( &v, plane ) : 0;
+		side |= c < 0 ? 1 : ( c > 0 ? 2 : 0 );
+	}
+	return side;
+}

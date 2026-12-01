@@ -93,6 +93,11 @@ typedef struct lpMaterialDef
 	// of two things that hit decides
 	float crush;
 
+	// Cuts (lpCutDef): an edge cuts only what is strictly softer than it (a Mohs-like scale, 0 to 10; unbreakable
+	// materials stop every edge), at this many J per m^2 of the section it opens
+	float hardness;
+	float cutResistance;
+
 	uint8_t joint;	   // lpJointId between its parts and others when a part asks for lp_jointAuto (auto: solid)
 	uint8_t cellJoint; // lpJointId between the cells of its course grid (lp_breakMasonry; auto: mortar)
 } lpMaterialDef;

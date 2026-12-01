@@ -248,3 +248,7 @@ typedef struct lpWeldWork
 
 bool lpShape_NearlyOverlapExact( const lpShape* a, const lpShape* b, int64_t margin, lpWeldWork* work, lpWeldStats* stats,
 								 lpWeldHow how[2] );
+
+// Where an exact shape's vertices lie against a plane, exactly: 1 when some vertex is strictly inside (n.x < d), plus 2
+// when some is strictly outside (a cut's halves against the neighbours they might bond to, impact.c)
+int lpShape_Side( const lpShape* shape, const lpIPlane* plane );

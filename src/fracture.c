@@ -1116,7 +1116,10 @@ void lpFracture_RunJobIn( lpFractureJob* job, lpFractureWork* work )
 		}
 	}
 	job->stats.hullMs = lpGetMillisecondsAndReset( &ticks );
-	job->bondCount = lpFindCellBonds( job->cells, job->cellSites, job->cellCount, job->bonds, LP_MAX_CELL_BONDS, &job->stats );
+	// A slice's halves are parted: no bond between them
+	job->bondCount = job->input.cutCount == 1 ? 0
+											  : lpFindCellBonds( job->cells, job->cellSites, job->cellCount, job->bonds,
+																 LP_MAX_CELL_BONDS, &job->stats );
 	job->stats.bondMs = lpGetMillisecondsAndReset( &ticks );
 
 	// Ghost ejecta break into a few real chips: a dirtier spray for a few plane clips. After the bonds, which only
@@ -1324,6 +1327,7 @@ const lpSnapField lp_snapFields[] = {
 	{ (int)offsetof( lpFractureJob, input.interiorMaterial ), lp_snapByte, 0, lp_materialCount - 1 },
 	{ (int)offsetof( lpFractureJob, input.seed ), lp_snapU64, 0, 0 },
 	{ (int)offsetof( lpFractureJob, input.snap ), lp_snapBool, 0, 1 },
+	{ (int)offsetof( lpFractureJob, input.cutCount ), lp_snapInt, 0, 2 },
 	{ (int)offsetof( lpFractureJob, input.courseHeight ), lp_snapF32, 0, LP_SNAP_FAR },
 	{ (int)offsetof( lpFractureJob, input.brickLength ), lp_snapF32, 0, LP_SNAP_FAR },
 	{ (int)offsetof( lpFractureJob, input.gridOrigin ), lp_snapVec3, 0, LP_SNAP_FAR },
@@ -1410,6 +1414,14 @@ int lpFractureJob_Write( const lpFractureJob* job, uint8_t* bytes, int capacity 
 		{
 			lpPutU8( w, job->triples[i][k] );
 		}
+	}
+	for ( int c = 0; c < job->input.cutCount; ++c ) // a cut's planes
+	{
+		for ( int k = 0; k < 3; ++k )
+		{
+			lpPutU32( w, (uint32_t)job->input.cuts[c].n[k] );
+		}
+		lpPutU64( w, (uint64_t)job->input.cuts[c].d );
 	}
 	lpPutU8( w, job->underLoad ? 1u : 0u );
 	LP_ASSERT( w->size + 8 <= LP_JOB_SNAPSHOT_MAX );
