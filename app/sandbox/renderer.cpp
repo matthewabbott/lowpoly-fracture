@@ -78,6 +78,7 @@ struct PieceSlot
 {
 	uint32_t generation = 0;
 	uint32_t id = 0; // its vertices' map slot (a draw id): a wheel's is fixed, a piece's taken anew for each mesh
+	int body = -1;	 // a piece's body as last mapped
 	int page = -1;
 	int offset = 0;
 	int count = 0;
@@ -118,6 +119,11 @@ struct State
 	int targetWidth = 0, targetHeight = 0;
 
 	bool mapChanged = true, xfChanged = true; // the piece map or a body's transform changed since the last upload
+	// Bodies read each sync: the world's moving ones and those a piece moved to; all of them on the first sync and after
+	// more than one step (the moving list covers one step)
+	std::vector<int> moving, fresh;
+	bool fullSync = true;
+	uint64_t syncedTick = 0;
 
 	int particleCount = 0;
 	RenderStats stats;
@@ -510,6 +516,7 @@ void Renderer_Reset()
 	s.bodyXf.assign( 1 + kWheelSlots, BodyXf{} );
 	s.mapChanged = true;
 	s.xfChanged = true;
+	s.fullSync = true;
 	s.particleCount = 0;
 }
 
@@ -655,17 +662,19 @@ void Renderer_Sync( const lpWorld* world )
 	int triangles = 0;
 	for ( int i = 0; i < capacity; ++i )
 	{
-		lpPieceInfo info = lpWorld_GetPieceInfo( world, i );
+		uint32_t generation = 0;
+		int body = lpWorld_GetPieceBody( world, i, &generation );
 		PieceSlot& slot = s.slots[i];
-		if ( info.body < 0 )
+		if ( body < 0 )
 		{
 			FreeSlot( i );
 			continue;
 		}
 
-		if ( slot.page < 0 || slot.generation != info.generation )
+		if ( slot.page < 0 || slot.generation != generation )
 		{
 			FreeSlot( i );
+			slot.body = -1;
 			int count = lpWorld_BuildPieceMesh( world, i, s.scratch.data(), (int)s.scratch.size() );
 			if ( count > 0 )
 			{
@@ -692,21 +701,41 @@ void Renderer_Sync( const lpWorld* world )
 				slot.offset = offset;
 				slot.count = count;
 			}
-			slot.generation = info.generation;
+			slot.generation = generation;
 		}
-		if ( slot.page >= 0 )
+		if ( slot.page >= 0 && slot.body != body )
 		{
-			SetMap( slot.id, (uint32_t)( info.body + 1 + kWheelSlots ) );
-			triangles += slot.count / 3;
+			SetMap( slot.id, (uint32_t)( body + 1 + kWheelSlots ) );
+			s.fresh.push_back( body );
+			slot.body = body;
 		}
+		triangles += slot.page >= 0 ? slot.count / 3 : 0;
 	}
 
 	int bodyCapacity = lpWorld_GetBodyCapacity( world );
 	s.xfChanged |= s.bodyXf.size() != (size_t)bodyCapacity + 1 + kWheelSlots;
 	s.bodyXf.resize( (size_t)bodyCapacity + 1 + kWheelSlots );
 	s.bodyXf[0] = BodyXf{};
-	for ( int b = 0; b < bodyCapacity; ++b )
+	uint64_t tick = lpWorld_GetTick( world );
+	bool full = s.fullSync || ( tick != s.syncedTick && tick != s.syncedTick + 1 );
+	int count = full ? bodyCapacity : lpWorld_GetMovingBodies( world, s.moving.data(), (int)s.moving.size() );
+	if ( full == false && count > (int)s.moving.size() )
 	{
+		s.moving.resize( (size_t)count );
+		lpWorld_GetMovingBodies( world, s.moving.data(), count );
+	}
+	if ( full == false )
+	{
+		s.moving.resize( (size_t)count );
+		s.moving.insert( s.moving.end(), s.fresh.begin(), s.fresh.end() );
+		count = (int)s.moving.size();
+	}
+	s.fresh.clear();
+	s.fullSync = false;
+	s.syncedTick = tick;
+	for ( int k = 0; k < count; ++k )
+	{
+		int b = full ? k : s.moving[(size_t)k];
 		lpWorldTransform xf;
 		BodyXf next = {};
 		next.rot[3] = 1.0f;
