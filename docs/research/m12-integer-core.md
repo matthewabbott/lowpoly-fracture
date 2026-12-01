@@ -31,7 +31,7 @@ and milestone 8's lag verdict (`git show docs-archive-2026-11:docs/roadmap.md`, 
   islands: on the ladder that leaves units.c's units unchanged; islands over broadphase pairs would have grown them up
   to 15 times (§11). Keys are collision-free by construction where they can be.
 - **Steps:** 1, then 2a (spheres and boxes, serial, the experiments), 2b (colouring, deferral), 2c (hulls), the seam's
-  neutral half on Box3D alongside; about 18,000 lines, 105 agent-days, re-estimated after 2a. **Box3D stays the
+  neutral half on Box3D alongside; about 18,000 lines, 104 agent-days, re-estimated after 2a. **Box3D stays the
   default** at milestone 12's end unless the core meets the floor machine, which is not expected (§10).
 
 ### 1. Source form and language
@@ -58,10 +58,11 @@ an operand of the wrong type does not compile. What compilers cannot see (float 
 catches, and the SPIR-V audit (the toy's, `gen_toy.py:60-95`, moved to `tools/kernels.py`) finds no float
 instruction. Saturation is in the helpers that produce a sum (`lpAddSat`), not after an overflowing one.
 
-**Probed (2026-12-02, build/m12probe/slang and subset):** slangc 2026.23 for aarch64 exists (sha256 a1c0e8ac...) and
-runs on the Spark. A 50-line contact push in the subset compiles with `slangc -lang slang -profile spirv_1_5` to SPIR-V
-that `spirv-val --target-env vulkan1.2` accepts (Shader and Int64, no float instruction), and builds under `gcc
--Wconversion -Wsign-conversion -Werror`. Not yet run on a GPU. CBMC's smoke test (unwinding included) is step 1's.
+**Probed (2026-12-02; the graveyard's research/2026-12-02-m12-probes/subset):** slangc 2026.23 for aarch64 exists
+(sha256 a1c0e8ac...) and runs on the Spark. A 50-line contact push in the subset compiles with `slangc -lang slang
+-profile spirv_1_5` to SPIR-V that `spirv-val --target-env vulkan1.2` accepts (Shader and Int64, no float instruction),
+and builds under `gcc -Wconversion -Wsign-conversion -Werror`. Not yet run on a GPU. CBMC's smoke test (unwinding
+included) is step 1's.
 
 ### 2. Formats and ranges (R6)
 
@@ -86,17 +87,17 @@ feeds state (m11-gpu-lab.md, "Rounding bias"), floored for alignments; every nar
 | hub gather (§5) | int64 at the hub's velocity scale x 2^16 | 2^47 a row, at most 4,096 rows: 2^59 |
 | time step | h = 2^32 / ( hz n ) as Q0.32, `inv_h` = hz n | from the step's arguments, below |
 
-- **Points and anchors.** A body's points are stored relative to its centre of mass. An object spans ±128 m (geom.h:43),
-  and the centre may sit near one end, so a point may lie up to 256 m from it on an axis and 443 m away in norm. m7 §2
-  proves its overflow table for anchors whose components stay under 2^29 units (32 m). The core chooses e_r per body as
-  the smallest exponent with the largest point **norm** under 32 m x 2^e_r (0 to 4), and stores points and anchors at
-  Q8.24 x 2^e_r. A norm bound survives rotation, so every component of every rotated anchor stays under 2^29 units, and
-  m7's table holds unchanged in units; the exponent joins the angular terms (`e_I + 2 e_r` in `kNormal`, as m7 §2
-  already carries it). The narrowphase works in body A's frame at e_p = max( e_rA, e_rB ) + 2: when two bodies touch,
-  B's points lie within r_A + 2 r_B of A's centre, three quarters of 2^29 units at that scale, so pair-frame points,
-  edge differences (2^30) and their cross products (2^60) stay inside m7's narrowphase rows. Hull points are the exact
-  vertices rounded once to the nearest grid point of the body's scale (2^-24 m at e_r = 0, 3e-8 m), by geom.c's exact
-  rounding: no float lies between.
+- **Points and anchors.** A body's points are stored relative to its centre of mass. An object spans ±128 m
+  (geom.h:43), and the centre may sit near one end, so a point may lie up to 256 m from it on an axis and 443 m away in
+  norm. m7 §2 proves its overflow table for anchors whose components stay under 2^29 units (32 m). The core chooses e_r
+  per body as the smallest exponent with the largest point **norm** under 32 m x 2^e_r (0 to 4), and stores points and
+  anchors at Q8.24 x 2^e_r. A norm bound survives rotation, so every component of every rotated anchor stays under 2^29
+  units, and m7's table holds unchanged in units; the exponent joins the angular terms (`e_I + 2 e_r` in `kNormal`, as
+  m7 §2 already carries it). The narrowphase works in body A's frame at e_p = max( e_rA, e_rB ) + 2: when two bodies
+  touch, B's points lie within r_A + 2 r_B of A's centre, three quarters of 2^29 units at that scale, so pair-frame
+  points, edge differences (2^30) and their cross products (2^60) stay inside m7's narrowphase rows. Hull points are the
+  exact vertices rounded once to the nearest grid point of the body's scale (2^-24 m at e_r = 0, 3e-8 m), by geom.c's
+  exact rounding: no float lies between.
 - **Angular velocity.** Box3D caps |w| at 47 rad/s as it integrates positions (pi/4 a step, solver.c:181); the relax
   and restitution then overshoot. The probe measured the vector's length (an upper bound on every component): over
   256 rad/s on 2-8% of ticks of barrage, town, track and the overpass, and once, in barrage, 2,116 rad/s. So a
@@ -116,25 +117,26 @@ feeds state (m11-gpu-lab.md, "Rounding bias"), floored for alignments; every nar
 
 ### 3. The seam
 
-**A backend per world:** `lpWorldDef.physics` (`lp_physicsBox3D` or `lp_physicsInteger`), hashed in the session.
-`src/phys.c` dispatches each `lpPhys_` call through a table of two; `phys_box3d.c` keeps its code, `src/phys_int.c`
-implements the calls on `src/icore/`. Box3D's headers stay in `phys_box3d.c` alone; `src/icore/` never includes
-`world.h`. Box3D's immediate setters, tyre solve, piece-index cast ties and hash bytes stay as they are behind the
-switch.
+**A backend per world:** `lpWorldDef.physics` (`lp_physicsBox3D` or `lp_physicsInteger`), hashed in the session. From
+step 5, when there are two entries (not before: no one-entry indirection on Box3D), `src/phys.c` dispatches each
+`lpPhys_` call through a table of two; `phys_box3d.c` keeps its code, `src/phys_int.c` implements the calls on
+`src/icore/`. Box3D's headers stay in `phys_box3d.c` alone; `src/icore/` never includes `world.h`. Box3D's immediate
+setters, tyre solve, piece-index cast ties and hash bytes stay as they are behind the switch.
 
-**The neutral half lands first, on Box3D (R7):** the dispatch table, global keys (§6), cast skip lists instead of the
-six accept callbacks (phys.h:336: each decides bodies to skip, a class mask and "ignore start-inside hits"), and the
-class-pair table behind `lpPairFilter` (debris.c:1441). Hash-neutral commits, the 28 hashes the same, alongside steps 1
-and 2.
+**The neutral half lands first, on Box3D (R7):** global keys (§6), cast skip lists instead of the six accept callbacks
+(phys.h:336: each decides bodies to skip, a class mask and "ignore start-inside hits"), and the class-pair table behind
+`lpPairFilter` (debris.c:1441). Hash-neutral commits, the 28 hashes the same, alongside steps 1 and 2.
 
 **The class-pair table** holds the owner's per-pair allowance (roadmap §12, "the per-pair mass ratio is data"). Classes
 are the engine's (ground, structure, full debris, light debris, ball, rubble, scrap, chassis, limb, free), at most 16.
 Each pair has a mode, *solve* (two-way), *one-way* (the light side treats the other as infinitely heavy; the heavy side
-gets the counted, capped impulse and the damage event of the hit path, as `lpBounceLight` does now, debris.c:827-840)
-or *nothing*, and an R_c for deferred reaction (§5). Defaults reproduce today, except that every ball contact is
-*solve*, ball against light debris included (the owner, 2026-11-30): light against chassis and limbs one-way, light
-against light and full nothing, R_c = 100 for debris, balls and rubble against anything, 0 between structures. The
-"event only" mode is cut until a default needs it. Session state.
+gets the counted, capped impulse and the damage event of the hit path, as `lpBounceLight` does now, debris.c:827-840) or
+*nothing*; an R_c for deferred reaction (§5; 0: never deferred); and a sweep ratio R_s for time of impact (§4; 0:
+swept against statics only). Defaults reproduce today, except that every ball contact is *solve*, ball against light
+debris included (the owner, 2026-11-30): light against chassis and limbs one-way, light against light and full nothing,
+R_c = 100 for debris, balls and rubble against anything, 0 between structures; R_s = 100 for balls, debris and rubble
+(statics, plus bodies at least 100 times heavier), 0 for the rest. The "event only" mode is cut until a default needs
+it. Session state.
 
 **Servos and tyres inside the step.** In the core a hinge motor takes a target angle, a gain and its feed-forward and
 makes a speed each substep (the toy's servo); ball-joint pose servos, jam limits and motor torque caps come through
@@ -203,9 +205,11 @@ moon panel asked for:
   (|v_rel| / hz, from the AABBs' growth), so the rows exist before contact and the speculative bias `vn >= -s / h`
   stops the approach within the substeps. Every body takes at most 8 grown rows a tick (nearest first, ties by pair
   key); past that the rest are dropped, counted and shown in the stats.
-- *Time of impact* for a fast body (Box3D's test) against statics and bodies at least R_c times heavier with which it
-  has a row: an integer sweep (a ray against the hull's planes grown by the radius for spheres, exact; conservative
-  advancement on the shared GJK for hulls, from 2c), the body moved back to the time of impact, as Box3D does.
+- *Time of impact* for a fast body (Box3D's test) against statics and, where its class pair's sweep ratio R_s is set,
+  bodies at least R_s times heavier with which it has a row (R_s is its own column: R_c = 0, never deferred, does not
+  mean swept against everything): an integer sweep (a ray against the hull's planes grown by the radius for spheres,
+  exact; conservative advancement on the shared GJK for hulls, from 2c), the body moved back to the time of impact, as
+  Box3D does.
 - *A ball's swept promotion* (the moon's): a ball with a grown row against an awake hull is in that hull's solve.
 
 Because sweeps only reach bodies a row already joins, an island holds everything a body can touch in the tick.
@@ -258,7 +262,7 @@ colours. Exactly:
    inverse world inertia (mass splitting, so N_c rows acting at once cannot overshoot); the impulse is clamped and
    accumulated as any row's, and applied to L with L's true inverse mass and inertia, rounded half away as any row.
 3. *The gather.* Each deferred row also writes H's share in H's own velocity units with 16 more fraction bits:
-   `-m_H P n` and `-I_H^-1 ( r_H x P n )`, each an int64 floored at that scale. A gather kernel sums each hub's terms
+   `-m_H^-1 P n` and `-I_H^-1 ( r_H x P n )`, each an int64 floored at that scale. A gather kernel sums each hub's terms
    (integers, so in any order), and H's velocity takes the sum rounded once, half away from zero, when colour c ends.
 4. *What is not conserved exactly.* Each row rounds L's change (at most half a velocity unit of L each) and the gather
    floors each term at 2^-16 of H's unit and rounds the sum once: per colour, momentum is off by at most `m_H ( 1/2 +
@@ -268,17 +272,26 @@ colours. Exactly:
 5. *Caps.* At most 4,096 deferred rows a hub a colour (the gather's bound, §2); past that, counted, the rest go to the
    remainder.
 
-**The hub tests (the design's gate).** Run against Box3D in the same engine, **serial first**: in 2a the core solves
-rows one at a time in key order (no colours, no deferral), and the tolerances come from that serial two-way solve and
-Box3D's; in 2b the same tests run with Jones-Plassmann and deferral against them.
-- the overpass deck (1,008 t) on its rubble with an off-centre load (the 1.7 t car parked 10 m from its centre), 600
-  ticks: sag, tilt, and the vertical contact impulse on the deck summed against its integrated weight (no net upward
-  push), each within the serial solve's value plus a tolerance set from it;
-- a 1,000 t slab on about 2,000 stones: sag;
-- the 0.78 kg ball pinched between the 941 kg chassis at 4.4 m/s and the road (overpass tick 253: 1.4 to 13.6 m/s on
-  Box3D in a step): its speed after the step;
-- the 1.2 t wreck pinned between the deck and the stones under its wheels (world seed 2, ticks 300-1200; Box3D bounces
-  it at 5 Hz, 0.1-0.2 m/s): its bounce.
+**The hub tests (the design's gate).** Serial first: in 2a the core solves rows one at a time in key order (no colours,
+no deferral); in 2b the same tests run with Jones-Plassmann and deferral. 2a has only spheres and boxes, so 2a's tests
+are reproductions built by one scene function for both backends, Box3D running them as boxes and spheres too:
+- *the deck:* a 1,008 t box with the overpass deck's footprint on about 2,800 boxes and balls with the rubble's mass
+  spread, a 1.7 t box resting on it 10 m off-centre, 600 ticks;
+- *the slab:* a 1,000 t box on about 2,000 stones (boxes), 600 ticks;
+- *the pinched ball:* a 0.78 kg ball between the road and a 941 kg box arriving at 4.4 m/s;
+- *the wreck:* a 1.2 t box pinned between the deck box and boxes on the road, 900 ticks.
+The real versions are later gate items: the deck and the slab on hull rubble in 2c, the pinched ball and the wreck on
+wheels in step 3.
+
+**The bars are written into the test file from Box3D's runs before the core runs them**, and no tolerance is ever set
+from the core's own result:
+- the deck and the slab: sag and tilt after 600 ticks at most 1.5 times Box3D's (with floors of 2 mm and 0.05 degrees
+  where Box3D's are smaller), and the net vertical contact impulse on the deck from tick 60 to 600 within 1% of its
+  integrated weight (no net upward push, no sinking);
+- the pinched ball: its speed after the step at most the box's approach plus 1 m/s, 5.4 m/s. Box3D's 13.6 m/s on the
+  overpass is the bug, not the bar;
+- the wreck: its largest vertical speed after tick 300 no larger than Box3D's.
+
 If the deck does not stand on the serial solve, the formats or the push are wrong (2a's stop); if it stands serially
 but not with deferral, the fallback is chosen by measurement among: (a) serial hub rows: after the colours, one worker
 solves a hub's deferred rows one at a time in key order on the twin (exact Gauss-Seidel for the hub; milestone 13
@@ -352,7 +365,12 @@ row, then 2a, 2b, 2c, 3).
 
 ### 8. Verification
 
-- **Compilers** (§1): conversion warnings as errors, the C++ check build, slangc with spirv-val, the SPIR-V audit.
+- **Compilers** (§1): conversion warnings as errors and the C++ check build, on every leg; slangc with spirv-val and
+  the SPIR-V audit on the Spark only, by `tools/kernels.py` (slangc fetched into `tools/bin`, pinned by sha256). CI
+  legs build only the C twin. Proposed, the lead's to take: `tools/kernels.py --check` in CI, which compares each
+  kernel file's sha256 with `src/icore/kernels.lock`, written by the Spark's last slangc pass, so a kernel edited
+  without a fresh SPIR-V check fails, as `shaders.py --check` does for shaders: about 40 lines, under a second a leg,
+  and one more file to commit with each kernel change.
 - **UBSan** (`undefined`, `shift`, `signed-integer-overflow`) on the asan presets, where UB fails the test; the core
   runs under it in `lpf_test` and on four rungs.
 - **CBMC** on each helper (`lpMul64` and its rounding, `lpSat*`, `lpAddSat`, `lpDivQ31`, `lpRsqrtQ31`, `isqrt64`, the
@@ -415,9 +433,9 @@ owner question).
 
 ### 11. Measurements
 
-**Colouring** (2026-12-01, bc51b56, the Spark, gcc-release; raw in the worktree's `build/m12probe/`: `<rung>.txt` a
-line a tick, `<rung>.w1.txt` the debris logs, `m12probe.patch`, `m12probe.inc`, `summarise.py`; the ladder in
-`timing2.txt` and `timing2-json/`). An uncommitted probe in the bench colours Box3D's awake touching contacts every
+**Colouring** (2026-12-01, bc51b56, the Spark, gcc-release; raw, the probe's patch and source in the graveyard's
+research/2026-12-02-m12-probes: `raw/<rung>.txt` a line a tick, `m12probe.patch`, `m12probe.inc`; the ladder in
+`timing2.txt`). An uncommitted probe in the bench colours Box3D's awake touching contacts every
 tick, 600 ticks a rung, one worker. "Past 16": rows whose first-fit colour is 16 or more.
 
 | rung | contacts p50 / max | points max | max degree | colours | past 16 | JP rounds | Box3D overflow |
@@ -449,7 +467,7 @@ The other rungs: at most 0.8% a tick. Mass ratios per dynamic pair reach 1.0e8 (
 (tower). The share of their contact impulse that heavy bodies take from partners under 1/100 of their mass, which a
 one-way cut would drop: overpass 91%, walls 59%, yard 32%, others 0-3%; for 40-200 kg bodies at most 0.31% (track).
 
-**Units** (2026-12-02, `build/m12probe/units/`: `run.sh`, `<rung>.txt` every 5 ticks, `summary.txt`). Every 5 ticks of
+**Units** (2026-12-02, the same place, `units/`). Every 5 ticks of
 the ladder at one worker: units.c's units; the same joined with islands over Box3D's rows (touching contacts, which
 include its speculative points, between two non-static bodies); and joined instead with islands over broadphase pairs
 (AABBs grown by 2 cm and a tick's travel). Largest unit (max over the run) / body-weighted mean size (average):
@@ -509,19 +527,19 @@ Lines: core + tests (callers where marked). Days: agent-days, re-estimated after
 | step | work | lines | days |
 |---|---|---|---|
 | 1 | shim, helpers, battery, compiler checks, CBMC; one contact row by Slang on the 780 Ti and twin | 1,100 + 500 | 6 |
-| N | the seam's neutral half on Box3D: dispatch table, keys, cast skip lists, class table (beside 1-2) | 700 | 6 |
+| N | the seam's neutral half on Box3D: keys, cast skip lists, the class table (beside 1-2) | 600 | 5 |
 | 2a | spheres and boxes on static ground; serial solve, push, CCD, sleep, hash; experiments | 2,600 + 1,200 | 14 |
 | 2b | Jones-Plassmann, deferral, remainder; the recount; the hub tests again | 900 + 500 | 7 |
 | 2c | hulls to 128 edges: SAT with cache, cull and recycling, clipping, ghost edges, hull sweeps | 1,800 + 600 | 10 |
 | 3 | joints (weld, hinge with servo, ball, rope), joint loads, the wheel row | 1,800 + 500 | 9 |
 | 4 | queries: ray, rounded shape cast, overlap | 700 + 300 | 5 |
-| 5 | the seam's integer half: commands, reads after writes, overlay, lag setting, hash, switches | 900 + 1,500 | 14 |
+| 5 | the dispatch table; commands, reads after writes, overlay, lag setting, hash, switches | 1,000 + 1,500 | 14 |
 | 6 | islands and units, sets with held boundaries, images, per-unit rates and catch-up | 800 + 500 | 8 |
 | 7 | the catalogue at lag 0, the lag-1 list, S15, `moon` 2^14 timed and in CI, the integer ladder | 500 + tuning | 14 |
 | 8 | performance: profile, layouts, intrinsics only if needed; siege at 1 and 4 workers | 300-700 | 8 |
 | 9 | close: docs, perf-log, the simplicity review | docs | 4 |
 
-About 12,300 lines of core and seam, 1,500 of callers and 4,100 of tests; 105 agent-days, about 94 on the critical
+About 12,200 lines of core and seam, 1,500 of callers and 4,100 of tests; 104 agent-days, about 94 on the critical
 path (N beside 1 and 2a; 3 and 4 beside each other after 2c).
 
 Gates, and what sends the design back:
@@ -531,16 +549,17 @@ Gates, and what sends the design back:
    real contact row compiled by Slang, run on the 780 Ti (potato-pc) and the twin, bit-equal. *Back:* a helper the
    subset cannot express is rewritten; if the subset needs more than the shim, §1 is reopened. N: the 28 hashes
    unchanged.
-2. 2a, in this order: the push experiment (§4; stop on a failed bar); the range tests (§2); the hub tests on the serial
-   solve (§5); the tunnelling and sinking tests (§4); stack10, the ramp, bounce and the chip at the toy's bars; settling
-   with and without carried pair state; hashes equal at 1 and 8 workers, gcc and clang, x64 under box64; timed against
-   Box3D on the same scenes (over 2.5 times: the lead hears first), the vectorised rounding priced. *Back:* if the deck
-   does not stand on the serial solve, the plan comes back to the lead.
+2. 2a, in this order: the push experiment (§4; stop on a failed bar); the range tests (§2); the hub tests on the
+   serial solve (§5); the tunnelling and sinking tests (§4); stack10, the ramp, bounce and the chip at the toy's bars;
+   settling with and without carried pair state; hashes equal at 1 and 8 workers, gcc and clang, x64 under box64; timed
+   against Box3D on the same scenes (over 2.5 times: the lead hears first), the vectorised rounding priced. *Back:* if
+   the deck does not stand on the serial solve, the plan comes back to the lead.
    - 2b: the hub tests with deferral against the serial bars, or a fallback chosen by measurement (§5); colouring
      priced; the recount. *Back:* no fallback holds the deck.
    - 2c: the narrowphase on the toy's corpus once (axis, ids, points outside ties); ghost-edge tests; hull chips at
-     68 m/s; pile200 with hulls at the sinking bound.
-3. The links, vehicles and rigs suites pass on the core through a test-only switch (servo and tyre in the step).
+     68 m/s; pile200 with hulls at the sinking bound; the deck and the slab on hull rubble at §5's bars.
+3. The links, vehicles and rigs suites pass on the core through a test-only switch (servo and tyre in the step); the
+   pinched ball and the wreck on wheels at §5's bars.
    *Back:* a joint block that saturates on the mech's limbs gets row scaling, then a rethink.
 4. 10,000 casts against Box3D: the same piece outside ties, fractions within 1 mm of travel.
 5. Box3D's hashes unchanged; every suite runs on the integer backend at lag 0; the lag-1 list runs and its failures
