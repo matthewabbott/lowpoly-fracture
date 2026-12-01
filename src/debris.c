@@ -848,11 +848,11 @@ static void lpBounceOne( lpWorld* w, int li, int hi, float timeStep )
 void lpBounceLight( lpWorld* w, float timeStep )
 {
 	w->bounces.count = 0;
-	for ( int hi = 0; hi < w->bodies.count && w->bounces.count < LP_MAX_LIGHT_BOUNCES; ++hi )
+	for ( int hi = lpNextFiled( w, lp_classDebris, 0 ); hi >= 0 && w->bounces.count < LP_MAX_LIGHT_BOUNCES;
+		  hi = lpNextFiled( w, lp_classDebris, hi + 1 ) )
 	{
 		const lpBody* heavy = w->bodies.data + hi;
-		if ( heavy->alive == false || heavy->kind != lp_kindDebris || heavy->tier != lp_tierFull ||
-			 lpBodyLinked( w, heavy ) == false ) // asleep too: a parked car
+		if ( heavy->tier != lp_tierFull || lpBodyLinked( w, heavy ) == false ) // asleep too: a parked car
 		{
 			continue;
 		}
