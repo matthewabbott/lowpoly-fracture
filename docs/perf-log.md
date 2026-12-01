@@ -33,6 +33,32 @@ What a change cost, before and after. The current numbers are not here: they are
   2.6 ms a frame.
 - **`laptop`**: the old i7-10870H with MSVC, the dev box until 2026-11-27; its file is the last record of it.
 
+## 2026-11-30 grain sites drawn on a frame fitted to the piece (fourteen hashes change)
+
+Grained pieces at an angle (a grain across a slab, the town's rafters, lumber's turned planks) now draw the sites one
+along its axes does, so they break where they used to give up or keep whole: the wood rungs fracture more. Measured on
+spark2 (`spark-95bc`, the same hardware as `spark-d683`, quiet), 887eead / cacd6c3, interleaved, medians of seven
+fragment scales within 3e-5 of 1; ms at 1 and 4 workers, worst tick, p95, fracture ms in the worst step:
+
+| rung | workers | worst tick | p95 | fracture, worst step | pieces at most |
+|---|---|---|---|---|---|
+| keep | 1 | 13.06 / 12.54 | 5.32 / 5.34 | 8.90 / 8.68 | 3913 / 3901 |
+| keep | 4 | 8.26 / 8.21 | 4.56 / 4.46 | 5.97 / 5.99 | |
+| siege | 1 | 20.55 / 20.12 | 13.21 / 13.21 | 9.66 / 9.51 | 6537 / 6779 |
+| siege | 4 | 13.44 / 13.11 | 8.70 / 8.78 | 8.01 / 8.09 | |
+| town | 1 | 6.53 / 7.77 | 3.92 / 4.34 | 4.46 / 4.41 | 7458 / 7925 |
+| town | 4 | 5.03 / 5.53 | 2.98 / 3.05 | 3.54 / 3.58 | |
+| lumber | 1 | 1.40 / 3.50 | 0.16 / 0.30 | 1.27 / 3.38 | 235 / 285 |
+| lumber | 4 | 1.18 / 2.96 | 0.17 / 0.27 | 1.07 / 2.79 | |
+
+Keep and siege are inside the noise. The town's worst tick grows a fifth at one worker with fracture's share unchanged:
+the time is in the physics of the rafters' pieces. Lumber's planks lying at an angle now splinter (a worst step of a few
+ms where nothing broke). Pieces a tick, which the floor machine pays for (1 worker, the same seven scales, from
+`--tick-log`): town 10.5 / 11.3 a tick on average (pieces at 600 ticks 7458 / 7925), the worst tick +496 / +502, the
+95th percentile of the ticks that grow 142 / 141; siege 7.6 / 8.0 a tick (6537 / 6779), the worst tick +164 / +164,
+p95 144 / 143. More pieces, not bigger bursts. The Spark's recorded timings are not updated (it was shared while the
+ladder ran).
+
 ## 2026-11-28 milestone 11a's review: one bond for a pair of pieces (ten hashes change)
 
 B2 (one bond for a pair of pieces, `docs/research/m11a-exact-fracture.md`) makes structures weaker by the copied bonds
