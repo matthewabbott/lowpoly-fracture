@@ -157,6 +157,7 @@ Serves: "Vehicles. They crumple rather than shatter, and have innards" (the rigg
 | V13 | A blow knocks an engine block loose; the rest still drives the car at its share | `TestCarEngineShot` | power 0.5 to 0.9 |
 | V14 | A crash tears the engine off only when it is hard enough | `TestCrashTearsEngine` | nothing off at 10 m/s, at least one engine piece at 30 m/s; the same hash at 1, 4 and 8 workers |
 | V15 | Rubble frozen on a parked car never jams it: a hit on the car or driving off wakes it | `TestCarUnderRubbleFree` | a slab freezes on the car; a stone striking the nose wakes it, and so does the throttle the same step; the car then drives over 3 m in 2 s |
+| V16 | Over a row of stone balls at 15 m/s the wheels kick them out at a believable speed, and the car rides on | `TestWheelOverBalls` | no ball faster than the car + 5 m/s; upright, four wheels on |
 
 ## Systems: parts, supply and pools
 

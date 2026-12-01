@@ -346,7 +346,7 @@ static void lpIntegrateFractureJob( lpWorld* w, lpFractureJob* job, uint32_t ser
 			bodyV = lpSub( bodyV, lpCross( spin, lpRotateVector( xf.q, cell->centroid ) ) );
 		}
 		int debris = lpCreateBodyInternal( w, xf, true, lp_kindDebris, tier, bodyV, bodyOmega, gravityScale );
-		w->bodies.data[debris].ball = cls == lp_cellGhost;
+		w->bodies.data[debris].ball = cls == lp_cellGhost ? lp_ballFlying : lp_ballNone;
 		if ( lpAttachPiece( w, childIndex, debris ) )
 		{
 			lpApplyMass( w, w->bodies.data + debris );

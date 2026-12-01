@@ -259,12 +259,12 @@ void lpConvertToGhost( lpWorld* w, int bodyIndex )
 void lpMakeBall( lpWorld* w, int bodyIndex )
 {
 	lpBody* b = w->bodies.data + bodyIndex;
-	if ( b->ball || b->kind != lp_kindDebris )
+	if ( b->ball != lp_ballNone || b->kind != lp_kindDebris )
 	{
 		return;
 	}
 	lpHashMark( w, bodyIndex );
-	b->ball = true;
+	b->ball = lp_ballFlying;
 	b->tier = lp_tierFull;
 	for ( int i = 0; i < b->pieces.count; ++i )
 	{
@@ -273,6 +273,69 @@ void lpMakeBall( lpWorld* w, int bodyIndex )
 	}
 	lpPhys_SetSleepThreshold( w->phys, b->id, 0.05f ); // a full body's (the engine's default); a light body's is higher
 	lpApplyMass( w, b );
+}
+
+// How deep a ball's hull would lie in what the ball touches: its deepest corner behind the plane of a contact
+static float lpHullDepth( const lpWorld* w, const lpBody* b, const lpPhysContact* contacts, int count )
+{
+	lpWorldTransform xf = lpPhys_GetTransform( w->phys, b->id );
+	float depth = 0.0f;
+	for ( int k = 0; k < b->pieces.count; ++k )
+	{
+		const lpShape* s = w->pieces.data[b->pieces.data[k]].shape;
+		for ( int m = 0; m < s->vertexCount; ++m )
+		{
+			lpPos v = lpTransformWorldPoint( xf, s->vertices[m] );
+			for ( int c = 0; c < count; ++c )
+			{
+				depth = lpMaxFloat( depth, -lpDot( lpSubPos( v, contacts[c].point ), contacts[c].normal ) );
+			}
+		}
+	}
+	return depth;
+}
+
+void lpSettleBalls( lpWorld* w )
+{
+	int settling = 0;
+	for ( int i = 0; i < w->bodies.count; ++i )
+	{
+		const lpBody* b = w->bodies.data + i;
+		settling += b->alive && b->kind == lp_kindDebris && b->ball == lp_ballSettling ? 1 : 0;
+	}
+	for ( int i = 0; i < w->bodies.count; ++i )
+	{
+		lpBody* b = w->bodies.data + i;
+		if ( b->alive == false || b->kind != lp_kindDebris || b->ball != lp_ballFlying ||
+			 lpPhys_IsAwake( w->phys, b->id ) == false )
+		{
+			continue;
+		}
+		const lpPhysContact* contacts;
+		bool slow = lpLength( lpPhys_GetLinearVelocity( w->phys, b->id ) ) < LP_BALL_SETTLE_SPEED;
+		int count = slow ? lpPhys_GetBodyContacts( w->phys, b->id, &contacts ) : 0;
+		bool held = count > 0 && settling >= LP_MAX_SETTLING_HULLS;
+		if ( count > 0 && held == false && lpHullDepth( w, b, contacts, count ) <= LP_BALL_SETTLE_DEPTH )
+		{
+			// its own hull, at the same position, velocity and spin: it tumbles or scrapes to a stop
+			lpHashMark( w, i );
+			b->ball = lp_ballSettling;
+			for ( int k = 0; k < b->pieces.count; ++k )
+			{
+				lpDetachPieceShape( w, b->pieces.data[k] );
+				lpCreatePieceShape( w, b->pieces.data[k], i );
+			}
+			lpApplyMass( w, b );
+			settling += 1;
+			continue;
+		}
+		// over the cap, a ball that would settle rolls on resisted harder; a function of this step's state alone
+		for ( int k = 0; k < b->pieces.count; ++k )
+		{
+			lpPhys_SetRollingResistance( w->phys, w->pieces.data[b->pieces.data[k]].shapeId,
+										 held ? LP_BALL_ROLLING_HELD : LP_BALL_ROLLING );
+		}
+	}
 }
 
 void lpConvertToScrap( lpWorld* w, int bodyIndex )
@@ -931,7 +994,10 @@ void lpFreezeOrKill( lpWorld* w )
 		bool pinched = b->restTick != 0 && w->tick + 1 - b->restTick >= LP_STILL_STEPS;
 		bool awake = lpPhys_IsAwake( w->phys, b->id );
 		int rest = lpBodyLinked( w, b ) ? lp_restLinkMoves : lpRestContacts( w, b, awake );
-		if ( ( awake && pinched == false ) || rest == lp_restLinkMoves || rest == lp_restUnderHeavier )
+		// a settling hull still that long freezes under moving ones too: ghost-sized, it cannot jam them, and a shard
+		// wedged under a wall shook the shards on it for good
+		bool under = rest == lp_restUnderHeavier && ( b->ball != lp_ballSettling || pinched == false );
+		if ( ( awake && pinched == false ) || rest == lp_restLinkMoves || under )
 		{
 			// linked bodies and what rests on moving ones sleep instead: frozen, they would jam. What rests on linked
 			// bodies at rest freezes, and wakes when one of them moves
@@ -961,7 +1027,7 @@ void lpFreezeOrKill( lpWorld* w )
 
 static bool lpIsFullDebris( const lpBody* b )
 {
-	return b->kind == lp_kindDebris && b->tier == lp_tierFull && b->ball == false;
+	return b->kind == lp_kindDebris && b->tier == lp_tierFull && b->ball != lp_ballFlying;
 }
 
 static bool lpIsLightDebris( const lpBody* b )
@@ -1024,10 +1090,11 @@ void lpEnforceBudgets( lpWorld* w )
 		}
 		if ( b->kind == lp_kindDebris )
 		{
-			if ( b->ball || b->tier == lp_tierFull )
+			bool flying = b->ball == lp_ballFlying;
+			if ( flying || b->tier == lp_tierFull )
 			{
-				ghosts += b->ball ? 1 : 0; // balls are in the ghosts' budget
-				full += b->ball ? 0 : 1;
+				ghosts += flying ? 1 : 0; // balls are in the ghosts' budget
+				full += flying ? 0 : 1;
 				continue;
 			}
 			// Light debris still moving long after it was made (rolling, jittering) is frozen once slow: the sleep events
@@ -1100,7 +1167,7 @@ void lpEnforceBudgets( lpWorld* w )
 		for ( int i = 0, done = 0; i < n && done < excess; ++i )
 		{
 			const lpBody* b = w->bodies.data + e[i].body;
-			if ( b->alive && ( lpIsGhost( b ) || ( b->kind == lp_kindDebris && b->ball ) ) )
+			if ( b->alive && ( lpIsGhost( b ) || ( b->kind == lp_kindDebris && b->ball == lp_ballFlying ) ) )
 			{
 				lpDestroyBody( w, e[i].body, true );
 				w->stats.demotionsThisStep += 1;

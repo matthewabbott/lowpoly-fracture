@@ -544,7 +544,7 @@ bool lpCreatePieceShape( lpWorld* w, int pieceIndex, int bodyIndex )
 {
 	lpPiece* p = w->pieces.data + pieceIndex;
 	lpBody* b = w->bodies.data + bodyIndex;
-	if ( b->ball )
+	if ( b->ball == lp_ballFlying )
 	{
 		// A ball: one sphere at the piece's centroid, radius the mean of the equal-volume and inscribed radii (the first
 		// alone floats slivers, the second sinks them), at the piece's own mass, rolling slowed so it comes to rest

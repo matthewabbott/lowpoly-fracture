@@ -24,7 +24,7 @@ machines in lockstep can check each other every tick and name what differs.
 | tier | while flying | at rest | cost |
 |---|---|---|---|
 | puff | particles by material (dust, chip, splinter, leaf, glint) | gone | none in the core |
-| ball | a ghost-sized fragment: full physics on one sphere a piece, drawn as its own hull turning with the body | rests and freezes as full debris does | one sphere's contacts; in the ghosts' cap |
+| ball | a ghost-sized fragment: full physics on one sphere a piece, drawn as its own hull turning with the body | slow and touching, it **settles** on its own hull, then freezes as full debris does | one sphere's contacts; in the ghosts' cap |
 | ghost | light debris demoted over its cap: no Box3D body, ballistic, passes through everything | lands via ray cast as render-only **scrap** | one ray per 8 ticks |
 | light | Box3D body that collides with static geometry only, pushes nothing | freezes fast into static rubble that collides with nothing | no contacts at rest |
 | full | full physics | freezes into **fragile** rubble: static and solid, woken by any hit or shove | zero while static |
@@ -32,7 +32,11 @@ machines in lockstep can check each other every tick and name what differs.
 - Thresholds are per material (`particleVolume`, `ghostVolume`, `lightVolume`) times `lpWorldDef.debrisScale`.
   Ejecta (cells whose centroid is inside the break radius) are classified in the parallel phase, and puffs, balls
   and ghosts skip Box3D hulls entirely (a ball's sphere has the piece's centroid, its mass, and a radius halfway between
-  the equal-volume and inscribed ones; rolling resistance `LP_BALL_ROLLING` brings it to rest).
+  the equal-volume and inscribed ones; rolling resistance `LP_BALL_ROLLING` brings it to rest). A ball slower than
+  `LP_BALL_SETTLE_SPEED` with contacts takes its own hull again where it is, keeping its velocity and spin
+  (`lpSettleBalls`, after the shove; never back to a ball), unless a corner of the hull would lie deeper than
+  `LP_BALL_SETTLE_DEPTH` in what it touches (it would pop out), or `LP_MAX_SETTLING_HULLS` are settling: one held
+  over that cap rolls on with `LP_BALL_ROLLING_HELD`. A settling hull pinched under a moving body still freezes.
 - Collision filters are set once at shape creation: STATIC collides with everything, FULL with STATIC, FULL,
   VEHICLE and CHARACTER, LIGHT with static bodies only: full rubble keeps its FULL category once frozen, so a custom
   filter lets a moving light piece touch structures and rubble but never moving full debris.
@@ -412,7 +416,9 @@ What one input can change in a step is bounded, so repair, rollback and zones ca
     friction, less while sliding), the drive a motor toward top speed with a capped force, brakes, the handbrake
     (locks, and halves sideways grip) and rolling resistance capped too, and a one-way stop when the suspension
     bottoms out. The result goes to Box3D as forces (the side force raised toward the centre of mass by `rollFactor`,
-    so it rolls the body less), and the opposite onto a moving ground body.
+    so it rolls the body less), and the opposite onto a moving ground body, capped so that body's speed at the contact
+    changes by at most the contact's own speed plus 5 m/s over the step (a stone under a wheel is kicked out, not
+    launched).
 - The load a wheel puts on its mount is exact, so it is judged unsmoothed: a hard landing breaks a wheel in one step.
   Structures carry the wheels standing on them (`lpSampleLoads`), and a wheel whose load changed by a quarter, or that
   moved onto another structure, re-checks them (at most every 30 steps).

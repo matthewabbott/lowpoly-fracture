@@ -917,6 +917,16 @@ static b3ShapeDef lpB3ShapeDef( const lpPhysShapeDef* def )
 	return sd;
 }
 
+void lpPhys_SetRollingResistance( lpPhys* p, lpPhysShape shape, float rollingResistance )
+{
+	b3SurfaceMaterial m = b3Shape_GetSurfaceMaterial( lpB3Shape( shape ) );
+	if ( m.rollingResistance != rollingResistance )
+	{
+		m.rollingResistance = rollingResistance;
+		b3Shape_SetSurfaceMaterial( lpB3Shape( shape ), m );
+	}
+}
+
 lpPhysShape lpPhys_CreateSphereShape( lpPhys* p, lpPhysBody body, const lpPhysShapeDef* def, lpVec3 center, float radius )
 {
 	b3ShapeDef sd = lpB3ShapeDef( def );

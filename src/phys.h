@@ -217,6 +217,8 @@ typedef struct lpPhysShapeDef
 
 // A hull shape; the body's mass is left alone (lpPhys_UpdateMass)
 lpPhysShape lpPhys_CreateHullShape( lpPhys* p, lpPhysBody body, const lpPhysShapeDef* def, const lpPhysHull* hull );
+// Sets a shape's rolling resistance (spheres only), when it differs
+void lpPhys_SetRollingResistance( lpPhys* p, lpPhysShape shape, float rollingResistance );
 // A sphere shape centred at `center` in the body's frame (a ball, debris.c); the body's mass is left alone
 lpPhysShape lpPhys_CreateSphereShape( lpPhys* p, lpPhysBody body, const lpPhysShapeDef* def, lpVec3 center, float radius );
 void lpPhys_DestroyShape( lpPhys* p, lpPhysShape shape ); // the body's mass is left alone

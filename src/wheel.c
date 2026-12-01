@@ -322,6 +322,26 @@ static void lpCastWheel( lpWorld* w, lpWheel* wh, int chassis, lpWorldTransform 
 	wh->groundGeneration = cast.piece >= 0 ? w->pieces.data[cast.piece].generation : 0;
 }
 
+// The force a wheel puts back on a dynamic ground body, clamped so that over the step the body's speed changes at the
+// contact by at most the wheel's own speed there plus LP_WHEEL_KICK: a stone under a wheel is kicked out at a
+// believable speed (a ball took a car's whole reaction once: 363 m/s), and the car still feels the bump
+#define LP_WHEEL_KICK 5.0f
+static lpVec3 lpGroundReaction( const lpWorld* w, lpPhysBody ground, lpPhysBody chassis, lpPos point, lpVec3 force,
+								float timeStep )
+{
+	float size = lpLength( force ) * timeStep;
+	if ( size <= 0.0f )
+	{
+		return force;
+	}
+	lpVec3 d = lpMulSV( timeStep / size, force );
+	lpVec3 r = lpSubPos( point, lpPhys_GetWorldCenter( w->phys, ground ) );
+	lpVec3 turn = lpCross( lpMulMV( lpPhys_GetInvInertia( w->phys, ground ), lpCross( r, d ) ), r );
+	float change = size * ( 1.0f / lpPhys_GetMass( w->phys, ground ) + lpDot( d, turn ) );
+	float most = lpLength( lpPhys_GetPointVelocity( w->phys, chassis, point ) ) + LP_WHEEL_KICK;
+	return change > most ? lpMulSV( most / change, force ) : force;
+}
+
 // The ground piece is still there, on a physics body
 static bool lpGroundLive( const lpWorld* w, const lpWheel* wh )
 {
@@ -556,7 +576,8 @@ static void lpSolveTyres( lpWorld* w, int bodyIndex, const lpBodyWheel* list, in
 		lpPhysBody ground = lpGroundBody( w, wh );
 		if ( LP_PHYS_NULL( ground ) == false )
 		{
-			lpPhys_ApplyForce( w->phys, ground, lpNeg( onChassis ), wh->contactPoint, true );
+			lpVec3 reaction = lpGroundReaction( w, ground, id, wh->contactPoint, lpNeg( onChassis ), timeStep );
+			lpPhys_ApplyForce( w->phys, ground, reaction, wh->contactPoint, true );
 		}
 		wh->load = lpDot( push, wh->contactNormal );
 		l->force = lpNeg( onChassis ); // links keep the force on end B: the ground

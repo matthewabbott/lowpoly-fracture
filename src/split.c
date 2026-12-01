@@ -156,7 +156,7 @@ static int lpSplitBody( lpWorld* w, int bodyIndex )
 												 w->bodies.data[bodyIndex].gravityScale );
 			body = w->bodies.data + bodyIndex; // array may have moved
 			lpBody* nb = w->bodies.data + newIndex;
-			nb->ball = fate == lp_cellGhost;
+			nb->ball = fate == lp_cellGhost ? lp_ballFlying : lp_ballNone;
 			nb->solveStress = body->solveStress;
 			nb->inertiaRadius = body->inertiaRadius;
 			for ( int k = 0; k < comp->count; ++k )

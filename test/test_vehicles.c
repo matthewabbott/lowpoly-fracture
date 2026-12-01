@@ -270,6 +270,34 @@ static int TestWheelKerb( void )
 	return 0;
 }
 
+// Over a row of stone balls at 15 m/s: the wheels kick them out no faster than the car + 5 m/s (a wheel's reaction on
+// a light ground body is capped), and the car rides on upright with its four wheels
+static int TestWheelOverBalls( void )
+{
+	Sim s = CreateSim( -1 );
+	AddStrip( &s, 12.0f, -40.0f, 120.0f );
+	int first = s.world->bodies.count;
+	for ( int k = 0; k < 13; ++k ) // a row of 13 across the road, 4 m ahead
+	{
+		lpVec3 at = { 0.2f * (float)k - 1.2f, 0.04f, 4.0f };
+		lpMakeBall( s.world, AddBox( &s, at, (lpVec3){ 0.04f, 0.04f, 0.04f }, lp_stone, false ) );
+	}
+	Car car = AddCar( &s, lpVec3_zero, lpQuat_identity, 0.75f, 0.4f, 1, (lpVec3){ 0.0f, 0.0f, 15.0f } );
+	Drive( &s, car.vehicle, 0.3f, 0.0f, 0.0f, false );
+	float fastest = 0.0f;
+	for ( int t = 0; t < 90 * 13; ++t ) // 90 steps, each followed by every ball's speed
+	{
+		Run( &s, t % 13 == 0 ? 1 : 0 );
+		lpPhysBody ball = s.world->bodies.data[first + t % 13].id;
+		fastest = fmaxf( fastest, lpLength( lpPhys_GetLinearVelocity( s.world->phys, ball ) ) );
+	}
+	lpVehicleState vs = lpWorld_GetVehicleState( s.world, car.vehicle );
+	printf( "  fastest ball %.1f m/s, car %.1f m/s, %d wheels on\n", fastest, vs.speed, vs.attached );
+	ENSURE( fastest < vs.speed + 5.0f && Upright( &s, car.body ) > 0.9f && vs.attached == 4 );
+	DestroySim( &s );
+	return 0;
+}
+
 // On a 15 degree slope the handbrake holds it (the rear wheels lock); released, it rolls
 static int TestWheelParkedOnSlope( void )
 {
@@ -727,6 +755,7 @@ int VehicleTest( void )
 	RUN_TEST( TestWheelHighSpeedStable, OUTCOME );
 	RUN_TEST( TestWheelSteerNoFlip, OUTCOME );
 	RUN_TEST( TestWheelKerb, OUTCOME );
+	RUN_TEST( TestWheelOverBalls, OUTCOME );
 	RUN_TEST( TestWheelParkedOnSlope, OUTCOME );
 	RUN_TEST( TestWheelBreaksOnHardLanding, OUTCOME );
 	RUN_TEST( TestWheelFollowsFracture, OUTCOME );

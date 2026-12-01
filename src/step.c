@@ -289,6 +289,7 @@ void lpWorld_Step( lpWorld* w, float timeStep, int subStepCount )
 	lpStepGhosts( w, timeStep );
 	lpShove( w, timeStep );
 	lpCollectHits( w );
+	lpSettleBalls( w ); // after the hits: the step's hit events name the shapes it replaces
 	lpBurnFuses( w, timeStep );
 	lpFreezeOrKill( w );
 	lpEnforceBudgets( w );

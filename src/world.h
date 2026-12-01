@@ -13,9 +13,22 @@
 
 typedef struct lpTaskPool lpTaskPool;
 
+#define LP_BALL_ROLLING 0.2f // a ball's rolling resistance: without it balls never come to rest (the debris lab)
+#define LP_BALL_SETTLE_SPEED 1.0f // m/s: a ball slower than this, touching anything, settles on its own hull
+#define LP_BALL_SETTLE_DEPTH 0.05f // m: it settles only when no corner of its hull would lie deeper in what it touches
+#define LP_MAX_SETTLING_HULLS 256 // past it a ball that would settle rolls on, resisted harder
+#define LP_BALL_ROLLING_HELD 1.0f // that ball's rolling resistance
+
+// A ghost-sized fragment flies as a ball (a sphere, two-way) and, once slow and touching, settles on its own hull
+typedef enum lpBallState
+{
+	lp_ballNone,
+	lp_ballFlying,
+	lp_ballSettling, // on its own hull since it slowed: full debris, never a ball again
+} lpBallState;
+
 // Collision categories (lpPhysFilter). Light shapes also run the pair filter (debris.c, lpPairFilter): a light piece
 // touches a full piece only if the full piece is frozen static rubble.
-#define LP_BALL_ROLLING 0.2f // a ball's rolling resistance: without it balls never come to rest (the debris lab)
 #define LP_CAT_STATIC 0x01ull
 #define LP_CAT_FULL 0x02ull
 #define LP_CAT_LIGHT 0x04ull
@@ -431,7 +444,7 @@ typedef struct lpBody
 	bool alive;
 	bool dirty;
 	bool freezePending;
-	bool ball;		   // a ball: what would be a ghost, two-way full debris on a sphere, in the ghosts' budget (debris.c)
+	uint8_t ball;	   // lpBallState: a ghost-sized fragment flying on a sphere, or settled on its own hull (debris.c)
 	bool frozenOnLink; // rubble frozen against a resting linked body: woken when one it touches moves (lpFreezeOrKill)
 	bool unsettled;	   // structure: still solving, or joints straining toward a break
 	bool solving;	   // structure: a solve is in progress (r, p on the pieces, solveRz here)
@@ -1037,6 +1050,8 @@ void lpFinishLoose( lpWorld* w, int bodyIndex, lpWorldTransform xf );
 // What would be a ghost becomes a ball instead: two-way full debris on spheres (its pieces' shapes made again), counted
 // in the ghosts' budget and ended as particles past it; drawn as its own hulls, turning with the body
 void lpMakeBall( lpWorld* w, int bodyIndex );
+// Slow balls that touch something take their own hulls (count-capped), after the physics step
+void lpSettleBalls( lpWorld* w );
 void lpConvertToGhost( lpWorld* w, int bodyIndex );
 void lpConvertToScrap( lpWorld* w, int bodyIndex );
 void lpConvertToLight( lpWorld* w, int bodyIndex );
