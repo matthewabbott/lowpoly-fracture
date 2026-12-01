@@ -85,6 +85,13 @@ ce006f575147a391 to ec335bb137e33caf (0a2465cf806bfaa2 to 47467eb10623cd60), ove
 (5353019712deef36). Keep, tower and ruins changed at step 2 only (timed in its entry below). The floor fixes (bodies
 filed by class, the freeze backlog) follow as their own entry.
 
+## 2026-12-01 debris step 7: the held blower's cost (no hash changes)
+
+The default blower held over the overpass's rubble field (`420 blow 6 0.8 0 0 -0.08 1 180`), ms a step over ticks 420
+to 599, without / with, best of 3 on spark2 (a8cf1bf): 1 worker 0.123 / 0.168 (worst tick 0.28 / 0.37), 4 workers
+0.130 / 0.180 (worst 0.25 / 0.43). About 20 of the cone's 284 candidates are pushed a step, mostly ghosts and scrap.
+The cuts rung, its script now blowing the axe's chips, steps as at 347e567 (0.03 / 0.04 ms at 1 / 4 workers).
+
 ## 2026-11-30 the fallen deck comes to rest: still bodies freeze, rubble on links (every hash changes)
 
 spark2 ladder, b15f0b4 / 0506978, best of 3, avg ms at 1 / 4 workers: overpass 2.63 / 2.45, 1.96 / 1.57 (physics
