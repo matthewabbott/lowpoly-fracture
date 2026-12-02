@@ -10,6 +10,7 @@
 //   lpf_bench --growth stone:6,3,3 --lineages 200 --generations 10   (a block broken generation after generation: growth.c)
 //   lpf_bench --scene keep --period 4 --workers 1 --check-welds   (every weld by its true distance: check/wcensus.h)
 //   lpf_bench --battery   (the integer core's helper battery: check/battery.h)
+//   lpf_bench --iscene    (the integer core's scenes at 1 worker, their hashes: the determinism legs' iscene row)
 //
 // Also checks determinism: the final state hash must be the same for every worker count. Exit codes: 2 when worker
 // counts (or a replayed job) differ, 4 when --check-hash fails, 6 when the fracture checks or the weld census differ
@@ -18,6 +19,7 @@
 
 #include "battery.h"
 #include "icrows.h"
+#include "ictwin.h"
 #include "debris.h"
 #include "dump.h"
 #include "fractures.h"
@@ -33,6 +35,54 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+// An integer-core scene at 1 worker, its hash: stack10 (ten 0.5 m cubes, 120 ticks: asleep by 41) or pile200 (as
+// test_iccd.c's CcdPile, seed 1: 200 boxes dropped into a pit, 300 ticks)
+static uint64_t IScene( bool pile )
+{
+	static const double walls[4][4] = { { 0.25, 2.5, 2.25, 0 }, { 0.25, 2.5, -2.25, 0 }, { 2.5, 0.25, 0, 2.25 },
+										 { 2.5, 0.25, 0, -2.25 } };
+	lpIwDef d = lpIw_DefaultDef();
+	lpIcTwin* t = lpIcTwin_Create( false, &d );
+	lpIwBodyDef b = pile ? lpIcBox( 6, 0.5, 6, 0, -0.5, 0, 0 ) : lpIcBox( 10, 0.5, 10, 0, -0.5, 0, 0 );
+	lpIcTwin_Add( t, &b );
+	for ( int k = 0; pile && k < 4; ++k )
+	{
+		b = lpIcBox( walls[k][0], 1.25, walls[k][1], walls[k][2], 1.25, walls[k][3], 0 );
+		lpIcTwin_Add( t, &b );
+	}
+	lpRandom r;
+	lpRandom_Seed( &r, 1, 1 );
+	for ( int k = 0; k < ( pile ? 200 : 10 ); ++k )
+	{
+		b = lpIcBox( 0.25, 0.25, 0.25, 0, 0.25 + 0.5 * k, 0, 1000 );
+		for ( int i = 0; pile && i < 3; ++i )
+		{
+			b.half[i] = 0.1 + 0.1 * lpRandom_Float( &r );
+		}
+		b.p[0] = pile ? -1.4 + 0.7 * ( k % 25 % 5 ) : b.p[0];
+		b.p[1] = pile ? 3.0 + 0.7 * ( k / 25 ) : b.p[1];
+		b.p[2] = pile ? -1.4 + 0.7 * ( k % 25 / 5 ) : b.p[2];
+		double l = 0.0;
+		for ( int i = 0; pile && i < 4; ++i )
+		{
+			b.q[i] = lpRandom_Float( &r ) - 0.5;
+			l += b.q[i] * b.q[i];
+		}
+		for ( int i = 0; pile && i < 4; ++i )
+		{
+			b.q[i] /= sqrt( l );
+		}
+		lpIcTwin_Add( t, &b );
+	}
+	for ( int k = 0; k < ( pile ? 300 : 120 ); ++k )
+	{
+		lpIcTwin_Step( t );
+	}
+	uint64_t hash = lpIw_Hash( lpIcTwin_World( t ) );
+	lpIcTwin_Destroy( t );
+	return hash;
+}
 
 static int CompareFloat( const void* a, const void* b )
 {
@@ -457,6 +507,12 @@ int main( int argc, char** argv )
 		}
 		printf( "battery rows %016llx saturations %u\n", (unsigned long long)rowsHash, rowsSaturations );
 		return b.inexact == 0 ? 0 : 5;
+	}
+	if ( argc == 2 && strcmp( argv[1], "--iscene" ) == 0 )
+	{
+		uint64_t stack = IScene( false );
+		printf( "iscene %016llx %016llx\n", (unsigned long long)stack, (unsigned long long)IScene( true ) );
+		return 0;
 	}
 
 	for ( int i = 1; i < argc; ++i )
