@@ -562,6 +562,34 @@ none of it shown yet:
 - Box3D's narrowphase savings kept, and reads at the seam from a float snapshot written once per moved body.
 Intrinsics come only if the compiler-vectorised rows miss the gate (step 8).
 
+**The vectorised rounding, priced (2a, on a probe, not on the core).** The rounded product (`lpkMul`: 64-bit product,
+half away from zero, saturated and counted) on 16,384 lanes at shift 30, SoA, compiler-vectorised against the core's
+scalar `lpkMul` with the vectoriser off. The outputs are the same over the battery's `lpkMul` inputs at every shift
+0-62, saturation counts included. Then the normal row of `lpkSolveContacts` (verbatim: separation, rigid impulse,
+both bodies' updates) on `check/icrows.h`'s rows (4,096 bodies, 16 colours, 4 passes), scalar and as a loop over four
+manifolds of a colour left to the vectoriser. Best and median of 3, the Spark under the timing lock, potato-pc by
+`remote.py run`:
+
+| ns | Spark, NEON (gcc 13.3 -O3) | potato-pc i5-4670, AVX2 (clang-cl 18 /O2 /arch:AVX2) |
+|---|---|---|
+| rounded product, scalar | 0.568 / 0.569 | 1.121 / 1.125 |
+| rounded product, vectorised | 0.410 / 0.410 (2 lanes of 64 bits) | 1.076 / 1.083 (width 8, emulated 64-bit shifts) |
+| normal row a manifold, scalar | 110.4 / 111.8 | 549.0 / 565.0 |
+| the same, four lanes | not vectorised: 110.4 / 111.3 | not vectorised: 537.6 / 540.2 |
+
+Both compilers vectorise the product loop (gcc: "loop vectorized using 16 byte vectors"; clang: "vectorized loop
+(vectorization width: 8, interleaved count: 2)"), but it gains 1.39 times on NEON and 1.04 times on AVX2, where the
+64-bit arithmetic shift and the saturation compares are emulated. Neither vectorises the row across manifolds as the
+core writes it (gcc: "loop nest containing two or more consecutive inner loops cannot be vectorized"; clang: the
+transformation failed). The rows hash the same both ways and on both machines (6fd03186d7f26ba1, 22 saturations).
+What it does to the estimate: §10's "about 3 times overall" assumed vectorised rows would recover most of Box3D's
+4-wide advantage. On x64 the rounded products, a row's main cost, gain almost nothing from the vectoriser. So the
+gate's 1.5 times vectorised is not reachable by compiler vectorisation of the current row form. The measured 4.9 and
+5.0 times on the hubs (scalar, serial, §11) stand, and the 2.5 times scalar gate rests on the scalar work (fewer
+passes, the manifold copies at 5.9%, step 8's layouts). The row in SoA form, intrinsics, and products narrowed to 32
+bits where a format allows are step 8's, not priced. Sources and outputs: the graveyard's
+`research/2026-12-01-m12-vector-rounding/`.
+
 **Gates, accounted alike** (Box3D's tyre solve and servo driving counted with its physics): town, the overpass and siege
 at 1 and 4 workers, the integer backend within 2.5 times Box3D scalar and 1.5 vectorised (potato-pc's AVX2, the Spark's
 NEON). Breadth is held at that gate, not a looser one: 2a's slice is timed against Box3D on the same scenes, and over
@@ -650,6 +678,9 @@ the deck 9.8 s on the core against 2.0 on Box3D (4.9 times; 16.3 against 3.3 ms 
 bound. The core's profile on the deck, self time: `lpkPrepareContacts` 21.8%, `lpkSolveContacts` 18.5%,
 `lpkPushContacts` 15.2%, `lpkWarmStart` 6.7%, `memcpy` 5.9% (each row kernel copies its manifold in and out, the
 subset's form: no pointers), then `lpkMulSym` 5.6%, `FindPairs` 3.8%; the narrowphase 2.1%. Not the 2a timing item.
+At 2a's close (aae8d0e: two restitution passes, Box3D's fast-pair margins, the compaction) against 8d96456,
+interleaved 3 + 3 at load below 2.5: the deck 9.92 s against 9.85 on the mean (+0.7%), the slab 7.62 against 7.57
+(+0.7%); best to best +2.1% and +1.9%, within the +5% the lead set.
 
 ### 12. Scope moves and cuts (R11, the accepted cuts)
 
