@@ -210,10 +210,13 @@ islands never couple through one (§6).
 **Continuous collision (R1).** Box3D sweeps a body against statics when it moves more than its safety factor times its
 smallest extent in a step (`enableContinuous`, types.c:29, solver.c:778-794). The core keeps that and adds what the
 moon panel asked for:
-- *Grown margins.* A pair's speculative margin is Box3D's 2 cm plus its relative approach over the tick
-  (|v_rel| / hz, from the AABBs' growth), so the rows exist before contact and the speculative bias `vn >= -s / h`
-  stops the approach within the substeps. Every body takes at most 8 grown rows a tick (nearest first, ties by pair
-  key); past that the rest are dropped, counted and shown in the stats.
+- *Grown margins.* A fast pair's speculative margin is Box3D's 2 cm plus its relative approach over the tick
+  (|v_rel| / hz and each body's turn at its farthest point, from the AABBs' growth), so the rows exist before contact
+  and the speculative bias `vn >= -s / h` stops the approach within the substeps. A pair is fast by Box3D's own test:
+  that approach is more than half the smaller inner radius of its two bodies (a static's counted infinite). A slower
+  pair keeps the 2 cm, as Box3D's does: grown on every pair, the margin caught flat landings a tick early on uneven
+  points and doubled their spin (the range gauge, §5). Every body takes at most 8 grown rows a tick (nearest first,
+  ties by pair key); past that the rest are dropped, counted and shown in the stats.
 - *Time of impact* for a fast body (Box3D's test) against statics and, where its class pair's sweep ratio R_s is set,
   bodies at least R_s times heavier with which it has a row (R_s is its own column: R_c = 0, never deferred, does not
   mean swept against everything): an integer sweep (a ray against the hull's planes grown by the radius for spheres,

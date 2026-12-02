@@ -385,7 +385,8 @@ static int CompareKeys( const void* a, const void* b )
 }
 
 // The margin of a pair: the speculative distance, grown by its approach over the tick (§4: |vB - vA| and each body's
-// turn at its farthest point, over the tick)
+// turn at its farthest point, over the tick) when that is more than half the smaller inner radius of the two (Box3D's
+// isFast, a static's counted infinite); a slower pair keeps the speculative distance, as Box3D's does
 static int32_t Margin( lpIWorld* w, int a, int b )
 {
 	int32_t m = LP_IW_SPECULATIVE;
@@ -399,7 +400,10 @@ static int32_t Margin( lpIWorld* w, int a, int b )
 		int64_t speed = lpkLen3( lpkSubSat3( vb, va ) );
 		speed += awakeA ? (int64_t)lpkLen3( sa->w ) * w->extent[a] >> LPK_S_W : 0;
 		speed += awakeB ? (int64_t)lpkLen3( sb->w ) * w->extent[b] >> LPK_S_W : 0;
+		int32_t ia = w->flags[a] & LP_IW_DYNAMIC ? w->inner[a] : LPK_MAX32;
+		int32_t ib = w->flags[b] & LP_IW_DYNAMIC ? w->inner[b] : LPK_MAX32;
 		int64_t grown = m + speed / w->def.hz;
+		grown = speed / w->def.hz > ( ia < ib ? ia : ib ) / 2 ? grown : m;
 		m = (int32_t)( grown > LPK_MAX32 / 2 ? LPK_MAX32 / 2 : grown );
 	}
 	return m;
