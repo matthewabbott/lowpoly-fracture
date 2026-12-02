@@ -25,7 +25,9 @@
   recycling cache, flags, which bodies are static) with its shapes' and bodies' user data, so the state hash (milestone 10)
   covers it.
   Reading the same through `b3Body_GetContactData` per body costs 0.5 to 2 ms at the bench peaks.
-  `b3World_VisitContactStateRange` and `b3World_GetContactSlotCount` split the walk among threads.
+  `b3World_VisitContactStateRange` and `b3World_GetContactSlotCount` split the walk among threads. Its `satType`
+  (milestone 12): a hull pair's SAT cache feature (face A, face B, an edge pair), read by the integer core's range
+  gauge (test/test_iworld.c) to tell its reference choice; never restored, never hashed.
 - `body.c`, `b3Body_GetSleepTime` (new): the body's sleep timer, for the state hash. `b3Body_SetSleepTime` (new) sets
   it, for the two-world lab's repair (src/lab.c).
 - `joint.c`, `b3Joint_GetImpulses` (new): the impulses a joint's next solve starts from (point, limit, motor and

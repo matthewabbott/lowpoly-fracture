@@ -52,10 +52,11 @@ static int ClassOf( const lpWorld* w, int piece )
 	return b->kind == lp_kindRubble ? cls_rubble : ( b->tier == lp_tierLight ? cls_light : cls_full );
 }
 
-static void CountContact( int pieceA, int pieceB, bool staticA, bool staticB, int points, void* context )
+static void CountContact( int pieceA, int pieceB, bool staticA, bool staticB, int points, int feature, void* context )
 {
 	(void)staticA;
 	(void)staticB;
+	(void)feature;
 	lpDebrisLog* log = context;
 	int a = ClassOf( log->world, pieceA ), b = ClassOf( log->world, pieceB );
 	log->pairs[a < b ? a : b][a < b ? b : a] += 1;
@@ -280,9 +281,9 @@ static bool Overlap( lpAABB a, lpAABB b )
 		   b.lowerBound.y <= a.upperBound.y && a.lowerBound.z <= b.upperBound.z && b.lowerBound.z <= a.upperBound.z;
 }
 
-static void CollectPair( int pieceA, int pieceB, bool staticA, bool staticB, int points, void* context )
+static void CollectPair( int pieceA, int pieceB, bool staticA, bool staticB, int points, int feature, void* context )
 {
-	(void)staticA, (void)staticB, (void)points;
+	(void)staticA, (void)staticB, (void)points, (void)feature;
 	lpPredictLog* log = context;
 	const lpWorld* w = log->world;
 	int a = pieceA >= 0 && pieceA < w->pieces.count ? w->pieces.data[pieceA].body : -1;

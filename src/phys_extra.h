@@ -22,8 +22,10 @@ typedef struct lpPhysProfile
 lpPhysProfile lpPhys_GetProfile( const lpPhys* p );
 
 // Every touching contact, once, in no particular order (counts, never acted on): its pieces (-1 for a shape that is
-// none), whether each side's body is static, and its manifold points
-typedef void lpPhysContactVisitFcn( int pieceA, int pieceB, bool staticA, bool staticB, int points, void* context );
+// none), whether each side's body is static, its manifold points, and a hull pair's reference feature (Box3D's SAT
+// cache: 2 face A, 3 face B, 4 an edge pair; else 0)
+typedef void lpPhysContactVisitFcn( int pieceA, int pieceB, bool staticA, bool staticB, int points, int feature,
+									void* context );
 void lpPhys_VisitContacts( const lpPhys* p, lpPhysContactVisitFcn* fcn, void* context );
 
 // Box3D's contact caches, both on by default: recycling (a contact moved less than its recycle distance keeps last

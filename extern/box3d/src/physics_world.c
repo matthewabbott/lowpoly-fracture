@@ -1794,7 +1794,9 @@ void b3World_VisitContactStateRange( b3WorldId worldId, bool awakeOnly, int begi
 		const b3Body* bodyB = b3Array_Get( world->bodies, shapeB->bodyId );
 		b3ContactState state = { contact->manifolds,		 contact->manifoldCount,		contact->cachedRotationA,
 								  contact->cachedRotationB, contact->cachedRelativePose, contact->flags,
-								  bodyA->setIndex == b3_staticSet, bodyB->setIndex == b3_staticSet, i };
+								  bodyA->setIndex == b3_staticSet, bodyB->setIndex == b3_staticSet, i, 0 };
+		bool hulls = shapeA->type == b3_hullShape && shapeB->type == b3_hullShape;
+		state.satType = hulls ? contact->convexContact.cache.satCache.type : 0;
 		fcn( shapeA->userData, shapeB->userData, bodyA->userData, bodyB->userData, &state, context );
 	}
 }

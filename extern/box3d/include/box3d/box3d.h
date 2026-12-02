@@ -74,6 +74,7 @@ typedef struct b3ContactState
 	uint32_t flags;
 	bool staticA, staticB; // its bodies are static
 	int slot;			   // its slot (b3World_VisitContactStateRange)
+	int satType;		   // a hull pair's SAT cache feature (b3SeparatingFeature), else 0: read only, never restored
 } b3ContactState;
 
 typedef void b3ContactStateFcn( void* shapeUserDataA, void* shapeUserDataB, void* bodyUserDataA, void* bodyUserDataB,

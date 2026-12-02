@@ -266,7 +266,8 @@ static void lpVisitContactState( void* shapeA, void* shapeB, void* bodyA, void* 
 	{
 		points += s->manifolds[m].pointCount;
 	}
-	v->fcn( (int)(intptr_t)shapeA - 1, (int)(intptr_t)shapeB - 1, s->staticA, s->staticB, points, v->context );
+	v->fcn( (int)(intptr_t)shapeA - 1, (int)(intptr_t)shapeB - 1, s->staticA, s->staticB, points, s->satType,
+			v->context );
 }
 
 void lpPhys_VisitContacts( const lpPhys* p, lpPhysContactVisitFcn* fcn, void* context )
