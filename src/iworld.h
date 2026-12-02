@@ -109,7 +109,7 @@ typedef struct lpIwStats
 lpIwStats lpIw_GetStats( const lpIWorld* w );
 
 // Lab only, measurement only (lab/gpu/icore/families.c): when set, called before and after each kernel dispatch with
-// the dispatch (iworld.c's lpIwRun, or the sweep's args); it reads and may never write simulation state. NULL here
+// the dispatch (iworld.c's lpIwRun, or the sweep's args); it reads and may never write simulation state. NULL here.
 typedef void ( *lpIwLabHook )( const lpIWorld* w, const void* run, const lpkCollideArgs* sweep, bool after );
 extern lpIwLabHook lpIw_labHook;
 

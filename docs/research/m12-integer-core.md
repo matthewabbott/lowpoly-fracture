@@ -735,6 +735,28 @@ in a test (887eead). Every CI leg runs the battery and the integer rungs at 1 an
 `bench/hashes.json`, scalar and vectorised builds both; the Kepler card compares each new kernel family once (step 1's
 row, then 2a, 2b, 2c, 3).
 
+**The families on the GPUs** (lab/gpu/icore/families.c, d01845e and 0f25f4b; `lpIw_labHook`, iworld.h, 5c706e9, NULL
+outside the lab): each of the 13 SPIR-V entries runs on every Vulkan GPU over a copy of a real dispatch's buffers.
+That is the 12 families, with the split push as `lpkSplitMass` in prepare. Every writable buffer and the saturation
+count must equal the C twin's byte for byte, on every dispatch of the chosen ticks:
+- the rock pile (seed 1): ticks 43, 159, 44 and 197, which are first contact, peak, the first TOI and settled;
+- the deck on rubble: ticks 0 and 239, with split rows, deferral and 56 hub gathers and copies.
+A wild pass reruns up to 4 dispatches a family with value fields drawn inside their contracts (PCG32, fixed seed):
+- int32s within +-(2^30 - 1), lpkMas' operands (test/icore/prove.c:47);
+- the integrations and the store over the whole int32: one product (lpnum.h:116), or two with unit tangents
+  (contact.c:816), at a time;
+- positions moved by up to 2^23 m, below ProvePosDelta's 2^29 m (prove.c:169);
+- gathered shares within 2^47 - 1, lpkShare's clamp (contact.c:218);
+- the sweep's q1 as lpkQuatNormalize of four draws (prove.c:155).
+Every family with a saturating op saturates there and compares equal. Copy hubs has none: a plain copy
+(contact.c:916).
+
+The result: bit-equal on the 780 Ti, the GB10 and llvmpipe. The digests of the compared dispatches are the same on
+all three:
+- rock pile: real c584e9cf3b3237ba, wild 304f56e438e68b9d;
+- deck: real ae3c8fc74e763415, wild c58d6b87318a973d.
+`icore_families` reruns the comparison; give it a step's new kernels as they come.
+
 ### 8. Verification
 
 - **Compilers** (§1): conversion warnings as errors and the C++ check build, on every leg; slangc with spirv-val and
@@ -1371,12 +1393,22 @@ Gates, and what sends the design back:
   close list; a fail is a stop, with no tuning.
 - *A grown margin decides a chaotic tumble:* the rock T at tilt -0.5 rests on its stem on the core and on its side
   on Box3D, 19 of 19 each; with the grown margin off, alone, the core matches 19 of 19 (graveyard 053291e).
-- *Kernel families on the 780 Ti:* only the contact push has a GPU runner (lab/gpu/icore/rows.c). At 1e88db3 it is
-  bit-equal to the twin on potato-pc's 780 Ti (tame rows fb6d6da14d341afa, 0 saturations, 98.0 ms a substep; wild
-  8116dcbdc50e6d7a, 6,298,983 saturations, 100.6 ms), as on the Spark's GB10 (3.3 ms) and llvmpipe. The other
-  families since step 1 (2a's bodies, integration, prepare, warm start, solve, restitution and store; 2b's gathers,
-  hub copies and split push; 2c's collide and sweep) build to SPIR-V and pass the audit, but no GPU has run them:
-  §7 asked for each new family's comparison at 2a, 2b and 2c and it was missed; it is owed before step 3's GO.
+- *Kernel families on the 780 Ti, paid (d01845e, 0f25f4b; §7):* the families are compared on the GPUs. Every
+  family is bit-equal to the twin on potato-pc's 780 Ti, the Spark's GB10 and llvmpipe, on real dispatches of the
+  rock pile and the deck on rubble and on in-contract wild draws. The digests agree on all three:
+  - rock pile: real c584e9cf3b3237ba, wild 304f56e438e68b9d;
+  - deck: real ae3c8fc74e763415, wild c58d6b87318a973d.
+  The contact push's own runner (lab/gpu/icore/rows.c) stays bit-equal too (tame fb6d6da14d341afa, wild
+  8116dcbdc50e6d7a, at 1e88db3).
+- *The GB10 miscompiles lpkIsqrt64 at x >= 2^62 (driver 68.328; graveyard e76976b):* there the result is
+  floor( sqrt( x + 2^62 ) ). The second step of the loop drops r's bit 62, which the first step sets only when
+  x >= 2^62.
+  - Each op alone is right; the SPIR-V is plain ulong compare, add, subtract and shift. The 780 Ti and llvmpipe agree
+    with the C.
+  - No input below 2^62 differs out of 4.2 million sampled, among them 2^62 - 1.
+  - The one caller (narrow.c:1229) passes c2 = |q1 - q0|^2. q0 is flipped to q1's side, and both come from
+    lpkQuatNormalize, with |q|^2 within 2^60 +- 2^34 (prove.c:189). So c2 <= 2^61 + 2^35, out of the range's reach.
+  - Only an out-of-contract (non-unit) q1 shows it: `icore_families --raw-q1`.
 - *A hull pivots on its manifold:* in the rock pile a rock rocking on a pit corner sinks a vertex outside its
   manifold, 7.03 cm on the core and 4.65 cm on Box3D (diagnosis D), inside the 40-seed gate.
 - *No gyroscopic term (to plan row 3):* Box3D always runs one Newton iteration of `I (w2 - w1) + h w2 x I w2 = 0`
