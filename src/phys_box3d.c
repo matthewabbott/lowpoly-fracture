@@ -275,6 +275,12 @@ void lpPhys_VisitContacts( const lpPhys* p, lpPhysContactVisitFcn* fcn, void* co
 	b3World_VisitContactState( p->world, false, lpVisitContactState, &v );
 }
 
+void lpPhys_SetContactCaches( lpPhys* p, bool recycle, bool warmStart )
+{
+	b3World_SetContactRecycleDistance( p->world, recycle ? B3_CONTACT_RECYCLE_DISTANCE : 0.0f );
+	b3World_EnableWarmStarting( p->world, warmStart );
+}
+
 // ---- bodies ----
 
 lpPhysBodyDef lpPhys_DefaultBodyDef( void )

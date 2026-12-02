@@ -5,6 +5,7 @@
 
 #include "core.h"
 #include "phys.h"
+#include "phys_extra.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -28,6 +29,7 @@ lpIcTwin* lpIcTwin_Create( bool box3d, const lpIwDef* def )
 	{
 		lpPhysDef pd = { { 0.0f, (float)-def->gravity, 0.0f }, 1, 1000.0f, NULL, NULL };
 		t->phys = lpPhys_Create( &pd );
+		lpPhys_SetContactCaches( t->phys, def->recycle, def->carry ); // off in both, for the range gauge
 	}
 	else
 	{

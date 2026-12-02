@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Services of the Box3D backend that the engine does not use and that a physics backend need not provide, so they are
-// not in phys.h: the GJK distance, and the bench's step profile and contact visit. Welds come from the exact weld test
-// (xpoly.h); the weld census (check/wcensus.h) measures them against the GJK distance, and a test checks Box3D's own
-// (extern/box3d/PATCHES.md). The profile and the contact visit serve lpf_bench's debris measurements (bench/debris.c).
-// Nothing under src/, scenes/ or app/ may include it (the build's scan of includes, src/CMakeLists.txt). Implemented in
-// phys_box3d.c.
+// not in phys.h: the GJK distance, the bench's step profile and contact visit, and contact recycling's switch. Welds
+// come from the exact weld test (xpoly.h); the weld census (check/wcensus.h) measures them against the GJK distance,
+// and a test checks Box3D's own (extern/box3d/PATCHES.md). The profile and the contact visit serve lpf_bench's debris
+// measurements (bench/debris.c). Nothing under src/, scenes/ or app/ may include it (the build's scan of includes,
+// src/CMakeLists.txt). Implemented in phys_box3d.c.
 
 #pragma once
 
@@ -25,3 +25,9 @@ lpPhysProfile lpPhys_GetProfile( const lpPhys* p );
 // none), whether each side's body is static, and its manifold points
 typedef void lpPhysContactVisitFcn( int pieceA, int pieceB, bool staticA, bool staticB, int points, void* context );
 void lpPhys_VisitContacts( const lpPhys* p, lpPhysContactVisitFcn* fcn, void* context );
+
+// Box3D's contact caches, both on by default: recycling (a contact moved less than its recycle distance keeps last
+// step's manifold) and the warm start. Off for the m12 range gauge's equivalence with the integer core
+// (test/test_iworld.c): its pairs are born on other ticks than Box3D's enlarged boxes make them, so recycling's phase
+// differs (m12-integer-core.md §14), and one row's carried impulses meet another point order (§5)
+void lpPhys_SetContactCaches( lpPhys* p, bool recycle, bool warmStart );
