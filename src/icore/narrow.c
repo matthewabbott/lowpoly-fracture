@@ -1468,3 +1468,55 @@ LPK_KERNEL( lpkCollide, lpkCollideArgs )
 	r.tie = m.tie;
 	LPK_BUF( contacts )[k] = r;
 }
+
+// A seam (2e, §4): a dynamic body's manifolds with two statics that meet flat on one plane, as one face's. The loser
+// l's points move to the winner w's static (its centre from the poses, at its e_r) and its ids are tagged (bit 30);
+// the union is reduced as one face's (lpkReduce, in the world frame on the dynamic body's anchors). dw, dl: 1 when the
+// dynamic body is B in that pair; eD, eW, eL: the dynamic body's, the winner's and the loser's static e_r
+LPK_FN lpkContactOut lpkMergeSeam( lpkContactOut w, lpkContactOut l, uint32_t dw, uint32_t dl, lpkPose sw, lpkPose sl,
+								   int32_t eD, int32_t eW, int32_t eL )
+{
+	lpkV3 shift = lpkV3Make( lpkDeltaAt( sw.p.x, sl.p.x, 8 + eW ), lpkDeltaAt( sw.p.y, sl.p.y, 8 + eW ),
+							 lpkDeltaAt( sw.p.z, sl.p.z, 8 + eW ) ); // the loser's centre from the winner's
+	LPK_ARRAY( lpkPointOut, all, 8 );
+	lpkPoly p = lpkNoPoly();
+	p.count = w.pointCount + l.pointCount;
+	for ( uint32_t k = 0u; k < 8u; ++k )
+	{
+		lpkPointOut o = w.points[k & 3u];
+		if ( k >= w.pointCount && k < p.count )
+		{
+			lpkPointOut x = l.points[( k - w.pointCount ) & 3u];
+			lpkV3 dyn = dl != 0u ? x.anchorB : x.anchorA;
+			lpkV3 moved = lpkAddSat3( lpkRescale3( dl != 0u ? x.anchorA : x.anchorB, eW - eL ), shift );
+			o.anchorA = dw != 0u ? moved : dyn;
+			o.anchorB = dw != 0u ? dyn : moved;
+			o.separation = x.separation;
+			o.id = x.id | ( 1u << 30u );
+		}
+		all[k] = o;
+		p.pos[k] = dw != 0u ? o.anchorB : o.anchorA;
+		p.sep[k] = lpkRescale( o.separation, eD - 2 );
+		p.id[k] = k;
+	}
+	int32_t spec = lpkRescale( LPK_SPECULATIVE, eD - 2 );
+	lpkLocal m = lpkReduce( p, w.normal, LPK_MAX32, lpkMulWide( spec, spec ) );
+	for ( uint32_t k = 0u; k < 4u; ++k )
+	{
+		if ( k < m.count )
+		{
+			w.points[k] = all[m.id[k] & 7u];
+			w.base[k] = w.points[k].separation;
+		}
+	}
+	w.pointCount = m.count;
+	return w;
+}
+
+#if !defined( __SLANG__ )
+lpkContactOut lpkSeam( lpkContactOut w, lpkContactOut l, uint32_t dw, uint32_t dl, lpkPose sw, lpkPose sl, int32_t eD,
+					   int32_t eW, int32_t eL )
+{
+	return lpkMergeSeam( w, l, dw, dl, sw, sl, eD, eW, eL );
+}
+#endif

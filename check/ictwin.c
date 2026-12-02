@@ -238,13 +238,17 @@ lpIwBodyDef lpIcRock( lpIwBodyDef box, lpIcHull* h, int sides )
 			p[3 * k + a] = ( k / 3 >> a & 1 ? 1.0 : -1.0 ) * box.half[a] * ( 1.0 - in );
 		}
 	}
+	for ( int j = 0; j < 24 && sides < 0; ++j ) // the box's own corners
+	{
+		p[j] = ( j / 3 >> j % 3 & 1 ? 1.0 : -1.0 ) * box.half[j % 3];
+	}
 	for ( int k = 0; k < 2 * sides; ++k ) // the prism's
 	{
 		lpCosSin cs = lpComputeCosSin( 2.0f * LP_PI * (float)( k / 2 ) / (float)sides );
 		double v[3] = { box.half[0] * cs.cosine, k & 1 ? box.half[1] : -box.half[1], box.half[0] * cs.sine };
 		memcpy( p + 3 * k, v, sizeof( v ) );
 	}
-	bool made = HullOf( h, p, sides ? 2 * sides : 24, box.density );
+	bool made = HullOf( h, p, sides > 0 ? 2 * sides : sides < 0 ? 8 : 24, box.density );
 	LP_ASSERT( made );
 	h->def.friction = box.friction, h->def.restitution = box.restitution;
 	box.shapes = &h->def, box.shapeCount = made ? 1 : 0;

@@ -253,14 +253,18 @@ islands never couple through one (§6).
    value. Its gate is the 40-seed one (graveyard `research/2026-12-02-m12-2d-rock-pairs`, 0445df2): Mann-Whitney
    against Box3D at p 0.05 and every seed within 1.5 times Box3D's worst of 40. Box3D's own rocks go 8.00 cm into the
    pit, past the 3 cm sinking bar that boxes meet, so rocks are judged against Box3D, not against 3 cm.
-   *Hull seams (2d, unmet: carried to 2e):* a hull crate over hull slabs hops 0.2648 m/s against one slab, over the
+   *Hull seams (2d, unmet; met at 2e by A1):* a hull crate over hull slabs hopped 0.2648 m/s against one slab, over the
    core's own 0.2 (2c's bar; S15's catalogue bar, test_fracture.c:2161, is 0.5 m/s apart, so the contract holds).
    The cause is the shared edge counted twice: its points are in both statics' manifolds (probe N, graveyard
    `research/2026-12-02-m12-2d-probe-n`). How much depends on the crate's numbering, where each face's loop starts
    (relabelling the corners changes nothing): over 14 numberings one slab hops 0.0002-0.1150 m/s and the seam
    0.0654-0.2648 more (`research/2026-12-02-m12-2e-estimate`). 2c's box seam passes in the box's own numbering only,
    a weakness of that test. Fix B (the shared edge's points kept in the lower static's manifold) passed hop and
-   failed aside, 0.0518 against 0.05 (`research/2026-12-02-m12-2d-fix-b`); fix A is 2e's (§13 [d]).
+   failed aside, 0.0518 against 0.05 (`research/2026-12-02-m12-2d-fix-b`). 2e's A1 (§13 [d]): a patch's flat side
+   names the neighbour, and a dynamic collider's manifolds with two statics that meet flat are merged into the earlier
+   static's pair in the world frame, on the dynamic body's anchors, and reduced once more (`lpkMergeSeam`); the later
+   pair keeps no points, and pairs with such a static do not recycle. Over [d]'s 8 numberings and both slab kinds the
+   seam is within along 0.0069 m, aside 0.0076 m, hop 0.1381 m/s of one slab (`research/2026-12-03-m12-2e-a1`).
 6. **Islands** (union-find over rows and joints through non-static bodies), **colouring** (§5), **prepare**.
 7. **Substeps** (n), Box3D's soft step: integrate velocities; per colour, warm start and the biased rows (speculative
    where apart, the soft overlap bias where touching), then the hubs' gathers; the remainder; integrate positions
@@ -661,6 +665,11 @@ its command and bars; rerun at every later step's close and on any change to the
   -0.5 that holds with the grown margin off, the one knob that flips it alone (§14).
 - *the deck and the slab on rocks* (`hubs-hulls`): sag 1.15 mm (bar 2.0) and 2.47 mm (bar 3.39), tilt under 0.0002
   degrees, the impulse within 0.0001%, no saturation, the same hash at 8 workers.
+- *a seam merged (2e):* a body on two statics that meet flat has one row there, the earlier static's, of up to four
+  points from both (§4); the later pair makes no row. Rows over the seam drop from two to one, colouring and hubs are
+  untouched (statics are never written), and a point that moves from one pair to the other starts cold (its id is
+  tagged, so it never takes another point's impulse). Pairs with such a static are collided every tick (no
+  recycling).
 
 **The recount (2b)** counts the graph the core colours, not Box3D's contacts: joints, wheel rows, class eligibility,
 speculative and grown rows; the remainder as one disjoint set at the cutoff (the probe's worst-tick column summed two
@@ -1210,7 +1219,7 @@ Lines: core + tests (callers where marked). Days: agent-days, re-estimated after
 | 2b | Jones-Plassmann, deferral, remainder; the recount; the hub tests again | 900 + 500 | 7 |
 | 2c | SAT cache, cull, recycling, clipping, ghost edges, sweeps, compounds; closed on boxes [a] | 2,000 + 600 | 10 |
 | 2d | hull bodies: hulls from given faces, polyhedron mass; 2c's hull gates on real hulls [c] | 300 + 250 | 6 |
-| 2e | seams on hull pieces: a seam's coplanar statics' manifolds merged, reduced to four [d] | 115 + 10 | 2 |
+| 2e | seams on hull pieces: a seam's coplanar statics' manifolds merged, reduced to four [d] | 115 + 10; 132 + 19 | 2 |
 | 3 | joints (weld, hinge with servo, ball, rope), joint loads, the wheel row, gyroscopic [b] | 1,800 + 500 | 9 |
 | 4 | queries: ray, rounded shape cast, overlap | 700 + 300 | 5 |
 | 5 | the dispatch table; commands, reads after writes, overlay, lag setting, hash, switches [e] | 1,000 + 1,500 | 14 |
@@ -1243,7 +1252,9 @@ along 0.02 m, aside 0.05 m and hop 0.2 m/s; (b) the hull crate passes in 8 numbe
 HullOf's grid corners (0.399994 m), and each face's loop turned by an offset drawn per face by PCG32 seeds 1-6, stream
 0, the built vertices, mass and inertia bit-equal across all 8 (else void); (c) `TestIworldGhostEdges` passes at its
 bars; (d) one-slab runs are bit-identical; (e) only iscene's third value moves; (f) the box and rock piles, the chips
-and the 40-seed gate pass. Any failure is a stop, with no tuning and no third arm.
+and the 40-seed gate pass. Any failure is a stop, with no tuning and no third arm. Met by A1 (core 132, tests 19;
+2e closed): (a)-(f) all pass, iscene's third value 7c9a4ea968a78ccc -> 246e4143285e78db; the rock pile's 40 seeds
+are unchanged line for line, and gauge-hulls, rock-t-rows and hubs-hulls give 2d's results.
 [e] Step 5 also takes three items from 2d, their lines and bars set at its GO from estimates:
 - *compounds past 64 shapes* (`LP_IW_MAX_SHAPES`, iworld.h): the engine makes physics bodies of up to 3,123 pieces on
   the 28 rungs (siege's structure; the overpass 1,920 as structure and 1,921 moving) and up to 2,411 (structure) and
@@ -1284,7 +1295,7 @@ Gates, and what sends the design back:
    - 2d: pile200 with hulls at the sinking bound; the deck and the slab on hull rubble at §5's bars; the overpass
      recount rerun on the core's own contacts, its deferral measured in place of §11's estimate; the rest of [c].
      The recount moved to step 5 [e].
-   - 2e: S15's seam on hull pieces by [d]'s rules. Unmet, it blocks M12's close and the default switch.
+   - 2e: S15's seam on hull pieces by [d]'s rules. Met by A1 ([d]).
 3. The links, vehicles and rigs suites pass on the core through a test-only switch (servo and tyre in the step); the
    pinched ball and the wreck on wheels at §5's bars.
    *Back:* a joint block that saturates on the mech's limbs gets row scaling, then a rethink.
@@ -1346,10 +1357,11 @@ Gates, and what sends the design back:
   the reach is the sum of the bodies' extents, so every shape of a 224-piece static body pairs with every other
   (51,302 pairs at tick 1, 36 face pairs each), and every static is rebuilt when any one changes. Step 8 keeps only
   constant factors.
-- *The hull seam (unmet, 2e):* §4. One slab's hop depends on the crate's numbering (0.0002-0.1150 m/s over 14):
+- *The hull seam (met at 2e):* §4. One slab's hop depends on the crate's numbering (0.0002-0.1150 m/s over 14):
   where a face's loop starts orders the clipped points that Box3D's reduction, with its pecking order, takes from.
-  Box3D's own dependence on loop starts is not measured. Neither M12's close nor the default switch may happen with
-  2e unmet.
+  Box3D depends on it as much: over [d]'s 8 numberings one slab's spread is hop 0.114977 m/s on Box3D, 0.114969 on
+  the core. Box3D catches on the same seam in every numbering (along 5.10-5.13 m, hop 2.06-2.44 m/s against one
+  slab, 8 of 8; `research/2026-12-03-m12-2e-a1`): S15's known defect in Box3D, not the core's reference.
 - *The rock pile's settled rock on rock:* the worst of 40 seeds is 11.44 cm against its bar of 12.1977 (94%), the
   tightest of 2d's margins; a later step that goes past it stops.
 - *Asserting builds run one rock seed:* asan, assert and portable run the rock pile's seed 1 only (said in the test's
@@ -1364,7 +1376,7 @@ Gates, and what sends the design back:
   8116dcbdc50e6d7a, 6,298,983 saturations, 100.6 ms), as on the Spark's GB10 (3.3 ms) and llvmpipe. The other
   families since step 1 (2a's bodies, integration, prepare, warm start, solve, restitution and store; 2b's gathers,
   hub copies and split push; 2c's collide and sweep) build to SPIR-V and pass the audit, but no GPU has run them:
-  §7's comparison of each new family once is owed.
+  §7 asked for each new family's comparison at 2a, 2b and 2c and it was missed; it is owed before step 3's GO.
 - *A hull pivots on its manifold:* in the rock pile a rock rocking on a pit corner sinks a vertex outside its
   manifold, 7.03 cm on the core and 4.65 cm on Box3D (diagnosis D), inside the 40-seed gate.
 - *No gyroscopic term (to plan row 3):* Box3D always runs one Newton iteration of `I (w2 - w1) + h w2 x I w2 = 0`

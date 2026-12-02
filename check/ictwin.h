@@ -35,7 +35,7 @@ lpIcTwin* lpIcTwin_GroundOn( bool box3d, double half, double gravity, lpTaskPool
 
 // A box made a rock for a compound's child (def, its arrays here: used where it lies): a hull of its corners cut
 // unevenly (24 points), or (sides > 0) a prism of that many sides about y (radius half[0], half height half[1]), made
-// as the engine makes a piece's; its material and pose kept
+// as the engine makes a piece's (sides < 0: the box's own corners); its material and pose kept
 typedef struct lpIcHull
 {
 	lpIwShapeDef def;

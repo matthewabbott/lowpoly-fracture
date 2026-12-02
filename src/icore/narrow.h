@@ -144,6 +144,8 @@ LPK_ARGS_END( lpkCollideArgs )
 #if !defined( __SLANG__ )
 uint32_t lpkCollide( const lpkCollideArgs* args, uint32_t begin, uint32_t end );
 uint32_t lpkSweep( const lpkCollideArgs* args, uint32_t begin, uint32_t end );
+lpkContactOut lpkSeam( lpkContactOut w, lpkContactOut l, uint32_t dw, uint32_t dl, lpkPose sw, lpkPose sl, int32_t eD,
+					   int32_t eW, int32_t eL ); // lpkMergeSeam (narrow.c), for the host
 #endif
 
 #endif

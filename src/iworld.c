@@ -842,6 +842,22 @@ static void Bound( lpIWorld* w, int c )
 	}
 }
 
+// A static collider's seam neighbours (2e, §4: Patch's flat sides), from the one after `after`: the next, else -1
+static int SeamNext( const lpIWorld* w, uint32_t s, int after )
+{
+	const lpkShape* sh = w->shapes + s;
+	int next = -1;
+	for ( uint32_t at = sh->patchStart; at < sh->patchStart + sh->patchCount; at += ( w->patches[at].edge & 255u ) + 1u )
+	{
+		for ( uint32_t k = 1u; k <= ( w->patches[at].edge & 255u ); ++k )
+		{
+			int j = (int)w->patches[at + k].edge - 1;
+			next = j > after && ( next < 0 || j < next ) ? j : next;
+		}
+	}
+	return next;
+}
+
 static int CompareKeys( const void* a, const void* b )
 {
 	uint64_t x = *(const uint64_t*)a, y = *(const uint64_t*)b;
@@ -957,12 +973,71 @@ static void FindPairs( lpIWorld* w )
 		if ( last < w->lastCount && w->lastKeys[last] == w->pairKeys[k] )
 		{
 			p->prev = (uint32_t)last + 1u;
-			p->recycle = w->def.recycle && !fast ? 1u : 0u;
+			p->recycle = w->def.recycle && !fast && SeamNext( w, p->bodyA, -1 ) < 0 && SeamNext( w, p->bodyB, -1 ) < 0;
 		}
 	}
 	free( e );
 	free( order );
 	free( minx );
+}
+
+typedef struct lpIwMerge
+{
+	int loser, winner, pair; // the static colliders, the loser's pair
+} lpIwMerge;
+
+static int CompareMerge( const void* a, const void* b ) // the latest loser first, then by pair
+{
+	const lpIwMerge *x = (const lpIwMerge*)a, *y = (const lpIwMerge*)b;
+	return x->loser != y->loser ? ( x->loser < y->loser ? 1 : -1 ) : ( x->pair > y->pair ) - ( x->pair < y->pair );
+}
+
+// 2e (§4): a dynamic collider's manifolds with statics that meet flat on one plane (a seam) are one, the earliest
+// static's (colliders in body order): each merged into its earliest neighbour touched on the same normal (within
+// 2^-16), the latest first, so a row of statics ends in its first
+static void Seams( lpIWorld* w )
+{
+	lpIwMerge* m = (lpIwMerge*)malloc( (size_t)( w->pairCount + 1 ) * sizeof( lpIwMerge ) );
+	int n = 0;
+	for ( int k = 0; k < w->pairCount; ++k )
+	{
+		uint32_t a = w->pairs[k].bodyA, b = w->pairs[k].bodyB, dB = w->flags[w->owner[b]] & LP_IW_DYNAMIC ? 1u : 0u;
+		uint32_t s = dB ? a : b, d = dB ? b : a;
+		for ( int j = SeamNext( w, s, -1 ); j >= 0 && j < (int)s && w->contacts[k].pointCount > 0u; )
+		{
+			uint64_t key = (uint64_t)( d < (uint32_t)j ? d : (uint32_t)j ) << 32 | ( d < (uint32_t)j ? (uint32_t)j : d );
+			const uint64_t* at = (const uint64_t*)bsearch( &key, w->pairKeys, (size_t)w->pairCount, sizeof( uint64_t ),
+														  CompareKeys );
+			const lpkContactOut *c = w->contacts + k, *o = at ? w->contacts + ( at - w->pairKeys ) : NULL;
+			int64_t dot = 0;
+			for ( int i = 0; o && i < 3; ++i )
+			{
+				dot += (int64_t)( &c->normal.x )[i] * ( &o->normal.x )[i];
+			}
+			bool same = ( dB == ( ( (uint32_t)j < d ) ? 1u : 0u ) ) == ( dot > 0 ); // either orientation, same way out
+			if ( o && o->pointCount > 0u && ( dot < 0 ? -dot : dot ) >= ( (int64_t)1 << 60 ) - ( (int64_t)1 << 44 ) && same )
+			{
+				m[n++] = ( lpIwMerge ){ (int)s, j, k };
+				break;
+			}
+			j = SeamNext( w, s, j );
+		}
+	}
+	qsort( m, (size_t)n, sizeof( lpIwMerge ), CompareMerge );
+	for ( int i = 0; i < n; ++i )
+	{
+		uint32_t a = w->pairs[m[i].pair].bodyA, d = (int)a == m[i].loser ? w->pairs[m[i].pair].bodyB : a;
+		uint32_t j = (uint32_t)m[i].winner;
+		uint64_t key = (uint64_t)( d < j ? d : j ) << 32 | ( d < j ? j : d );
+		int win = (int)( (const uint64_t*)bsearch( &key, w->pairKeys, (size_t)w->pairCount, sizeof( uint64_t ),
+												   CompareKeys ) - w->pairKeys );
+		lpkContactOut* l = w->contacts + m[i].pair;
+		w->contacts[win] = lpkSeam( w->contacts[win], *l, d > j ? 1u : 0u, d > (uint32_t)m[i].loser ? 1u : 0u,
+									w->cposes[j], w->cposes[m[i].loser], w->shapes[d].eR, w->shapes[j].eR,
+									w->shapes[m[i].loser].eR );
+		l->pointCount = 0u;
+	}
+	free( m );
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1731,7 +1806,7 @@ static void Patch( lpIWorld* w, int i, int fi, int j, int fj )
 		lpkHullFace* side = h + 1 + k;
 		side->normal = lpkV3Make( Q32( ol[0], LPK_S_Q ), Q32( ol[1], LPK_S_Q ), Q32( ol[2], LPK_S_Q ) );
 		side->offset = Q32( Dot( ol, pl ) + ( flat ? slop : -slop ), LPK_S_R - s->eR );
-		side->edge = 0u;
+		side->edge = flat ? (uint32_t)j + 1u : 0u; // a seam's: its neighbour (Seams)
 	}
 	w->patchCount += n + 1;
 	w->ghostPatches += 1;
@@ -1806,6 +1881,7 @@ void lpIw_Step( lpIWorld* w )
 						  w->hullEdges, NULL,					  w->patches };
 	lpIwRun run = { NULL, NULL, &ca, (uint32_t)w->pairCount, { 0 } };
 	RunChunks( w, &run );
+	Seams( w );
 	MakeRows( w );
 	Colour( w );
 

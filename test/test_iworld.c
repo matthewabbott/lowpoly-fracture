@@ -603,6 +603,7 @@ static void Turn( bool turned, double sign, const double* v, double* out ) // 30
 	out[0] = c * x + s * z, out[1] = v[1], out[2] = c * z - s * x;
 }
 
+static bool ghostHull; // the crate a hull of its corners (2e: a seam's manifolds merged)
 static GhostSlide GhostSlideRun( int layout, bool ghosts, bool turned, double speed, const double* q, double lead )
 {
 	lpIwDef d = lpIw_DefaultDef();
@@ -630,6 +631,8 @@ static GhostSlide GhostSlideRun( int layout, bool ghosts, bool turned, double sp
 	Turn( turned, 1.0, v, c.v );
 	c.q[0] = qt[3] * q[0] + qt[1] * q[2], c.q[1] = qt[3] * q[1] + qt[1] * q[3];
 	c.q[2] = qt[3] * q[2] - qt[1] * q[0], c.q[3] = qt[3] * q[3] - qt[1] * q[1];
+	lpIcHull hull;
+	c = ghostHull ? lpIcRock( c, &hull, -1 ) : c;
 	int b = lpIw_AddBody( w, &c );
 	GhostSlide r = { 0 };
 	for ( int tick = 0; tick < 300; ++tick )
@@ -661,7 +664,7 @@ static int TestIworldGhostEdges( void )
 								 { 8, 0.02617694830787, 0.99965732497556, 0.17364817766693, 0.98480775301221 } };
 	double along = 0.0, aside = 0.0, hop = 0.0, turnedAlong = 0.0, turnedAside = 0.0, turnedHop = 0.0;
 	int caught = 0, patches = 0, turnedPatches = 0, compoundPatches = 0;
-	double compound[3] = { 0.0, 0.0, 0.0 };
+	double compound[3] = { 0.0, 0.0, 0.0 }, hull[3] = { 0.0, 0.0, 0.0 };
 	for ( int i = 0; i < 8; ++i )
 	{
 		const double* k = kinds[i];
@@ -673,6 +676,12 @@ static int TestIworldGhostEdges( void )
 			GhostSlide one = GhostSlideRun( 1, true, false, k[0], q, lead );
 			GhostSlide two = GhostSlideRun( 0, true, false, k[0], q, lead );
 			GhostSlide off = GhostSlideRun( 0, false, false, k[0], q, lead );
+			ghostHull = true; // the hull crate (HullOf's numbering), a quarter turned
+			GhostSlide hOne = GhostSlideRun( 1, true, turned, k[0], q, lead );
+			GhostSlide hTwo = GhostSlideRun( 0, true, turned, k[0], q, lead );
+			ghostHull = false;
+			hull[0] = fmax( hull[0], fabs( hTwo.along - hOne.along ) ), hull[2] = fmax( hull[2], fabs( hTwo.hop - hOne.hop ) );
+			hull[1] = fmax( hull[1], fabs( hTwo.aside - hOne.aside ) );
 			GhostSlide one3 = GhostSlideRun( 3, true, r % 4 == 1, k[0], q, lead ); // the compound, a quarter turned
 			GhostSlide ref3 = r % 4 == 1 ? GhostSlideRun( 1, true, true, k[0], q, lead ) : one;
 			compound[0] = fmax( compound[0], fabs( one3.along - ref3.along ) ), compoundPatches = one3.patches;
@@ -701,10 +710,13 @@ static int TestIworldGhostEdges( void )
 	printf( "  the seam in one compound (its two children), 192 slides: along %.4f m, aside %.4f m, hop %.4f m/s (%d "
 			"patches)\n",
 			compound[0], compound[1], compound[2], compoundPatches );
+	printf( "  the hull crate, 192 slides (48 turned): along %.4f m, aside %.4f m, hop %.4f m/s\n", hull[0], hull[1],
+			hull[2] );
 	printf( "  the step: the crate's front at z %+.4f m, its centre at y %.4f (%d patches)\n", step.along - 0.7 + 0.6,
 			step.y, step.patches );
 	ENSURE( patches == 2 && turnedPatches == 2 && step.patches == 2 && caught > 0 && compoundPatches == 2 );
 	ENSURE( compound[0] < 0.02 && compound[1] < 0.05 && compound[2] < 0.2 );
+	ENSURE( hull[0] < 0.02 && hull[1] < 0.05 && hull[2] < 0.2 );
 	ENSURE( along < 0.02 && aside < 0.05 && hop < 0.2 && turnedAlong < 0.02 && turnedAside < 0.05 && turnedHop < 0.2 );
 	ENSURE( step.along - 0.7 + 0.6 < 0.005 && step.along - 0.7 + 0.6 > -0.05 && fabs( step.y - 0.2 ) < 0.01 );
 	return 0;
