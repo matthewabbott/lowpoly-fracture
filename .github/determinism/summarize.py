@@ -8,7 +8,8 @@ probe/*.bin (libm results), probe.txt, info.txt and test.txt. The reference leg 
 
 Exits 1, after writing the summary, when the verdict fails: a leg that must match the reference (every leg but the
 control and the informational ones) differs on a row or lacks one, or a leg's worker counts disagree, or the control
-matches a row (contraction no longer shows in the hashes)."""
+matches a row (contraction no longer shows in the hashes), or a leg's integer battery line differs from the reference's
+(the control included: integer code)."""
 import os
 import sys
 from array import array
@@ -23,6 +24,7 @@ CONTROL = "linux-arm64-gcc-contract"  # FMA contraction on: must differ from the
 INFORMATIONAL = {"box64-default"}  # box64's default dynarec flags differed on one transient line (determinism-rules.md)
 RUNGS = bench.SCENES
 PROBES = ["cbrtf", "sqrtf", "sinf", "cosf", "atan2f"]
+BATTERY = ("battery", "1")  # ladder.sh's `battery 1 <helpers> <rows>`: the integer core's helpers and contact rows
 
 
 def read_lines(path):
@@ -77,6 +79,10 @@ def verdict(ref_leg, ref_hashes, leg_hashes):
     for leg, hashes in leg_hashes.items():
         if leg in INFORMATIONAL:
             continue
+        battery, ref_battery = hashes.get(BATTERY), ref_hashes.get(BATTERY)  # integer code: the control too
+        if battery is None or ref_battery is None or battery[:2] != ref_battery[:2]:
+            problems.append(f"{leg}: battery {' '.join(battery[:2]) if battery else 'missing'}, the reference's "
+                            f"{' '.join(ref_battery[:2]) if ref_battery else 'missing'}")
         split = sum(1 for k in rows if k in hashes and hashes[k][2] != "exit=0")
         if split:
             problems.append(f"{leg}: its worker counts disagree on {split} rows (lpf_bench exit 2)")
@@ -125,6 +131,10 @@ def main():
         n = sum(1 for k, v in leg_hashes[leg].items() if ref_hashes.get(k) and v[:2] == ref_hashes[k][:2])
         same.append(f"{leg} {n}/{len(ref_hashes)}")
     out.append("\nMatching the reference: " + ", ".join(same) + "\n")
+    out.append("The integer core's battery (`battery 1 <helpers> <rows>`) must equal the reference's on every leg, the "
+               "control included; informational legs' are shown: " + ", ".join(
+                   f"{leg} {'=' if leg_hashes[leg].get(BATTERY, ())[:2] == ref_hashes.get(BATTERY, ())[:2] else 'DIFF'}"
+                   for leg in legs[1:]) + "\n")
     problems = verdict(ref_leg, ref_hashes, leg_hashes)
     rule = (f"every leg but `{CONTROL}` (the control, which must differ on every row) and "
             + ", ".join(f"`{leg}`" for leg in sorted(INFORMATIONAL)) + " (informational) {} the reference on all "
