@@ -954,7 +954,8 @@ static void Colour( lpIWorld* w )
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Spheres swept against statics (§4, R1): conservative advancement from the step's start to its end, stopped one
-// linear slop short of the surface; the body moved back to its time of impact, its velocity kept (Box3D's)
+// linear slop short of the surface; the body moved back to its time of impact, its velocity less the gravity of the
+// tick's part it lost (Box3D's time loss, solver.c:568-575: gravity only)
 // ---------------------------------------------------------------------------------------------------------------------
 
 // The gap between a sphere's centre c (in the static's frame, P units at e_p) and a static shape, less the radius
@@ -1035,6 +1036,9 @@ static void Sweep( lpIWorld* w, int i )
 	{
 		w->stats.sweepHits += 1;
 		st->dp = lpkMulSV( (int32_t)best, st->dp, 30 );
+		lpkV3 h = w->params.gravityDelta; // g over a substep: n of them a tick, Q9.22
+		lpkV3 g = lpkV3Make( h.x * w->def.substeps, h.y * w->def.substeps, h.z * w->def.substeps );
+		st->v = lpkSubSat3( st->v, lpkMulSV( ( 1 << 30 ) - (int32_t)best, g, 30 ) );
 	}
 }
 

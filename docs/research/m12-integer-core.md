@@ -225,7 +225,10 @@ moon panel asked for:
   mean swept against everything): an integer sweep (a ray against the hull's planes grown by the radius for spheres,
   exact; for hulls from 2c, conservative advancement on the SAT's separation: the largest gap along an axis it
   measures, rounded toward the bodies, against a bound on the approach in every direction, the iterations capped by
-  Box3D's count, §8), the body moved back to the time of impact, as Box3D does.
+  Box3D's count, §8), the body moved back to the time of impact, as Box3D does, and its velocity less the gravity of
+  the part of the tick it lost (Box3D's time loss, solver.c:568-575, gravity only; 2c): the body lived t of the tick,
+  so it keeps t of the tick's gravity. Without it a body stopped by a time of impact is handed the whole tick's fall
+  speed for a fraction of its fall, energy Box3D does not add (§14's energy item).
 - *A ball's swept promotion* (the moon's): a ball with a grown row against an awake hull is in that hull's solve.
 
 Because sweeps only reach bodies a row already joins, an island holds everything a body can touch in the tick.
@@ -1071,7 +1074,8 @@ Gates, and what sends the design back:
 - *Energy from carried impulses (open):* a block born under a falling slab gains kinetic energy beyond gravity's work
   on every configuration that stands a stack, Box3D's included (3,294-13,005 J on the core, 5,043-24,965 on Box3D,
   §4); the bar that no step adds energy is not met, and the gate is Box3D's own rise. A fix would be a third
-  mechanism in the warm start, not funded now.
+  mechanism in the warm start, not funded now. Box3D's time loss on a time of impact (§4) is kept on both sweeps
+  (2c): it adds no energy of its own.
 - *Launches faster than Box3D's:* the block born under the slab leaves at 1.10, 1.29 and 2.22 m/s against Box3D's
   0.28, 0.44 and 1.15 (§4's three speeds), inside the bar (the approach plus 1 m/s); the chip and ramp scenes report
   their launches against Box3D's.
