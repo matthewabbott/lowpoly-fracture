@@ -1586,6 +1586,11 @@ static uint64_t Fnv( uint64_t h, const void* data, size_t size )
 	return h;
 }
 
+uint64_t lpIw_HashGhosts( const lpIWorld* w )
+{
+	return Fnv( 0xCBF29CE484222325ull, w->patches, (size_t)w->patchCount * sizeof( lpkHullFace ) );
+}
+
 uint64_t lpIw_Hash( const lpIWorld* w )
 {
 	uint64_t h = 0xCBF29CE484222325ull;

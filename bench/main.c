@@ -36,25 +36,39 @@
 #include <stdlib.h>
 #include <string.h>
 
-// An integer-core scene at 1 worker, its hash: stack10 (ten 0.5 m cubes, 120 ticks: asleep by 41) or pile200 (as
-// test_iccd.c's CcdPile, seed 1: 200 boxes dropped into a pit, 300 ticks)
-static uint64_t IScene( bool pile )
+// An integer-core scene at 1 worker, its hash: 0 stack10 (ten 0.5 m cubes, 120 ticks: asleep by 41), 1 pile200 (as
+// test_iccd.c's CcdPile, seed 1: 200 boxes dropped into a pit, 300 ticks), 2 S15's seam (two static slabs end to end,
+// their ghost patches built in doubles and hashed too, five crates slid across: flat, pitched 3 and yawed 20 degrees,
+// both; 3 and 8 m/s; 240 ticks)
+static uint64_t IScene( int scene )
 {
 	lpIwDef d = lpIw_DefaultDef();
 	lpIcTwin* t = lpIcTwin_Create( false, &d );
-	if ( pile )
+	const double q[5][4] = { { 0, 0, 0, 1 }, { 0.02617694831, 0, 0, 0.99965732498 }, { 0, 0.1736481777, 0, 0.984807753 },
+							 { 0, 0, 0, 1 }, { 0.02577926164, 0.17358867277, -0.00454557937, 0.98447028399 } };
+	for ( int k = 0; scene == 2 && k < 7; ++k )
+	{
+		int j = k < 2 ? 0 : k - 2;
+		lpIwBodyDef b = k < 2 ? lpIcBox( 30, 0.5, 30, 0, -0.5, 60.0 * k - 30.0, 0 )
+							  : lpIcBox( 0.4, 0.3, 0.6, 3.0 * j - 6.0, q[j][0] != 0.0 ? 0.318 : 0.302, -0.4 * j - 0.9, 600 );
+		memcpy( b.q, q[j], sizeof( q[j] ) );
+		b.v[2] = k < 2 ? 0.0 : ( j < 2 ? 3.0 : 8.0 );
+		lpIcTwin_Add( t, &b );
+	}
+	if ( scene == 1 )
 	{
 		lpIcPile200( t, 1, NULL );
 	}
-	else
+	else if ( scene == 0 )
 	{
 		lpIcStack10( t );
 	}
-	for ( int k = 0; k < ( pile ? 300 : 120 ); ++k )
+	for ( int k = 0; k < ( scene == 1 ? 300 : ( scene == 2 ? 240 : 120 ) ); ++k )
 	{
 		lpIcTwin_Step( t );
 	}
 	uint64_t hash = lpIw_Hash( lpIcTwin_World( t ) );
+	hash = scene == 2 ? lpMix64( hash ^ lpIw_HashGhosts( lpIcTwin_World( t ) ) ) : hash;
 	lpIcTwin_Destroy( t );
 	return hash;
 }
@@ -485,8 +499,9 @@ int main( int argc, char** argv )
 	}
 	if ( argc == 2 && strcmp( argv[1], "--iscene" ) == 0 )
 	{
-		uint64_t stack = IScene( false );
-		printf( "iscene %016llx %016llx\n", (unsigned long long)stack, (unsigned long long)IScene( true ) );
+		uint64_t stack = IScene( 0 ), pile = IScene( 1 );
+		printf( "iscene %016llx %016llx %016llx\n", (unsigned long long)stack, (unsigned long long)pile,
+				(unsigned long long)IScene( 2 ) );
 		return 0;
 	}
 

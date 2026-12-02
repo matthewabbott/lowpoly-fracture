@@ -91,3 +91,4 @@ lpIwStats lpIw_GetStats( const lpIWorld* w );
 
 // The state's hash: every body's pose, velocities and sleep state, every manifold's points and impulses by pair key
 uint64_t lpIw_Hash( const lpIWorld* w );
+uint64_t lpIw_HashGhosts( const lpIWorld* w ); // the ghost patches' words (built in doubles: the legs compare them)

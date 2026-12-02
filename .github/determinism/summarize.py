@@ -25,7 +25,7 @@ INFORMATIONAL = {"box64-default"}  # box64's default dynarec flags differed on o
 RUNGS = bench.SCENES
 PROBES = ["cbrtf", "sqrtf", "sinf", "cosf", "atan2f"]
 BATTERY = ("battery", "1")  # ladder.sh's `battery 1 <helpers> <rows>`: the integer core's helpers and contact rows
-ISCENE = ("iscene", "1")  # ladder.sh's `iscene 1 <stack10> <pile200>`: the integer core's scenes at 1 worker
+ISCENE = ("iscene", "1")  # ladder.sh's `iscene 1 <stack10> <pile200> <seam>`: the integer core's scenes, 1 worker
 
 
 def read_lines(path):
@@ -40,9 +40,16 @@ def read_hashes(leg_dir):
     table = {}
     for line in read_lines(os.path.join(leg_dir, "default", "hashes.txt")) or []:
         parts = line.split()
-        if len(parts) >= 5 and parts[1] != "-":
-            table[(parts[0], parts[1])] = (parts[2], parts[3], parts[4])
+        if len(parts) >= 5 and parts[1] != "-":  # hashes, exit=, secs=: (first, second, exit, any further hashes)
+            values = [p for p in parts[2:] if not p.startswith(("exit=", "secs="))]
+            code = next((p for p in parts if p.startswith("exit=")), parts[4])
+            table[(parts[0], parts[1])] = (values[0], values[1], code, *values[2:])
     return table
+
+
+def ints(v):
+    """A row's hashes without its exit code"""
+    return v[:2] + v[3:]
 
 
 def first_diff(ref_dir, leg_dir, rung, workers):
@@ -82,9 +89,9 @@ def verdict(ref_leg, ref_hashes, leg_hashes):
             continue
         for key in (BATTERY, ISCENE):  # integer code: the control too
             got, ref = hashes.get(key), ref_hashes.get(key)
-            if got is None or ref is None or got[:2] != ref[:2]:
-                problems.append(f"{leg}: {key[0]} {' '.join(got[:2]) if got else 'missing'}, the reference's "
-                                f"{' '.join(ref[:2]) if ref else 'missing'}")
+            if got is None or ref is None or ints(got) != ints(ref):
+                problems.append(f"{leg}: {key[0]} {' '.join(ints(got)) if got else 'missing'}, the reference's "
+                                f"{' '.join(ints(ref)) if ref else 'missing'}")
         split = sum(1 for k in rows if k in hashes and hashes[k][2] != "exit=0")
         if split:
             problems.append(f"{leg}: its worker counts disagree on {split} rows (lpf_bench exit 2)")
@@ -130,14 +137,14 @@ def main():
             out.append("| " + " | ".join(row) + " |")
     same = []
     for leg in legs[1:]:
-        n = sum(1 for k, v in leg_hashes[leg].items() if ref_hashes.get(k) and v[:2] == ref_hashes[k][:2])
+        n = sum(1 for k, v in leg_hashes[leg].items() if ref_hashes.get(k) and ints(v) == ints(ref_hashes[k]))
         same.append(f"{leg} {n}/{len(ref_hashes)}")
     out.append("\nMatching the reference: " + ", ".join(same) + "\n")
     for key, what in ((BATTERY, "battery (`battery 1 <helpers> <rows>`)"),
-                      (ISCENE, "scenes at 1 worker (`iscene 1 <stack10> <pile200>`)")):
+                      (ISCENE, "scenes at 1 worker (`iscene 1 <stack10> <pile200> <seam>`)")):
         out.append(f"The integer core's {what} must equal the reference's on every leg, the control included; "
                    "informational legs' are shown: " + ", ".join(
-                       f"{leg} {'=' if leg_hashes[leg].get(key, ())[:2] == ref_hashes.get(key, ())[:2] else 'DIFF'}"
+                       f"{leg} {'=' if ints(leg_hashes[leg].get(key, ())) == ints(ref_hashes.get(key, ())) else 'DIFF'}"
                        for leg in legs[1:]) + "\n")
     problems = verdict(ref_leg, ref_hashes, leg_hashes)
     rule = (f"every leg but `{CONTROL}` (the control, which must differ on every row) and "

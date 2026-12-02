@@ -216,8 +216,11 @@ islands never couple through one (§6).
    up at 2.27 m/s), Box3D's 115 of 264 in the engine's test. Turned 30 degrees about y (48 slides): 3.2 mm, 20.0 mm,
    0.087 m/s. Against one slab moved by 0.37 m the same slides are identical (translation is exact), so what is
    left is the seam's: the crate on two manifolds rather than one (in the run probed, yawed at 8 m/s, the only two
-   points refused are on the covered face; the rest of the difference is the friction of two pairs). A step (the far slab 10 cm higher, its face
-   covered below the near slab's top) stops the crate at its wall.
+   points refused are on the covered face; the rest of the difference is the friction of two pairs). A step (the
+   far slab 10 cm higher, its face covered below the near slab's top) stops the crate at its wall. The legs compare
+   the patches (built in doubles) through iscene's third value: the seam's two slabs and five of S15's crates (flat,
+   pitched, yawed, both, at 3 and 8 m/s) after 240 ticks, the state's hash mixed with `lpIw_HashGhosts`.
+   pile200's pit has 8 patches (its walls on its floor), out of the crates' reach: its hash did not move.
 6. **Islands** (union-find over rows and joints through non-static bodies), **colouring** (§5), **prepare**.
 7. **Substeps** (n), Box3D's soft step: integrate velocities; per colour, warm start and the biased rows (speculative
    where apart, the soft overlap bias where touching), then the hubs' gathers; the remainder; integrate positions
@@ -1127,7 +1130,7 @@ Lines: core + tests (callers where marked). Days: agent-days, re-estimated after
 | N | the seam's neutral half on Box3D: keys, cast skip lists, the class table (beside 1-2) | 600 | 5 |
 | 2a | spheres and boxes on static ground; serial solve, push, CCD, sleep, hash; experiments | 2,600 + 1,200 | 14 |
 | 2b | Jones-Plassmann, deferral, remainder; the recount; the hub tests again | 900 + 500 | 7 |
-| 2c | hulls to 128 edges: SAT cache, cull, recycling, clipping, ghost edges, sweeps; compounds | 1,800 + 600 | 10 |
+| 2c | hulls to 128 edges: SAT cache, cull, recycling, clipping, ghost edges, sweeps; compounds | 2,000 + 600 (1,800 to step 3; the lead's ruling: ghost edges 40% past their estimate) | 10 |
 | 3 | joints (weld, hinge with servo, ball, rope), joint loads, the wheel row | 1,800 + 500 | 9 |
 | 4 | queries: ray, rounded shape cast, overlap | 700 + 300 | 5 |
 | 5 | the dispatch table; commands, reads after writes, overlay, lag setting, hash, switches | 1,000 + 1,500 | 14 |
@@ -1219,6 +1222,9 @@ Gates, and what sends the design back:
   over 16 phases, is 12.6 / 25.0, 7.7 / 30.9 and 60.6 / 703.7 rad/s at 10, 30 and 68 m/s, against Box3D's 18.0, 12.3
   and 47.1 in every phase; unchanged by the sweep, since the grown row stops and turns the chip before it runs (a risk,
   not a 2c gate: 0 of 16 through and the hit reported are R1's).
+- *Ghost patches at scale (step 8):* `Ghosts` (iworld.c) pairs every static hull with every other near it, faces
+  by faces, and rebuilds all of them whenever any static changes; compounds multiply its inputs. 2c step 4 measures
+  it on the overpass (static shapes, patches, a rebuild's ms at one worker) for step 8.
 - *Manifold copies:* each row kernel copies its manifold in and out (the subset has no pointers), 5.9% of the deck's
   time (§11); step 8 prices it.
 - *Hull size:* a physics hull may have 128 edges (phys.h:180), the toy's at most 24; the edge query is quadratic.
