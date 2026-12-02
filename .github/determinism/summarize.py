@@ -9,7 +9,7 @@ probe/*.bin (libm results), probe.txt, info.txt and test.txt. The reference leg 
 Exits 1, after writing the summary, when the verdict fails: a leg that must match the reference (every leg but the
 control and the informational ones) differs on a row or lacks one, or a leg's worker counts disagree, or the control
 matches a row (contraction no longer shows in the hashes), or a leg's integer battery or iscene line differs from the
-reference's (the control included: integer code)."""
+reference's, lacks a hash (`-`) or exited other than 0 (the control and the reference included: integer code)."""
 import os
 import sys
 from array import array
@@ -92,6 +92,8 @@ def verdict(ref_leg, ref_hashes, leg_hashes):
             if got is None or ref is None or ints(got) != ints(ref):
                 problems.append(f"{leg}: {key[0]} {' '.join(ints(got)) if got else 'missing'}, the reference's "
                                 f"{' '.join(ints(ref)) if ref else 'missing'}")
+            elif "-" in ints(got) or got[2] != "exit=0":  # a bench that failed on every leg matches everywhere
+                problems.append(f"{leg}: {key[0]} {' '.join(ints(got))} {got[2]}: a hash missing or the bench failed")
         split = sum(1 for k in rows if k in hashes and hashes[k][2] != "exit=0")
         if split:
             problems.append(f"{leg}: its worker counts disagree on {split} rows (lpf_bench exit 2)")
