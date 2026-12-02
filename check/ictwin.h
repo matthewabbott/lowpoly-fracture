@@ -29,5 +29,12 @@ lpIwBodyDef lpIcBox( double hx, double hy, double hz, double x, double y, double
 lpIwBodyDef lpIcBall( double r, double x, double y, double z, double density );
 lpIcTwin* lpIcTwin_Ground( bool box3d, double half, double gravity );
 
+// The toy's scenes (lab/gpu/toy/scene.c), for the tests and the bench: stack10, a 10 m ground and ten 0.5 m cubes
+// (bodies 0-10); pile200, a pit (a ground 12 m wide and four walls 2.5 m high, bodies 0-4) and 200 boxes of 0.2 to
+// 0.4 m sides, turned at random by the seed, in 8 layers of 5 x 5 from 3 m up. pile200 writes the 205 bodies' defs to
+// defs when given
+void lpIcStack10( lpIcTwin* t );
+void lpIcPile200( lpIcTwin* t, uint64_t seed, lpIwBodyDef* defs );
+
 // Kinetic energy of the dynamic bodies, J (translation and rotation, inertia from the body's own mass and shape)
 double lpIcTwin_Energy( const lpIcTwin* t );

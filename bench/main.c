@@ -40,40 +40,15 @@
 // test_iccd.c's CcdPile, seed 1: 200 boxes dropped into a pit, 300 ticks)
 static uint64_t IScene( bool pile )
 {
-	static const double walls[4][4] = { { 0.25, 2.5, 2.25, 0 }, { 0.25, 2.5, -2.25, 0 }, { 2.5, 0.25, 0, 2.25 },
-										 { 2.5, 0.25, 0, -2.25 } };
 	lpIwDef d = lpIw_DefaultDef();
 	lpIcTwin* t = lpIcTwin_Create( false, &d );
-	lpIwBodyDef b = pile ? lpIcBox( 6, 0.5, 6, 0, -0.5, 0, 0 ) : lpIcBox( 10, 0.5, 10, 0, -0.5, 0, 0 );
-	lpIcTwin_Add( t, &b );
-	for ( int k = 0; pile && k < 4; ++k )
+	if ( pile )
 	{
-		b = lpIcBox( walls[k][0], 1.25, walls[k][1], walls[k][2], 1.25, walls[k][3], 0 );
-		lpIcTwin_Add( t, &b );
+		lpIcPile200( t, 1, NULL );
 	}
-	lpRandom r;
-	lpRandom_Seed( &r, 1, 1 );
-	for ( int k = 0; k < ( pile ? 200 : 10 ); ++k )
+	else
 	{
-		b = lpIcBox( 0.25, 0.25, 0.25, 0, 0.25 + 0.5 * k, 0, 1000 );
-		for ( int i = 0; pile && i < 3; ++i )
-		{
-			b.half[i] = 0.1 + 0.1 * lpRandom_Float( &r );
-		}
-		b.p[0] = pile ? -1.4 + 0.7 * ( k % 25 % 5 ) : b.p[0];
-		b.p[1] = pile ? 3.0 + 0.7 * ( k / 25 ) : b.p[1];
-		b.p[2] = pile ? -1.4 + 0.7 * ( k % 25 / 5 ) : b.p[2];
-		double l = 0.0;
-		for ( int i = 0; pile && i < 4; ++i )
-		{
-			b.q[i] = lpRandom_Float( &r ) - 0.5;
-			l += b.q[i] * b.q[i];
-		}
-		for ( int i = 0; pile && i < 4; ++i )
-		{
-			b.q[i] /= sqrt( l );
-		}
-		lpIcTwin_Add( t, &b );
+		lpIcStack10( t );
 	}
 	for ( int k = 0; k < ( pile ? 300 : 120 ); ++k )
 	{

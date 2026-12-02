@@ -182,39 +182,13 @@ static uint64_t CcdPile( bool box3d, int seed, double deepest[4], lpTaskPool* po
 		N = STATICS + 200
 	};
 	static double half[N][3], pos[N][3], rot[N][3][3];
-	lpIwBodyDef pit[STATICS] = { lpIcBox( 6, 0.5, 6, 0, -0.5, 0, 0 ), lpIcBox( 0.25, 1.25, 2.5, 2.25, 1.25, 0, 0 ),
-								 lpIcBox( 0.25, 1.25, 2.5, -2.25, 1.25, 0, 0 ), lpIcBox( 2.5, 1.25, 0.25, 0, 1.25, 2.25, 0 ),
-								 lpIcBox( 2.5, 1.25, 0.25, 0, 1.25, -2.25, 0 ) };
-	lpRandom r;
-	lpRandom_Seed( &r, (uint64_t)seed, 1 );
+	static lpIwBodyDef defs[N];
+	lpIcPile200( t, (uint64_t)seed, defs );
 	for ( int k = 0; k < N; ++k )
 	{
-		lpIwBodyDef b = k < STATICS ? pit[k] : lpIcBox( 0, 0, 0, 0, 0, 0, 1000 );
-		if ( k >= STATICS )
-		{
-			int layer = ( k - STATICS ) / 25, cell = ( k - STATICS ) % 25;
-			for ( int i = 0; i < 3; ++i )
-			{
-				b.half[i] = 0.1 + 0.1 * lpRandom_Float( &r );
-			}
-			b.p[0] = -1.4 + 0.7 * ( cell % 5 );
-			b.p[1] = 3.0 + 0.7 * layer;
-			b.p[2] = -1.4 + 0.7 * ( cell / 5 );
-			double l = 0.0;
-			for ( int i = 0; i < 4; ++i )
-			{
-				b.q[i] = lpRandom_Float( &r ) - 0.5;
-				l += b.q[i] * b.q[i];
-			}
-			for ( int i = 0; i < 4; ++i )
-			{
-				b.q[i] /= sqrt( l );
-			}
-		}
-		memcpy( half[k], b.half, sizeof( half[k] ) );
-		memcpy( pos[k], b.p, sizeof( pos[k] ) );
-		CcdMatrix( b.q, rot[k] );
-		lpIcTwin_Add( t, &b );
+		memcpy( half[k], defs[k].half, sizeof( half[k] ) );
+		memcpy( pos[k], defs[k].p, sizeof( pos[k] ) );
+		CcdMatrix( defs[k].q, rot[k] );
 	}
 	memset( deepest, 0, 4 * sizeof( double ) );
 	for ( int tick = 0; tick < 300; ++tick )

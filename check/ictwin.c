@@ -86,6 +86,56 @@ lpIcTwin* lpIcTwin_Ground( bool box3d, double half, double gravity )
 	return t;
 }
 
+void lpIcStack10( lpIcTwin* t )
+{
+	lpIwBodyDef b = lpIcBox( 10, 0.5, 10, 0, -0.5, 0, 0 );
+	lpIcTwin_Add( t, &b );
+	for ( int i = 0; i < 10; ++i )
+	{
+		b = lpIcBox( 0.25, 0.25, 0.25, 0, 0.25 + 0.5 * i, 0, 1000 );
+		lpIcTwin_Add( t, &b );
+	}
+}
+
+void lpIcPile200( lpIcTwin* t, uint64_t seed, lpIwBodyDef* defs )
+{
+	lpIwBodyDef pit[5] = { lpIcBox( 6, 0.5, 6, 0, -0.5, 0, 0 ), lpIcBox( 0.25, 1.25, 2.5, 2.25, 1.25, 0, 0 ),
+						   lpIcBox( 0.25, 1.25, 2.5, -2.25, 1.25, 0, 0 ), lpIcBox( 2.5, 1.25, 0.25, 0, 1.25, 2.25, 0 ),
+						   lpIcBox( 2.5, 1.25, 0.25, 0, 1.25, -2.25, 0 ) };
+	lpRandom r;
+	lpRandom_Seed( &r, seed, 1 );
+	for ( int k = 0; k < 205; ++k )
+	{
+		lpIwBodyDef b = k < 5 ? pit[k] : lpIcBox( 0, 0, 0, 0, 0, 0, 1000 );
+		if ( k >= 5 )
+		{
+			int layer = ( k - 5 ) / 25, cell = ( k - 5 ) % 25;
+			for ( int i = 0; i < 3; ++i )
+			{
+				b.half[i] = 0.1 + 0.1 * lpRandom_Float( &r );
+			}
+			b.p[0] = -1.4 + 0.7 * ( cell % 5 );
+			b.p[1] = 3.0 + 0.7 * layer;
+			b.p[2] = -1.4 + 0.7 * ( cell / 5 );
+			double l = 0.0;
+			for ( int i = 0; i < 4; ++i )
+			{
+				b.q[i] = lpRandom_Float( &r ) - 0.5;
+				l += b.q[i] * b.q[i];
+			}
+			for ( int i = 0; i < 4; ++i )
+			{
+				b.q[i] /= sqrt( l );
+			}
+		}
+		if ( defs )
+		{
+			defs[k] = b;
+		}
+		lpIcTwin_Add( t, &b );
+	}
+}
+
 static lpVec3 V( const double v[3] )
 {
 	return ( lpVec3 ){ (float)v[0], (float)v[1], (float)v[2] };

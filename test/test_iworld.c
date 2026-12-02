@@ -294,9 +294,14 @@ static const double scDown[3] = { -0.9063077870366499, -0.42261826174069944, 0.0
 
 static void SceneBuild( lpIcTwin* t, int scene, const lpIwBodyDef* drop )
 {
+	if ( scene == SC_STACK )
+	{
+		lpIcStack10( t );
+		return;
+	}
 	lpIwBodyDef b = lpIcBox( 10, 0.5, 10, 0, -0.5, 0, 0 );
 	lpIcTwin_Add( t, &b );
-	for ( int i = 0; i < ( scene == SC_STACK ? 10 : scene == SC_RAMP ? 3 : 1 ); ++i )
+	for ( int i = 0; i < ( scene == SC_RAMP ? 3 : 1 ); ++i )
 	{
 		b = scene == SC_DROP ? *drop : lpIcBox( 0.25, 0.25, 0.25, 0, 0.25 + 0.5 * i, 0, 1000 );
 		if ( scene == SC_RAMP ) // the ramp (body 1), then boxes 0.501 m above its face, 2.5 m up it, at z -0.8 and 0.8
