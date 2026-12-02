@@ -4,7 +4,7 @@
 // --bounds-check): no undefined behaviour on any input that meets the helper's contract (__CPROVER_assume), and the
 // property stated beside it. The battery (check/battery.c) runs the same helpers on every leg; these hold for every
 // input. Never compiled into the engine or the tests.
-#include "icore/contact.h"
+#include "icore/contact.c" // its static helpers too (lpkFloorSum, lpkSumWide)
 
 LPK_THREAD_LOCAL uint32_t lpk_saturations;
 
@@ -280,6 +280,46 @@ void ProveUnit3( void )
 	lpkV3 u = lpkUnit3( a );
 	ASSERT( u.x + u.y + u.z == g * ( 1 << 30 ), "an axis is its own unit" );
 	ASSERT( lpkLen3( a ) == g * x, "and its length" );
+}
+
+// lpkFloorTerm, a share's term (§5): no undefined behaviour for any sum and shift, and the term within +-( 2^47 - 1 )
+void ProveFloorTerm( void )
+{
+	int64_t r = lpkFloorTerm( (int64_t)nondet_uint64(), nondet_int32() );
+	ASSERT( r >= -( ( (int64_t)1 << 47 ) - 1 ) && r <= ( (int64_t)1 << 47 ) - 1, "a term within 2^47 - 1" );
+}
+
+// lpkFloorSum, the whole term: no undefined behaviour for any b, d, f and |a| + |c| + |e| < 2^32 (a mass mantissa
+// alone, or a row of the world inverse inertia, §8), at any shift; the term within +-( 2^47 - 1 ). Slow: three products
+// of free values summed
+void ProveFloorSum( void ) // slow
+{
+	int32_t a = AnyValue(), b = AnyValue(), c = AnyValue(), d = AnyValue(), e = AnyValue(), f = AnyValue();
+	int32_t sh = nondet_int32();
+	ASSUME( (int64_t)lpkAbs( a ) + lpkAbs( c ) + lpkAbs( e ) < ( (int64_t)1 << 32 ) );
+	int64_t r = lpkFloorSum( a, b, c, d, e, f, sh );
+	ASSERT( r >= -( ( (int64_t)1 << 47 ) - 1 ) && r <= ( (int64_t)1 << 47 ) - 1, "a term within 2^47 - 1" );
+}
+
+// A hub's gather (lpkGatherHubs: at most LPK_GATHER_MAX terms, its loop's bound and iworld.c's cap a colour), by
+// induction: k terms of at most 2^47 - 1 sum within k ( 2^47 - 1 ), so the wrapping sum never wraps and 4,096 stay below
+// 2^59; and the sum's rounding has no undefined behaviour
+void ProveGatherSum( void )
+{
+	int64_t most = ( (int64_t)1 << 47 ) - 1, k = (int64_t)nondet_uint32();
+	ASSUME( k < LPK_GATHER_MAX );
+	lpkWide3 s, t;
+	s.x = (int64_t)nondet_uint64();
+	s.y = s.x;
+	s.z = s.x;
+	t.x = (int64_t)nondet_uint64();
+	t.y = t.x;
+	t.z = t.x;
+	ASSUME( s.x >= -k * most && s.x <= k * most && t.x >= -most && t.x <= most );
+	lpkWide3 r = lpkSumWide( s, t );
+	ASSERT( r.x >= -( k + 1 ) * most && r.x <= ( k + 1 ) * most, "k + 1 terms within ( k + 1 ) ( 2^47 - 1 )" );
+	ASSERT( ( k + 1 ) * most < (int64_t)1 << 59, "below 2^59" );
+	(void)lpkRoundWide( r.x );
 }
 
 // lpkUnit3 on any vector: no undefined behaviour, slow (Kissat: seconds; MiniSat did not finish in 25 minutes)

@@ -215,9 +215,9 @@ LPK_FN lpkRowImpulse lpkImpulseOf( lpkLever l, lpkImpulses base )
 	return r;
 }
 
-// floor( ( a b + c d + e f ) 2^-sh ), the shift clamped to [0, 62] and counted when it is not (the gather's bound: each
-// product below 2^61, so the sum below 2^63)
-LPK_FN int64_t lpkFloorSum( int32_t a, int32_t b, int32_t c, int32_t d, int32_t e, int32_t f, int32_t sh )
+// floor( x 2^-sh ), the shift clamped to [0, 62] and the result to +-( 2^47 - 1 ), each counted when it acts (§2: a
+// share's term; LPK_GATHER_MAX of them stay below 2^59; e_M and e_P are independent, so nothing else bounds it)
+LPK_FN int64_t lpkFloorTerm( int64_t x, int32_t sh )
 {
 	int32_t s = sh;
 	if ( sh < 0 || sh > 62 )
@@ -225,7 +225,21 @@ LPK_FN int64_t lpkFloorSum( int32_t a, int32_t b, int32_t c, int32_t d, int32_t 
 		LPK_SATURATED();
 		s = sh < 0 ? 0 : 62;
 	}
-	return lpkAsr64( lpkMulWide( a, b ) + lpkMulWide( c, d ) + lpkMulWide( e, f ), s );
+	int64_t most = ( (int64_t)1 << 47 ) - 1;
+	int64_t r = lpkAsr64( x, s );
+	if ( r > most || r < -most )
+	{
+		LPK_SATURATED();
+		r = r > most ? most : -most;
+	}
+	return r;
+}
+
+// A share's term, lpkFloorTerm( a b + c d + e f, sh ). The sum stays in int64 for |a| + |c| + |e| < 2^32 (§8: a mass
+// mantissa below 2^31 alone, a row of the world inverse inertia's three entries, each below 2^30 + 2^8)
+LPK_FN int64_t lpkFloorSum( int32_t a, int32_t b, int32_t c, int32_t d, int32_t e, int32_t f, int32_t sh )
+{
+	return lpkFloorTerm( lpkMulWide( a, b ) + lpkMulWide( c, d ) + lpkMulWide( e, f ), sh );
 }
 
 // A copied body's share of an impulse: its velocity change with the true inverse mass and inertia, at LPK_GATHER_BITS

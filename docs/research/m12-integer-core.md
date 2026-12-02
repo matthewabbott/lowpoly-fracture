@@ -84,7 +84,7 @@ feeds state (m11-gpu-lab.md, "Rounding bias"), floored for alignments; every nar
 | inverse mass, inertia | int32 mantissa x 2^e per body | 0.0069 kg to 1.265e6 kg seen |
 | mantissa shift | clamped to [1, 62], counted | the toy's proof (num.slang:500-509); m7's 63 is not used |
 | impulse | int32 at e_P = e_n + 10 per manifold, accumulators saturated | m7 §2 |
-| hub gather (§5) | int64 at the hub's velocity scale x 2^16 | 2^47 a row, at most 4,096 rows: 2^59 |
+| hub gather (§5) | int64 at the hub's velocity scale x 2^16 | a row's term clamped to ±(2^47 - 1), counted (a body's e_M and a row's e_P are independent, so the formats do not bound it); at most 4,096 rows: below 2^59 |
 | time step | h = 2^32 / ( hz n ) as Q0.32, `inv_h` = hz n | from the step's arguments, below |
 
 - **Points and anchors.** A body's points are stored relative to its centre of mass. An object spans ±128 m
@@ -516,7 +516,7 @@ row, then 2a, 2b, 2c, 3).
 - **CBMC** on each helper (`lpMul64` and its rounding, `lpSat*`, `lpAddSat`, `lpDivQ31`, `lpRsqrtQ31`, `isqrt64`, the
   integer atan2, quaternion normalisation): no UB on any input and the stated property; and on one contact row and one
   gather under their input contracts as `__CPROVER_assume`. `tools/kernels.py --prove`, on the Spark, not in CI.
-  The 18 proofs (`test/icore/prove.c`, about 10 minutes on six threads) state less than this where CBMC cannot
+  The 20 proofs (`test/icore/prove.c`, about 10 minutes on six threads) state less than this where CBMC cannot
   afford a product compared with another product (the stated property needs one; none finished in 6 to 9 minutes):
   `lpkDivQ31` is shown exact only for divisors that are powers of two, `isqrt64` only below 2^30, and `lpkDiscScale`
   and `lpkQuatNormalize` only free of UB (quatNormalize on components below sqrt(2), a box around its contract).
@@ -560,6 +560,20 @@ row, then 2a, 2b, 2c, 3).
     the shifted vector to D in [2^26, 3 2^28] and its rsqrt depends on D alone, so every D is tried (worst
     2^60 + 2^33.6). It replaces a CBMC proof of the output
     range: Kissat ran out of its 2 hours without an answer on spark2.
+- **The gather (2b):** `ProveFloorTerm`: a share's term (`lpkFloorTerm`, the floor of a b + c d + e f by its shift)
+  is free of UB for any int64 sum and any shift, and lies within ±(2^47 - 1) (the clamp, counted; no run has
+  reached it). The sum before it stays in int64 when |a| + |c| + |e| < 2^32, since each |x y| <= |x| 2^31: so
+  |sum| < 2^63. `ProveFloorSum` (slow) states the whole of `lpkFloorSum` under that contract: not yet proved.
+  `ProveGatherSum`: by induction, k terms within k (2^47 - 1) and one more within (k + 1) (2^47 - 1), so the
+  wrapping sum never wraps and 4,096 terms stay below 2^59; `lpkGatherHubs` sums at most `LPK_GATHER_MAX` terms (its
+  loop's bound), and `iworld.c:813` moves a hub's rows past 4,096 in a colour to the remainder. The contract on a, c,
+  e is argued, not proved: a linear term has one product, a mass mantissa below 2^31 (`iworld.c:269-274`); an angular
+  term's a, c, e are a row of invIw = R S R^T (`lpkPrepareBodies`), S diagonal with entries at most 2^30
+  (`iworld.c:276`, `ExpFor( rowMax, 30 )` rounded), R built from a quaternion with |q|^2 within 2^-26 of 1 (the
+  contract ProveRotate60 rests on), so its rows' norms are within 2^-24 of 1. Each entry is a sum over k of
+  S_k r_ik r_jk, at most max S |r_i| |r_j| (Cauchy-Schwarz), plus the two roundings and R's: below 2^30 + 2^8, and a
+  row's three below 2^32. CBMC would need products of free quaternion components (the rotate proofs' hours); the
+  battery's quaternions and UBSan run it on every leg.
   Every call site, with its bound. Those within 2^60 rest on ProveRotate60; the normals, up to 2^60 + 2^33.6 (proved,
   unit3bound) and 2^60 + 2^35 once turned (sampled), lie just past it. **Open limit:** that margin above 2^60 is
   shown by sampling, by the battery's rotate under UBSan on every leg, and by the CI's runs, not proved. The
