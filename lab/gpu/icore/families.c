@@ -9,6 +9,26 @@
 //
 //   icore_families [--spv build/kernels] [--wild 4] [--raw-q1]   exit 0: every GPU equals the twin, every family ran
 //   (--raw-q1: the sweep's q1 drawn as raw words, out of contract: a repro, not the bar)
+#include <stdlib.h>
+#include <string.h>
+// The heap zeroed when allocated or grown (iworld.c's, and the lab's): the core leaves scratch it never writes (the
+// hubs' copies and gathers, an unlisted pair's contacts), which the digests below must not read
+static void* LabRealloc( void* p, size_t n )
+{
+	size_t* q = (size_t*)realloc( p ? (size_t*)p - 2 : NULL, n + 2 * sizeof( size_t ) );
+	size_t was = p ? q[0] : 0;
+	q[0] = n;
+	n > was ? memset( (char*)( q + 2 ) + was, 0, n - was ) : (void)0;
+	return q + 2;
+}
+static void LabFree( void* p )
+{
+	p ? free( (size_t*)p - 2 ) : (void)0;
+}
+#define malloc( n ) LabRealloc( NULL, n )
+#define calloc( k, n ) LabRealloc( NULL, ( k ) * ( n ) )
+#define realloc LabRealloc
+#define free LabFree
 #include "iworld.c"
 #include "ictwin.h"
 #include "vk_util.h"
@@ -81,7 +101,7 @@ static Slot slots[SLOTS];
 static void* copy[SLOTS]; // the inputs, as the CPU had them
 static size_t copySize[SLOTS];
 static uint32_t satBefore;
-static uint64_t digest; // a scene's: every compared dispatch's writable buffers and saturations, as the CPU had them
+static uint64_t digest[2]; // a scene's, real and wild: each compared dispatch's writable buffers and saturations
 static lpRandom rng;
 static int32_t most; // an int32 value's draws: within +-2^30 - 1, or the whole format where one product meets it
 static bool rawQ1;
@@ -310,6 +330,18 @@ static uint32_t RunCpu( int f, const lpIwRun* r, const lpkCollideArgs* c, uint32
 	return f == 12 ? lpkSweep( &a, 0, count ) : lpkCollide( &a, 0, count );
 }
 
+static void Digest( int k, void* const* b, uint32_t sat )
+{
+	for ( int i = 0; i < SLOTS; ++i )
+	{
+		for ( size_t j = 0; slots[i].rw && j < slots[i].size / 4; ++j )
+		{
+			digest[k] = lpMix64( digest[k] ^ ( (const uint32_t*)b[i] )[j] );
+		}
+	}
+	digest[k] = lpMix64( digest[k] ^ sat );
+}
+
 // A value word inside its contract. An int32 (0 taken as a draw's top 20 bits) times 2 to 2^12, or a quarter of the
 // time the largest, within +-(2^30 - 1): lpkMas' operands (test/icore/prove.c:47). The integrations and the store
 // take the whole int32: their values meet one product (lpkMul, lpnum.h:116) or two with unit tangents (contact.c:816)
@@ -373,6 +405,7 @@ static void Wild( const lpIWorld* w, int f, const lpIwRun* r, const lpkCollideAr
 	}
 	uint32_t sat = RunCpu( f, r, c, count, cpu );
 	int bad = Compare( w, f, in, cpu, sat, start, count, "wild" );
+	Digest( 1, cpu, sat );
 	fam[f].wild += 1, fam[f].wildSaturating += sat > 0, fam[f].wildSaturations += sat, fam[f].failures += bad;
 	failures += bad;
 }
@@ -451,14 +484,7 @@ static void Hook( const lpIWorld* w, const void* run, const lpkCollideArgs* swee
 		want[i] = slots[i].data;
 	}
 	int bad = Compare( w, f, copy, want, sat, start, count, "real" );
-	for ( int i = 0; i < SLOTS; ++i )
-	{
-		for ( size_t j = 0; slots[i].rw && j < slots[i].size / 4; ++j )
-		{
-			digest = lpMix64( digest ^ ( (const uint32_t*)want[i] )[j] );
-		}
-	}
-	digest = lpMix64( digest ^ sat );
+	Digest( 0, want, sat );
 	fam[f].dispatches += 1, fam[f].items += (int)count, fam[f].saturations += sat, fam[f].failures += bad;
 	failures += bad;
 	f == 11 && t->recycled ? Note( f, "recycled" ) : (void)0;
@@ -531,9 +557,10 @@ static void Scene( const char* name, void ( *run )( int ), int ticksRun )
 				t->pairs, t->toi, t->recycled, t->patches, t->split, t->deferred );
 	}
 	printf( "\n" );
-	pass = 1, digest = 0;
+	pass = 1, digest[0] = digest[1] = 0;
 	run( ticksRun );
-	printf( "  digest of the compared dispatches %016llx\n", (unsigned long long)digest );
+	printf( "  digests of the compared dispatches: real %016llx, wild %016llx\n", (unsigned long long)digest[0],
+			(unsigned long long)digest[1] );
 	printf( "  %-12s %10s %10s %11s %6s %13s  %s\n", "family", "dispatches", "items", "saturations", "wild",
 			"wild sat.", "features" );
 	for ( int f = 0; f < FAMILIES; ++f )
