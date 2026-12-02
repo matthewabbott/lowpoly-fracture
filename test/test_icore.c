@@ -45,7 +45,7 @@ static int TestIcoreBattery( void )
 // Tame rows (no saturation) and wild ones (saturating): the same bits whatever the split, and pinned
 static int TestIcoreContactRows( void )
 {
-	const uint64_t pinned[2] = { 0xeda3170226601b32ull, 0x7cc4117908ccaee7ull };
+	const uint64_t pinned[2] = { 0x1e77421491610ed2ull, 0x5996feb8f76ddff7ull };
 	for ( int wild = 0; wild < 2; ++wild )
 	{
 		uint64_t hashes[3];
@@ -104,7 +104,7 @@ static int TestIcoreContactPush( void )
 		rows.bodies[0].dq = lpkQ4Make( 0, 0, 0, 1 << LPK_S_Q );
 		m->points[0].baseSeparation = gaps[i];
 		m->points[0].normalImpulse = 0;
-		lpkPushArgs args = { 0, 1, &rows.params, rows.list, rows.manifolds, rows.bodies };
+		lpkSolveArgs args = { 0, 1, &rows.params, rows.list, rows.manifolds, rows.bodies };
 		rows.list[0] = 0;
 		ENSURE( lpkPushContacts( &args, 0, 1 ) == 0 );
 		double vy = (double)rows.bodies[0].v.y / ( 1 << LPK_S_V );
@@ -123,10 +123,12 @@ static int TestIcoreContactPush( void )
 	return 0;
 }
 
+int IworldTest( void );
+
 int IcoreTest( void )
 {
 	RUN_TEST( TestIcoreBattery, MECHANISM );
 	RUN_TEST( TestIcoreContactRows, MECHANISM );
 	RUN_TEST( TestIcoreContactPush, MECHANISM );
-	return 0;
+	return IworldTest();
 }

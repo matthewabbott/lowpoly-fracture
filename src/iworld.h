@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: MIT
+// iworld.h: the integer core's host side for step 2a (docs/research/m12-integer-core.md §4): spheres and boxes on
+// static ground, stepped by the kernels of src/icore (narrow.c, contact.c) with a serial solve in pair-key order: the
+// push is Box3D's soft step with the birth allowance and the overlap bias capped at 1 m/s (§4's experiment). Not
+// behind phys.h yet (the seam is step 5): the tests and the bench build worlds here and Box3D's beside them. Integer C
+// in the step; doubles only where a body is made (its mass, inertia and formats, once).
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "icore/contact.h"
+#include "icore/narrow.h"
+
+typedef struct lpTaskPool lpTaskPool;
+typedef struct lpIWorld lpIWorld;
+
+typedef struct lpIwDef
+{
+	int hz;			  // ticks a second
+	int substeps;	  // 1 to 16
+	double gravity;	  // m/s^2, along -y
+	double pushSpeed; // the overlap bias's largest speed, m/s (Box3D's contactSpeed is 3; the core's cap 1, §4)
+	bool allowance;	  // a manifold born overlapping keeps its birth overlap, released at 0.5 m/s
+	bool carry;		  // last tick's impulses carried by pair key and feature id (warm starting)
+	bool recycle;	  // Box3D's contact recycling: last tick's contact kept while the pair barely moved
+	bool grown;		  // speculative margins grown by the pair's approach over the tick
+	bool sweep;		  // spheres swept against statics (time of impact)
+	bool sleep;		  // islands sleep after 30 still ticks
+	lpTaskPool* pool; // the narrowphase and body kernels split over workers; NULL: one
+} lpIwDef;
+
+lpIwDef lpIw_DefaultDef( void );
+
+typedef struct lpIwBodyDef
+{
+	int shape; // LPK_SHAPE_BOX or LPK_SHAPE_SPHERE
+	bool dynamic;
+	double half[3]; // a box's half extents, m
+	double radius;	// a sphere's
+	double p[3];	// the centre
+	double q[4];	// x, y, z, s
+	double v[3];
+	double w[3];
+	double density;
+	double friction;
+	double restitution;
+} lpIwBodyDef;
+
+lpIwBodyDef lpIw_DefaultBodyDef( void ); // a static unit box at the origin, density 1000, friction 0.6
+
+lpIWorld* lpIw_Create( const lpIwDef* def );
+void lpIw_Destroy( lpIWorld* w );
+int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* def ); // its index; a body added after the first step is born
+void lpIw_RemoveBody( lpIWorld* w, int body );			 // it collides with nothing from the next step on
+void lpIw_Step( lpIWorld* w );
+
+// Reads, in doubles from the integers
+void lpIw_GetPosition( const lpIWorld* w, int body, double p[3] );
+void lpIw_GetRotation( const lpIWorld* w, int body, double q[4] );
+void lpIw_GetVelocity( const lpIWorld* w, int body, double v[3], double omega[3] );
+double lpIw_GetMass( const lpIWorld* w, int body );
+bool lpIw_IsAwake( const lpIWorld* w, int body );
+void lpIw_SetVelocity( lpIWorld* w, int body, const double v[3], const double omega[3] ); // wakes it
+
+typedef struct lpIwStats
+{
+	int bodies, awake, pairs, rows, points;
+	int grownRows;		  // rows whose margin was grown past the speculative distance
+	int sweeps, sweepHits; // spheres swept, and moved back to their time of impact
+	int recycled;		   // pairs whose last contact was kept
+	uint32_t saturations; // this step's
+	uint64_t saturationsTotal;
+	double deepest; // the deepest point this step, m (>= 0)
+} lpIwStats;
+
+lpIwStats lpIw_GetStats( const lpIWorld* w );
+
+// The state's hash: every body's pose, velocities and sleep state, every manifold's points and impulses by pair key
+uint64_t lpIw_Hash( const lpIWorld* w );

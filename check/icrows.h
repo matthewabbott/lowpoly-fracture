@@ -178,7 +178,7 @@ static inline uint32_t lpIcRows_Push( lpIcRows* rows, int substeps, int chunks )
 	{
 		for ( int c = 0; c < rows->colourCount; ++c )
 		{
-			lpkPushArgs args = { rows->colourStart[c], rows->colourStart[c + 1] - rows->colourStart[c], &rows->params,
+			lpkSolveArgs args = { rows->colourStart[c], rows->colourStart[c + 1] - rows->colourStart[c], &rows->params,
 								 rows->list, rows->manifolds, rows->bodies };
 			for ( uint32_t k = 0; k < (uint32_t)chunks; ++k )
 			{

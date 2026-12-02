@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: MIT
+// ictwin.c: one scene on either backend (ictwin.h). Box3D's boxes are hulls from their eight corners (phys.h has no
+// box), its masses from the shapes' density.
+#include "ictwin.h"
+
+#include "core.h"
+#include "phys.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+struct lpIcTwin
+{
+	lpIwDef def;
+	lpIWorld* world;
+	lpPhys* phys;
+	lpPhysBody* bodies;
+	lpIwBodyDef* defs;
+	int count, capacity;
+};
+
+lpIcTwin* lpIcTwin_Create( bool box3d, const lpIwDef* def )
+{
+	lpIcTwin* t = (lpIcTwin*)calloc( 1, sizeof( lpIcTwin ) );
+	t->def = *def;
+	if ( box3d )
+	{
+		lpPhysDef pd = { { 0.0f, (float)-def->gravity, 0.0f }, 1, 1000.0f, NULL, NULL };
+		t->phys = lpPhys_Create( &pd );
+	}
+	else
+	{
+		t->world = lpIw_Create( def );
+	}
+	return t;
+}
+
+void lpIcTwin_Destroy( lpIcTwin* t )
+{
+	if ( t->phys )
+	{
+		lpPhys_Destroy( t->phys );
+	}
+	if ( t->world )
+	{
+		lpIw_Destroy( t->world );
+	}
+	free( t->bodies );
+	free( t->defs );
+	free( t );
+}
+
+static lpVec3 V( const double v[3] )
+{
+	return ( lpVec3 ){ (float)v[0], (float)v[1], (float)v[2] };
+}
+
+int lpIcTwin_Add( lpIcTwin* t, const lpIwBodyDef* d )
+{
+	if ( t->count == t->capacity )
+	{
+		t->capacity = t->capacity ? 2 * t->capacity : 64;
+		t->bodies = (lpPhysBody*)realloc( t->bodies, (size_t)t->capacity * sizeof( lpPhysBody ) );
+		t->defs = (lpIwBodyDef*)realloc( t->defs, (size_t)t->capacity * sizeof( lpIwBodyDef ) );
+	}
+	int i = t->count++;
+	t->defs[i] = *d;
+	if ( t->world )
+	{
+		return lpIw_AddBody( t->world, d ); // the same index: bodies are added to both in order
+	}
+	lpPhysBodyDef bd = lpPhys_DefaultBodyDef();
+	bd.dynamic = d->dynamic;
+	bd.transform.p = V( d->p );
+	bd.transform.q = ( lpQuat ){ { (float)d->q[0], (float)d->q[1], (float)d->q[2] }, (float)d->q[3] };
+	bd.linearVelocity = V( d->v );
+	bd.angularVelocity = V( d->w );
+	bd.body = i;
+	lpPhysBody b = t->bodies[i] = lpPhys_CreateBody( t->phys, &bd );
+	lpPhysShapeDef sd = { (float)d->density, (float)d->friction, (float)d->restitution, 0, i, lp_physQueryAll, false,
+						  false, 0.0f };
+	if ( d->shape == LPK_SHAPE_SPHERE )
+	{
+		lpPhys_CreateSphereShape( t->phys, b, &sd, lpVec3_zero, (float)d->radius );
+	}
+	else
+	{
+		// corner k has +x for bit 0, +y for bit 1, +z for bit 2; each face's loop counter-clockwise from outside
+		lpVec3 points[8];
+		for ( int k = 0; k < 8; ++k )
+		{
+			points[k] = ( lpVec3 ){ (float)( k & 1 ? d->half[0] : -d->half[0] ), (float)( k & 2 ? d->half[1] : -d->half[1] ),
+									(float)( k & 4 ? d->half[2] : -d->half[2] ) };
+		}
+		static const uint8_t loops[24] = { 1, 3, 7, 5, 0, 4, 6, 2, 2, 6, 7, 3, 0, 1, 5, 4, 4, 5, 7, 6, 0, 2, 3, 1 };
+		static const uint8_t sizes[6] = { 4, 4, 4, 4, 4, 4 };
+		lpPlane planes[6];
+		for ( int f = 0; f < 6; ++f )
+		{
+			lpVec3 n = { 0.0f, 0.0f, 0.0f };
+			float s = f & 1 ? -1.0f : 1.0f;
+			( &n.x )[f / 2] = s;
+			planes[f] = ( lpPlane ){ n, (float)d->half[f / 2] };
+		}
+		lpPhysHull* hull = lpPhys_CreateHullFromFaces( points, 8, planes, sizes, 6, loops );
+		LP_ASSERT( hull != NULL );
+		lpPhys_CreateHullShape( t->phys, b, &sd, hull );
+		lpPhys_DestroyHull( hull );
+	}
+	if ( d->dynamic )
+	{
+		lpPhys_UpdateMass( t->phys, b, 0.0f );
+		if ( !t->def.sleep )
+		{
+			lpPhys_SetSleepThreshold( t->phys, b, 0.0f );
+		}
+	}
+	return i;
+}
+
+void lpIcTwin_Remove( lpIcTwin* t, int body )
+{
+	if ( t->world )
+	{
+		lpIw_RemoveBody( t->world, body );
+	}
+	else
+	{
+		lpPhys_DestroyBody( t->phys, t->bodies[body] );
+	}
+}
+
+void lpIcTwin_SetVelocity( lpIcTwin* t, int body, const double v[3], const double w[3] )
+{
+	if ( t->world )
+	{
+		lpIw_SetVelocity( t->world, body, v, w );
+	}
+	else
+	{
+		lpPhys_SetLinearVelocity( t->phys, t->bodies[body], V( v ) );
+		lpPhys_SetAngularVelocity( t->phys, t->bodies[body], V( w ) );
+		lpPhys_SetAwake( t->phys, t->bodies[body], true );
+	}
+}
+
+void lpIcTwin_Step( lpIcTwin* t )
+{
+	if ( t->world )
+	{
+		lpIw_Step( t->world );
+	}
+	else
+	{
+		lpPhys_Step( t->phys, 1.0f / (float)t->def.hz, t->def.substeps );
+	}
+}
+
+lpIcBodyRead lpIcTwin_Read( const lpIcTwin* t, int body )
+{
+	lpIcBodyRead r;
+	if ( t->world )
+	{
+		lpIw_GetPosition( t->world, body, r.p );
+		lpIw_GetRotation( t->world, body, r.q );
+		lpIw_GetVelocity( t->world, body, r.v, r.w );
+		return r;
+	}
+	lpWorldTransform x;
+	lpVec3 v, w;
+	lpPhys_GetMotion( t->phys, t->bodies[body], &x, &v, &w );
+	lpPos c = lpPhys_GetWorldCenter( t->phys, t->bodies[body] );
+	const float* f[4] = { &c.x, &x.q.v.x, &v.x, &w.x };
+	double* out[4] = { r.p, r.q, r.v, r.w };
+	for ( int k = 0; k < 4; ++k )
+	{
+		for ( int j = 0; j < 3; ++j )
+		{
+			out[k][j] = f[k][j];
+		}
+	}
+	r.q[3] = x.q.s;
+	return r;
+}
+
+double lpIcTwin_Mass( const lpIcTwin* t, int body )
+{
+	return t->world ? lpIw_GetMass( t->world, body ) : lpPhys_GetMass( t->phys, t->bodies[body] );
+}
+
+lpIWorld* lpIcTwin_World( lpIcTwin* t )
+{
+	return t->world;
+}
+
+double lpIcTwin_Energy( const lpIcTwin* t )
+{
+	double e = 0.0;
+	for ( int i = 0; i < t->count; ++i )
+	{
+		const lpIwBodyDef* d = t->defs + i;
+		if ( !d->dynamic || ( t->world == NULL && !lpPhys_IsValidBody( t->phys, t->bodies[i] ) ) )
+		{
+			continue;
+		}
+		lpIcBodyRead r = lpIcTwin_Read( t, i );
+		double m = lpIcTwin_Mass( t, i );
+		double x = d->half[0], y = d->half[1], z = d->half[2], rr = d->radius;
+		bool box = d->shape == LPK_SHAPE_BOX;
+		double inertia[3] = { box ? m / 3.0 * ( y * y + z * z ) : 0.4 * m * rr * rr,
+							  box ? m / 3.0 * ( x * x + z * z ) : 0.4 * m * rr * rr,
+							  box ? m / 3.0 * ( x * x + y * y ) : 0.4 * m * rr * rr };
+		// w in the body's frame: q* w q
+		double qv[3] = { -r.q[0], -r.q[1], -r.q[2] }, s = r.q[3];
+		double t1[3] = { 2.0 * ( qv[1] * r.w[2] - qv[2] * r.w[1] ), 2.0 * ( qv[2] * r.w[0] - qv[0] * r.w[2] ),
+						 2.0 * ( qv[0] * r.w[1] - qv[1] * r.w[0] ) };
+		double wl[3] = { r.w[0] + s * t1[0] + ( qv[1] * t1[2] - qv[2] * t1[1] ),
+						 r.w[1] + s * t1[1] + ( qv[2] * t1[0] - qv[0] * t1[2] ),
+						 r.w[2] + s * t1[2] + ( qv[0] * t1[1] - qv[1] * t1[0] ) };
+		e += 0.5 * m * ( r.v[0] * r.v[0] + r.v[1] * r.v[1] + r.v[2] * r.v[2] );
+		e += 0.5 * ( inertia[0] * wl[0] * wl[0] + inertia[1] * wl[1] * wl[1] + inertia[2] * wl[2] * wl[2] );
+	}
+	return e;
+}

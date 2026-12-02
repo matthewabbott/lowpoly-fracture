@@ -1,0 +1,936 @@
+// SPDX-License-Identifier: MIT
+// iworld.c: the integer core's host side for step 2a (iworld.h). A tick: bodies (world inertia), bounds and pairs
+// (sort and sweep), the narrowphase (last tick's contacts recycled), rows by pair key with last tick's impulses
+// carried by feature id and the birth allowance, the serial solve (Box3D's stages and soft step, rows in key order),
+// spheres swept against statics, poses, still counters and islands.
+#include "iworld.h"
+
+#include "core.h"
+#include "tasks.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define LP_IW_DYNAMIC 1u
+#define LP_IW_AWAKE 2u
+#define LP_IW_REMOVED 4u
+#define LP_IW_WAKE 8u // woken at the end of this tick
+#define LP_IW_FAST 16u // moved more than half its smallest extent last tick: no recycling (Box3D's isFast)
+
+#define LP_IW_SLOP 20972		 // Box3D's linear slop, 0.005 m in Q9.22
+#define LP_IW_SPECULATIVE 83886	 // 4 linear slop, 2 cm
+#define LP_IW_SLEEP_SPEED 209715 // 0.05 m/s, Q9.22
+#define LP_IW_SLEEP_TICKS 30
+#define LP_IW_CHUNKS 16 // the parallel kernels' ranges: fixed, so any worker count gives the same calls
+
+struct lpIWorld
+{
+	lpIwDef def;
+	int tick;
+	int count, capacity;
+	lpkShape* shapes;
+	lpkPose* poses;
+	lpkBodyState* states;
+	lpkBodyMass* masses;
+	lpkQ4* rotations;
+	uint8_t* flags;
+	int32_t* still;	 // still ticks
+	int32_t* born;	 // the tick it was added at
+	int32_t* extent; // the farthest point from the centre, Q9.22 (the sleep test's lever)
+	int32_t* inner;	 // the smallest half extent, Q9.22 (isFast)
+	int32_t* island; // a sleeper's island (its root when it fell asleep)
+	int64_t* bounds; // 6 a body: min x y z, max x y z, Q32.32
+	uint32_t* awake; // the awake dynamic bodies, by index
+	int awakeCount;
+
+	lpkPairIn* pairs;
+	uint64_t* pairKeys;
+	uint32_t* pairList;
+	lpkContactOut* contacts;
+	int pairCount, pairCapacity;
+	lpkContactOut* lastContacts; // last tick's pairs, for recycling
+	uint64_t* lastKeys;
+	int lastCount, lastCapacity;
+
+	lpkManifold* rows; // this tick's, by key
+	uint64_t* rowKeys;
+	int32_t* rowBirth; // 2 a row: the birth separation (Q9.22, <= 0) and the birth tick
+	uint32_t* rowList;
+	int rowCount, rowCapacity;
+	lpkManifold* prev; // last tick's
+	uint64_t* prevKeys;
+	int32_t* prevBirth;
+	int prevCount, prevCapacity;
+
+	int32_t* parent; // union-find
+	lpkSolveParams params;
+	lpIwStats stats;
+};
+
+lpIwDef lpIw_DefaultDef( void )
+{
+	lpIwDef d;
+	memset( &d, 0, sizeof( d ) );
+	d.hz = 60;
+	d.substeps = 4;
+	d.gravity = 10.0;
+	d.pushSpeed = 1.0;
+	d.allowance = true;
+	d.carry = true;
+	d.recycle = true;
+	d.grown = true;
+	d.sweep = true;
+	d.sleep = true;
+	return d;
+}
+
+lpIwBodyDef lpIw_DefaultBodyDef( void )
+{
+	lpIwBodyDef d;
+	memset( &d, 0, sizeof( d ) );
+	d.shape = LPK_SHAPE_BOX;
+	d.half[0] = d.half[1] = d.half[2] = 0.5;
+	d.q[3] = 1.0;
+	d.density = 1000.0;
+	d.friction = 0.6;
+	return d;
+}
+
+// x 2^s rounded to nearest, in doubles (exact up to the rounding: a power of two, then one addition)
+static int64_t Q( double x, int s )
+{
+	double y = ldexp( x, s );
+	return (int64_t)( y < 0.0 ? -floor( -y + 0.5 ) : floor( y + 0.5 ) );
+}
+
+static int32_t Q32( double x, int s )
+{
+	int64_t y = Q( x, s );
+	return (int32_t)( y > LPK_MAX32 ? LPK_MAX32 : ( y < -LPK_MAX32 ? -LPK_MAX32 : y ) );
+}
+
+// The exponent e with x 2^e in [2^(bits-1), 2^bits) (the toy's exp_for)
+static int ExpFor( double x, int bits )
+{
+	int k = 0;
+	if ( !( x > 0.0 ) )
+	{
+		return 0;
+	}
+	frexp( x, &k );
+	return bits - k;
+}
+
+static void SoftConstants( double hz, double zeta, double h, int32_t* biasRate, int32_t* massScale,
+						   int32_t* impulseScale )
+{
+	double omega = 2.0 * 3.14159265358979323846 * hz;
+	double a1 = 2.0 * zeta + h * omega;
+	double a2 = h * omega * a1;
+	double a3 = 1.0 / ( 1.0 + a2 );
+	*biasRate = Q32( a2 * a3 * ( omega / a1 ), LPK_S_BR );
+	*massScale = Q32( a2 * a3, LPK_S_MS );
+	*impulseScale = Q32( a3, LPK_S_MS );
+}
+
+lpIWorld* lpIw_Create( const lpIwDef* def )
+{
+	lpIWorld* w = (lpIWorld*)calloc( 1, sizeof( lpIWorld ) );
+	LP_ASSERT( def->hz > 0 && def->substeps >= 1 && def->substeps <= 16 );
+	w->def = *def;
+	double h = 1.0 / ( def->hz * def->substeps );
+	lpkSolveParams* p = &w->params;
+	p->invH = Q32( (double)( def->hz * def->substeps ), LPK_S_IH );
+	double contactHertz = fmin( 30.0, 0.125 * def->hz * def->substeps );
+	SoftConstants( contactHertz, 10.0, h, &p->dynBiasRate, &p->dynMassScale, &p->dynImpulseScale );
+	SoftConstants( 2.0 * contactHertz, 5.0, h, &p->staBiasRate, &p->staMassScale, &p->staImpulseScale );
+	p->negContactSpeed = Q32( -def->pushSpeed, LPK_S_V );
+	p->negRestitutionThreshold = Q32( -1.0, LPK_S_V );
+	p->invSpeculative = Q32( 1.0 / 0.02, LPK_S_BR );
+	p->minFrictionWeight = Q32( ldexp( 1.0, -20 ), LPK_S_S );
+	p->h = (int32_t)Q( h, LPK_S_H ); // below 2^31 for h < 1/2
+	p->invMaxLinearSpeed = Q32( 1.0 / 400.0, LPK_S_MS );
+	p->invMaxAngularSpeed = Q32( 1.0 / ( 0.25 * 3.14159265358979323846 * def->hz ), LPK_S_MS );
+	p->gravityDelta = lpkV3Make( 0, Q32( -def->gravity * h, LPK_S_V ), 0 );
+	return w;
+}
+
+void lpIw_Destroy( lpIWorld* w )
+{
+	void* arrays[] = { w->shapes,	w->poses,	 w->states,	  w->masses,   w->rotations, w->flags,
+					   w->still,	w->born,	 w->extent,	  w->island,   w->bounds,	w->awake,	  w->pairs,
+					   w->pairKeys, w->pairList, w->contacts, w->rows,	   w->rowKeys,	w->rowBirth,  w->rowList,
+					   w->prev,		w->prevKeys, w->prevBirth, w->parent, w->inner, w->lastContacts, w->lastKeys };
+	for ( size_t i = 0; i < sizeof( arrays ) / sizeof( arrays[0] ); ++i )
+	{
+		free( arrays[i] );
+	}
+	free( w );
+}
+
+#define GROW( ptr, n ) ptr = realloc( ptr, (size_t)( n ) * sizeof( *( ptr ) ) )
+
+int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
+{
+	if ( w->count == w->capacity )
+	{
+		int c = w->capacity = w->capacity ? 2 * w->capacity : 64;
+		GROW( w->shapes, c );
+		GROW( w->poses, c );
+		GROW( w->states, c );
+		GROW( w->masses, c );
+		GROW( w->rotations, c );
+		GROW( w->flags, c );
+		GROW( w->still, c );
+		GROW( w->born, c );
+		GROW( w->extent, c );
+		GROW( w->inner, c );
+		GROW( w->island, c );
+		GROW( w->bounds, 6 * c );
+		GROW( w->awake, c );
+		GROW( w->parent, c );
+	}
+	int i = w->count++;
+	bool box = d->shape == LPK_SHAPE_BOX;
+	double reach = box ? sqrt( d->half[0] * d->half[0] + d->half[1] * d->half[1] + d->half[2] * d->half[2] ) : d->radius;
+	int eR = 0;
+	while ( reach >= ldexp( 32.0, eR ) && eR < 4 )
+	{
+		eR += 1; // anchors below 32 m x 2^e_r: room for the margin and the pair's sums
+	}
+	lpkShape* s = w->shapes + i;
+	memset( s, 0, sizeof( *s ) );
+	s->type = d->shape;
+	s->eR = eR;
+	s->ext = lpkV3Make( Q32( d->half[0], LPK_S_R - eR ), Q32( d->half[1], LPK_S_R - eR ),
+						Q32( d->half[2], LPK_S_R - eR ) );
+	s->radius = Q32( d->radius, LPK_S_R - eR );
+	s->fixed = d->dynamic ? 0 : 1;
+	w->extent[i] = Q32( reach, LPK_S_S );
+	w->inner[i] = Q32( box ? fmin( d->half[0], fmin( d->half[1], d->half[2] ) ) : d->radius, LPK_S_S );
+
+	lpkPose* pose = w->poses + i;
+	pose->p.x = Q( d->p[0], LPK_S_P );
+	pose->p.y = Q( d->p[1], LPK_S_P );
+	pose->p.z = Q( d->p[2], LPK_S_P );
+	pose->q = lpkQuatNormalize( lpkQ4Make( Q32( d->q[0], LPK_S_Q ), Q32( d->q[1], LPK_S_Q ), Q32( d->q[2], LPK_S_Q ),
+										   Q32( d->q[3], LPK_S_Q ) ) );
+	lpkBodyState* st = w->states + i;
+	st->v = lpkV3Make( Q32( d->v[0], LPK_S_V ), Q32( d->v[1], LPK_S_V ), Q32( d->v[2], LPK_S_V ) );
+	st->w = lpkV3Make( Q32( d->w[0], LPK_S_W ), Q32( d->w[1], LPK_S_W ), Q32( d->w[2], LPK_S_W ) );
+	st->dp = lpkV3Make( 0, 0, 0 );
+	st->dq = lpkQ4Make( 0, 0, 0, 1 << LPK_S_Q );
+
+	// mass and inertia about the centre, in doubles once, then mantissas (the toy's quant.c)
+	lpkBodyMass* m = w->masses + i;
+	memset( m, 0, sizeof( *m ) );
+	m->eR = eR;
+	m->friction = Q32( d->friction, LPK_S_MS );
+	m->restitution = Q32( d->restitution, LPK_S_MS );
+	if ( d->dynamic )
+	{
+		double x = d->half[0], y = d->half[1], z = d->half[2], r = d->radius;
+		double mass = box ? d->density * 8.0 * x * y * z : d->density * 4.0 / 3.0 * 3.14159265358979323846 * r * r * r;
+		double ix = box ? mass / 3.0 * ( y * y + z * z ) : 0.4 * mass * r * r;
+		double iy = box ? mass / 3.0 * ( x * x + z * z ) : ix;
+		double iz = box ? mass / 3.0 * ( x * x + y * y ) : ix;
+		double invMass = 1.0 / mass;
+		m->eM = ExpFor( invMass, 31 );
+		if ( Q( invMass, m->eM ) > LPK_MAX32 )
+		{
+			m->eM -= 1;
+		}
+		m->invMass = Q32( invMass, m->eM );
+		double rowMax = fmax( 1.0 / ix, fmax( 1.0 / iy, 1.0 / iz ) );
+		m->eI = ExpFor( rowMax, 30 );
+		m->invIl.xx = Q32( 1.0 / ix, m->eI );
+		m->invIl.yy = Q32( 1.0 / iy, m->eI );
+		m->invIl.zz = Q32( 1.0 / iz, m->eI );
+	}
+	w->flags[i] = d->dynamic ? LP_IW_DYNAMIC | LP_IW_AWAKE : 0u;
+	w->still[i] = 0;
+	w->born[i] = w->tick;
+	w->island[i] = -1;
+	return i;
+}
+
+void lpIw_RemoveBody( lpIWorld* w, int body )
+{
+	w->flags[body] = LP_IW_REMOVED;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Kernels over index ranges: the body kernels and the narrowphase in LP_IW_CHUNKS fixed ranges (on the pool when
+// there is one), the rows one call in key order
+// ---------------------------------------------------------------------------------------------------------------------
+
+typedef struct lpIwRun
+{
+	uint32_t ( *solve )( const lpkSolveArgs*, uint32_t, uint32_t );
+	const lpkSolveArgs* solveArgs;
+	const lpkCollideArgs* collideArgs;
+	uint32_t count;
+	uint32_t saturations[LP_IW_CHUNKS];
+} lpIwRun;
+
+static void RunChunk( int c, void* context )
+{
+	lpIwRun* r = (lpIwRun*)context;
+	uint32_t begin = (uint32_t)( (uint64_t)r->count * (uint32_t)c / LP_IW_CHUNKS );
+	uint32_t end = (uint32_t)( (uint64_t)r->count * (uint32_t)( c + 1 ) / LP_IW_CHUNKS );
+	r->saturations[c] = r->solve ? r->solve( r->solveArgs, begin, end ) : lpkCollide( r->collideArgs, begin, end );
+}
+
+static void RunChunks( lpIWorld* w, lpIwRun* r )
+{
+	if ( w->def.pool )
+	{
+		lpTaskPool_ParallelFor( w->def.pool, LP_IW_CHUNKS, RunChunk, r );
+	}
+	else
+	{
+		for ( int c = 0; c < LP_IW_CHUNKS; ++c )
+		{
+			RunChunk( c, r );
+		}
+	}
+	for ( int c = 0; c < LP_IW_CHUNKS; ++c )
+	{
+		w->stats.saturations += r->saturations[c];
+	}
+}
+
+static lpkSolveArgs SolveArgs( lpIWorld* w, const lpkSolveParams* params, const uint32_t* list, int count )
+{
+	lpkSolveArgs a;
+	memset( &a, 0, sizeof( a ) );
+	a.start = 0;
+	a.count = (uint32_t)count;
+	a.params = params;
+	a.list = list;
+	a.manifolds = w->rows;
+	a.bodies = w->states;
+	a.masses = w->masses;
+	a.rotations = w->rotations;
+	return a;
+}
+
+static void Bodies( lpIWorld* w, uint32_t ( *kernel )( const lpkSolveArgs*, uint32_t, uint32_t ) )
+{
+	lpkSolveArgs a = SolveArgs( w, &w->params, w->awake, w->awakeCount );
+	lpIwRun r = { kernel, &a, NULL, (uint32_t)w->awakeCount, { 0 } };
+	RunChunks( w, &r );
+}
+
+static void Rows( lpIWorld* w, const lpkSolveParams* params,
+				  uint32_t ( *kernel )( const lpkSolveArgs*, uint32_t, uint32_t ) )
+{
+	lpkSolveArgs a = SolveArgs( w, params, w->rowList, w->rowCount );
+	w->stats.saturations += kernel( &a, 0, (uint32_t)w->rowCount );
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Bounds and pairs
+// ---------------------------------------------------------------------------------------------------------------------
+
+static int64_t Abs64( int64_t x )
+{
+	return x < 0 ? -x : x;
+}
+
+// A body's bounds grown by the speculative distance and, moving, by a tick's travel (linear and turning)
+static void Bound( lpIWorld* w, int i )
+{
+	const lpkShape* s = w->shapes + i;
+	lpkV3 e = lpkV3Make( s->radius, s->radius, s->radius ); // at e_r
+	if ( s->type == LPK_SHAPE_BOX )
+	{
+		lpkQ4 q = w->poses[i].q;
+		lpkV3 ax = lpkRotate( q, lpkV3Make( 1 << LPK_S_Q, 0, 0 ) );
+		lpkV3 ay = lpkRotate( q, lpkV3Make( 0, 1 << LPK_S_Q, 0 ) );
+		lpkV3 az = lpkRotate( q, lpkV3Make( 0, 0, 1 << LPK_S_Q ) );
+		e = lpkV3Make( lpkSum3( lpkAbs( ax.x ), s->ext.x, lpkAbs( ay.x ), s->ext.y, lpkAbs( az.x ), s->ext.z, LPK_S_Q ),
+					   lpkSum3( lpkAbs( ax.y ), s->ext.x, lpkAbs( ay.y ), s->ext.y, lpkAbs( az.y ), s->ext.z, LPK_S_Q ),
+					   lpkSum3( lpkAbs( ax.z ), s->ext.x, lpkAbs( ay.z ), s->ext.y, lpkAbs( az.z ), s->ext.z, LPK_S_Q ) );
+	}
+	int sh = LPK_S_P - LPK_S_R + s->eR;
+	int64_t grow = (int64_t)LP_IW_SPECULATIVE << ( LPK_S_P - LPK_S_S );
+	int64_t travel[3] = { 0, 0, 0 };
+	if ( w->flags[i] & LP_IW_AWAKE )
+	{
+		const lpkBodyState* st = w->states + i;
+		int64_t turn = (int64_t)lpkLen3( st->w ) * w->extent[i] >> LPK_S_W; // Q9.22
+		int32_t v[3] = { st->v.x, st->v.y, st->v.z };
+		for ( int k = 0; k < 3; ++k )
+		{
+			travel[k] = ( ( Abs64( v[k] ) + turn ) << ( LPK_S_P - LPK_S_V ) ) / w->def.hz;
+		}
+	}
+	const int64_t p[3] = { w->poses[i].p.x, w->poses[i].p.y, w->poses[i].p.z };
+	const int32_t ext[3] = { e.x, e.y, e.z };
+	for ( int k = 0; k < 3; ++k )
+	{
+		int64_t r = ( (int64_t)ext[k] << sh ) + grow + travel[k];
+		w->bounds[6 * i + k] = p[k] - r;
+		w->bounds[6 * i + 3 + k] = p[k] + r;
+	}
+}
+
+static int CompareKeys( const void* a, const void* b )
+{
+	uint64_t x = *(const uint64_t*)a, y = *(const uint64_t*)b;
+	return x < y ? -1 : ( x > y ? 1 : 0 );
+}
+
+// The margin of a pair: the speculative distance, grown by its approach over the tick (§4: |vB - vA| and each body's
+// turn at its farthest point, over the tick)
+static int32_t Margin( lpIWorld* w, int a, int b )
+{
+	int32_t m = LP_IW_SPECULATIVE;
+	if ( w->def.grown )
+	{
+		const lpkBodyState* sa = w->states + a;
+		const lpkBodyState* sb = w->states + b;
+		bool awakeA = ( w->flags[a] & LP_IW_AWAKE ) != 0, awakeB = ( w->flags[b] & LP_IW_AWAKE ) != 0;
+		lpkV3 va = awakeA ? sa->v : lpkV3Make( 0, 0, 0 );
+		lpkV3 vb = awakeB ? sb->v : lpkV3Make( 0, 0, 0 );
+		int64_t speed = lpkLen3( lpkSubSat3( vb, va ) );
+		speed += awakeA ? (int64_t)lpkLen3( sa->w ) * w->extent[a] >> LPK_S_W : 0;
+		speed += awakeB ? (int64_t)lpkLen3( sb->w ) * w->extent[b] >> LPK_S_W : 0;
+		int64_t grown = m + speed / w->def.hz;
+		m = (int32_t)( grown > LPK_MAX32 / 2 ? LPK_MAX32 / 2 : grown );
+	}
+	return m;
+}
+
+// A body in the sweep: its min x, ties by index (a total order)
+typedef struct Entry
+{
+	int64_t x;
+	int32_t i;
+} Entry;
+
+static int CompareEntry( const void* a, const void* b )
+{
+	const Entry* x = (const Entry*)a;
+	const Entry* y = (const Entry*)b;
+	return x->x < y->x ? -1 : ( x->x > y->x ? 1 : ( x->i < y->i ? -1 : ( x->i > y->i ? 1 : 0 ) ) );
+}
+
+// Sort and sweep on x over every body in play; a pair needs an awake dynamic body
+static void FindPairs( lpIWorld* w )
+{
+	uint64_t* order = (uint64_t*)malloc( (size_t)( w->count > 0 ? w->count : 1 ) * sizeof( uint64_t ) );
+	int64_t* minx = (int64_t*)malloc( (size_t)( w->count > 0 ? w->count : 1 ) * sizeof( int64_t ) );
+	int n = 0;
+	for ( int i = 0; i < w->count; ++i )
+	{
+		if ( !( w->flags[i] & LP_IW_REMOVED ) )
+		{
+			Bound( w, i );
+			minx[n] = w->bounds[6 * i];
+			order[n++] = (uint64_t)i;
+		}
+	}
+	Entry* e = (Entry*)malloc( (size_t)( n > 0 ? n : 1 ) * sizeof( Entry ) );
+	for ( int k = 0; k < n; ++k )
+	{
+		e[k].x = minx[k];
+		e[k].i = (int32_t)order[k];
+	}
+	qsort( e, (size_t)n, sizeof( Entry ), CompareEntry );
+	w->pairCount = 0;
+	for ( int k = 0; k < n; ++k )
+	{
+		int a = e[k].i;
+		const int64_t* ba = w->bounds + 6 * a;
+		for ( int j = k + 1; j < n && e[j].x <= ba[3]; ++j )
+		{
+			int b = e[j].i;
+			const int64_t* bb = w->bounds + 6 * b;
+			if ( !( ( w->flags[a] | w->flags[b] ) & LP_IW_AWAKE ) || ba[1] > bb[4] || bb[1] > ba[4] || ba[2] > bb[5] ||
+				 bb[2] > ba[5] )
+			{
+				continue;
+			}
+			if ( w->pairCount == w->pairCapacity )
+			{
+				w->pairCapacity = w->pairCapacity ? 2 * w->pairCapacity : 256;
+				GROW( w->pairs, w->pairCapacity );
+				GROW( w->pairKeys, w->pairCapacity );
+				GROW( w->pairList, w->pairCapacity );
+				GROW( w->contacts, w->pairCapacity );
+			}
+			int lo = a < b ? a : b, hi = a < b ? b : a;
+			w->pairKeys[w->pairCount++] = (uint64_t)lo << 32 | (uint64_t)hi;
+		}
+	}
+	if ( w->pairCount > 1 )
+	{
+		qsort( w->pairKeys, (size_t)w->pairCount, sizeof( uint64_t ), CompareKeys );
+	}
+	int last = 0;
+	for ( int k = 0; k < w->pairCount; ++k )
+	{
+		lpkPairIn* p = w->pairs + k;
+		p->bodyA = (uint32_t)( w->pairKeys[k] >> 32 );
+		p->bodyB = (uint32_t)w->pairKeys[k];
+		p->margin = Margin( w, (int)p->bodyA, (int)p->bodyB );
+		p->prev = 0u;
+		w->pairList[k] = (uint32_t)k;
+		while ( last < w->lastCount && w->lastKeys[last] < w->pairKeys[k] )
+		{
+			last += 1;
+		}
+		bool fast = ( ( w->flags[p->bodyA] | w->flags[p->bodyB] ) & LP_IW_FAST ) != 0;
+		if ( w->def.recycle && !fast && last < w->lastCount && w->lastKeys[last] == w->pairKeys[k] )
+		{
+			p->prev = (uint32_t)last + 1u;
+		}
+	}
+	free( e );
+	free( order );
+	free( minx );
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Rows: this tick's points, last tick's impulses by pair key and feature id, the birth allowance
+// ---------------------------------------------------------------------------------------------------------------------
+
+static void MakeRows( lpIWorld* w )
+{
+	w->rowCount = 0;
+	int old = 0;
+	int32_t half = Q32( 0.5, LPK_S_S ) / w->def.hz; // the allowance's release a tick
+	for ( int k = 0; k < w->pairCount; ++k )
+	{
+		const lpkContactOut* c = w->contacts + k;
+		if ( c->pointCount == 0u )
+		{
+			continue;
+		}
+		if ( w->rowCount == w->rowCapacity )
+		{
+			w->rowCapacity = w->rowCapacity ? 2 * w->rowCapacity : 256;
+			GROW( w->rows, w->rowCapacity );
+			GROW( w->rowKeys, w->rowCapacity );
+			GROW( w->rowBirth, 2 * w->rowCapacity );
+			GROW( w->rowList, w->rowCapacity );
+		}
+		int r = w->rowCount++;
+		uint64_t key = w->pairKeys[k];
+		lpkManifold* m = w->rows + r;
+		memset( m, 0, sizeof( *m ) );
+		uint32_t a = w->pairs[k].bodyA, b = w->pairs[k].bodyB;
+		m->bodyA = a;
+		m->bodyB = b;
+		m->normal = c->normal;
+		m->pointCount = c->pointCount;
+		m->flags = ( w->flags[a] & LP_IW_AWAKE ? LPK_SOLVE_A : 0u ) | ( w->flags[b] & LP_IW_AWAKE ? LPK_SOLVE_B : 0u );
+		int32_t deepest = 0;
+		for ( uint32_t j = 0; j < c->pointCount; ++j )
+		{
+			m->points[j].anchorA = c->points[j].anchorA;
+			m->points[j].anchorB = c->points[j].anchorB;
+			m->points[j].separation = c->points[j].separation;
+			m->points[j].id = c->points[j].id;
+			deepest = c->points[j].separation < deepest ? c->points[j].separation : deepest;
+		}
+		w->stats.points += (int)c->pointCount;
+		w->stats.recycled += (int)c->recycled;
+		w->stats.grownRows += w->pairs[k].margin > LP_IW_SPECULATIVE ? 1 : 0;
+		w->rowKeys[r] = key;
+		w->rowList[r] = (uint32_t)r;
+
+		while ( old < w->prevCount && w->prevKeys[old] < key )
+		{
+			old += 1;
+		}
+		bool carried = old < w->prevCount && w->prevKeys[old] == key;
+		const lpkManifold* p = carried ? w->prev + old : NULL;
+		if ( p && w->def.carry )
+		{
+			m->eP = p->eP;
+			m->frictionImpulse = p->frictionImpulse;
+			m->twistImpulse = p->twistImpulse;
+			for ( uint32_t j = 0; j < m->pointCount; ++j )
+			{
+				for ( uint32_t i = 0; i < p->pointCount; ++i )
+				{
+					if ( p->points[i].id == m->points[j].id )
+					{
+						m->points[j].normalImpulse = p->points[i].normalImpulse;
+					}
+				}
+			}
+		}
+		// the birth allowance (§4): a row of a body born this tick keeps its deepest overlap, released at 0.5 m/s
+		bool born = ( w->born[a] == w->tick && w->tick > 0 ) || ( w->born[b] == w->tick && w->tick > 0 );
+		w->rowBirth[2 * r] = p ? w->prevBirth[2 * old] : ( born ? deepest : 0 );
+		w->rowBirth[2 * r + 1] = p ? w->prevBirth[2 * old + 1] : w->tick;
+		if ( w->def.allowance )
+		{
+			int64_t a0 = (int64_t)w->rowBirth[2 * r] + (int64_t)half * ( w->tick - w->rowBirth[2 * r + 1] );
+			m->allowance = (int32_t)( a0 < 0 ? a0 : 0 );
+		}
+		w->stats.deepest = fmax( w->stats.deepest, -ldexp( (double)deepest, -LPK_S_S ) );
+
+		// a sleeper in a row with an awake body wakes when the tick ends (solved as static until then)
+		if ( ( w->flags[a] & LP_IW_AWAKE ) && ( w->flags[b] & LP_IW_DYNAMIC ) && !( w->flags[b] & LP_IW_AWAKE ) )
+		{
+			w->flags[b] |= LP_IW_WAKE;
+		}
+		if ( ( w->flags[b] & LP_IW_AWAKE ) && ( w->flags[a] & LP_IW_DYNAMIC ) && !( w->flags[a] & LP_IW_AWAKE ) )
+		{
+			w->flags[a] |= LP_IW_WAKE;
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Spheres swept against statics (§4, R1): conservative advancement from the step's start to its end, stopped one
+// linear slop short of the surface; the body moved back to its time of impact, its velocity kept (Box3D's)
+// ---------------------------------------------------------------------------------------------------------------------
+
+// The gap between a sphere's centre c (in the static's frame, P units at e_p) and a static shape, less the radius
+static int32_t Gap( const lpkShape* s, lpkV3 c, int32_t radius, int ep )
+{
+	lpkV3 e = lpkV3Make( lpkRescale( s->ext.x, ep - s->eR ), lpkRescale( s->ext.y, ep - s->eR ),
+						 lpkRescale( s->ext.z, ep - s->eR ) );
+	lpkV3 d = c;
+	if ( s->type == LPK_SHAPE_BOX )
+	{
+		d = lpkSubSat3( c, lpkV3Make( lpkClamp( c.x, -e.x, e.x ), lpkClamp( c.y, -e.y, e.y ), lpkClamp( c.z, -e.z, e.z ) ) );
+	}
+	else
+	{
+		radius = lpkAddSat( radius, lpkRescale( s->radius, ep - s->eR ) );
+	}
+	return lpkSubSat( lpkLen3( d ), radius );
+}
+
+static void Sweep( lpIWorld* w, int i )
+{
+	const lpkShape* s = w->shapes + i;
+	lpkBodyState* st = w->states + i;
+	int32_t moved = lpkLen3( st->dp ); // Q5.26
+	if ( s->type != LPK_SHAPE_SPHERE || moved <= lpkRescale( s->radius, LPK_S_R - s->eR - LPK_S_DP + 1 ) )
+	{
+		return; // Box3D's isFast: more than half its smallest extent in the step
+	}
+	w->stats.sweeps += 1;
+	int64_t best = (int64_t)1 << 30; // the earliest time of impact, Q0.30
+	for ( int k = 0; k < w->pairCount; ++k )
+	{
+		int a = (int)w->pairs[k].bodyA, b = (int)w->pairs[k].bodyB;
+		int o = a == i ? b : ( b == i ? a : -1 );
+		if ( o < 0 || ( w->flags[o] & LP_IW_DYNAMIC ) )
+		{
+			continue;
+		}
+		const lpkShape* so = w->shapes + o;
+		int ep = ( s->eR > so->eR ? s->eR : so->eR ) + 2;
+		int sh = LPK_S_P - LPK_S_R + ep;
+		lpkPose po = w->poses[o];
+		int64_t dw[3] = { w->poses[i].p.x - po.p.x, w->poses[i].p.y - po.p.y, w->poses[i].p.z - po.p.z };
+		int64_t lim = (int64_t)LPK_MAX32 << sh;
+		if ( Abs64( dw[0] ) >= lim || Abs64( dw[1] ) >= lim || Abs64( dw[2] ) >= lim )
+		{
+			continue; // farther than the pair's range: its bounds cannot overlap the sweep
+		}
+		lpkV3 c0 =
+			lpkInvRotate( po.q, lpkV3Make( (int32_t)( dw[0] >> sh ), (int32_t)( dw[1] >> sh ), (int32_t)( dw[2] >> sh ) ) );
+		lpkV3 d = lpkInvRotate( po.q, lpkV3Make( lpkRescale( st->dp.x, LPK_S_DP - LPK_S_R + ep ),
+												 lpkRescale( st->dp.y, LPK_S_DP - LPK_S_R + ep ),
+												 lpkRescale( st->dp.z, LPK_S_DP - LPK_S_R + ep ) ) );
+		int32_t len = lpkLen3( d );
+		int32_t radius = lpkRescale( s->radius, ep - s->eR );
+		int32_t slop = lpkRescale( LP_IW_SLOP, LPK_S_S - LPK_S_R + ep );
+		if ( len <= 0 || Gap( so, c0, radius, ep ) <= slop )
+		{
+			continue; // touching at the start: the rows hold it
+		}
+		int64_t t = 0;
+		for ( int iter = 0; iter < 32 && t < best; ++iter )
+		{
+			lpkV3 c = lpkAddSat3( c0, lpkMulSV( (int32_t)t, d, 30 ) );
+			int32_t gap = Gap( so, c, radius, ep );
+			if ( gap <= slop )
+			{
+				best = t;
+				break;
+			}
+			t += ( (int64_t)( gap - slop / 2 ) << 30 ) / len;
+		}
+	}
+	if ( best < ( (int64_t)1 << 30 ) )
+	{
+		w->stats.sweepHits += 1;
+		st->dp = lpkMulSV( (int32_t)best, st->dp, 30 );
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The step
+// ---------------------------------------------------------------------------------------------------------------------
+
+static int Find( int32_t* parent, int i )
+{
+	while ( parent[i] != i )
+	{
+		parent[i] = parent[parent[i]];
+		i = parent[i];
+	}
+	return i;
+}
+
+// Poses from the deltas, still counters (|v|^2 + |extent w|^2 under the sleep speed's square), islands over rows
+// between dynamic bodies, and sleep for an island whose bodies were all still for 30 ticks
+static void Finalize( lpIWorld* w )
+{
+	for ( int k = 0; k < w->awakeCount; ++k )
+	{
+		int i = (int)w->awake[k];
+		lpkBodyState* s = w->states + i;
+		lpkPose* p = w->poses + i;
+		p->p = lpkPosAdd( p->p, s->dp );
+		p->q = lpkQuatNormalize( lpkQuatMul( s->dq, p->q ) );
+		s->dp = lpkV3Make( 0, 0, 0 );
+		s->dq = lpkQ4Make( 0, 0, 0, 1 << LPK_S_Q );
+		int64_t turn = (int64_t)lpkLen3( s->w ) * w->extent[i] >> LPK_S_W; // Q9.22
+		int64_t speed = (int64_t)lpkLen3( s->v ) + turn;
+		w->still[i] = speed <= LP_IW_SLEEP_SPEED ? w->still[i] + 1 : 0;
+		bool fast = speed / w->def.hz > w->inner[i] / 2;
+		w->flags[i] = (uint8_t)( fast ? w->flags[i] | LP_IW_FAST : w->flags[i] & ~LP_IW_FAST );
+	}
+	for ( int i = 0; i < w->count; ++i )
+	{
+		w->parent[i] = i;
+	}
+	for ( int r = 0; r < w->rowCount; ++r )
+	{
+		int a = (int)w->rows[r].bodyA, b = (int)w->rows[r].bodyB;
+		if ( ( w->flags[a] & LP_IW_DYNAMIC ) && ( w->flags[b] & LP_IW_DYNAMIC ) )
+		{
+			int ra = Find( w->parent, a ), rb = Find( w->parent, b );
+			w->parent[ra > rb ? ra : rb] = ra < rb ? ra : rb;
+		}
+	}
+	// an island stays awake while a body in it is not still or a sleeper it touches is to wake (Box3D's island merge:
+	// a sleeper touched by an awake body always wakes, so an island never falls asleep holding one)
+	uint8_t* busy = (uint8_t*)calloc( (size_t)( w->count > 0 ? w->count : 1 ), 1 );
+	uint8_t* wakeIsland = (uint8_t*)calloc( (size_t)( w->count > 0 ? w->count : 1 ), 1 );
+	for ( int i = 0; i < w->count; ++i )
+	{
+		uint8_t f = w->flags[i];
+		if ( f & LP_IW_AWAKE )
+		{
+			busy[Find( w->parent, i )] |= !w->def.sleep || w->still[i] < LP_IW_SLEEP_TICKS ? 1u : 0u;
+		}
+		else if ( f & LP_IW_WAKE )
+		{
+			busy[Find( w->parent, i )] = 1u;
+			wakeIsland[w->island[i]] = 1u;
+		}
+	}
+	for ( int i = 0; i < w->count; ++i )
+	{
+		uint8_t f = w->flags[i];
+		if ( ( f & LP_IW_DYNAMIC ) && !( f & LP_IW_AWAKE ) && wakeIsland[w->island[i]] )
+		{
+			f = (uint8_t)( f | LP_IW_AWAKE );
+			w->still[i] = 0;
+			w->island[i] = -1;
+			w->states[i].v = lpkV3Make( 0, 0, 0 ); // Box3D's woken state: at rest
+			w->states[i].w = lpkV3Make( 0, 0, 0 );
+		}
+		else if ( ( f & LP_IW_AWAKE ) && !busy[Find( w->parent, i )] )
+		{
+			f = (uint8_t)( f & ~LP_IW_AWAKE );
+			w->island[i] = Find( w->parent, i );
+		}
+		w->flags[i] = (uint8_t)( f & ~LP_IW_WAKE );
+	}
+	free( busy );
+	free( wakeIsland );
+}
+
+void lpIw_Step( lpIWorld* w )
+{
+	uint64_t total = w->stats.saturationsTotal;
+	memset( &w->stats, 0, sizeof( w->stats ) );
+	w->stats.saturationsTotal = total;
+	w->awakeCount = 0;
+	for ( int i = 0; i < w->count; ++i )
+	{
+		if ( w->flags[i] & LP_IW_AWAKE )
+		{
+			w->awake[w->awakeCount++] = (uint32_t)i;
+			w->rotations[i] = w->poses[i].q;
+		}
+	}
+	Bodies( w, lpkPrepareBodies );
+	FindPairs( w );
+	lpkCollideArgs ca = { 0,		 (uint32_t)w->pairCount, w->shapes, w->poses, w->pairs, w->pairList,
+						  w->contacts, w->lastContacts };
+	lpIwRun run = { NULL, NULL, &ca, (uint32_t)w->pairCount, { 0 } };
+	RunChunks( w, &run );
+	MakeRows( w );
+
+	Rows( w, &w->params, lpkPrepareContacts );
+	for ( int sub = 0; sub < w->def.substeps; ++sub )
+	{
+		Bodies( w, lpkIntegrateVelocities );
+		Rows( w, &w->params, lpkWarmStart );
+		Rows( w, &w->params, lpkPushContacts );
+		Bodies( w, lpkIntegratePositions );
+		Rows( w, &w->params, lpkSolveContacts );
+	}
+	Rows( w, &w->params, lpkRestitution );
+	Rows( w, &w->params, lpkStoreImpulses );
+	if ( w->def.sweep )
+	{
+		for ( int k = 0; k < w->awakeCount; ++k )
+		{
+			Sweep( w, (int)w->awake[k] );
+		}
+	}
+	Finalize( w );
+
+	// this tick's pairs and rows become last tick's
+	if ( w->lastCapacity < w->pairCapacity )
+	{
+		w->lastCapacity = w->pairCapacity;
+		GROW( w->lastContacts, w->lastCapacity );
+		GROW( w->lastKeys, w->lastCapacity );
+	}
+	if ( w->pairCount > 0 )
+	{
+		memcpy( w->lastContacts, w->contacts, (size_t)w->pairCount * sizeof( lpkContactOut ) );
+		memcpy( w->lastKeys, w->pairKeys, (size_t)w->pairCount * sizeof( uint64_t ) );
+	}
+	w->lastCount = w->pairCount;
+	if ( w->prevCapacity < w->rowCapacity )
+	{
+		w->prevCapacity = w->rowCapacity;
+		GROW( w->prev, w->prevCapacity );
+		GROW( w->prevKeys, w->prevCapacity );
+		GROW( w->prevBirth, 2 * w->prevCapacity );
+	}
+	if ( w->rowCount > 0 )
+	{
+		memcpy( w->prev, w->rows, (size_t)w->rowCount * sizeof( lpkManifold ) );
+		memcpy( w->prevKeys, w->rowKeys, (size_t)w->rowCount * sizeof( uint64_t ) );
+		memcpy( w->prevBirth, w->rowBirth, (size_t)w->rowCount * 2 * sizeof( int32_t ) );
+	}
+	w->prevCount = w->rowCount;
+	w->stats.bodies = w->count;
+	w->stats.awake = w->awakeCount;
+	w->stats.pairs = w->pairCount;
+	w->stats.rows = w->rowCount;
+	w->stats.saturationsTotal += w->stats.saturations;
+	w->tick += 1;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Reads and the hash
+// ---------------------------------------------------------------------------------------------------------------------
+
+void lpIw_GetPosition( const lpIWorld* w, int body, double p[3] )
+{
+	p[0] = ldexp( (double)w->poses[body].p.x, -LPK_S_P );
+	p[1] = ldexp( (double)w->poses[body].p.y, -LPK_S_P );
+	p[2] = ldexp( (double)w->poses[body].p.z, -LPK_S_P );
+}
+
+void lpIw_GetRotation( const lpIWorld* w, int body, double q[4] )
+{
+	lpkQ4 r = w->poses[body].q;
+	q[0] = ldexp( r.x, -LPK_S_Q );
+	q[1] = ldexp( r.y, -LPK_S_Q );
+	q[2] = ldexp( r.z, -LPK_S_Q );
+	q[3] = ldexp( r.s, -LPK_S_Q );
+}
+
+void lpIw_GetVelocity( const lpIWorld* w, int body, double v[3], double omega[3] )
+{
+	const lpkBodyState* s = w->states + body;
+	bool awake = ( w->flags[body] & LP_IW_AWAKE ) != 0;
+	v[0] = awake ? ldexp( s->v.x, -LPK_S_V ) : 0.0;
+	v[1] = awake ? ldexp( s->v.y, -LPK_S_V ) : 0.0;
+	v[2] = awake ? ldexp( s->v.z, -LPK_S_V ) : 0.0;
+	if ( omega )
+	{
+		omega[0] = awake ? ldexp( s->w.x, -LPK_S_W ) : 0.0;
+		omega[1] = awake ? ldexp( s->w.y, -LPK_S_W ) : 0.0;
+		omega[2] = awake ? ldexp( s->w.z, -LPK_S_W ) : 0.0;
+	}
+}
+
+double lpIw_GetMass( const lpIWorld* w, int body )
+{
+	const lpkBodyMass* m = w->masses + body;
+	return ( w->flags[body] & LP_IW_DYNAMIC ) && m->invMass > 0 ? ldexp( 1.0 / m->invMass, m->eM ) : 0.0;
+}
+
+bool lpIw_IsAwake( const lpIWorld* w, int body )
+{
+	return ( w->flags[body] & LP_IW_AWAKE ) != 0;
+}
+
+void lpIw_SetVelocity( lpIWorld* w, int body, const double v[3], const double omega[3] )
+{
+	lpkBodyState* s = w->states + body;
+	s->v = lpkV3Make( Q32( v[0], LPK_S_V ), Q32( v[1], LPK_S_V ), Q32( v[2], LPK_S_V ) );
+	s->w = lpkV3Make( Q32( omega[0], LPK_S_W ), Q32( omega[1], LPK_S_W ), Q32( omega[2], LPK_S_W ) );
+	if ( ( w->flags[body] & LP_IW_DYNAMIC ) && !( w->flags[body] & LP_IW_AWAKE ) )
+	{
+		w->flags[body] |= LP_IW_AWAKE;
+		w->island[body] = -1;
+		w->still[body] = 0;
+	}
+}
+
+lpIwStats lpIw_GetStats( const lpIWorld* w )
+{
+	return w->stats;
+}
+
+static uint64_t Fnv( uint64_t h, const void* data, size_t size )
+{
+	const uint8_t* p = (const uint8_t*)data;
+	for ( size_t i = 0; i < size; ++i )
+	{
+		h = ( h ^ p[i] ) * 0x100000001B3ull;
+	}
+	return h;
+}
+
+uint64_t lpIw_Hash( const lpIWorld* w )
+{
+	uint64_t h = 0xCBF29CE484222325ull;
+	for ( int i = 0; i < w->count; ++i )
+	{
+		h = Fnv( h, w->flags + i, 1 );
+		h = Fnv( h, w->poses + i, sizeof( lpkPose ) );
+		h = Fnv( h, &w->states[i].v, sizeof( lpkV3 ) );
+		h = Fnv( h, &w->states[i].w, sizeof( lpkV3 ) );
+		h = Fnv( h, w->still + i, sizeof( int32_t ) );
+	}
+	for ( int r = 0; r < w->prevCount; ++r )
+	{
+		const lpkManifold* m = w->prev + r;
+		h = Fnv( h, w->prevKeys + r, sizeof( uint64_t ) );
+		h = Fnv( h, w->prevBirth + 2 * r, 2 * sizeof( int32_t ) );
+		h = Fnv( h, &m->frictionImpulse, sizeof( lpkV3 ) );
+		h = Fnv( h, &m->twistImpulse, sizeof( int32_t ) );
+		h = Fnv( h, &m->eP, sizeof( int32_t ) );
+		for ( uint32_t j = 0; j < m->pointCount; ++j )
+		{
+			h = Fnv( h, &m->points[j].id, sizeof( uint32_t ) );
+			h = Fnv( h, &m->points[j].normalImpulse, sizeof( int32_t ) );
+		}
+	}
+	return h;
+}

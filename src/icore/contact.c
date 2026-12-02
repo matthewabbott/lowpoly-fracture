@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
-// contact.c: the contact push (Box3D's b3SolveContact with the soft bias, the substep's first solve), a kernel of the
-// subset (lpk.h): the twin compiles it as C, slangc as Slang. Ported from the GPU lab's toy (solve.slang's
-// pushContacts), with the anchors at each body's exponent.
+// contact.c: the contact solve and the body kernels (contact.h), kernels of the subset (lpk.h): the twin compiles them
+// as C, slangc as Slang. Ported from the GPU lab's toy (solve.slang, kernels.slang), with the anchors at each body's
+// exponent and every sum of state saturating (lpkAddSat).
 #include "contact.h"
+
+#define LPK_ONE ( 1 << LPK_S_Q )
 
 // A body solved as static is Box3D's identity state
 LPK_FN lpkBodyState lpkStaticState( void )
@@ -11,98 +13,98 @@ LPK_FN lpkBodyState lpkStaticState( void )
 	s.v = lpkV3Make( 0, 0, 0 );
 	s.w = lpkV3Make( 0, 0, 0 );
 	s.dp = lpkV3Make( 0, 0, 0 );
-	s.dq = lpkQ4Make( 0, 0, 0, 1 << LPK_S_Q );
+	s.dq = lpkQ4Make( 0, 0, 0, LPK_ONE );
 	return s;
 }
 
-// The relative normal velocity at the anchors: (vB + wB x rB - vA - wA x rA) . n. Sums of state saturate (lpkAddSat):
-// a saturated velocity stays one, and nothing wraps.
+// The relative velocity of the anchors: vB + wB x rB - vA - wA x rA
+LPK_FN lpkV3 lpkRelativeVelocity( lpkBodyState a, lpkBodyState b, lpkManifold m, lpkV3 ra, lpkV3 rb )
+{
+	lpkV3 va = lpkAddSat3( a.v, lpkCross3( a.w, ra, LPK_S_W + m.shRA - LPK_S_V ) );
+	lpkV3 vb = lpkAddSat3( b.v, lpkCross3( b.w, rb, LPK_S_W + m.shRB - LPK_S_V ) );
+	return lpkSubSat3( vb, va );
+}
+
 LPK_FN int32_t lpkNormalVelocity( lpkBodyState a, lpkBodyState b, lpkManifold m, lpkContactPoint cp )
 {
-	lpkV3 va = lpkAddSat3( a.v, lpkCross3( a.w, cp.anchorA, LPK_S_W + m.shRA - LPK_S_V ) );
-	lpkV3 vb = lpkAddSat3( b.v, lpkCross3( b.w, cp.anchorB, LPK_S_W + m.shRB - LPK_S_V ) );
-	return lpkDot3( lpkSubSat3( vb, va ), m.normal, LPK_S_Q );
+	return lpkDot3( lpkRelativeVelocity( a, b, m, cp.anchorA, cp.anchorB ), m.normal, LPK_S_Q );
 }
 
-// An impulse along the normal at a point: v -= mA P, wA -= IA (rA x P), and the same added for B
-LPK_FN lpkBodyState lpkPushA( lpkBodyState a, lpkManifold m, lpkContactPoint cp, lpkV3 p )
+// An impulse p (e_P) at the anchors: v -= mA p, wA -= IA (rA x p), and the same added for B
+LPK_FN lpkBodyState lpkImpulseA( lpkBodyState a, lpkManifold m, lpkV3 ra, lpkV3 p )
 {
+	lpkBodyState r = a;
 	if ( ( m.flags & LPK_SOLVE_A ) != 0u )
 	{
-		a.w = lpkSubSat3( a.w, lpkMulSym( m.invIA, lpkCross3( cp.anchorA, p, m.shRA ), m.shIA ) );
-		a.v = lpkSubSat3( a.v, lpkMulSV( m.invMassA, p, m.shMA ) );
+		r.w = lpkSubSat3( a.w, lpkMulSym( m.invIA, lpkCross3( ra, p, m.shRA ), m.shIA ) );
+		r.v = lpkSubSat3( a.v, lpkMulSV( m.invMassA, p, m.shMA ) );
 	}
-	return a;
+	return r;
 }
 
-LPK_FN lpkBodyState lpkPushB( lpkBodyState b, lpkManifold m, lpkContactPoint cp, lpkV3 p )
+LPK_FN lpkBodyState lpkImpulseB( lpkBodyState b, lpkManifold m, lpkV3 rb, lpkV3 p )
 {
+	lpkBodyState r = b;
 	if ( ( m.flags & LPK_SOLVE_B ) != 0u )
 	{
-		b.w = lpkAddSat3( b.w, lpkMulSym( m.invIB, lpkCross3( cp.anchorB, p, m.shRB ), m.shIB ) );
-		b.v = lpkAddSat3( b.v, lpkMulSV( m.invMassB, p, m.shMB ) );
+		r.w = lpkAddSat3( b.w, lpkMulSym( m.invIB, lpkCross3( rb, p, m.shRB ), m.shIB ) );
+		r.v = lpkAddSat3( b.v, lpkMulSV( m.invMassB, p, m.shMB ) );
 	}
-	return b;
+	return r;
 }
 
-LPK_KERNEL( lpkPushContacts, lpkPushArgs )
+// An angular impulse l (e_P): wA -= IA l, wB += IB l
+LPK_FN lpkBodyState lpkAngularA( lpkBodyState a, lpkManifold m, lpkV3 l )
 {
-	if ( LPK_INDEX >= LPK_COUNT )
-	{
-		return;
-	}
-	lpkSolveParams sp = LPK_BUF( params )[0u];
-	uint32_t k = LPK_BUF( list )[LPK_START + LPK_INDEX];
-	lpkManifold m = LPK_BUF( manifolds )[k];
-	lpkBodyState a = lpkStaticState();
-	lpkBodyState b = lpkStaticState();
+	lpkBodyState r = a;
 	if ( ( m.flags & LPK_SOLVE_A ) != 0u )
 	{
-		a = LPK_BUF( bodies )[m.bodyA];
+		r.w = lpkSubSat3( a.w, lpkMulSym( m.invIA, l, m.shIA ) );
 	}
+	return r;
+}
+
+LPK_FN lpkBodyState lpkAngularB( lpkBodyState b, lpkManifold m, lpkV3 l )
+{
+	lpkBodyState r = b;
 	if ( ( m.flags & LPK_SOLVE_B ) != 0u )
 	{
-		b = LPK_BUF( bodies )[m.bodyB];
+		r.w = lpkAddSat3( b.w, lpkMulSym( m.invIB, l, m.shIB ) );
 	}
+	return r;
+}
 
-	uint32_t soft = m.flags & LPK_SOFT_STATIC;
-	int32_t biasRate = soft != 0u ? sp.staBiasRate : sp.dynBiasRate;
-	int32_t massScale = soft != 0u ? sp.staMassScale : sp.dynMassScale;
-	int32_t impulseScale = soft != 0u ? sp.staImpulseScale : sp.dynImpulseScale;
+// The current separation at a point: base + n . (dpB - dpA) + (n_B . rB - n_A . rA), n_X the normal in X's delta frame
+LPK_FN int32_t lpkSeparationAt( lpkManifold m, lpkContactPoint cp, int32_t normalSeparation, lpkV3 na, lpkV3 nb )
+{
+	int32_t sb = lpkDot3( nb, cp.anchorB, LPK_S_Q + m.shRB - LPK_S_S );
+	int32_t sa = lpkDot3( na, cp.anchorA, LPK_S_Q + m.shRA - LPK_S_S );
+	return lpkAddSat( lpkAddSat( normalSeparation, lpkSubSat( sb, sa ) ), cp.baseSeparation );
+}
 
-	// the separation's change over the step: n . (dpB - dpA), and each anchor's turn in its body's frame
-	int32_t normalSeparation = lpkDot3( m.normal, lpkSubSat3( b.dp, a.dp ), LPK_S_Q + LPK_S_DP - LPK_S_S );
-	lpkV3 normalA = lpkInvRotate( a.dq, m.normal );
-	lpkV3 normalB = lpkInvRotate( b.dq, m.normal );
-
-	for ( uint32_t j = 0u; j < LPK_MANIFOLD_POINTS; ++j )
+// The bodies of a row: a body solved as static reads as the identity state and is never written
+LPK_FN lpkBodyState lpkLoadA( LPK_ARGS_PARAM( lpkSolveArgs ) lpkManifold m )
+{
+	lpkBodyState s = lpkStaticState();
+	if ( ( m.flags & LPK_SOLVE_A ) != 0u )
 	{
-		if ( j < m.pointCount )
-		{
-			lpkContactPoint cp = m.points[j];
-			int32_t sb = lpkDot3( normalB, cp.anchorB, LPK_S_Q + m.shRB - LPK_S_S );
-			int32_t sa = lpkDot3( normalA, cp.anchorA, LPK_S_Q + m.shRA - LPK_S_S );
-			int32_t s = lpkAddSat( lpkAddSat( normalSeparation, lpkSubSat( sb, sa ) ), cp.baseSeparation );
-
-			// speculative (s > 0): bias s / h, full mass, no impulse scale; else soft: the bias rate, capped
-			int32_t bias = s > 0 ? lpkMul( s, sp.invH, LPK_S_S + LPK_S_IH - LPK_S_V )
-								 : lpkMax( lpkMul( biasRate, s, LPK_S_BR + LPK_S_S - LPK_S_V ), sp.negContactSpeed );
-			int32_t pointMassScale = s > 0 ? 1 << LPK_S_Q : massScale;
-			int32_t pointImpulseScale = s > 0 ? 0 : impulseScale;
-
-			int32_t vn = lpkNormalVelocity( a, b, m, cp );
-			int32_t x = lpkAddSat( lpkMul( pointMassScale, vn, LPK_S_Q ), bias );
-			int32_t negImpulse =
-				lpkAddSat( lpkMul( cp.normalMass, x, cp.shN ), lpkMul( pointImpulseScale, cp.normalImpulse, LPK_S_Q ) );
-			int32_t newImpulse = lpkMax( lpkSubSat( cp.normalImpulse, negImpulse ), 0 );
-			lpkV3 p = lpkMulSV( newImpulse - cp.normalImpulse, m.normal, LPK_S_Q );
-			m.points[j].normalImpulse = newImpulse;
-			a = lpkPushA( a, m, cp, p );
-			b = lpkPushB( b, m, cp, p );
-		}
+		s = LPK_BUF( bodies )[m.bodyA];
 	}
+	return s;
+}
 
-	LPK_BUF( manifolds )[k] = m;
+LPK_FN lpkBodyState lpkLoadB( LPK_ARGS_PARAM( lpkSolveArgs ) lpkManifold m )
+{
+	lpkBodyState s = lpkStaticState();
+	if ( ( m.flags & LPK_SOLVE_B ) != 0u )
+	{
+		s = LPK_BUF( bodies )[m.bodyB];
+	}
+	return s;
+}
+
+LPK_FN void lpkStore( LPK_ARGS_PARAM( lpkSolveArgs ) lpkManifold m, lpkBodyState a, lpkBodyState b )
+{
 	if ( ( m.flags & LPK_SOLVE_A ) != 0u )
 	{
 		LPK_BUF( bodies )[m.bodyA] = a;
@@ -111,4 +113,537 @@ LPK_KERNEL( lpkPushContacts, lpkPushArgs )
 	{
 		LPK_BUF( bodies )[m.bodyB] = b;
 	}
+}
+
+// b3PerpW: a unit vector perpendicular to n
+LPK_FN lpkV3 lpkPerp( lpkV3 n )
+{
+	bool big = n.x < -( 1 << 29 ) || n.x > ( 1 << 29 );
+	return lpkUnit3( big ? lpkV3Make( n.y, -n.x, 0 ) : lpkV3Make( 0, n.z, -n.y ) );
+}
+
+// A body's share of an effective mass: r . (invI r) for the lever r (shift shR), in format ek (invI's mantissa in eI)
+LPK_FN int32_t lpkLeverMass( lpkSym3 invI, lpkV3 r, int32_t shR, int32_t eI, int32_t ek )
+{
+	lpkV3 u = lpkMulSym( invI, r, shR ); // format eI
+	return lpkDot3( r, u, lpkShiftOf( shR + eI - ek ) );
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// lpkPrepareContacts (b3PrepareContacts_Convex): the row from this tick's manifold (anchors, separations, normal and
+// the impulses carried by feature id at last tick's e_P, set by the caller), its exponents and shifts
+// ---------------------------------------------------------------------------------------------------------------------
+
+LPK_KERNEL( lpkPrepareContacts, lpkSolveArgs )
+{
+	if ( LPK_INDEX >= LPK_COUNT )
+	{
+		return;
+	}
+	lpkSolveParams sp = LPK_BUF( params )[0u];
+	uint32_t k = LPK_BUF( list )[LPK_START + LPK_INDEX];
+	lpkManifold m = LPK_BUF( manifolds )[k];
+	bool dynA = ( m.flags & LPK_SOLVE_A ) != 0u;
+	bool dynB = ( m.flags & LPK_SOLVE_B ) != 0u;
+	if ( m.pointCount == 0u || !( dynA || dynB ) )
+	{
+		return;
+	}
+	m.flags = ( m.flags & ( LPK_SOLVE_A | LPK_SOLVE_B ) ) | ( dynA && dynB ? 0u : LPK_SOFT_STATIC );
+	lpkBodyMass ma = LPK_BUF( masses )[m.bodyA];
+	lpkBodyMass mb = LPK_BUF( masses )[m.bodyB];
+	m.shRA = LPK_S_R - ma.eR;
+	m.shRB = LPK_S_R - mb.eR;
+
+	// the material: Box3D's default mixing (friction sqrt( fA fB ), restitution the larger)
+	m.friction = lpkSqrt( lpkMul( ma.friction, mb.friction, LPK_S_MS ), LPK_S_MS );
+	m.restitution = lpkMax( ma.restitution, mb.restitution );
+	m.invMassA = dynA ? ma.invMass : 0;
+	m.invMassB = dynB ? mb.invMass : 0;
+	lpkSym3 zero;
+	zero.xx = 0;
+	zero.xy = 0;
+	zero.xz = 0;
+	zero.yy = 0;
+	zero.yz = 0;
+	zero.zz = 0;
+	m.invIA = dynA ? ma.invIw : zero;
+	m.invIB = dynB ? mb.invIw : zero;
+
+	// the impulses' e_P from the lighter solved body (the smaller eM), the effective-mass sums in eK, 8 bits under the
+	// larger inverse mass (headroom for the angular terms)
+	int32_t eMmin = dynA ? ( dynB ? lpkMin( ma.eM, mb.eM ) : ma.eM ) : mb.eM;
+	int32_t eP = 51 - eMmin;
+	int32_t eK = eMmin - 8;
+	int32_t ePold = m.eP;
+	m.eP = eP;
+	m.shMA = dynA ? lpkShiftOf( ma.eM + eP - LPK_S_V ) : 0;
+	m.shMB = dynB ? lpkShiftOf( mb.eM + eP - LPK_S_V ) : 0;
+	m.shIA = dynA ? lpkShiftOf( ma.eI + eP - LPK_S_W ) : 0;
+	m.shIB = dynB ? lpkShiftOf( mb.eI + eP - LPK_S_W ) : 0;
+	int32_t mak = dynA ? lpkRescale( ma.invMass, lpkShiftOf( ma.eM - eK ) ) : 0;
+	int32_t mbk = dynB ? lpkRescale( mb.invMass, lpkShiftOf( mb.eM - eK ) ) : 0;
+
+	lpkV3 n = m.normal;
+	m.tangent1 = lpkPerp( n );
+	m.tangent2 = lpkCross3( m.tangent1, n, LPK_S_Q );
+
+	// the warm start (Box3D's scale 1) from last tick's exponent to this one's; a manifold that carried nothing has e_P 0
+	int32_t shP = lpkMax( ePold == 0 ? 0 : ePold - eP, -30 );
+	m.frictionImpulse1 = lpkRescale( lpkDot3( m.frictionImpulse, m.tangent1, LPK_S_Q ), shP );
+	m.frictionImpulse2 = lpkRescale( lpkDot3( m.frictionImpulse, m.tangent2, LPK_S_Q ), shP );
+	m.twistImpulse = lpkRescale( m.twistImpulse, shP );
+
+	lpkBodyState a = lpkLoadA( LPK_ARGS_PASS m );
+	lpkBodyState b = lpkLoadB( LPK_ARGS_PASS m );
+
+	// the points; the friction centre's weights clamp( 2 - s / speculativeDistance, minWeight, 1 ), Q9.22
+	LPK_ARRAY( int32_t, weight, LPK_MANIFOLD_POINTS );
+	int32_t wmax = 0;
+	for ( uint32_t i = 0u; i < LPK_MANIFOLD_POINTS; ++i )
+	{
+		weight[i] = 0;
+		if ( i < m.pointCount )
+		{
+			lpkContactPoint cp = m.points[i];
+			int32_t s = cp.separation;
+			int32_t sb = lpkDot3( n, cp.anchorB, LPK_S_Q + m.shRB - LPK_S_S );
+			int32_t sa = lpkDot3( n, cp.anchorA, LPK_S_Q + m.shRA - LPK_S_S );
+			cp.baseSeparation = lpkSubSat( s, lpkSubSat( sb, sa ) );
+			cp.normalImpulse = lpkRescale( cp.normalImpulse, shP );
+			cp.totalNormalImpulse = 0;
+			cp.restitutionImpulse = 0;
+			int32_t x = lpkMul( s, sp.invSpeculative, LPK_S_BR );
+			int32_t w = lpkClamp( lpkSubSat( 2 << LPK_S_S, x ), sp.minFrictionWeight, 1 << LPK_S_S );
+			weight[i] = w;
+			wmax = lpkMax( wmax, w );
+
+			// kNormal = mA + mB + rnA . IA rnA + rnB . IB rnB (format eK), normalMass = 1 / kNormal
+			lpkV3 rna = lpkCross3( cp.anchorA, n, LPK_S_Q );
+			lpkV3 rnb = lpkCross3( cp.anchorB, n, LPK_S_Q );
+			int32_t ka = dynA ? lpkLeverMass( m.invIA, rna, m.shRA, ma.eI, eK ) : 0;
+			int32_t kb = dynB ? lpkLeverMass( m.invIB, rnb, m.shRB, mb.eI, eK ) : 0;
+			lpkMantissa nm = lpkRecipE( lpkAddSat( lpkAddSat( lpkAddSat( mak, mbk ), ka ), kb ), eK );
+			cp.normalMass = nm.m;
+			cp.shN = lpkShiftOf( nm.e + LPK_S_V - eP );
+			cp.relativeVelocity = m.restitution > 0 ? lpkNormalVelocity( a, b, m, cp ) : 0;
+			m.points[i] = cp;
+		}
+	}
+
+	// the friction centre: the anchors' mean weighted by w / max w
+	lpkV3 sumA = lpkV3Make( 0, 0, 0 );
+	lpkV3 sumB = lpkV3Make( 0, 0, 0 );
+	int32_t sumW = 0;
+	for ( uint32_t i = 0u; i < LPK_MANIFOLD_POINTS; ++i )
+	{
+		if ( i < m.pointCount )
+		{
+			int32_t wn = lpkDivClamp( weight[i], wmax, LPK_S_MS, LPK_ONE ); // Q1.30, 1 for the largest
+			sumA = lpkAddSat3( sumA, lpkMulSV( wn, m.points[i].anchorA, LPK_S_MS ) );
+			sumB = lpkAddSat3( sumB, lpkMulSV( wn, m.points[i].anchorB, LPK_S_MS ) );
+			sumW = lpkAddSat( sumW, lpkRescale( wn, LPK_S_MS - LPK_S_S ) );
+		}
+	}
+	m.centerA = lpkV3Make( lpkDivClamp( sumA.x, sumW, LPK_S_S, LPK_MAX32 ),
+						   lpkDivClamp( sumA.y, sumW, LPK_S_S, LPK_MAX32 ),
+						   lpkDivClamp( sumA.z, sumW, LPK_S_S, LPK_MAX32 ) );
+	m.centerB = lpkV3Make( lpkDivClamp( sumB.x, sumW, LPK_S_S, LPK_MAX32 ),
+						   lpkDivClamp( sumB.y, sumW, LPK_S_S, LPK_MAX32 ),
+						   lpkDivClamp( sumB.z, sumW, LPK_S_S, LPK_MAX32 ) );
+	for ( uint32_t i = 0u; i < LPK_MANIFOLD_POINTS; ++i )
+	{
+		if ( i < m.pointCount )
+		{
+			m.points[i].leverArm = lpkLen3( lpkSubSat3( m.points[i].anchorA, m.centerA ) );
+		}
+	}
+
+	// the tangent mass K = [kxx kxy; kxy kyy] at the centres (format eK), inverted: the three shifted together so the
+	// larger diagonal entry has its top bit at 30, the determinant keeps up to 30 bits, the adjugate over it in a format
+	// where every entry of the inverse stays below 2^30
+	{
+		lpkV3 rta1 = lpkCross3( m.centerA, m.tangent1, LPK_S_Q );
+		lpkV3 rta2 = lpkCross3( m.centerA, m.tangent2, LPK_S_Q );
+		lpkV3 rtb1 = lpkCross3( m.centerB, m.tangent1, LPK_S_Q );
+		lpkV3 rtb2 = lpkCross3( m.centerB, m.tangent2, LPK_S_Q );
+		int32_t kxx = lpkAddSat( mak, mbk );
+		int32_t kyy = kxx;
+		int32_t kxy = 0;
+		if ( dynA )
+		{
+			lpkV3 u1 = lpkMulSym( m.invIA, rta1, m.shRA );
+			lpkV3 u2 = lpkMulSym( m.invIA, rta2, m.shRA );
+			int32_t sh = lpkShiftOf( m.shRA + ma.eI - eK );
+			kxx = lpkAddSat( kxx, lpkDot3( rta1, u1, sh ) );
+			kyy = lpkAddSat( kyy, lpkDot3( rta2, u2, sh ) );
+			kxy = lpkAddSat( kxy, lpkDot3( rta1, u2, sh ) );
+		}
+		if ( dynB )
+		{
+			lpkV3 u1 = lpkMulSym( m.invIB, rtb1, m.shRB );
+			lpkV3 u2 = lpkMulSym( m.invIB, rtb2, m.shRB );
+			int32_t sh = lpkShiftOf( m.shRB + mb.eI - eK );
+			kxx = lpkAddSat( kxx, lpkDot3( rtb1, u1, sh ) );
+			kyy = lpkAddSat( kyy, lpkDot3( rtb2, u2, sh ) );
+			kxy = lpkAddSat( kxy, lpkDot3( rtb1, u2, sh ) );
+		}
+		int32_t kmax = lpkMax( kxx, kyy );
+		int32_t s = kmax > 0 ? lpkMax( 30 - lpkMsb( kmax ), 0 ) : 0;
+		int32_t xx = lpkRescale( kxx, -s );
+		int32_t yy = lpkRescale( kyy, -s );
+		int32_t xy = lpkRescale( kxy, -s );
+		int32_t det = lpkDif2( xx, yy, xy, xy, 31 ); // format 2 (eK + s) - 31
+		int32_t kd = lpkClamp( lpkMsb( det ) - 1, 0, 32 );
+		m.tangentMassXX = 0;
+		m.tangentMassYY = 0;
+		m.tangentMassXY = 0;
+		if ( det > 0 )
+		{
+			m.tangentMassXX = lpkDivClamp( yy, det, kd, LPK_MAX32 );
+			m.tangentMassYY = lpkDivClamp( xx, det, kd, LPK_MAX32 );
+			m.tangentMassXY = -lpkDivClamp( xy, det, kd, LPK_MAX32 );
+		}
+		m.shT = lpkShiftOf( 31 - eK - s + kd + LPK_S_V - eP );
+	}
+
+	// the twist mass 1 / (n . (IA + IB) n): each body's share in its own format, then together in the larger inertia's
+	// format less a bit
+	{
+		int32_t eT = ( dynA ? ( dynB ? lpkMin( ma.eI, mb.eI ) : ma.eI ) : mb.eI ) - 1;
+		int32_t ta = dynA ? lpkRescale( lpkDot3( n, lpkMulSym( m.invIA, n, LPK_S_Q ), LPK_S_Q ), lpkShiftOf( ma.eI - eT ) )
+						  : 0;
+		int32_t tb = dynB ? lpkRescale( lpkDot3( n, lpkMulSym( m.invIB, n, LPK_S_Q ), LPK_S_Q ), lpkShiftOf( mb.eI - eT ) )
+						  : 0;
+		lpkMantissa tm = lpkRecipE( lpkAddSat( ta, tb ), eT );
+		m.twistMass = tm.m;
+		m.shTw = lpkShiftOf( tm.e + LPK_S_W - eP );
+	}
+	LPK_BUF( manifolds )[k] = m;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// lpkWarmStart (b3WarmStartContacts_Convex)
+// ---------------------------------------------------------------------------------------------------------------------
+
+LPK_KERNEL( lpkWarmStart, lpkSolveArgs )
+{
+	if ( LPK_INDEX >= LPK_COUNT )
+	{
+		return;
+	}
+	uint32_t k = LPK_BUF( list )[LPK_START + LPK_INDEX];
+	lpkManifold m = LPK_BUF( manifolds )[k];
+	lpkBodyState a = lpkLoadA( LPK_ARGS_PASS m );
+	lpkBodyState b = lpkLoadB( LPK_ARGS_PASS m );
+	int32_t total = 0;
+	lpkV3 momentA = lpkV3Make( 0, 0, 0 );
+	lpkV3 momentB = lpkV3Make( 0, 0, 0 );
+	for ( uint32_t j = 0u; j < LPK_MANIFOLD_POINTS; ++j )
+	{
+		if ( j < m.pointCount )
+		{
+			lpkContactPoint cp = m.points[j];
+			total = lpkAddSat( total, cp.normalImpulse );
+			momentA = lpkAddSat3( momentA, lpkMulSV( cp.normalImpulse, cp.anchorA, m.shRA ) );
+			momentB = lpkAddSat3( momentB, lpkMulSV( cp.normalImpulse, cp.anchorB, m.shRB ) );
+		}
+	}
+	lpkV3 n = m.normal;
+	lpkV3 friction =
+		lpkMulAddSV( lpkMulSV( m.frictionImpulse1, m.tangent1, LPK_S_Q ), m.frictionImpulse2, m.tangent2, LPK_S_Q );
+	lpkV3 linear = lpkMulAddSV( friction, total, n, LPK_S_Q );
+	lpkV3 twist = lpkMulSV( m.twistImpulse, n, LPK_S_Q );
+	lpkV3 angularA = lpkAddSat3(
+		lpkAddSat3( lpkCross3( momentA, n, LPK_S_Q ), lpkCross3( m.centerA, friction, m.shRA ) ), twist );
+	lpkV3 angularB = lpkAddSat3(
+		lpkAddSat3( lpkCross3( momentB, n, LPK_S_Q ), lpkCross3( m.centerB, friction, m.shRB ) ), twist );
+	if ( ( m.flags & LPK_SOLVE_A ) != 0u )
+	{
+		a.w = lpkSubSat3( a.w, lpkMulSym( m.invIA, angularA, m.shIA ) );
+		a.v = lpkSubSat3( a.v, lpkMulSV( m.invMassA, linear, m.shMA ) );
+	}
+	if ( ( m.flags & LPK_SOLVE_B ) != 0u )
+	{
+		b.w = lpkAddSat3( b.w, lpkMulSym( m.invIB, angularB, m.shIB ) );
+		b.v = lpkAddSat3( b.v, lpkMulSV( m.invMassB, linear, m.shMB ) );
+	}
+	lpkStore( LPK_ARGS_PASS m, a, b );
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// lpkPushContacts (b3PushContacts_Convex): Box3D's soft step, the normal rows with the soft bias (speculative points:
+// s / h when apart); a point keeps its birth allowance of overlap
+// ---------------------------------------------------------------------------------------------------------------------
+
+LPK_KERNEL( lpkPushContacts, lpkSolveArgs )
+{
+	if ( LPK_INDEX >= LPK_COUNT )
+	{
+		return;
+	}
+	lpkSolveParams sp = LPK_BUF( params )[0u];
+	uint32_t k = LPK_BUF( list )[LPK_START + LPK_INDEX];
+	lpkManifold m = LPK_BUF( manifolds )[k];
+	lpkBodyState a = lpkLoadA( LPK_ARGS_PASS m );
+	lpkBodyState b = lpkLoadB( LPK_ARGS_PASS m );
+	bool soft = ( m.flags & LPK_SOFT_STATIC ) != 0u;
+	int32_t biasRate = soft ? sp.staBiasRate : sp.dynBiasRate;
+	int32_t massScale = soft ? sp.staMassScale : sp.dynMassScale;
+	int32_t impulseScale = soft ? sp.staImpulseScale : sp.dynImpulseScale;
+	int32_t normalSeparation = lpkDot3( m.normal, lpkSubSat3( b.dp, a.dp ), LPK_S_Q + LPK_S_DP - LPK_S_S );
+	lpkV3 na = lpkInvRotate( a.dq, m.normal );
+	lpkV3 nb = lpkInvRotate( b.dq, m.normal );
+	for ( uint32_t j = 0u; j < LPK_MANIFOLD_POINTS; ++j )
+	{
+		if ( j < m.pointCount )
+		{
+			lpkContactPoint cp = m.points[j];
+			int32_t s = lpkSeparationAt( m, cp, normalSeparation, na, nb );
+			int32_t over = lpkMin( lpkSubSat( s, m.allowance ), 0 );
+			int32_t bias = s > 0 ? lpkMul( s, sp.invH, LPK_S_S + LPK_S_IH - LPK_S_V )
+								 : lpkMax( lpkMul( biasRate, over, LPK_S_BR + LPK_S_S - LPK_S_V ), sp.negContactSpeed );
+			int32_t pointMassScale = s > 0 ? LPK_ONE : massScale;
+			int32_t pointImpulseScale = s > 0 ? 0 : impulseScale;
+			int32_t vn = lpkNormalVelocity( a, b, m, cp );
+			int32_t x = lpkAddSat( lpkMul( pointMassScale, vn, LPK_S_Q ), bias );
+			int32_t neg =
+				lpkAddSat( lpkMul( cp.normalMass, x, cp.shN ), lpkMul( pointImpulseScale, cp.normalImpulse, LPK_S_Q ) );
+			int32_t impulse = lpkMax( lpkSubSat( cp.normalImpulse, neg ), 0 );
+			lpkV3 p = lpkMulSV( lpkSubSat( impulse, cp.normalImpulse ), m.normal, LPK_S_Q );
+			m.points[j].normalImpulse = impulse;
+			a = lpkImpulseA( a, m, cp.anchorA, p );
+			b = lpkImpulseB( b, m, cp.anchorB, p );
+		}
+	}
+	LPK_BUF( manifolds )[k] = m;
+	lpkStore( LPK_ARGS_PASS m, a, b );
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// lpkSolveContacts (b3SolveContacts_Convex without bias, Box3D's relax): rigid normal rows (speculative where apart),
+// twist friction, central friction with the disc clamp
+// ---------------------------------------------------------------------------------------------------------------------
+
+LPK_KERNEL( lpkSolveContacts, lpkSolveArgs )
+{
+	if ( LPK_INDEX >= LPK_COUNT )
+	{
+		return;
+	}
+	lpkSolveParams sp = LPK_BUF( params )[0u];
+	uint32_t k = LPK_BUF( list )[LPK_START + LPK_INDEX];
+	lpkManifold m = LPK_BUF( manifolds )[k];
+	lpkBodyState a = lpkLoadA( LPK_ARGS_PASS m );
+	lpkBodyState b = lpkLoadB( LPK_ARGS_PASS m );
+	lpkV3 n = m.normal;
+	int32_t normalSeparation = lpkDot3( n, lpkSubSat3( b.dp, a.dp ), LPK_S_Q + LPK_S_DP - LPK_S_S );
+	lpkV3 na = lpkInvRotate( a.dq, n );
+	lpkV3 nb = lpkInvRotate( b.dq, n );
+	int32_t total = 0;
+	int32_t twistLimit = 0;
+	for ( uint32_t j = 0u; j < LPK_MANIFOLD_POINTS; ++j )
+	{
+		if ( j < m.pointCount )
+		{
+			lpkContactPoint cp = m.points[j];
+			int32_t s = lpkSeparationAt( m, cp, normalSeparation, na, nb );
+			int32_t bias = lpkMax( 0, lpkMul( s, sp.invH, LPK_S_S + LPK_S_IH - LPK_S_V ) );
+			int32_t vn = lpkNormalVelocity( a, b, m, cp );
+			int32_t neg = lpkMul( cp.normalMass, lpkAddSat( vn, bias ), cp.shN );
+			int32_t impulse = lpkMax( lpkSubSat( cp.normalImpulse, neg ), 0 );
+			lpkV3 p = lpkMulSV( lpkSubSat( impulse, cp.normalImpulse ), n, LPK_S_Q );
+			m.points[j].normalImpulse = impulse;
+			m.points[j].totalNormalImpulse = lpkAddSat( cp.totalNormalImpulse, impulse );
+			total = lpkAddSat( total, impulse );
+			twistLimit = lpkAddSat( twistLimit, lpkMul( cp.leverArm, impulse, m.shRA ) );
+			a = lpkImpulseA( a, m, cp.anchorA, p );
+			b = lpkImpulseB( b, m, cp.anchorB, p );
+		}
+	}
+
+	// central twist friction
+	{
+		int32_t speed = lpkDot3( n, lpkSubSat3( b.w, a.w ), LPK_S_Q );
+		int32_t limit = lpkMul( m.friction, twistLimit, LPK_S_MS );
+		int32_t old = m.twistImpulse;
+		m.twistImpulse = lpkClamp( lpkSubSat( old, lpkMul( m.twistMass, speed, m.shTw ) ), -limit, limit );
+		lpkV3 l = lpkMulSV( lpkSubSat( m.twistImpulse, old ), n, LPK_S_Q );
+		a = lpkAngularA( a, m, l );
+		b = lpkAngularB( b, m, l );
+	}
+
+	// central friction at the friction centre: the 2x2 tangent mass, the disc clamp
+	{
+		lpkV3 vr = lpkRelativeVelocity( a, b, m, m.centerA, m.centerB );
+		int32_t vt1 = lpkDot3( vr, m.tangent1, LPK_S_Q );
+		int32_t vt2 = lpkDot3( vr, m.tangent2, LPK_S_Q );
+		int32_t d1 = lpkSum2( m.tangentMassXX, vt1, m.tangentMassXY, vt2, m.shT );
+		int32_t d2 = lpkSum2( m.tangentMassXY, vt1, m.tangentMassYY, vt2, m.shT );
+		int32_t new1 = lpkSubSat( m.frictionImpulse1, d1 );
+		int32_t new2 = lpkSubSat( m.frictionImpulse2, d2 );
+		int32_t limit = lpkMul( m.friction, total, LPK_S_MS );
+		int32_t scale = lpkDiscScale( new1, new2, limit, LPK_ONE );
+		new1 = lpkMul( scale, new1, LPK_S_MS );
+		new2 = lpkMul( scale, new2, LPK_S_MS );
+		lpkV3 p = lpkAddSat3( lpkMulSV( lpkSubSat( new1, m.frictionImpulse1 ), m.tangent1, LPK_S_Q ),
+							  lpkMulSV( lpkSubSat( new2, m.frictionImpulse2 ), m.tangent2, LPK_S_Q ) );
+		m.frictionImpulse1 = new1;
+		m.frictionImpulse2 = new2;
+		a = lpkImpulseA( a, m, m.centerA, p );
+		b = lpkImpulseB( b, m, m.centerB, p );
+	}
+	LPK_BUF( manifolds )[k] = m;
+	lpkStore( LPK_ARGS_PASS m, a, b );
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// lpkRestitution (b3ApplyRestitution_Convex): after the substeps. A point is armed when its approach at prepare was
+// faster than the threshold and it carried a compression impulse; its bias is then restitution x that velocity, and
+// Poisson's limit caps the bounce at restitution x the compression impulse (no energy gain).
+// ---------------------------------------------------------------------------------------------------------------------
+
+LPK_KERNEL( lpkRestitution, lpkSolveArgs )
+{
+	if ( LPK_INDEX >= LPK_COUNT )
+	{
+		return;
+	}
+	lpkSolveParams sp = LPK_BUF( params )[0u];
+	uint32_t k = LPK_BUF( list )[LPK_START + LPK_INDEX];
+	lpkManifold m = LPK_BUF( manifolds )[k];
+	if ( m.restitution <= 0 )
+	{
+		return;
+	}
+	lpkBodyState a = lpkLoadA( LPK_ARGS_PASS m );
+	lpkBodyState b = lpkLoadB( LPK_ARGS_PASS m );
+	int32_t normalSeparation = lpkDot3( m.normal, lpkSubSat3( b.dp, a.dp ), LPK_S_Q + LPK_S_DP - LPK_S_S );
+	lpkV3 na = lpkInvRotate( a.dq, m.normal );
+	lpkV3 nb = lpkInvRotate( b.dq, m.normal );
+	for ( uint32_t j = 0u; j < LPK_MANIFOLD_POINTS; ++j )
+	{
+		if ( j < m.pointCount )
+		{
+			lpkContactPoint cp = m.points[j];
+			int32_t compression = lpkSubSat( cp.totalNormalImpulse, cp.restitutionImpulse );
+			bool armed = cp.relativeVelocity < sp.negRestitutionThreshold && compression > 0;
+			int32_t s = lpkSeparationAt( m, cp, normalSeparation, na, nb );
+			int32_t spec = lpkMax( 0, lpkMul( s, sp.invH, LPK_S_S + LPK_S_IH - LPK_S_V ) );
+			int32_t bias = armed ? lpkMul( m.restitution, cp.relativeVelocity, LPK_S_MS ) : spec;
+			int32_t vn = lpkNormalVelocity( a, b, m, cp );
+			int32_t neg = lpkMul( cp.normalMass, lpkAddSat( vn, bias ), cp.shN );
+			int32_t next = lpkMax( lpkSubSat( cp.normalImpulse, neg ), 0 );
+			int32_t impulse = lpkSubSat( next, cp.normalImpulse );
+			int32_t approach = lpkMin( lpkMax( -lpkMul( cp.normalMass, vn, cp.shN ), 0 ), lpkMax( impulse, 0 ) );
+			int32_t allowance =
+				lpkSubSat( lpkMul( m.restitution, lpkAddSat( compression, approach ), LPK_S_MS ), cp.restitutionImpulse );
+			int32_t most = lpkAddSat( approach, lpkMax( allowance, 0 ) );
+			impulse = armed ? lpkMin( impulse, most ) : impulse;
+			m.points[j].normalImpulse = lpkAddSat( cp.normalImpulse, impulse );
+			m.points[j].restitutionImpulse = lpkAddSat( cp.restitutionImpulse, lpkSubSat( impulse, approach ) );
+			m.points[j].totalNormalImpulse = lpkAddSat( cp.totalNormalImpulse, impulse );
+			lpkV3 p = lpkMulSV( impulse, m.normal, LPK_S_Q );
+			a = lpkImpulseA( a, m, cp.anchorA, p );
+			b = lpkImpulseB( b, m, cp.anchorB, p );
+		}
+	}
+	LPK_BUF( manifolds )[k] = m;
+	lpkStore( LPK_ARGS_PASS m, a, b );
+}
+
+// lpkStoreImpulses (b3StoreImpulses_Convex): the friction impulse as a world vector, so a new tangent basis reads it
+LPK_KERNEL( lpkStoreImpulses, lpkSolveArgs )
+{
+	if ( LPK_INDEX >= LPK_COUNT )
+	{
+		return;
+	}
+	uint32_t k = LPK_BUF( list )[LPK_START + LPK_INDEX];
+	lpkManifold m = LPK_BUF( manifolds )[k];
+	m.frictionImpulse = lpkV3Make( lpkSum2( m.frictionImpulse1, m.tangent1.x, m.frictionImpulse2, m.tangent2.x, LPK_S_Q ),
+								   lpkSum2( m.frictionImpulse1, m.tangent1.y, m.frictionImpulse2, m.tangent2.y, LPK_S_Q ),
+								   lpkSum2( m.frictionImpulse1, m.tangent1.z, m.frictionImpulse2, m.tangent2.z, LPK_S_Q ) );
+	LPK_BUF( manifolds )[k] = m;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The body kernels
+// ---------------------------------------------------------------------------------------------------------------------
+
+// The world inverse inertia R invIl R^T (the mantissa keeps eI), from the body's rotation
+LPK_KERNEL( lpkPrepareBodies, lpkSolveArgs )
+{
+	if ( LPK_INDEX >= LPK_COUNT )
+	{
+		return;
+	}
+	uint32_t i = LPK_BUF( list )[LPK_START + LPK_INDEX];
+	lpkQ4 q = LPK_BUF( rotations )[i];
+	lpkBodyMass bm = LPK_BUF( masses )[i];
+	// R's rows (b3MakeMatrixFromQuat)
+	lpkV3 r0 = lpkV3Make( lpkSubSat( LPK_ONE, lpkSum2( q.y, q.y, q.z, q.z, 29 ) ), lpkDif2( q.x, q.y, q.s, q.z, 29 ),
+						  lpkSum2( q.x, q.z, q.s, q.y, 29 ) );
+	lpkV3 r1 = lpkV3Make( lpkSum2( q.x, q.y, q.s, q.z, 29 ), lpkSubSat( LPK_ONE, lpkSum2( q.x, q.x, q.z, q.z, 29 ) ),
+						  lpkDif2( q.y, q.z, q.s, q.x, 29 ) );
+	lpkV3 r2 = lpkV3Make( lpkDif2( q.x, q.z, q.s, q.y, 29 ), lpkSum2( q.y, q.z, q.s, q.x, 29 ),
+						  lpkSubSat( LPK_ONE, lpkSum2( q.x, q.x, q.y, q.y, 29 ) ) );
+	lpkV3 a0 = lpkMulSym( bm.invIl, r0, LPK_S_Q ); // row i of R S is S r_i (S symmetric)
+	lpkV3 a1 = lpkMulSym( bm.invIl, r1, LPK_S_Q );
+	lpkV3 a2 = lpkMulSym( bm.invIl, r2, LPK_S_Q );
+	bm.invIw.xx = lpkDot3( a0, r0, LPK_S_Q );
+	bm.invIw.xy = lpkDot3( a0, r1, LPK_S_Q );
+	bm.invIw.xz = lpkDot3( a0, r2, LPK_S_Q );
+	bm.invIw.yy = lpkDot3( a1, r1, LPK_S_Q );
+	bm.invIw.yz = lpkDot3( a1, r2, LPK_S_Q );
+	bm.invIw.zz = lpkDot3( a2, r2, LPK_S_Q );
+	LPK_BUF( masses )[i] = bm;
+}
+
+// b3IntegrateVelocitiesTask: gravity only
+LPK_KERNEL( lpkIntegrateVelocities, lpkSolveArgs )
+{
+	if ( LPK_INDEX >= LPK_COUNT )
+	{
+		return;
+	}
+	lpkSolveParams sp = LPK_BUF( params )[0u];
+	uint32_t i = LPK_BUF( list )[LPK_START + LPK_INDEX];
+	lpkBodyState s = LPK_BUF( bodies )[i];
+	s.v = lpkAddSat3( sp.gravityDelta, s.v );
+	LPK_BUF( bodies )[i] = s;
+}
+
+// u = |a / maxSpeed|^2 and, above 1, a / sqrt(u): Box3D's speed caps without sqrt or division
+LPK_FN lpkV3 lpkCapSpeed( lpkV3 a, int32_t invMax, int32_t s )
+{
+	lpkV3 an = lpkMulSV( invMax, a, LPK_S_MS );
+	int32_t u = lpkDot3( an, an, 2 * s - LPK_S_U );
+	lpkV3 r = a;
+	if ( u > ( 1 << LPK_S_U ) )
+	{
+		r = lpkMulSV( lpkRsqrt( u, LPK_S_U, LPK_S_MS ), a, LPK_S_MS );
+	}
+	return r;
+}
+
+// b3IntegratePositionsTask: the speed caps, dp += h v, dq = b3IntegrateRotation( dq, h w )
+LPK_KERNEL( lpkIntegratePositions, lpkSolveArgs )
+{
+	if ( LPK_INDEX >= LPK_COUNT )
+	{
+		return;
+	}
+	lpkSolveParams sp = LPK_BUF( params )[0u];
+	uint32_t i = LPK_BUF( list )[LPK_START + LPK_INDEX];
+	lpkBodyState s = LPK_BUF( bodies )[i];
+	s.v = lpkCapSpeed( s.v, sp.invMaxLinearSpeed, LPK_S_V );
+	s.w = lpkCapSpeed( s.w, sp.invMaxAngularSpeed, LPK_S_W );
+	s.dp = lpkAddSat3( s.dp, lpkMulSV( sp.h, s.v, LPK_S_H + LPK_S_V - LPK_S_DP ) );
+	// b3IntegrateRotation: qd = (h w / 2, 0) dq; dq = normalize( dq + qd )
+	lpkV3 hw = lpkMulSV( 1 << ( LPK_S_MS - 1 ), lpkMulSV( sp.h, s.w, LPK_S_H + LPK_S_W - LPK_S_Q ), LPK_S_MS );
+	lpkQ4 qd = lpkQuatMul( lpkQ4Make( hw.x, hw.y, hw.z, 0 ), s.dq );
+	s.dq = lpkQuatNormalize( lpkQ4Make( lpkAddSat( s.dq.x, qd.x ), lpkAddSat( s.dq.y, qd.y ), lpkAddSat( s.dq.z, qd.z ),
+										lpkAddSat( s.dq.s, qd.s ) ) );
+	LPK_BUF( bodies )[i] = s;
 }
