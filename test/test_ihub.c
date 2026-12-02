@@ -228,8 +228,22 @@ static int TestHubBox3D( void )
 	return 0;
 }
 
+// The integer core on the serial solve: no saturation, and §5's bars
+static int TestHubCore( void )
+{
+	HubResult deck = HubDeck( false ), slab = HubSlab( false ), wreck = HubWreck( false );
+	HubPrint( "deck", "core", deck );
+	HubPrint( "slab", "core", slab );
+	HubPrint( "wreck", "core", wreck );
+	ENSURE( deck.saturations == 0u && slab.saturations == 0u && wreck.saturations == 0u );
+	ENSURE( HubCheck( deck, hubBox3dDeck ) == 0 && HubCheck( slab, hubBox3dSlab ) == 0 );
+	ENSURE( HubCheckWreck( wreck ) == 0 );
+	return 0;
+}
+
 int HubTest( void )
 {
 	RUN_TEST( TestHubBox3D, MECHANISM );
+	RUN_TEST( TestHubCore, MECHANISM );
 	return 0;
 }
