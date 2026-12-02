@@ -159,12 +159,15 @@ R_c = 100 for debris, balls and rubble against anything, 0 between structures; R
 it. Session state.
 
 **Servos and tyres inside the step.** In the core a hinge motor takes a target angle, a gain and its feed-forward and
-makes a speed each substep (the toy's servo); ball-joint pose servos, jam limits and motor torque caps come through
-the seam as data. A wheel is a row group against its ground body from the tick's cast contact: soft suspension, two
-friction rows in a circle, drive and brakes as capped motor rows, a one-sided bottom-out stop, the tyre reaction cap
-(wheel.c:338-341, :573-580). **Duplicates (R10):** wheel.c's `lpSolveTyres` and link.c's `lpDriveMotors` stay for Box3D
-until it is deleted; the integer path adds about 250 lines in the core and 60 of dispatch in wheel.c and link.c, and
-deletes nothing in milestone 12.
+makes a speed each substep (the toy's servo); ball-joint pose servos, jam limits and motor torque caps come through the
+seam as data. The servo stays in the substep (the lead's ruling at step 3's estimate; a per-tick speed set from link.c,
+as Box3D's path does, was refused) so that neither lag 1 nor the GPU step drives it from a stale angle, the tyre's live
+compression's reason. Its bars are absolute, not a match of Box3D's trajectory (step 3b, [b]); if step 5's rigs suite
+fails on the servo, it goes to the lead, with no silent swap. A wheel is a row group against its ground body from the
+tick's cast contact: soft suspension, two friction rows in a circle, drive and brakes as capped motor rows, a one-sided
+bottom-out stop, the tyre reaction cap (wheel.c:338-341, :573-580). **Duplicates (R10):** wheel.c's `lpSolveTyres` and
+link.c's `lpDriveMotors` stay for Box3D until it is deleted; the integer path adds about 250 lines in the core and 60 of
+dispatch in wheel.c and link.c, and deletes nothing in milestone 12.
 
 **Lag (R4): a session setting, `lag` 0 or 1, in the session description; both deterministic; 0 by default through
 milestone 12.** At 0 the step's CPU work reads the state the step just made, as today: hits from step t are consumed in
@@ -1242,7 +1245,10 @@ Lines: core + tests (callers where marked). Days: agent-days, re-estimated after
 | 2c | SAT cache, cull, recycling, clipping, ghost edges, sweeps, compounds; closed on boxes [a] | 2,000 + 600 | 10 |
 | 2d | hull bodies: hulls from given faces, polyhedron mass; 2c's hull gates on real hulls [c] | 300 + 250 | 6 |
 | 2e | seams on hull pieces: a seam's coplanar statics' manifolds merged, reduced to four [d] | 115 + 10; 132 + 19 | 2 |
-| 3 | joints (weld, hinge with servo, ball, rope), joint loads, the wheel row, gyroscopic [b] | 1,800 + 500 | 9 |
+| 3 | joints (weld, hinge with servo, ball, rope), joint loads, the wheel row, gyroscopic [b] | 1,800 + 750 | 9 |
+| 3a | helpers (3x3 inverse and solve, hinge angle, vector clamp), the gyroscopic term [b] | 205 + 130 | |
+| 3b | joints: kernels, weld, rope, ball, hinge with servo, loads, host API, dispatch, twin [b] | 1,130 + 510 | |
+| 3c | the wheel row, its bars sent to the lead before any code [b] | 250 + 110 | |
 | 4 | queries: ray, rounded shape cast, overlap | 700 + 300 | 5 |
 | 5 | the dispatch table; commands, reads after writes, overlay, lag setting, hash, switches [e] | 1,000 + 1,500 | 14 |
 | 6 | islands and units, sets with held boundaries, images, per-unit rates and catch-up | 800 + 500 | 8 |
@@ -1252,10 +1258,67 @@ Lines: core + tests (callers where marked). Days: agent-days, re-estimated after
 
 [a] 1,800 until 2c step 3; 2,000 by the lead's ruling, ghost edges having come 40% past their estimate. 2c closed
 at the lever bits (1,928 + 590) on boxes and compounds of boxes; what needs a body that is not a box moved to 2d.
-[b] Box3D's `b3IntegrateVelocities` (solver.c:104-140: one Newton iteration, `B3_GYROSCOPIC_ITERATIONS`), which the
-core lacks (§14), within step 3's cap; its line estimate comes before step 3 starts. Gate: a free-tumbling L and a slab
-spun near its intermediate axis against Box3D, the bar taken from Box3D's own float jitter (19 runs, as the gauge's
-tie bar).
+[b] Step 3 (the lead's rulings on its estimate: core 1,585 and tests 850 itemised; graveyard 94ee44a's probe). Step 3
+is split into three sub-steps, each closing on its own report to the lead.
+- *Caps.* Core: 1,800 hard over the step. 3a reports at 205, stop at 240; 3b at 1,130, stop at 1,300; 3c at 250,
+  stop at 290. Tests: 750 hard (3a 130, 3b 510, 3c 110). Lab: report at 700, stop at 720. Past a stop the work
+  stops, with no trimming to fit.
+- *The harness.* Every Box3D gate of the step shares one table-driven harness of 19 runs, in the gauge's pattern: a
+  scene builder per row, one measured quantity, one compare against a widened range. The 19 runs are Box3D's base
+  and 18 jitters, each 1e-5 along one axis one way: a turn in rad, w in rad/s or a move in m.
+- *Commits.* The helpers come in their own commit, the battery's only move (its new hash recorded); the gyroscopic
+  term in its own; the joints in hash-neutral commits.
+- *Tripwires, each commit.* `--full` at most 5 s slower per sub-step, pile200's or the deck's time at most 10%
+  slower, a hull at most 7.5 times Box3D's; any of them goes to the lead.
+
+*3a, the gyroscopic term:* Box3D's `b3IntegrateVelocities` (solver.c:104-140: one Newton iteration,
+`B3_GYROSCOPIC_ITERATIONS`), which the core lacks (§14). It goes first, so that the joints are judged against Box3D
+with the same integrator.
+- *Form.* It is applied as a delta in the world frame, never by turning w into the body's frame and back, so a body
+  whose term is zero keeps its w bit for bit (stack10's cubes). A zero determinant applies no correction, as Box3D's
+  `b3Solve3` does. The 3x3 solve is proved free of UB on any input by CBMC, and `kernels.lock` is updated.
+- *Gates.*
+  - The free L, spun (3, 1, 5) rad/s for 2 s without gravity: within Box3D's 19-run range widened by 0.02 rad/s per
+    component (the gauge's tie bar). Box3D ends at (2.2550, 2.6556, 4.7190), the 19 within 1.31e-4.
+  - A slab (halves 0.5, 0.05, 0.25 m) spun (0.01, 0.01, 5) rad/s near its intermediate axis for 6 s: the core must
+    flip, as often as Box3D in the window, each flip's tick within Box3D's 19-run range plus or minus 3 ticks. Box3D
+    flips at 109 in all 19, then at 322-344. The 3-tick slack is the lead's, new at this step.
+  - The L dropped spinning from 7 tilts: judged only where all 19 Box3D runs rest on one face (tilts 0.300, 1.449,
+    1.832, 2.215, 2.598). The core rests on it at all five, on all 19 jitters.
+  - A needle at the worst inertia ratio fracture makes, spun about a skew axis for 2 s: no saturation, no UB, and
+    kinetic energy at most 1% above its start. Box3D's run is recorded beside it.
+- *Hashes at its commit.* Only iscene's second, third and fourth values may move. iscene's first, the battery, the
+  rows, the 187,310 saturations and the 28 bench hashes may not; anything else stops it. It must equal itself at 1
+  and 8 workers.
+- *After its commit.* The off-repo set reruns, each judged at its bar, not by identity; any failure stops it, with
+  no tuning:
+  - the rock pile's 40 seeds: Mann-Whitney U at least 971, or past 1.5 times the worst, stops it;
+  - the gauge's 267 rows, the chips 0 of 16, the pit at most 3.0326, settled at most 5.9986, box on box;
+  - the seam (2e's (a)-(f), hop at most 0.2), the deck and the slab at §5's bars;
+  - the rock T 19 of 19 (tilt -0.5 recorded only: its row 7).
+  The lab reruns too (integrate velocities changes): bit-equal on the 780 Ti, the GB10 and llvmpipe.
+
+*3b, the joints.* The gates are the twin reproductions, on the harness above, against Box3D's 19-run ranges widened
+by the gauge's slack (0.02 rad/s, 1 mm):
+- the weld: a welded cantilever's sag, and a soft weld's swing;
+- the ball: a five-link chain, cone overshoot at most 0.01 rad and the anchors' gap at most 1 mm;
+- the rope: catch and stretch (its bar from Box3D's runs), no push when slack;
+- the loads: a hanging mass's load within 1% of its weight.
+- *The hinge's servo bars are absolute* (the toy's, lab/gpu/toy/DESIGN.md:98), not a match of Box3D's trajectory:
+  - at most 1 mrad at rest, the gap at most 1 mm, limit overshoot at most 0.01 rad;
+  - a stall at the torque cap;
+  - the error held within 1 mrad for 1 s after settling (no limit cycle).
+- *Hashes at every joint commit.* The 28 bench hashes, iscene's four, the battery, the rows and the saturations are
+  unchanged; scenes without joints are bit-identical; 1 and 8 workers agree, a body with 20 welds included.
+- *The mech's limbs.* Gate 3's back clause is pulled forward. The hexapod's heaviest limb chain (masses, inertias and
+  frames from `lpAddHexapod`) is reproduced in the twin, hanging and through a full servo swing, with its
+  saturations counted. 0 is required; any saturation goes to the lead with a row-scaling estimate.
+- *The lab.* One real scene holds all four joint types (the limb chain may be it). The three new families (prepare,
+  warm start and solve joints) are bit-equal on the three GPUs before 3b closes, and an empty family stops it.
+
+*3c, the wheel row:* a joint type (no families of its own). Before any of its code the lead gets its bars: how the
+core's row is compared with wheel.c's path on Box3D (rest compression, and launch and braking on flat ground at
+least), and what moves to step 5. In step 3 the row is fed by a test-only plane cast; the real cast is step 4's.
 [c] 2d (the lead's split at 2c's close; report at 250 core lines, a hard stop at 300): hull bodies from given faces
 (`lpPhys_CreateHullFromFaces`'s contract, Box3D's numbering), polyhedron mass and inertia, compounds of hulls, the
 twin's Box3D hulls. Its gates, 2c's met on box stand-ins and re-run on real hulls, none dropped: the chips at 10, 30
@@ -1318,12 +1381,14 @@ Gates, and what sends the design back:
      recount rerun on the core's own contacts, its deferral measured in place of §11's estimate; the rest of [c].
      The recount moved to step 5 [e].
    - 2e: S15's seam on hull pieces by [d]'s rules. Met by A1 ([d]).
-3. The links, vehicles and rigs suites pass on the core through a test-only switch (servo and tyre in the step); the
-   pinched ball and the wreck on wheels at §5's bars.
-   *Back:* a joint block that saturates on the mech's limbs gets row scaling, then a rethink.
+3. The twin reproductions of [b] at their bars: the gyroscopic term's (3a), the joints' and the mech's limb chain at
+   0 saturations (3b), and the wheel row's (3c). The links, vehicles and rigs suites on the core, the pinched ball
+   and the wreck on wheels move to step 5 (gate 5 runs every suite on the core). *Back:* a joint block that
+   saturates on the mech's limbs gets row scaling, then a rethink.
 4. 10,000 casts against Box3D: the same piece outside ties, fractions within 1 mm of travel.
-5. Box3D's hashes unchanged; every suite runs on the integer backend at lag 0; the lag-1 list runs and its failures
-   are listed; the reads-after-writes tests (§3) pass; the overpass recount and `Ghosts` at their bars [e].
+5. Box3D's hashes unchanged; every suite runs on the integer backend at lag 0, the links, vehicles and rigs suites
+   among them, with the pinched ball and the wreck on wheels at §5's bars (from gate 3); the lag-1 list runs and its
+   failures are listed; the reads-after-writes tests (§3) pass; the overpass recount and `Ghosts` at their bars [e].
 6. `TestIntIslandAlone` and `TestIntHeldBoundary` (§6); an image restored into shuffled slots and re-stepped equals;
    unit growth against units.c's reported on the ladder. *Back:* nothing proceeds until a leaking list or sum is found.
 7. Every outcome and determinism test passes at lag 0 (re-judged by the catalogue's rules); the squeeze seeds re-run
@@ -1409,6 +1474,8 @@ Gates, and what sends the design back:
   - The one caller (narrow.c:1229) passes c2 = |q1 - q0|^2. q0 is flipped to q1's side, and both come from
     lpkQuatNormalize, with |q|^2 within 2^60 +- 2^34 (prove.c:189). So c2 <= 2^61 + 2^35, out of the range's reach.
   - Only an out-of-contract (non-unit) q1 shows it: `icore_families --raw-q1`.
+  - The lab harness is the guard against this class: `icore_families` reruns on the three GPUs whenever the GB10's
+    driver changes.
 - *A hull pivots on its manifold:* in the rock pile a rock rocking on a pit corner sinks a vertex outside its
   manifold, 7.03 cm on the core and 4.65 cm on Box3D (diagnosis D), inside the 40-seed gate.
 - *No gyroscopic term (to plan row 3):* Box3D always runs one Newton iteration of `I (w2 - w1) + h w2 x I w2 = 0`
