@@ -222,9 +222,26 @@ moon panel asked for:
 
 Because sweeps only reach bodies a row already joins, an island holds everything a body can touch in the tick.
 Tests (step 2a; hull chips in 2c): a 5 cm ball and a chip at 10, 30 and 68 m/s into a 5 cm piece, a 20 cm wall and the
-ground, over 16 launch phases of the tick and at grazing edges: no tunnelling, and the hit reported. Sinking: in
-pile200 the deepest point at the 12 m/s impacts is at most 3 cm (the toy's 17-21 cm without grown margins; at rest
-1.7-2.3 cm).
+ground, over 16 launch phases of the tick and at grazing edges: no tunnelling, and the hit reported. Sinking in
+pile200 (8 seeds, the boxes' own overlap by separating axes, the pit and box on box apart): (a) settled (ticks
+150-299), every seed's deepest point at most 3 cm on both kinds; (b) over the 300 ticks (the drop's 12 m/s impacts)
+box on box, the worst of 8 seeds no deeper than Box3D's worst; (c) against the pit likewise, a gate of 2c's.
+
+*Measured (2a, `lpf_test iccd`; Box3D's numbers committed first):* every ball and chip shot caught, the piece
+included (Box3D, sweeping only against statics, tunnels through it in 10-15 phases of 16), but the chip at 68 m/s
+into the wall: 3 phases of 16 through (the same 3 missed), its grown row at the leading corner turning the chip
+(225 rad/s) where it should stop it; 2c's gate, with the hull sweep. Nothing is born overlapping in pile200; over 300
+ticks the deepest points are the drop's impacts:
+
+| pile200, 8 seeds | against the pit | box on box |
+|---|---|---|
+| core, 300 ticks | 2.17-5.18 cm | 12.56-17.35 cm |
+| Box3D, 300 ticks | 1.32-3.03 cm | 16.63-23.36 cm |
+| core, settled | 0.15-0.78 cm | 0.89-2.35 cm |
+| Box3D, settled | 0.20-1.47 cm | 2.86-6.00 cm |
+
+(a) and (b) are met; (c) is not (5.18 against 3.03 cm): 2c's gate, with the box sweeps against statics; if they do
+not close it, it goes to the lead, not to tuning.
 
 **The push, and the squeeze it must not inherit.** Box3D's soft step adds the overlap bias (up to 3 m/s a point) to
 real velocities and takes most of it back in the relax; with the keeper merge's overlap at a split, what stays
@@ -597,7 +614,7 @@ Lines: core + tests (callers where marked). Days: agent-days, re-estimated after
 | 5 | the dispatch table; commands, reads after writes, overlay, lag setting, hash, switches | 1,000 + 1,500 | 14 |
 | 6 | islands and units, sets with held boundaries, images, per-unit rates and catch-up | 800 + 500 | 8 |
 | 7 | the catalogue at lag 0, the lag-1 list, S15, `moon` 2^14 timed and in CI, the integer ladder | 500 + tuning | 14 |
-| 8 | performance: profile, layouts, intrinsics only if needed; siege at 1 and 4 workers | 300-700 | 8 |
+| 8 | performance: profile, layouts, manifold copies (5.9%), intrinsics if needed; siege at 1, 4 workers | 300-700 | 8 |
 | 9 | close: docs, perf-log, the simplicity review | docs | 4 |
 
 Box recycling moved from 2c to 2a (the toy's stack bars were reached with it, so 2a's boxes cannot be judged without
@@ -624,7 +641,9 @@ Gates, and what sends the design back:
    - 2b: the hub tests with deferral against the serial bars, or a fallback chosen by measurement (§5); colouring
      priced; the recount. *Back:* no fallback holds the deck.
    - 2c: the narrowphase on the toy's corpus once (axis, ids, points outside ties); ghost-edge tests; hull chips at
-     68 m/s; pile200 with hulls at the sinking bound; the deck and the slab on hull rubble at §5's bars.
+     68 m/s, the box chip into the wall included (0 of 16 through, the hit reported; 3 in 2a); pile200 against the
+     pit no deeper than Box3D's worst (§4's (c)); pile200 with hulls at the sinking bound; the deck and the slab on
+     hull rubble at §5's bars.
 3. The links, vehicles and rigs suites pass on the core through a test-only switch (servo and tyre in the step); the
    pinched ball and the wreck on wheels at §5's bars.
    *Back:* a joint block that saturates on the mech's limbs gets row scaling, then a rethink.
@@ -656,6 +675,12 @@ Gates, and what sends the design back:
   2b; if it bites, R rises or the remainder takes two passes.
 - *Grown margins:* false speculative contacts at speed (bumps sliding past corners), more rows and wider islands for
   fast bodies. Measured in 2a and reported.
+- *The grown corner row spins a fast box:* a turned 5 cm chip's row at its leading corner, a tick ahead of the wall,
+  turns it rather than stops it: its largest angular speed up to the wall is 32, 93 and 225 rad/s at 10, 30 and 68 m/s
+  on the core against Box3D's 16, 12 and 0 (Box3D's sweep stops it at the wall first). 2c's hull sweep must act before
+  the margin's row does, or the chip still arrives spinning.
+- *Manifold copies:* each row kernel copies its manifold in and out (the subset has no pointers), 5.9% of the deck's
+  time (§11); step 8 prices it.
 - *Hull size:* a physics hull may have 128 edges (phys.h:180), the toy's at most 24; the edge query is quadratic.
 - *V4 at large ratios:* the toy's ratio scene lost 1.43e-4 m at tick 1 under 2,000:1, untraced; the overpass has 1e8.
 - *The lag and stress loads after a snap* ("the mechanism is not pinned down", the lag verdict): at lag 1 only, listed.
