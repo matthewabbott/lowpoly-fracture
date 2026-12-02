@@ -147,43 +147,71 @@ LPK_FN lpkImpulses lpkImpulsesNone( void )
 	return r;
 }
 
-// The linear impulse of a row's impulses less base's (normal, friction, twist) and its angular impulses on A and B
-// (at e_P - e_r)
+// What one side's impulse reads of a row: its points' anchors on that side, the normal and tangents, its friction
+// centre and anchor shift, and the row's impulses (a fraction of the manifold, which C would copy whole)
+LPK_STRUCT( lpkLever )
+{
+	LPK_ARRAY( lpkV3, anchor, LPK_MANIFOLD_POINTS );
+	lpkV3 normal;
+	lpkV3 tangent1;
+	lpkV3 tangent2;
+	lpkV3 center;
+	lpkImpulses now;
+	uint32_t pointCount;
+	int32_t shR;
+};
+
+// Read from row k's stored manifold field by field
+LPK_FN lpkLever lpkLeverOf( LPK_ARGS_PARAM( lpkSolveArgs ) uint32_t k, bool b )
+{
+	lpkLever l;
+	for ( uint32_t j = 0u; j < LPK_MANIFOLD_POINTS; ++j )
+	{
+		l.anchor[j] = b ? LPK_BUF( manifolds )[k].points[j].anchorB : LPK_BUF( manifolds )[k].points[j].anchorA;
+		l.now.normal[j] = LPK_BUF( manifolds )[k].points[j].normalImpulse;
+	}
+	l.now.friction1 = LPK_BUF( manifolds )[k].frictionImpulse1;
+	l.now.friction2 = LPK_BUF( manifolds )[k].frictionImpulse2;
+	l.now.twist = LPK_BUF( manifolds )[k].twistImpulse;
+	l.normal = LPK_BUF( manifolds )[k].normal;
+	l.tangent1 = LPK_BUF( manifolds )[k].tangent1;
+	l.tangent2 = LPK_BUF( manifolds )[k].tangent2;
+	l.center = b ? LPK_BUF( manifolds )[k].centerB : LPK_BUF( manifolds )[k].centerA;
+	l.pointCount = LPK_BUF( manifolds )[k].pointCount;
+	l.shR = b ? LPK_BUF( manifolds )[k].shRB : LPK_BUF( manifolds )[k].shRA;
+	return l;
+}
+
+// The linear impulse of a row's impulses less base's (normal, friction, twist) and its angular impulse on one side (at
+// e_P - e_r)
 LPK_STRUCT( lpkRowImpulse )
 {
 	lpkV3 linear;
-	lpkV3 angularA;
-	lpkV3 angularB;
+	lpkV3 angular;
 };
 
-LPK_FN lpkRowImpulse lpkImpulsesOf( lpkManifold m, lpkImpulses base )
+LPK_FN lpkRowImpulse lpkImpulseOf( lpkLever l, lpkImpulses base )
 {
 	int32_t total = 0;
-	lpkV3 momentA = lpkV3Make( 0, 0, 0 );
-	lpkV3 momentB = lpkV3Make( 0, 0, 0 );
+	lpkV3 moment = lpkV3Make( 0, 0, 0 );
 	for ( uint32_t j = 0u; j < LPK_MANIFOLD_POINTS; ++j )
 	{
-		if ( j < m.pointCount )
+		if ( j < l.pointCount )
 		{
-			int32_t p = lpkSubSat( m.points[j].normalImpulse, base.normal[j] );
+			int32_t p = lpkSubSat( l.now.normal[j], base.normal[j] );
 			total = lpkAddSat( total, p );
-			momentA = lpkAddSat3( momentA, lpkMulSV( p, m.points[j].anchorA, LPK_S_R ) ); // e_P - e_r
-			momentB = lpkAddSat3( momentB, lpkMulSV( p, m.points[j].anchorB, LPK_S_R ) );
+			moment = lpkAddSat3( moment, lpkMulSV( p, l.anchor[j], LPK_S_R ) ); // e_P - e_r
 		}
 	}
-	lpkV3 n = m.normal;
-	int32_t f1 = lpkSubSat( m.frictionImpulse1, base.friction1 );
-	int32_t f2 = lpkSubSat( m.frictionImpulse2, base.friction2 );
-	lpkV3 friction = lpkMulAddSV( lpkMulSV( f1, m.tangent1, LPK_S_Q ), f2, m.tangent2, LPK_S_Q );
-	lpkV3 twist = lpkMulSV( lpkSubSat( m.twistImpulse, base.twist ), n, LPK_S_Q );
+	lpkV3 n = l.normal;
+	int32_t f1 = lpkSubSat( l.now.friction1, base.friction1 );
+	int32_t f2 = lpkSubSat( l.now.friction2, base.friction2 );
+	lpkV3 friction = lpkMulAddSV( lpkMulSV( f1, l.tangent1, LPK_S_Q ), f2, l.tangent2, LPK_S_Q );
+	lpkV3 twist = lpkMulSV( lpkSubSat( l.now.twist, base.twist ), n, LPK_S_Q );
 	lpkRowImpulse r;
 	r.linear = lpkMulAddSV( friction, total, n, LPK_S_Q );
-	r.angularA = lpkAddSat3(
-		lpkAddSat3( lpkCross3( momentA, n, LPK_S_Q ), lpkCross3( m.centerA, friction, LPK_S_R ) ),
-		lpkAngularAt( twist, m.shRA ) );
-	r.angularB = lpkAddSat3(
-		lpkAddSat3( lpkCross3( momentB, n, LPK_S_Q ), lpkCross3( m.centerB, friction, LPK_S_R ) ),
-		lpkAngularAt( twist, m.shRB ) );
+	r.angular = lpkAddSat3( lpkAddSat3( lpkCross3( moment, n, LPK_S_Q ), lpkCross3( l.center, friction, LPK_S_R ) ),
+							lpkAngularAt( twist, l.shR ) );
 	return r;
 }
 
@@ -238,34 +266,59 @@ LPK_FN lpkWide3 lpkWideZero( void )
 	return z;
 }
 
-// A row's end: the manifold and its live bodies stored, its copied bodies' shares of its impulses (now less before)
-// gathered
-LPK_FN void lpkFinish( LPK_ARGS_PARAM( lpkSolveArgs ) uint32_t k, lpkImpulses before, lpkManifold m, lpkBodyState a,
-					   lpkBodyState b )
+// A copied side's share of a row's impulse r (A's negated)
+LPK_FN lpkGather lpkGatherSide( LPK_ARGS_PARAM( lpkSolveArgs ) lpkGather g, uint32_t body, int32_t eP, lpkRowImpulse r,
+								bool b )
 {
-	bool copyA = ( m.flags & LPK_COPY_A ) != 0u;
-	bool copyB = ( m.flags & LPK_COPY_B ) != 0u;
-	LPK_BUF( manifolds )[k] = m;
-	if ( ( m.flags & LPK_SOLVE_A ) != 0u && !copyA )
+	lpkV3 p = b ? r.linear : lpkV3Make( -r.linear.x, -r.linear.y, -r.linear.z );
+	lpkV3 l = b ? r.angular : lpkV3Make( -r.angular.x, -r.angular.y, -r.angular.z );
+	return lpkShare( g, LPK_BUF( masses )[body], eP, p, l, b );
+}
+
+LPK_FN lpkGather lpkGatherZero( void )
+{
+	lpkGather g;
+	g.vA = lpkWideZero();
+	g.wA = g.vA;
+	g.vB = g.vA;
+	g.wB = g.vA;
+	return g;
+}
+
+// A row's live bodies stored
+LPK_FN void lpkStoreBodies( LPK_ARGS_PARAM( lpkSolveArgs ) uint32_t flags, uint32_t bodyA, uint32_t bodyB,
+							lpkBodyState a, lpkBodyState b )
+{
+	if ( ( flags & ( LPK_SOLVE_A | LPK_COPY_A ) ) == LPK_SOLVE_A )
 	{
-		LPK_BUF( bodies )[m.bodyA] = a;
+		LPK_BUF( bodies )[bodyA] = a;
 	}
-	if ( ( m.flags & LPK_SOLVE_B ) != 0u && !copyB )
+	if ( ( flags & ( LPK_SOLVE_B | LPK_COPY_B ) ) == LPK_SOLVE_B )
 	{
-		LPK_BUF( bodies )[m.bodyB] = b;
+		LPK_BUF( bodies )[bodyB] = b;
 	}
-	if ( copyA || copyB )
+}
+
+// A row's end, after its manifold is stored: its live bodies stored, and its copied sides' shares of its impulses now
+// less before gathered (each side's lever read from the stored manifold)
+LPK_FN void lpkFinish( LPK_ARGS_PARAM( lpkSolveArgs ) uint32_t k, lpkImpulses before, uint32_t flags, uint32_t bodyA,
+					   uint32_t bodyB, int32_t eP, lpkBodyState a, lpkBodyState b )
+{
+	lpkStoreBodies( LPK_ARGS_PASS flags, bodyA, bodyB, a, b );
+	if ( ( flags & ( LPK_COPY_A | LPK_COPY_B ) ) != 0u )
 	{
-		lpkRowImpulse r = lpkImpulsesOf( m, before );
-		lpkGather g;
-		g.vA = lpkWideZero();
-		g.wA = g.vA;
-		g.vB = g.vA;
-		g.wB = g.vA;
-		lpkV3 neg = lpkV3Make( -r.linear.x, -r.linear.y, -r.linear.z );
-		lpkV3 negA = lpkV3Make( -r.angularA.x, -r.angularA.y, -r.angularA.z );
-		g = copyA ? lpkShare( g, LPK_BUF( masses )[m.bodyA], m.eP, neg, negA, false ) : g;
-		g = copyB ? lpkShare( g, LPK_BUF( masses )[m.bodyB], m.eP, r.linear, r.angularB, true ) : g;
+		lpkGather g = lpkGatherZero();
+		lpkRowImpulse r;
+		if ( ( flags & LPK_COPY_A ) != 0u )
+		{
+			r = lpkImpulseOf( lpkLeverOf( LPK_ARGS_PASS k, false ), before );
+			g = lpkGatherSide( LPK_ARGS_PASS g, bodyA, eP, r, false );
+		}
+		if ( ( flags & LPK_COPY_B ) != 0u )
+		{
+			r = lpkImpulseOf( lpkLeverOf( LPK_ARGS_PASS k, true ), before );
+			g = lpkGatherSide( LPK_ARGS_PASS g, bodyB, eP, r, true );
+		}
 		LPK_BUF( gathers )[k] = g;
 	}
 }
@@ -532,18 +585,26 @@ LPK_KERNEL( lpkWarmStart, lpkSolveArgs )
 	lpkManifold m = LPK_BUF( manifolds )[k];
 	lpkBodyState a = lpkLoadA( LPK_ARGS_PASS m );
 	lpkBodyState b = lpkLoadB( LPK_ARGS_PASS m );
-	lpkRowImpulse r = lpkImpulsesOf( m, lpkImpulsesNone() );
+	lpkGather g = lpkGatherZero();
 	if ( ( m.flags & LPK_SOLVE_A ) != 0u )
 	{
-		a.w = lpkSubSat3( a.w, lpkMulSym( m.invIA, r.angularA, m.shIA ) );
+		lpkRowImpulse r = lpkImpulseOf( lpkLeverOf( LPK_ARGS_PASS k, false ), lpkImpulsesNone() );
+		a.w = lpkSubSat3( a.w, lpkMulSym( m.invIA, r.angular, m.shIA ) );
 		a.v = lpkSubSat3( a.v, lpkMulSV( m.invMassA, r.linear, m.shMA ) );
+		g = ( m.flags & LPK_COPY_A ) != 0u ? lpkGatherSide( LPK_ARGS_PASS g, m.bodyA, m.eP, r, false ) : g;
 	}
 	if ( ( m.flags & LPK_SOLVE_B ) != 0u )
 	{
-		b.w = lpkAddSat3( b.w, lpkMulSym( m.invIB, r.angularB, m.shIB ) );
+		lpkRowImpulse r = lpkImpulseOf( lpkLeverOf( LPK_ARGS_PASS k, true ), lpkImpulsesNone() );
+		b.w = lpkAddSat3( b.w, lpkMulSym( m.invIB, r.angular, m.shIB ) );
 		b.v = lpkAddSat3( b.v, lpkMulSV( m.invMassB, r.linear, m.shMB ) );
+		g = ( m.flags & LPK_COPY_B ) != 0u ? lpkGatherSide( LPK_ARGS_PASS g, m.bodyB, m.eP, r, true ) : g;
 	}
-	lpkFinish( LPK_ARGS_PASS k, lpkImpulsesNone(), m, a, b );
+	lpkStoreBodies( LPK_ARGS_PASS m.flags, m.bodyA, m.bodyB, a, b );
+	if ( ( m.flags & ( LPK_COPY_A | LPK_COPY_B ) ) != 0u )
+	{
+		LPK_BUF( gathers )[k] = g;
+	}
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -592,7 +653,8 @@ LPK_KERNEL( lpkPushContacts, lpkSolveArgs )
 			b = lpkImpulseB( b, m, cp.anchorB, p );
 		}
 	}
-	lpkFinish( LPK_ARGS_PASS k, m0, m, a, b );
+	LPK_BUF( manifolds )[k] = m;
+	lpkFinish( LPK_ARGS_PASS k, m0, m.flags, m.bodyA, m.bodyB, m.eP, a, b );
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -669,7 +731,8 @@ LPK_KERNEL( lpkSolveContacts, lpkSolveArgs )
 		a = lpkImpulseA( a, m, m.centerA, p );
 		b = lpkImpulseB( b, m, m.centerB, p );
 	}
-	lpkFinish( LPK_ARGS_PASS k, m0, m, a, b );
+	LPK_BUF( manifolds )[k] = m;
+	lpkFinish( LPK_ARGS_PASS k, m0, m.flags, m.bodyA, m.bodyB, m.eP, a, b );
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -725,7 +788,8 @@ LPK_KERNEL( lpkRestitution, lpkSolveArgs )
 			b = lpkImpulseB( b, m, cp.anchorB, p );
 		}
 	}
-	lpkFinish( LPK_ARGS_PASS k, m0, m, a, b );
+	LPK_BUF( manifolds )[k] = m;
+	lpkFinish( LPK_ARGS_PASS k, m0, m.flags, m.bodyA, m.bodyB, m.eP, a, b );
 }
 
 // lpkStoreImpulses (b3StoreImpulses_Convex): the friction impulse as a world vector, so a new tangent basis reads it
