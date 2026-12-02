@@ -558,9 +558,16 @@ LPK_KERNEL( lpkCollide, lpkCollideArgs )
 	int32_t margin = lpkRescale( pr.margin, ep - 2 );
 	lpkV3 dw = lpkV3Make( lpkDeltaAt( pa.p.x, pb.p.x, 8 + ep ), lpkDeltaAt( pa.p.y, pb.p.y, 8 + ep ),
 						  lpkDeltaAt( pa.p.z, pb.p.z, 8 + ep ) ); // B's centre from A's, world, P units
+	// a pair 2^29 P units apart on an axis (128 m x 2^e_r) is past the rotations' contract (|v| <= 2^30, §8): no
+	// contact, counted. Its bounds overlap only if a reach or a tick's turn is past what e_r covers
+	if ( lpkMax( lpkMax( lpkAbs( dw.x ), lpkAbs( dw.y ) ), lpkAbs( dw.z ) ) >= 1 << 29 )
+	{
+		LPK_SATURATED();
+		LPK_BUF( contacts )[k] = lpkEmptyContact();
+		return;
+	}
 	lpkV3 rel = lpkInvRotate( pa.q, dw );
-	int32_t reach = LPK_MAX32 / 2;
-	if ( pr.prev != 0u && lpkAbs( dw.x ) < reach && lpkAbs( dw.y ) < reach && lpkAbs( dw.z ) < reach )
+	if ( pr.prev != 0u )
 	{
 		lpkContactOut last = LPK_BUF( prev )[pr.prev - 1u];
 		lpkV3 ea = lpkExtentP( sa, ep );

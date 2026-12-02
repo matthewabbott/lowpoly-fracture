@@ -455,8 +455,10 @@ row, then 2a, 2b, 2c, 3).
   speculative margin and both bodies' travel in the tick. That keeps |dw| within 2^30 while each axis stays under
   148 m x 2^e_r, but neither the reach nor the travel is capped: a shape of 512 m reach or more (e_r stops at 4),
   or a large body spinning fast (|w| r / hz past about 80 m x 2^e_r, near 150 rad/s at the class's 32 m reach),
-  exceeds it. The code since da21d9f has no UB while |v| stays under 2^31 (every intermediate is no longer than
-  v); past that a component saturates and the next plain add can overflow. No test comes near either.
+  exceeds it. So a pair 2^29 P units apart on an axis (128 m x 2^e_r, 4 times the class's reach) has no contact and
+  counts a saturation (narrow.c; iworld.c's sweep skips it alike): never UB. The largest static in our scenes, the
+  hubs' ground (40 x 40 m, reach 56.6 m, e_r 1), reaches 256 m before it; the range test's 512 m plate (reach
+  362 m, e_r 4) 2,048 m.
   The battery covers each gap on every leg: divQ31 and divClamp against C's division on 32,768 vectors, isqrt64
   against its definition on 16,384 (squares and their neighbours among them), discScale's and the quaternions'
   outputs pinned by hash. Under CBMC `lpkMulWide` multiplies in unsigned arithmetic (the same bits; CBMC's check of

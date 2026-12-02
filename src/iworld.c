@@ -634,7 +634,7 @@ static void Sweep( lpIWorld* w, int i )
 		int sh = LPK_S_P - LPK_S_R + ep;
 		lpkPose po = w->poses[o];
 		int64_t dw[3] = { w->poses[i].p.x - po.p.x, w->poses[i].p.y - po.p.y, w->poses[i].p.z - po.p.z };
-		int64_t lim = (int64_t)LPK_MAX32 << sh;
+		int64_t lim = (int64_t)1 << ( 29 + sh ); // as narrow.c: past it the pair has no contact
 		if ( Abs64( dw[0] ) >= lim || Abs64( dw[1] ) >= lim || Abs64( dw[2] ) >= lim )
 		{
 			continue; // farther than the pair's range: its bounds cannot overlap the sweep
