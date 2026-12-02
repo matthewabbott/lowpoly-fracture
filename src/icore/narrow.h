@@ -40,7 +40,9 @@ LPK_STRUCT( lpkShape )
 	uint32_t faceStart;
 	uint32_t faceCount;
 	uint32_t edgeStart;
-	uint32_t edgeCount; // half-edges, twins at 2k and 2k + 1
+	uint32_t edgeCount;	 // half-edges, twins at 2k and 2k + 1
+	uint32_t patchStart; // a static hull's covered patches (lpkGhost): a range of the patch buffer
+	uint32_t patchCount;
 };
 
 LPK_STRUCT( lpkHullVertex )
@@ -55,6 +57,12 @@ LPK_STRUCT( lpkHullFace )
 	int32_t offset; // normal . p on the face, at e_r
 	uint32_t edge;	// its first half-edge
 };
+
+// A static hull's ghost patches (§4): where a static neighbour covers one of its faces. Each patch is a run of planes
+// in the hull's frame at its e_r: first the covered face (its normal and offset; edge: the sides that follow, and the
+// face's index << 8), then the sides of the shared polygon, outward (offsets moved out by the linear slop on a flat
+// side, where the faces on both sides of the seam are one plane, in by it on the others)
+#define LPK_PATCH_MAX 64 // a shape's planes in all its patches
 
 // A half-edge is one word: next | twin << 8 | origin << 16 | face << 24 (b3HullHalfEdge, indices in its hull)
 
@@ -130,6 +138,7 @@ LPK_RO( lpkHullVertex, vertices, 6 )
 LPK_RO( lpkHullFace, faces, 7 )
 LPK_RO( uint32_t, edges, 8 )
 LPK_RW( lpkSweepItem, sweeps, 9 ) // lpkSweep's
+LPK_RO( lpkHullFace, patches, 10 ) // the ghost patches' planes
 LPK_ARGS_END( lpkCollideArgs )
 
 #if !defined( __SLANG__ )

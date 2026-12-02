@@ -199,6 +199,25 @@ islands never couple through one (§6).
    (`lpShape_ContactExact` gives the shared polygon); a contact feature is refused only inside the covered patch,
    separating axes are kept, adjacency is recomputed when a piece fractures, thaws or loses its neighbour. Tests: a
    partly covered face, two transformed ground objects end to end, `TestSeamLikeParts` (catalogue S15).
+   *Built (2c step 3, iworld's boxes until the seam brings exact planes):* when the statics change, each static hull's
+   faces that another static hull's face meets on one plane, facing it (within 2^-16 m and 2^-16 in the normals, in
+   doubles from the integers, as a body is made), get a patch: the shared polygon's sides as planes in the hull's frame
+   at its e_r (narrow.h's patch buffer, at most 64 planes a shape). A side moves out by the linear slop where the
+   seam is flat (it lies on an edge of each face and the faces past those edges are one plane: the crate's leading
+   edge meets the seam there) and in by it elsewhere (a step's or a corner's wall stays a wall). After the manifold, a
+   point is refused (`lpkGhost`) when it lies within the pair's margin of a covered face's plane and inside its
+   sides, and the contact is that face's: the static's reference face is it, or the other body's face is the
+   reference and the static's face nearest the normal is it; an edge pair or a sphere's contact is refused when its
+   normal leans towards the neighbour (past 2^-20). Points on the static's other faces are never refused (a crate
+   rocking on the seam keeps its support; a rule by the normal alone refused those and moved slides aside). The SAT,
+   its cache and the sweeps are untouched. `TestIworldGhostEdges`: S15's 192 slides of the crate (3 and 8 m/s,
+   flat, pitched 3 degrees, yawed 20) over two slabs end to end against one slab differ by at most 4.0 mm along,
+   25.0 mm aside and 0.087 m/s of hop; without the patches 70 of them catch (25 cm or 0.25 m/s; up to 5.05 m short,
+   up at 2.27 m/s), Box3D's 115 of 264 in the engine's test. Turned 30 degrees about y (48 slides): 3.2 mm, 20.0 mm,
+   0.087 m/s. Against one slab moved by 0.37 m the same slides are identical (translation is exact), so what is
+   left is the seam's: the crate on two manifolds rather than one (in the run probed, yawed at 8 m/s, the only two
+   points refused are on the covered face; the rest of the difference is the friction of two pairs). A step (the far slab 10 cm higher, its face
+   covered below the near slab's top) stops the crate at its wall.
 6. **Islands** (union-find over rows and joints through non-static bodies), **colouring** (§5), **prepare**.
 7. **Substeps** (n), Box3D's soft step: integrate velocities; per colour, warm start and the biased rows (speculative
    where apart, the soft overlap bias where touching), then the hubs' gathers; the remainder; integrate positions
@@ -422,7 +441,10 @@ its body's higher colours are taken). Measured on pile200 seed 6, ticks 50-70, t
 whose static rows all come after their dynamic ones: 38.7% first fit, 100% now, Box3D 100%. Colours a tick (8
 seeds, 300 ticks): mean 8.26 -> 9.88, max 11 -> 13. Side effects: the wedged chips' launch 0.242 -> 0.063 m/s, the
 deck's sag 1.1845 -> 1.3547 mm (bar 2), the slab's 3.0065 -> 3.1114 mm; slab launch, C7b's energy, stack10, the
-gauge's line and the chips unchanged. Why it matters: §4's pit (seed 6's body 28). pile200 seed 1 at one worker takes
+gauge's line and the chips unchanged; moved too: the split's launch 0.023 -> 0.008 m/s, the pinched ball's 4.530 ->
+4.558 m/s (bar 5.40), stack10 without sleep 0.00254 -> 0.00526 (now Box3D's), stack10 without carry asleep at 167 ->
+175 and its drift 5.36 / 5.24 -> 6.70 / 6.67 (the hash at 8 workers the same), the wreck's sag 6.7350 -> 6.8617 mm.
+Why it matters: §4's pit (seed 6's body 28). pile200 seed 1 at one worker takes
 0.369-0.371 s (the sweep 0.339-0.344, step 1 0.370-0.373): the pile sleeps later, 9.4% more points at a flat cost a
 point; the deck 1% and the slab 2% faster (timed.py, best of 3).
 
@@ -762,6 +784,12 @@ row, then 2a, 2b, 2c, 3).
   2^30), `ProveSweepLerp` (nlerp free of UB); argued, not proved: (1) and (4). A capped sweep stops at the last t whose
   gap was proved above the
   target, so the body is never moved to an unproved time; touching at the start is no impact (§4's pile200 note).
+- **Ghost edges (2c step 3, narrow.c's `lpkGhost`, `lpkUnghost`).** Integers only on the kernel's side: a point
+  below 2^30 P units against a patch plane's unit-ish normal projects within 2^62, the offset times 2^30 within 2^61,
+  so the plane distance never wraps; a refused point only removes a point, the others kept in order. Proved:
+  `ProveGhost` (no UB on any patch, any point below 2^30, either frame; no point added; order kept). The patches are
+  built in doubles from the integers when the statics change (iworld.c's `Ghosts`), as a body's mass is: on every
+  machine the same, IEEE operations and `sqrt` only.
 - **Eva, not used:** CBMC on the helpers and rows, UBSan on real runs and saturating narrows cover it more cheaply.
   Reopened if UBSan finds an overflow in a kernel twice.
 - **Against the toy, once:** the helpers on its battery and the narrowphase on its 10,000-pair corpus, read from the

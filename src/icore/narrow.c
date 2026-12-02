@@ -1266,6 +1266,80 @@ LPK_KERNEL( lpkSweep, lpkCollideArgs )
 	LPK_BUF( sweeps )[LPK_START + LPK_INDEX] = it;
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Ghost edges (§4): a contact with a static hull refused where a static neighbour covers the hull's face
+// ---------------------------------------------------------------------------------------------------------------------
+
+// Whether a point x (the static's frame, P units) lies on a covered patch: within the band of the face's plane and
+// inside every side, and the contact is the face's: face, the static's face that the contact is on (its reference
+// face, or the face the normal is closest to when the other body's face is the reference), is the patch's; or for
+// face LPK_HULL_FACES (an edge pair, a sphere), the normal n (out of the static, Q1.30) leans towards the neighbour
+// (n . g past 2^-20). Exact in 64 bits (|x| below 2^30, unit normals: sums below 2^62)
+LPK_FN bool lpkGhost( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape s, lpkV3 x, lpkV3 n, uint32_t face, int32_t ep,
+					  int32_t band )
+{
+	uint32_t left = 0u;
+	bool inside = false;
+	for ( uint32_t k = 0u; k < LPK_PATCH_MAX; ++k )
+	{
+		if ( k < s.patchCount )
+		{
+			lpkHullFace h = LPK_BUF( patches )[s.patchStart + k];
+			int64_t at = lpkSubWrap64( lpkDot64( h.normal, x ), lpkMulWide( lpkRescale( h.offset, ep - s.eR ), LPK_ONE ) );
+			if ( left == 0u )
+			{
+				int64_t d = lpkAsr64( at, LPK_S_Q );
+				bool its = face == LPK_HULL_FACES ? lpkDot64( h.normal, n ) > ( (int64_t)1 << 40 ) : ( h.edge >> 8 ) == face;
+				inside = its && d <= (int64_t)band && -d <= (int64_t)band;
+				left = h.edge & 255u;
+			}
+			else
+			{
+				inside = inside && at <= 0;
+				left -= 1u;
+				if ( left == 0u && inside )
+				{
+					return true;
+				}
+			}
+		}
+	}
+	return false;
+}
+
+// m's points less those on a covered patch of the static s; other: s is B and f is B's frame in A's (m's frame A's),
+// else m is in s's frame; n is m's normal out of s in s's frame; face as lpkGhost's, LPK_HULL_FACES + 1: the face n is
+// closest to (the first of equals)
+LPK_FN lpkLocal lpkUnghost( LPK_ARGS_PARAM( lpkCollideArgs ) lpkLocal m, lpkShape s, lpkFrame f, bool other, lpkV3 n,
+							uint32_t face, int32_t ep, int32_t band )
+{
+	if ( face == LPK_HULL_FACES + 1u )
+	{
+		int64_t best = 0;
+		face = 0u;
+		for ( uint32_t k = 0u; k < LPK_HULL_FACES; ++k )
+		{
+			int64_t d = k < s.faceCount ? lpkDot64( lpkNormal( LPK_ARGS_PASS s, k ), n ) : 0;
+			face = k < s.faceCount && ( k == 0u || d > best ) ? k : face;
+			best = k < s.faceCount && ( k == 0u || d > best ) ? d : best;
+		}
+	}
+	lpkLocal r = m;
+	r.count = 0u;
+	for ( uint32_t i = 0u; i < 4u; ++i )
+	{
+		lpkV3 x = other ? lpkToFrame( lpkInvert( f ), m.point[i] ) : m.point[i];
+		if ( i < m.count && !lpkGhost( LPK_ARGS_PASS s, x, n, face, ep, band ) )
+		{
+			r.point[r.count] = m.point[i];
+			r.sep[r.count] = m.sep[i];
+			r.id[r.count] = m.id[i];
+			r.count += 1u;
+		}
+	}
+	return r;
+}
+
 LPK_KERNEL( lpkCollide, lpkCollideArgs )
 {
 	if ( LPK_INDEX >= LPK_COUNT )
@@ -1320,6 +1394,15 @@ LPK_KERNEL( lpkCollide, lpkCollideArgs )
 		f.r = lpkMatrix( lpkQuatMul( lpkConj( pa.q ), pb.q ) );
 		f.t = rel;
 		m = lpkHulls( LPK_ARGS_PASS sa, sb, f, ep, margin, cache );
+		if ( sa.patchCount != 0u || sb.patchCount != 0u )
+		{
+			bool other = sa.patchCount == 0u; // the static is B
+			lpkV3 n = other ? lpkMulTV( f.r, lpkNeg3( m.normal ) ) : m.normal;
+			uint32_t own = other ? LPK_AXIS_FACE_B : LPK_AXIS_FACE_A;
+			uint32_t face = m.satType == own ? ( other ? m.satB : m.satA ) : LPK_HULL_FACES + 1u;
+			face = m.satType == LPK_AXIS_EDGE ? LPK_HULL_FACES : face;
+			m = lpkUnghost( LPK_ARGS_PASS m, other ? sb : sa, f, other, n, face, ep, margin );
+		}
 	}
 	else if ( sa.type == LPK_SHAPE_SPHERE && sb.type == LPK_SHAPE_SPHERE )
 	{
@@ -1345,6 +1428,14 @@ LPK_KERNEL( lpkCollide, lpkCollideArgs )
 		m = lpkHullSphere( LPK_ARGS_PASS hull, lpkInvRotate( qf, frameB ? lpkNeg3( dw ) : dw ),
 						   lpkRescale( ball.radius, ep - ball.eR ), ep, margin );
 		m.normal = frameB ? lpkNeg3( m.normal ) : m.normal;
+		if ( hull.patchCount != 0u )
+		{
+			lpkFrame none; // unused: m is in the hull's frame
+			none.r = lpkMatrix( qf );
+			none.t = lpkV3Make( 0, 0, 0 );
+			m = lpkUnghost( LPK_ARGS_PASS m, hull, none, false, frameB ? lpkNeg3( m.normal ) : m.normal, LPK_HULL_FACES, ep,
+							margin );
+		}
 	}
 
 	// to the world: anchors from each centre at each body's exponent, separations in Q9.22

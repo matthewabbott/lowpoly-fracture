@@ -407,3 +407,73 @@ void ProveSweepLerp( void )
 	ASSUME( t >= 0 && t <= 1 << 30 );
 	(void)lpkNLerp( UnitQuat(), UnitQuat(), t );
 }
+
+// Ghost edges (narrow.c, §8): a patch's planes against a point below 2^30 P units and a unit-ish normal, each dot
+// within 2^62 and the offset's product within 2^61, so the plane distance never wraps (lpkGhost on a patch of a face
+// and two sides, any face rule, any e_r and e_p); the frame back to B's free of UB
+static lpkHullFace AnyPlane( void )
+{
+	lpkHullFace h;
+	h.normal = lpkV3Make( UnitComponent(), UnitComponent(), UnitComponent() );
+	h.offset = AnyValue();
+	h.edge = nondet_uint32();
+	return h;
+}
+
+static lpkV3 PointBelow30( void )
+{
+	int32_t x = nondet_int32(), y = nondet_int32(), z = nondet_int32();
+	ASSUME( x > -( 1 << 30 ) && x < 1 << 30 && y > -( 1 << 30 ) && y < 1 << 30 && z > -( 1 << 30 ) && z < 1 << 30 );
+	return lpkV3Make( x, y, z );
+}
+
+void ProveGhost( void )
+{
+	lpkHullFace planes[3] = { AnyPlane(), AnyPlane(), AnyPlane() };
+	lpkCollideArgs args = { 0 };
+	args.patches = planes;
+	const lpkCollideArgs* lpkArgs = &args;
+	lpkShape s = { 0 };
+	s.eR = (int32_t)( nondet_uint32() % 5u );
+	s.patchCount = 3u;
+	int32_t band = nondet_int32();
+	ASSUME( band >= 0 );
+	(void)lpkGhost( LPK_ARGS_PASS s, PointBelow30(), lpkV3Make( UnitComponent(), UnitComponent(), UnitComponent() ),
+					nondet_uint32(), s.eR + 2 + (int32_t)( nondet_uint32() % 3u ), band );
+	lpkFrame f;
+	f.r = lpkMatrix( UnitQuat() );
+	f.t = lpkV3Make( AnyValue(), AnyValue(), AnyValue() );
+	(void)lpkToFrame( lpkInvert( f ), PointBelow30() );
+}
+
+// lpkUnghost keeps m's points in order and adds none (a patch of a face and one side, a face to pick from)
+void ProveUnghost( void )
+{
+	lpkHullFace planes[2] = { AnyPlane(), AnyPlane() }, faces[1] = { AnyPlane() };
+	lpkCollideArgs args = { 0 };
+	args.patches = planes;
+	args.faces = faces;
+	const lpkCollideArgs* lpkArgs = &args;
+	lpkShape s = { 0 };
+	s.patchCount = 2u;
+	s.faceCount = 1u;
+	lpkLocal m = lpkNoLocal();
+	m.count = nondet_uint32() % 5u;
+	for ( uint32_t k = 0u; k < 4u; ++k )
+	{
+		m.point[k] = PointBelow30();
+		m.id[k] = k;
+	}
+	lpkFrame none;
+	none.r = lpkMatrix( lpkQ4Make( 0, 0, 0, 1 << 30 ) );
+	none.t = lpkV3Make( 0, 0, 0 );
+	uint32_t face = nondet_uint32() % 3u;
+	face = face == 2u ? LPK_HULL_FACES + 1u : ( face == 1u ? LPK_HULL_FACES : 0u );
+	lpkV3 n = lpkV3Make( UnitComponent(), UnitComponent(), UnitComponent() );
+	lpkLocal r = lpkUnghost( LPK_ARGS_PASS m, s, none, false, n, face, 2, nondet_int32() & 0x7fffffff );
+	ASSERT( r.count <= m.count, "no point added" );
+	for ( uint32_t k = 1u; k < 4u; ++k )
+	{
+		ASSERT( k >= r.count || r.id[k - 1u] < r.id[k], "in order" );
+	}
+}

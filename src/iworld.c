@@ -73,6 +73,9 @@ struct lpIWorld
 	lpkHullFace* hullFaces;
 	uint32_t* hullEdges;
 	int hullVertexCount, hullFaceCount, hullEdgeCount;
+	lpkHullFace* patches; // the static hulls' ghost patches (narrow.h), rebuilt when the statics change
+	int patchCount, patchCapacity, ghostPatches;
+	bool ghostsStale;
 
 	int32_t* parent; // union-find
 
@@ -108,6 +111,7 @@ lpIwDef lpIw_DefaultDef( void )
 	d.recycle = true;
 	d.grown = true;
 	d.sweep = true;
+	d.ghosts = true;
 	d.sleep = true;
 	d.colours = 16;
 	d.rounds = 24;
@@ -196,7 +200,7 @@ void lpIw_Destroy( lpIWorld* w )
 					   w->prev,		w->prevKeys, w->prevBirth, w->parent, w->inner, w->lastContacts, w->lastKeys,
 					   w->order,	w->colour,	 w->hubSide,  w->hubs,	   w->entries,	w->items,	  w->copies,
 					   w->gathers,	w->degree,	 w->best,	  w->used,	   w->hullVertices, w->hullFaces, w->hullEdges,
-					   w->sweepItems };
+					   w->sweepItems, w->patches };
 	for ( size_t i = 0; i < sizeof( arrays ) / sizeof( arrays[0] ); ++i )
 	{
 		free( arrays[i] );
@@ -338,6 +342,7 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 		m->invIl.zz = Q32( 1.0 / iz, m->eI );
 	}
 	w->flags[i] = d->dynamic ? LP_IW_DYNAMIC | LP_IW_AWAKE : 0u;
+	w->ghostsStale = w->ghostsStale || !d->dynamic;
 	w->still[i] = 0;
 	w->born[i] = w->tick;
 	w->island[i] = -1;
@@ -346,6 +351,7 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 
 void lpIw_RemoveBody( lpIWorld* w, int body )
 {
+	w->ghostsStale = w->ghostsStale || !( w->flags[body] & LP_IW_DYNAMIC );
 	w->flags[body] = LP_IW_REMOVED;
 }
 
@@ -1212,6 +1218,212 @@ static void Finalize( lpIWorld* w )
 	free( wakeIsland );
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Ghost edges (§4): where a static hull's face lies on another static hull's, facing it on one plane (within 2^-16 m
+// and 2^-16 in the normals), the shared polygon is a patch of the face. In doubles from the integers when the statics
+// change (as a body is made), then planes at the hull's e_r: the face, then the polygon's sides, out by the linear slop
+// where the seam is flat (the side lies on an edge of each face and the faces past those edges are one plane), in by
+// it elsewhere (a step, a corner: the face there is a wall)
+// ---------------------------------------------------------------------------------------------------------------------
+
+#define LP_IW_GHOST_TOL ( 1.0 / 65536.0 )
+
+typedef struct Face
+{
+	double n[3], p[LPK_HULL_VERTICES][3]; // world
+	int adjacent[LPK_HULL_VERTICES];	  // the face past edge k (from corner k to k + 1)
+	int count;
+} Face;
+
+static double Dot( const double* a, const double* b )
+{
+	return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+// v (metres) turned by body i's rotation (back to its frame when back is set; else its centre added when at is set)
+static void ToWorld( const lpIWorld* w, int i, const double* v, bool at, bool back, double* out )
+{
+	const lpkPose* o = w->poses + i;
+	double sign = back ? -1.0 : 1.0, s = ldexp( o->q.s, -LPK_S_Q );
+	double q[3] = { sign * ldexp( o->q.x, -LPK_S_Q ), sign * ldexp( o->q.y, -LPK_S_Q ), sign * ldexp( o->q.z, -LPK_S_Q ) };
+	double t[3] = { 2.0 * ( q[1] * v[2] - q[2] * v[1] ), 2.0 * ( q[2] * v[0] - q[0] * v[2] ),
+					2.0 * ( q[0] * v[1] - q[1] * v[0] ) }; // v + s t + q x t, t = 2 q x v
+	double c[3] = { q[1] * t[2] - q[2] * t[1], q[2] * t[0] - q[0] * t[2], q[0] * t[1] - q[1] * t[0] };
+	double p[3] = { ldexp( (double)o->p.x, -32 ), ldexp( (double)o->p.y, -32 ), ldexp( (double)o->p.z, -32 ) };
+	for ( int k = 0; k < 3; ++k )
+	{
+		out[k] = v[k] + s * t[k] + c[k] + ( at ? p[k] : 0.0 );
+	}
+}
+
+static Face GetFace( const lpIWorld* w, int i, int f )
+{
+	const lpkShape* s = w->shapes + i;
+	const lpkHullFace* h = w->hullFaces + s->faceStart + f;
+	Face r;
+	double n[3] = { ldexp( h->normal.x, -LPK_S_Q ), ldexp( h->normal.y, -LPK_S_Q ), ldexp( h->normal.z, -LPK_S_Q ) };
+	ToWorld( w, i, n, false, false, r.n );
+	r.count = 0;
+	uint32_t e = h->edge;
+	do
+	{
+		uint32_t word = w->hullEdges[s->edgeStart + e];
+		lpkV3 v = w->hullVertices[s->vertexStart + ( word >> 16 & 255u )].p;
+		double x[3] = { ldexp( v.x, s->eR - 24 ), ldexp( v.y, s->eR - 24 ), ldexp( v.z, s->eR - 24 ) };
+		ToWorld( w, i, x, true, false, r.p[r.count] );
+		r.adjacent[r.count++] = (int)( w->hullEdges[s->edgeStart + ( word >> 8 & 255u )] >> 24 );
+		e = word & 255u;
+	} while ( e != h->edge && r.count < LPK_HULL_VERTICES );
+	return r;
+}
+
+// a -> b lies on an edge of f (2D, u and v its plane's axes): the face past that edge, else -1
+static int OnEdge( const Face* f, const double* u, const double* v, const double* a, const double* b )
+{
+	for ( int k = 0; k < f->count; ++k )
+	{
+		const double* p = f->p[k];
+		const double* q = f->p[( k + 1 ) % f->count];
+		double e[2] = { Dot( q, u ) - Dot( p, u ), Dot( q, v ) - Dot( p, v ) }, len = sqrt( e[0] * e[0] + e[1] * e[1] );
+		double da = ( e[0] * ( a[1] - Dot( p, v ) ) - e[1] * ( a[0] - Dot( p, u ) ) ) / len;
+		double db = ( e[0] * ( b[1] - Dot( p, v ) ) - e[1] * ( b[0] - Dot( p, u ) ) ) / len;
+		if ( fabs( da ) <= LP_IW_GHOST_TOL && fabs( db ) <= LP_IW_GHOST_TOL )
+		{
+			return f->adjacent[k];
+		}
+	}
+	return -1;
+}
+
+// the patch of i's face fi under j's face fj, appended when they face each other on one plane and share an area
+static void Patch( lpIWorld* w, int i, int fi, int j, int fj )
+{
+	Face a = GetFace( w, i, fi ), b = GetFace( w, j, fj );
+	if ( Dot( a.n, b.n ) > LP_IW_GHOST_TOL - 1.0 || fabs( Dot( a.n, a.p[0] ) + Dot( b.n, b.p[0] ) ) > LP_IW_GHOST_TOL )
+	{
+		return;
+	}
+	double u[3] = { a.p[1][0] - a.p[0][0], a.p[1][1] - a.p[0][1], a.p[1][2] - a.p[0][2] }, len = sqrt( Dot( u, u ) );
+	u[0] /= len, u[1] /= len, u[2] /= len;
+	double v[3] = { a.n[1] * u[2] - a.n[2] * u[1], a.n[2] * u[0] - a.n[0] * u[2], a.n[0] * u[1] - a.n[1] * u[0] };
+	double poly[2][2 * LPK_HULL_VERTICES + 2][2]; // a's polygon (counterclockwise about a.n) clipped by b's edges
+	int n = a.count, in = 0;
+	for ( int k = 0; k < n; ++k )
+	{
+		poly[0][k][0] = Dot( a.p[k], u ), poly[0][k][1] = Dot( a.p[k], v );
+	}
+	for ( int e = 0; e < b.count && n > 0; ++e, in ^= 1 ) // b's edges, clockwise about a.n: kept to their right
+	{
+		const double* p = b.p[( e + 1 ) % b.count];
+		const double* q = b.p[e];
+		double o[2] = { Dot( p, u ), Dot( p, v ) }, d[2] = { Dot( q, u ) - o[0], Dot( q, v ) - o[1] };
+		int m = 0;
+		for ( int k = 0; k < n; ++k )
+		{
+			const double* x = poly[in][k];
+			const double* y = poly[in][( k + 1 ) % n];
+			double sx = d[0] * ( x[1] - o[1] ) - d[1] * ( x[0] - o[0] ), sy = d[0] * ( y[1] - o[1] ) - d[1] * ( y[0] - o[0] );
+			if ( sx >= 0.0 )
+			{
+				poly[in ^ 1][m][0] = x[0], poly[in ^ 1][m++][1] = x[1];
+			}
+			if ( ( sx >= 0.0 ) != ( sy >= 0.0 ) )
+			{
+				double t = sx / ( sx - sy );
+				poly[in ^ 1][m][0] = x[0] + t * ( y[0] - x[0] ), poly[in ^ 1][m++][1] = x[1] + t * ( y[1] - x[1] );
+			}
+		}
+		n = m;
+		LP_ASSERT( n <= 2 * LPK_HULL_VERTICES + 2 );
+	}
+	const double( *c )[2] = poly[in];
+	double area = 0.0;
+	for ( int k = 0; k < n; ++k )
+	{
+		area += c[k][0] * c[( k + 1 ) % n][1] - c[k][1] * c[( k + 1 ) % n][0];
+	}
+	const lpkShape* s = w->shapes + i;
+	if ( n < 3 || area <= LP_IW_GHOST_TOL * LP_IW_GHOST_TOL || w->patchCount + n + 1 - (int)s->patchStart > LPK_PATCH_MAX )
+	{
+		return; // a line or a point (no patch), or past the shape's planes (counted out: the seam keeps its ghost)
+	}
+	if ( w->patchCount + n + 1 > w->patchCapacity )
+	{
+		w->patchCapacity = 2 * ( w->patchCount + n + 1 );
+		GROW( w->patches, w->patchCapacity );
+	}
+	lpkHullFace* h = w->patches + w->patchCount;
+	*h = w->hullFaces[s->faceStart + fi];
+	h->edge = (uint32_t)n | (uint32_t)fi << 8;
+	double centre[3], zero[3] = { 0.0, 0.0, 0.0 }, off = Dot( a.n, a.p[0] );
+	ToWorld( w, i, zero, true, false, centre );
+	for ( int k = 0; k < n; ++k )
+	{
+		const double* x = c[k];
+		const double* y = c[( k + 1 ) % n];
+		double ex = y[0] - x[0], ey = y[1] - x[1], el = sqrt( ex * ex + ey * ey ), ow[3], pw[3], ol[3], pl[3];
+		for ( int r = 0; r < 3; ++r )
+		{
+			ow[r] = ( ey * u[r] - ex * v[r] ) / el; // out of the polygon
+			pw[r] = x[0] * u[r] + x[1] * v[r] + off * a.n[r] - centre[r];
+		}
+		ToWorld( w, i, ow, false, true, ol );
+		ToWorld( w, i, pw, false, true, pl );
+		double xa[2] = { x[0], x[1] }, ya[2] = { y[0], y[1] };
+		int fa = OnEdge( &a, u, v, xa, ya ), fb = OnEdge( &b, u, v, xa, ya );
+		bool flat = false;
+		if ( fa >= 0 && fb >= 0 )
+		{
+			Face na = GetFace( w, i, fa ), nb = GetFace( w, j, fb );
+			flat = Dot( na.n, nb.n ) >= 1.0 - LP_IW_GHOST_TOL;
+		}
+		double slop = ldexp( LP_IW_SLOP, -LPK_S_S );
+		lpkHullFace* side = h + 1 + k;
+		side->normal = lpkV3Make( Q32( ol[0], LPK_S_Q ), Q32( ol[1], LPK_S_Q ), Q32( ol[2], LPK_S_Q ) );
+		side->offset = Q32( Dot( ol, pl ) + ( flat ? slop : -slop ), LPK_S_R - s->eR );
+		side->edge = 0u;
+	}
+	w->patchCount += n + 1;
+	w->ghostPatches += 1;
+}
+
+static void Ghosts( lpIWorld* w )
+{
+	w->ghostsStale = false;
+	w->patchCount = w->ghostPatches = 0;
+	for ( int i = 0; i < w->count; ++i )
+	{
+		lpkShape* s = w->shapes + i;
+		s->patchStart = (uint32_t)w->patchCount;
+		for ( int j = 0; j < w->count && s->type == LPK_SHAPE_HULL && !( w->flags[i] & ( LP_IW_DYNAMIC | LP_IW_REMOVED ) );
+			  ++j )
+		{
+			const lpkShape* t = w->shapes + j;
+			double reach = ldexp( (double)w->extent[i] + w->extent[j], -LPK_S_S ) + LP_IW_GHOST_TOL, d[3], ci[3], cj[3];
+			double zero[3] = { 0.0, 0.0, 0.0 };
+			ToWorld( w, i, zero, true, false, ci );
+			ToWorld( w, j, zero, true, false, cj );
+			for ( int k = 0; k < 3; ++k )
+			{
+				d[k] = ci[k] - cj[k];
+			}
+			if ( j == i || t->type != LPK_SHAPE_HULL || ( w->flags[j] & ( LP_IW_DYNAMIC | LP_IW_REMOVED ) ) ||
+				 Dot( d, d ) > reach * reach || !w->def.ghosts )
+			{
+				continue;
+			}
+			for ( int fi = 0; fi < (int)s->faceCount; ++fi )
+			{
+				for ( int fj = 0; fj < (int)t->faceCount; ++fj )
+				{
+					Patch( w, i, fi, j, fj );
+				}
+			}
+		}
+		s->patchCount = (uint32_t)w->patchCount - s->patchStart;
+	}
+}
+
 void lpIw_Step( lpIWorld* w )
 {
 	uint64_t total = w->stats.saturationsTotal;
@@ -1226,10 +1438,16 @@ void lpIw_Step( lpIWorld* w )
 			w->rotations[i] = w->poses[i].q;
 		}
 	}
+	if ( w->ghostsStale )
+	{
+		Ghosts( w );
+	}
+	w->stats.ghostPatches = w->ghostPatches;
 	Bodies( w, lpkPrepareBodies );
 	FindPairs( w );
-	lpkCollideArgs ca = { 0,		   (uint32_t)w->pairCount, w->shapes,	 w->poses,	   w->pairs, w->pairList,
-						  w->contacts, w->lastContacts,			 w->hullVertices, w->hullFaces, w->hullEdges };
+	lpkCollideArgs ca = { 0,			  (uint32_t)w->pairCount, w->shapes,	  w->poses,		w->pairs,
+						  w->pairList,	  w->contacts,			  w->lastContacts, w->hullVertices, w->hullFaces,
+						  w->hullEdges, NULL,					  w->patches };
 	lpIwRun run = { NULL, NULL, &ca, (uint32_t)w->pairCount, { 0 } };
 	RunChunks( w, &run );
 	MakeRows( w );

@@ -27,6 +27,7 @@ typedef struct lpIwDef
 	bool recycle;	  // Box3D's contact recycling: last tick's contact kept while the pair barely moved
 	bool grown;		  // speculative margins grown by the pair's approach over the tick
 	bool sweep;		  // spheres swept against statics (time of impact)
+	bool ghosts;	  // contacts refused where a static covers a static's face (ghost edges, §4)
 	bool sleep;		  // islands sleep after 30 still ticks
 	int colours;	  // C: Jones-Plassmann's colours (at most 32); the rows past them are the remainder (§5)
 	int rounds;		  // R: its rounds
@@ -75,6 +76,7 @@ typedef struct lpIwStats
 	int sweeps, sweepHits; // bodies swept, and moved back to their time of impact
 	int sweepIterations, sweepIterationsMax, sweepCapped; // the hull sweeps' gaps taken (summed, most in one), capped
 	int recycled;		   // pairs whose last contact was kept
+	int ghostPatches;	   // the static faces' covered patches (ghost edges)
 	int ties, reference[8]; // touching contacts whose reference was an exact tie, and by reference (LPK_AXIS_*)
 	int colours, rounds;   // the colours used and Jones-Plassmann's rounds
 	int deferred, hubs;	   // rows deferred, and the bodies they defer to

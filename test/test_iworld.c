@@ -581,6 +581,117 @@ static int TestIworldTieFlag( void )
 	return 0;
 }
 
+// Ghost edges (§4): a 0.8 x 0.6 x 1.2 m crate pushed along z over ground of two static slabs (60 m square, end to end,
+// the seam at z = 0) goes as over one slab: S15's slides (3 and 8 m/s, flat, pitched 3 degrees, yawed 20; 24 starts
+// from 0.7 m short of the seam). Again with the scene turned 30 degrees about y. Without the patches the seam catches
+// crates (the control). A step (the far slab 10 cm higher) covers only part of its face: the crate stops at its wall
+typedef struct GhostSlide
+{
+	double along, aside, hop, y;
+	int patches;
+} GhostSlide;
+
+static void Turn( bool turned, double sign, const double* v, double* out ) // 30 degrees about y (sign -1: back)
+{
+	double c = turned ? 0.86602540378444 : 1.0, s = turned ? 0.5 * sign : 0.0, x = v[0], z = v[2];
+	out[0] = c * x + s * z, out[1] = v[1], out[2] = c * z - s * x;
+}
+
+static GhostSlide GhostSlideRun( int layout, bool ghosts, bool turned, double speed, const double* q, double lead )
+{
+	lpIwDef d = lpIw_DefaultDef();
+	d.ghosts = ghosts;
+	lpIWorld* w = lpIw_Create( &d );
+	const double qt[4] = { 0.0, turned ? 0.25881904510252 : 0.0, 0.0, turned ? 0.96592582628907 : 1.0 };
+	for ( int k = 0; k < ( layout == 1 ? 1 : 2 ); ++k ) // 0: the seam, 1: one slab, 2: the step
+	{
+		lpIwBodyDef g = lpIw_DefaultBodyDef();
+		double half[3] = { 30.0, 0.5, layout == 1 ? 60.0 : 30.0 };
+		double p[3] = { 0.0, layout == 2 && k == 0 ? -0.6 : -0.5, layout == 1 ? 0.0 : ( k == 0 ? -30.0 : 30.0 ) };
+		memcpy( g.half, half, sizeof( half ) );
+		Turn( turned, 1.0, p, g.p );
+		memcpy( g.q, qt, sizeof( qt ) );
+		lpIw_AddBody( w, &g );
+	}
+	lpIwBodyDef c = lpIw_DefaultBodyDef();
+	c.dynamic = true;
+	c.half[0] = 0.4, c.half[1] = 0.3, c.half[2] = 0.6;
+	c.density = 600.0;
+	double p[3] = { -6.0, ( layout == 2 ? 0.2 : 0.3 ) + ( q[0] != 0.0 ? 0.018 : 0.002 ), -lead }, v[3] = { 0, 0, speed };
+	Turn( turned, 1.0, p, c.p );
+	Turn( turned, 1.0, v, c.v );
+	c.q[0] = qt[3] * q[0] + qt[1] * q[2], c.q[1] = qt[3] * q[1] + qt[1] * q[3];
+	c.q[2] = qt[3] * q[2] - qt[1] * q[0], c.q[3] = qt[3] * q[3] - qt[1] * q[1];
+	int b = lpIw_AddBody( w, &c );
+	GhostSlide r = { 0 };
+	for ( int tick = 0; tick < 300; ++tick )
+	{
+		lpIw_Step( w );
+		double u[3], o[3];
+		lpIw_GetVelocity( w, b, u, o );
+		r.hop = tick > 3 ? fmax( r.hop, u[1] ) : r.hop;
+	}
+	double x[3], back[3];
+	lpIw_GetPosition( w, b, x );
+	Turn( turned, -1.0, x, back );
+	r.along = back[2] + lead, r.aside = back[0] + 6.0, r.y = back[1];
+	r.patches = lpIw_GetStats( w ).ghostPatches;
+	lpIw_Destroy( w );
+	return r;
+}
+
+static int TestIworldGhostEdges( void )
+{
+	// speed, sin and cos of half the pitch and the yaw (pitch 3 or -3 degrees about x, yaw 20 about y)
+	const double kinds[8][5] = { { 3, 0, 1, 0, 1 },
+								 { 3, 0.02617694830787, 0.99965732497556, 0, 1 },
+								 { 3, 0, 1, 0.17364817766693, 0.98480775301221 },
+								 { 8, 0, 1, 0, 1 },
+								 { 8, 0.02617694830787, 0.99965732497556, 0, 1 },
+								 { 8, -0.02617694830787, 0.99965732497556, 0, 1 },
+								 { 8, 0, 1, 0.17364817766693, 0.98480775301221 },
+								 { 8, 0.02617694830787, 0.99965732497556, 0.17364817766693, 0.98480775301221 } };
+	double along = 0.0, aside = 0.0, hop = 0.0, turnedAlong = 0.0, turnedAside = 0.0, turnedHop = 0.0;
+	int caught = 0, patches = 0, turnedPatches = 0;
+	for ( int i = 0; i < 8; ++i )
+	{
+		const double* k = kinds[i];
+		double q[4] = { k[4] * k[1], k[3] * k[2], -k[3] * k[1], k[4] * k[2] }; // the yaw after the pitch
+		for ( int r = 0; r < 24; ++r )
+		{
+			double lead = 0.7 + ( k[0] < 5.0 ? 0.55 : 4.0 ) * ( r + 0.37 ) / 24.0;
+			bool turned = r % 4 == 0; // a quarter of the starts turned too
+			GhostSlide one = GhostSlideRun( 1, true, false, k[0], q, lead );
+			GhostSlide two = GhostSlideRun( 0, true, false, k[0], q, lead );
+			GhostSlide off = GhostSlideRun( 0, false, false, k[0], q, lead );
+			along = fmax( along, fabs( two.along - one.along ) ), aside = fmax( aside, fabs( two.aside - one.aside ) );
+			hop = fmax( hop, fabs( two.hop - one.hop ) ), patches = two.patches;
+			caught += fabs( off.along - one.along ) > 0.25 || off.hop - one.hop > 0.25;
+			if ( turned )
+			{
+				GhostSlide tOne = GhostSlideRun( 1, true, true, k[0], q, lead );
+				GhostSlide tTwo = GhostSlideRun( 0, true, true, k[0], q, lead );
+				turnedAlong = fmax( turnedAlong, fabs( tTwo.along - tOne.along ) );
+				turnedAside = fmax( turnedAside, fabs( tTwo.aside - tOne.aside ) );
+				turnedHop = fmax( turnedHop, fabs( tTwo.hop - tOne.hop ) ), turnedPatches = tTwo.patches;
+			}
+		}
+	}
+	const double flat[4] = { 0, 0, 0, 1 };
+	GhostSlide step = GhostSlideRun( 2, true, false, 3.0, flat, 0.7 );
+	printf( "  seam against one slab, 192 slides: along %.4f m, aside %.4f m, hop %.4f m/s (%d patches); without the "
+			"patches %d caught\n",
+			along, aside, hop, patches, caught );
+	printf( "  turned 30 degrees, 48 slides: along %.4f m, aside %.4f m, hop %.4f m/s (%d patches)\n", turnedAlong,
+			turnedAside, turnedHop, turnedPatches );
+	printf( "  the step: the crate's front at z %+.4f m, its centre at y %.4f (%d patches)\n", step.along - 0.7 + 0.6,
+			step.y, step.patches );
+	ENSURE( patches == 2 && turnedPatches == 2 && step.patches == 2 && caught > 0 );
+	ENSURE( along < 0.02 && aside < 0.05 && hop < 0.2 && turnedAlong < 0.02 && turnedAside < 0.05 && turnedHop < 0.2 );
+	ENSURE( step.along - 0.7 + 0.6 < 0.005 && step.along - 0.7 + 0.6 > -0.05 && fabs( step.y - 0.2 ) < 0.01 );
+	return 0;
+}
+
 int IworldTest( void )
 {
 	RUN_TEST( TestIworldRangeAnchors, MECHANISM );
@@ -590,5 +701,6 @@ int IworldTest( void )
 	RUN_TEST( TestIworldBornUnderSlab, MECHANISM );
 	RUN_TEST( TestIworldScenes, MECHANISM );
 	RUN_TEST( TestIworldDrops, MECHANISM );
+	RUN_TEST( TestIworldGhostEdges, MECHANISM );
 	return 0;
 }
