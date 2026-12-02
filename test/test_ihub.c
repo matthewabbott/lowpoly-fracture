@@ -62,7 +62,7 @@ static double HubRubbleMass( uint32_t* s )
 	{
 		k -= counts[bin++];
 	}
-	return low[bin] * exp2( HubUniform( s, 0.0, 1.0 ) );
+	return HubUniform( s, low[bin], 2.0 * low[bin] ); // uniform in the bin: no C-library transcendental in a test's input
 }
 
 typedef struct HubResult
@@ -120,9 +120,8 @@ static HubResult HubDeck( bool box3d )
 		for ( int j = 0; j < 140; ++j )
 		{
 			double x = -4.2 + 0.42 * ( i + 0.5 ), z = -26.0 + 52.0 / 140.0 * ( j + 0.5 ), m = HubRubbleMass( &s );
-			lpIwBodyDef b = ( i + j ) % 4 == 0 ? HubBall( 0.15, x, 0.15, z, m )
-											   : HubBox( HubUniform( &s, 0.12, 0.2 ), 0.15, HubUniform( &s, 0.12, 0.18 ), x,
-														 0.15, z, m );
+			double hx = HubUniform( &s, 0.12, 0.2 ), hz = HubUniform( &s, 0.12, 0.18 ); // one draw a declarator
+			lpIwBodyDef b = ( i + j ) % 4 == 0 ? HubBall( 0.15, x, 0.15, z, m ) : HubBox( hx, 0.15, hz, x, 0.15, z, m );
 			lpIcTwin_Add( t, &b );
 		}
 	}
@@ -179,9 +178,10 @@ static HubResult HubWreck( bool box3d )
 	return r;
 }
 
-// Box3D's runs, recorded before the core ran these scenes: the deck's sag 0.9963 mm and tilt 0.000681 degrees, the
+// Box3D's runs, recorded before the core ran these scenes (the deck re-recorded with its draws in order, one a
+// declarator: the first had two in one call's arguments): the deck's sag 0.9573 mm and tilt 0.000667 degrees, the
 // slab's 2.8999 mm and 0.000033 degrees, the wreck's largest vertical speed after tick 300 1.55e-5 m/s
-static const HubResult hubBox3dDeck = { 0.9963e-3, 0.000681, 0.0, 0.0, 0.0, 0u };
+static const HubResult hubBox3dDeck = { 0.9573e-3, 0.000667, 0.0, 0.0, 0.0, 0u };
 static const HubResult hubBox3dSlab = { 2.8999e-3, 0.000033, 0.0, 0.0, 0.0, 0u };
 static const HubResult hubBox3dWreck = { 0.0, 0.0, 0.0, 1.55e-5, 0.0, 0u }; // its sag is not a bar
 

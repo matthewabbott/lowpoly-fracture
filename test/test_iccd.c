@@ -59,8 +59,10 @@ static void CcdShot( bool box3d, bool chip, double speed, int target, int phase,
 	}
 	// the projectile starts 2 m and a phase of a tick's travel short of its target
 	double lead = 2.0 + speed / 60.0 * phase / 16.0;
-	double angle = target == CCD_GROUND ? 0.7853981633974483 : target == CCD_GRAZE ? 0.0872664625997165 : 0.0;
-	double c = cos( angle ), s = sin( angle ), y = target == CCD_WALL ? 1.0 : 2.0125; // the edge: 12.5 mm over the top
+	// the direction's cosine and sine: 45 degrees into the ground, 5 grazing it, else level (literals: no libm in inputs)
+	double c = target == CCD_GROUND ? 0.7071067811865476 : target == CCD_GRAZE ? 0.9961946980917455 : 1.0;
+	double s = target == CCD_GROUND ? 0.7071067811865476 : target == CCD_GRAZE ? 0.0871557427476582 : 0.0;
+	double y = target == CCD_WALL ? 1.0 : 2.0125; // the edge: 12.5 mm over the top
 	y = target == CCD_PIECE ? ( chip ? 0.05 : 0.03 ) : y;
 	y = target >= CCD_GROUND ? 0.025 + lead * s : y;
 	lpIwBodyDef b = CcdBox( 0.025, 0.025, 0.025, -0.125 - lead * c, y, 0, 2500 );
