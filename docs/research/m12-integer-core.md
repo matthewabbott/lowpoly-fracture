@@ -338,14 +338,26 @@ colours. Exactly:
 2. *The row.* With N_c the number of H's deferred rows in c, the effective mass uses N_c times H's inverse mass and
    inverse world inertia (mass splitting, so N_c rows acting at once cannot overshoot); the impulse is clamped and
    accumulated as any row's, and applied to L with L's true inverse mass and inertia, rounded half away as any row.
-3. *The gather.* Each deferred row also writes H's share in H's own velocity units with 16 more fraction bits:
-   `-m_H^-1 P n` and `-I_H^-1 ( r_H x P n )`, each an int64 floored at that scale. A gather kernel sums each hub's terms
-   (integers, so in any order), and H's velocity takes the sum rounded once, half away from zero, when colour c ends.
-4. *What is not conserved exactly.* Each row rounds L's change (at most half a velocity unit of L each) and the gather
-   floors each term at 2^-16 of H's unit and rounds the sum once: per colour, momentum is off by at most `m_H ( 1/2 +
-   N_c 2^-16 ) u + N_c m_L u / 2`, with u = 2^-22 m/s. For the heaviest body seen (1,265 t) with 2,837 rows that is
-   about 0.2 N s a colour, against the 51,700 N s its weight gives a substep: 4e-6. Gauss-Seidel rows round H once per
-   row instead, so the gather errs less than the solve it replaces.
+3. *The gather.* At its end a deferred row recomputes the impulse it applied this pass from its accumulated impulses
+   less those it started with (`lpkImpulseOf`): the normal impulses' change summed exactly and times n, one product a
+   component rounded half away from zero; the friction's two changes times t1 and t2, each rounded, the same products
+   the row applied; H's angular impulse from the points' changes times their levers (rounded a point), crossed with n,
+   plus the friction centre crossed with the friction and the twist's change taken to e_P - e_r (each rounded once).
+   Warm start applies one impulse built this way and gathers that same impulse. H's share, in H's own velocity units
+   with 16 more fraction bits and H's true mass and inertia, is `-m_H^-1 P` (one product a component) and
+   `-I_H^-1 L_H` (three products, summed exactly in int64), each floored once at that scale and clamped to
+   ±(2^47 - 1) (counted; §2, §8). A gather kernel sums each hub's terms (integers, so in any order), and H's velocity
+   takes the sum rounded once, half away from zero, when colour c ends.
+4. *What is not conserved exactly.* Three roundings. L's velocity rounds at each impulse it takes: at most half a
+   velocity unit of L each, five a pass (four points and the friction). The recomputed linear impulse differs from
+   the sum of the applied ones by the normal part's roundings, at most (points + 1) / 2 = 2.5 units of P a component a
+   row a pass. A unit of P is 2^-e_P N s with e_P = 51 - e_M of the lighter body, between 2 and 4 m_L u. And the
+   gather floors each term at 2^-16 of H's unit and rounds the sum once. Per colour, momentum is off by at most
+   `m_H ( 1/2 + N_c 2^-16 ) u + N_c m_L u ( 5/2 + 10 )`, with u = 2^-22 m/s. For the heaviest body seen (1,265 t)
+   with 2,837 rows and partners of 100 kg that is about 1.0 N s a colour (0.16 from H, 0.85 from the partners),
+   against the 51,700 N s its weight gives a substep: 2e-5. (Summing the applied impulses in the row loops removes the
+   middle term; in 2b it cost more than it saved, §11.) Gauss-Seidel rows round H at every impulse instead, so the
+   gather errs less than the solve it replaces.
 5. *Caps.* At most 4,096 deferred rows a hub a colour (the gather's bound, §2); past that, counted, the rest go to the
    remainder.
 
@@ -573,7 +585,8 @@ row, then 2a, 2b, 2c, 3).
 - **The gather (2b):** `ProveFloorTerm`: a share's term (`lpkFloorTerm`, the floor of a b + c d + e f by its shift)
   is free of UB for any int64 sum and any shift, and lies within ±(2^47 - 1) (the clamp, counted; no run has
   reached it). The sum before it stays in int64 when |a| + |c| + |e| < 2^32, since each |x y| <= |x| 2^31: so
-  |sum| < 2^63. `ProveFloorSum` (slow) states the whole of `lpkFloorSum` under that contract: not yet proved.
+  |sum| < 2^63. `ProveFloorSum` (slow) states the whole of `lpkFloorSum` under that contract: proved (2b, Kissat, about
+  20 minutes).
   `ProveGatherSum`: by induction, k terms within k (2^47 - 1) and one more within (k + 1) (2^47 - 1), so the
   wrapping sum never wraps and 4,096 terms stay below 2^59; `lpkGatherHubs` sums at most `LPK_GATHER_MAX` terms (its
   loop's bound), and `iworld.c:813` moves a hub's rows past 4,096 in a colour to the remainder. The contract on a, c,
@@ -583,7 +596,9 @@ row, then 2a, 2b, 2c, 3).
   contract ProveRotate60 rests on), so its rows' norms are within 2^-24 of 1. Each entry is a sum over k of
   S_k r_ik r_jk, at most max S |r_i| |r_j| (Cauchy-Schwarz), plus the two roundings and R's: below 2^30 + 2^8, and a
   row's three below 2^32. CBMC would need products of free quaternion components (the rotate proofs' hours); the
-  battery's quaternions and UBSan run it on every leg.
+  battery's quaternions and UBSan run it on every leg. A build trapping on any invIw entry at or past 2^30 + 2^8 and on
+  any |a| + |c| + |e| >= 2^32 in `lpkFloorSum` ran `lpf_test` icore, iworld, ihub and iccd, `--iscene` and
+  `--battery` without a trap (2b, not committed).
   Every call site, with its bound. Those within 2^60 rest on ProveRotate60; the normals, up to 2^60 + 2^33.6 (proved,
   unit3bound) and 2^60 + 2^35 once turned (sampled), lie just past it. **Open limit:** that margin above 2^60 is
   shown by sampling, by the battery's rotate under UBSan on every leg, and by the CI's runs, not proved. The
@@ -648,7 +663,8 @@ on the big rungs, narrowphase 29-39%, pairs 8-15%.
 **The gap.** E11's V4 twin costs 1.87 times its own float twin at one Grace thread (m11-gpu-lab.md "Costs"); Box3D's
 solver is 4-wide SIMD, so a scalar integer solve is about 4-5 times Box3D's, the integer SAT about 1.2-1.5 times:
 about 3 times overall. And per-tick Jones-Plassmann is CPU work Box3D does not do (it colours incrementally): rows x
-rounds x degree, about 3,000 x 3 x 10 checks on town, a guessed 0.1-0.3 ms, priced in 2b. What could close 3 to 2.5,
+rounds x degree, about 3,000 x 3 x 10 checks on town, measured in 2b at 0.17-0.60 ms at the worst tick of town,
+siege and the overpass (the overpass the high end; §11), its remainder at most 111 rows. What could close 3 to 2.5,
 none of it shown yet:
 - vectorised rows: SoA blocks of four bodies and rows from the first commit, compiler-vectorised. The rounding costs
   more there: AVX2 has no 64-bit arithmetic right shift and `vpmuldq` gives four 64-bit products a 256-bit register,
@@ -658,6 +674,15 @@ none of it shown yet:
 - a hub's shares summed per hub in one common format, its inverse mass and inertia applied once a colour rather than
   floored per row: set aside in 2b (it departs from §5's per-row terms), untested; it would save the per-row share
   products, about 3% of the deck's samples at one worker;
+- 2b's costs at one worker, as shares of the deck's samples (§11). Each is a step-8 item:
+  - the row-end share recompute, 10% of the deck. The in-loop sum costs inlining: gcc stops inlining the row helpers,
+    and forcing it slows the head (deck 11.70 -> 12.16 s, slab 9.07 -> 9.52);
+  - colouring, 2.7%: 0.17 to 0.60 ms a tick at the worst ticks of town, siege and the overpass;
+  - the split masses in prepare, 1.5%;
+  - the row kernels' copy loads, 2.5%;
+  - the gathers, 0.6%;
+- deferral at 0.84 us a row, priced at one worker: the overpass's 2.38 ms at tick 64. Candidate remedies: a parallel
+  gather across workers; a vectorised gather;
 - Box3D's narrowphase savings kept, and reads at the seam from a float snapshot written once per moved body.
 Intrinsics come only if the compiler-vectorised rows miss the gate (step 8).
 
@@ -804,10 +829,69 @@ serial 53d386a (9.993 and 7.650 in the first script) that is +15 to +18% on the 
 the +10% bar. Item 3 (the copied sides' impulses summed inside the row loops) is bit-identical on these scenes: the
 deck, slab, pile200 and iscene hashes are unchanged, because the shares round to the same hub velocities. It is
 slower: deck 11.520 -> 11.937 (+3.6%), slab 8.966 -> 9.111 (+1.6%), pile200 0.312 -> 0.324 (+3.8%, with no copied
-row). The larger row kernels stop gcc inlining `lpkMulSym`, `lpkAddSat3` and `lpkInvRotate`. Item 3 is not committed;
-it awaits the lead's ruling. After item 2, at 8 workers: the deck 5.1-5.7 s, the slab 3.8-4.3 s, pile200 0.24-0.25
-s, which is 3.6-4.0, 3.2-3.6 and 4.6-4.7 times Box3D at 8. At 1 worker the deck is 5.6-5.8 times Box3D (serial
-4.85).
+row). The larger row kernels stop gcc inlining `lpkMulSym`, `lpkAddSat3` and `lpkInvRotate`. Forcing those three
+inline (`always_inline`, C only), one interleaved script, 1 worker: the head (c7b4dfa and the clamp) went from 11.698
+to 12.156 s on the deck, 9.069 to 9.523 on the slab and 0.321 to 0.323 on pile200. Item 3 with it ran 11.991, 9.395
+and 0.331 against c7b4dfa's 11.809, 8.960 and 0.317 (+1.5%, +4.9%, +4.4%), every hash the same; clang-release
+(once each, a record) is unmoved by the inline (12.056 -> 12.028, 9.321 -> 9.323, 0.287 -> 0.287) and item 3 adds
+0.1-0.7%. Both are dropped (the graveyard's `research/2026-12-02-m12-2b-item3`). After item 2, at 8 workers: the deck
+5.1-5.7 s, the slab 3.8-4.3 s, pile200 0.24-0.25 s, which is 3.6-4.0, 3.2-3.6 and 4.6-4.7 times Box3D at 8. At 1
+worker the deck is 5.6-5.8 times Box3D (serial 4.85).
+
+**2b's cost** on the deck at 1 worker, samples at 4 kHz pinned to core 5, serial 53d386a against c7b4dfa:
+
+| part | samples | of serial's 39,741 |
+|---|---|---|
+| the row-end share recompute (`lpkImpulseOf`, `lpkFinish`, its copies, less warm start's own) | +3,985 | 10.0% |
+| colouring (Jones-Plassmann, the rows' items and their sort, the step's bookkeeping) | +1,058 | 2.7% |
+| the push and relax kernels (copied bodies' loads) | +976 | 2.5% |
+| the split masses in prepare | +600 | 1.5% |
+| the gathers | +257 | 0.6% |
+| the remainder | 0 | 0 |
+| in all (46,767) | +7,026 | 17.7% |
+
+The lead waived the +10% bar at 1 worker for 2b, once: item 2 removed the plain waste bit-identically; what remains
+is the design's own price, paid on the hubs only (pile200, without hubs, is 4% faster than serial); 2b is for the
+parallel solve (the deck at 8 workers is 3.6-4.0 times Box3D, against serial's 4.85 at 1); and the 2.5 times gate is
+judged at step 8. Each cost is on §10's step-8 list.
+
+**The recount (2b).** This reruns the planning probe at ee6cec0 with the core's rule (the graveyard's
+`research/2026-12-02-m12-probes`, `recount-2b/`):
+- The rows are Box3D's awake touching contacts. The core cannot run hulls until 2c, so it cannot count its own.
+- A row is deferred when its heavier body has more than 16 rows and 100 times the other's mass.
+- Then Jones-Plassmann first fit with C = 16. The remainder is what 24 rounds leave or colour past 16.
+- Each rung runs 600 ticks at 1 worker under `tools/timed.py`, with the colouring timed every tick. The probe runs every
+  round to the end, but the core stops at 24, so the time is an upper bound.
+- **Deferral is priced, not measured:** 0.84 us a deferred row, the deck's (12.1% of its 19.5 ms tick for 2,801
+  rows). The overpass's own deferral waits for the core's hulls (2c).
+
+| rung | rows p50 / max | colours | rounds p50 (24 cap) / to finish max | hubs max | deferred max | per hub a colour max | remainder p50 / max | colouring ms p50 / max | deferral ms max (priced) |
+|---|---|---|---|---|---|---|---|---|---|
+| town | 1,738 / 2,966 | 16 | 23 / 47 | 6 | 71 | 23 | 4 / 100 | 0.108 / 0.168 | 0.06 |
+| siege | 3,258 / 4,080 | 16 | 24 / 48 | 1 | 4 | 2 | 10 / 83 | 0.224 / 0.328 | 0.003 |
+| overpass | 865 / 5,247 | 16 | 16 / 38 | 5 | 2,837 | 517 | 0 / 111 | 0.063 / 0.596 | 2.38 |
+
+**Worst ticks.** Town's worst tick costs 0.20 ms (colouring and deferral together), siege's 0.33 ms.
+
+The overpass's worst is tick 64: 2.95 ms, of which colouring is 0.56 (measured) and deferral 2.38 (priced). That tick
+has 5,202 rows, and 2,837 of them are deferred on one hub, at most 507 in one colour. The cap is 4,096 a hub a colour.
+
+The overpass is over 1 ms on 57 ticks, 42 to 98, while the fallen deck lies on its rubble. That is a transient of the
+fall, not a steady state.
+
+**Against Box3D.** Box3D's own step over those ticks has a median of 10.2 ms and a worst of 14.2 ms, and 13.8 ms on
+tick 64 itself. A timed rerun gives 9.0, 13.2 and 12.5. So the core's added cost at tick 64 is 0.21 to 0.24 times
+Box3D's step on that tick.
+
+**At 8 workers (an estimate).** The deck's own kernels were timed at 1 and 8 workers (`recount-2b/k1.txt`, `k8.txt`):
+- Colouring is serial on the host: 94.7 against 94.4 ms a run, so it does not scale.
+- The row passes, which hold the deferred rows' share recompute, scale 1.79 times (6,455 to 3,616 ms).
+- The gathers slow from 64 to 136 ms, too few hubs to split.
+
+Scaled the same way, tick 64 would cost 0.56 + 2.38 / 1.79, about 1.9 ms, at 8 workers.
+
+**Against §10's guess.** §10 guessed 0.1-0.3 ms for colouring. Measured, it is 0.17-0.60 ms at the worst tick, and the
+overpass is the high end. The remainder peaks at 111 rows.
 
 ### 12. Scope moves and cuts (R11, the accepted cuts)
 
@@ -875,7 +959,8 @@ Gates, and what sends the design back:
    - 2c: the narrowphase on the toy's corpus once (axis, ids, points outside ties); ghost-edge tests; hull chips at
      68 m/s, the box chip into the wall included (0 of 16 through, the hit reported, as in 2a); pile200 against the
      pit no deeper than Box3D's worst (§4's (c)); pile200 with hulls at the sinking bound; the deck and the slab on
-     hull rubble at §5's bars.
+     hull rubble at §5's bars; the overpass recount rerun on the core's own contacts, its deferral measured in place
+     of §11's estimate.
 3. The links, vehicles and rigs suites pass on the core through a test-only switch (servo and tyre in the step); the
    pinched ball and the wreck on wheels at §5's bars.
    *Back:* a joint block that saturates on the mech's limbs gets row scaling, then a rethink.

@@ -290,8 +290,8 @@ void ProveFloorTerm( void )
 }
 
 // lpkFloorSum, the whole term: no undefined behaviour for any b, d, f and |a| + |c| + |e| < 2^32 (a mass mantissa
-// alone, or a row of the world inverse inertia, §8), at any shift; the term within +-( 2^47 - 1 ). Slow: three products
-// of free values summed
+// alone, or a row of the world inverse inertia, §8), at any shift; the term within +-( 2^47 - 1 ). Slow: three
+// products of free values summed
 void ProveFloorSum( void ) // slow
 {
 	int32_t a = AnyValue(), b = AnyValue(), c = AnyValue(), d = AnyValue(), e = AnyValue(), f = AnyValue();
@@ -302,8 +302,8 @@ void ProveFloorSum( void ) // slow
 }
 
 // A hub's gather (lpkGatherHubs: at most LPK_GATHER_MAX terms, its loop's bound and iworld.c's cap a colour), by
-// induction: k terms of at most 2^47 - 1 sum within k ( 2^47 - 1 ), so the wrapping sum never wraps and 4,096 stay below
-// 2^59; and the sum's rounding has no undefined behaviour
+// induction: k terms of at most 2^47 - 1 sum within k ( 2^47 - 1 ), so the wrapping sum never wraps and 4,096 stay
+// below 2^59; and the sum's rounding has no undefined behaviour
 void ProveGatherSum( void )
 {
 	int64_t most = ( (int64_t)1 << 47 ) - 1, k = (int64_t)nondet_uint32();
