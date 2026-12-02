@@ -1552,6 +1552,7 @@ Gates, and what sends the design back:
 - *The rotation's diagonal (3b):* lpkPrepareBodies' 1 - 2 (a^2 + b^2), 1 less a rounded lpkSum2, reaches 2^31 in
   Q30 when |q|^2 rounds just above 1 or q lies on an axis (2 y^2 = 2.0), clamped by 1 LSB and counted (every pile,
   row 8's chain, row 9's stance). Not lpkShare's clamp: the lead's ruling, fixed, 0 saturations kept as a gate.
+  Rounded once now (lpkMas with 1 as a product, below 2^62): it never saturates, and no scene's state moved.
 - *Energy from carried impulses (open):* a block born under a falling slab gains kinetic energy beyond gravity's work
   on every configuration that stands a stack, Box3D's included (3,294-13,005 J on the core, 5,043-24,965 on Box3D,
   §4); the bar that no step adds energy is not met, and the gate is Box3D's own rise. A fix would be a third

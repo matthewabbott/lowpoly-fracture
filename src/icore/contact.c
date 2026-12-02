@@ -716,13 +716,14 @@ LPK_KERNEL( lpkPrepareBodies, lpkSolveArgs )
 	uint32_t i = LPK_BUF( list )[LPK_START + LPK_INDEX];
 	lpkQ4 q = LPK_BUF( rotations )[i];
 	lpkBodyMass bm = LPK_BUF( masses )[i];
-	// R's rows (b3MakeMatrixFromQuat)
-	lpkV3 r0 = lpkV3Make( lpkSubSat( LPK_ONE, lpkSum2( q.y, q.y, q.z, q.z, 29 ) ), lpkDif2( q.x, q.y, q.s, q.z, 29 ),
+	// R's rows (b3MakeMatrixFromQuat); a diagonal entry 1 - 2 (a^2 + b^2) rounded once (1 less a rounded sum reached
+	// 2^31 when |q|^2 rounds just above 1, or q lies on an axis)
+	lpkV3 r0 = lpkV3Make( lpkMas( -q.y, q.y, -q.z, q.z, LPK_ONE, 1 << 29, 29 ), lpkDif2( q.x, q.y, q.s, q.z, 29 ),
 						  lpkSum2( q.x, q.z, q.s, q.y, 29 ) );
-	lpkV3 r1 = lpkV3Make( lpkSum2( q.x, q.y, q.s, q.z, 29 ), lpkSubSat( LPK_ONE, lpkSum2( q.x, q.x, q.z, q.z, 29 ) ),
+	lpkV3 r1 = lpkV3Make( lpkSum2( q.x, q.y, q.s, q.z, 29 ), lpkMas( -q.x, q.x, -q.z, q.z, LPK_ONE, 1 << 29, 29 ),
 						  lpkDif2( q.y, q.z, q.s, q.x, 29 ) );
 	lpkV3 r2 = lpkV3Make( lpkDif2( q.x, q.z, q.s, q.y, 29 ), lpkSum2( q.y, q.z, q.s, q.x, 29 ),
-						  lpkSubSat( LPK_ONE, lpkSum2( q.x, q.x, q.y, q.y, 29 ) ) );
+						  lpkMas( -q.x, q.x, -q.y, q.y, LPK_ONE, 1 << 29, 29 ) );
 	lpkV3 a0 = lpkMulSym( bm.invIl, r0, LPK_S_Q ); // row i of R S is S r_i (S symmetric)
 	lpkV3 a1 = lpkMulSym( bm.invIl, r1, LPK_S_Q );
 	lpkV3 a2 = lpkMulSym( bm.invIl, r2, LPK_S_Q );
