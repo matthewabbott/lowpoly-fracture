@@ -218,6 +218,7 @@ lpIWorld* lpIw_Create( const lpIwDef* def )
 	p->gravityDelta = lpkV3Make( 0, Q32( -def->gravity * h, LPK_S_V ), 0 );
 	lpkJointParams* jp = &w->jointParams;
 	jp->invH = p->invH;
+	jp->h = p->h;
 	SoftConstants( fmin( 60.0, 0.25 * def->hz * def->substeps ), 2.0, h, &jp->biasRate, &jp->massScale,
 				   &jp->impulseScale );
 	jp->biasRate = JointBias( fmin( 60.0, 0.25 * def->hz * def->substeps ), 2.0, h );
@@ -802,9 +803,30 @@ int lpIw_AddJoint( lpIWorld* w, const lpIwJointDef* d )
 		SoftConstants( d->hertz, d->dampingRatio, h, &j->springBiasRate, &j->springMassScale, &j->springImpulseScale );
 		j->springBiasRate = JointBias( d->hertz, d->dampingRatio, h );
 	}
+	j->flags |= d->type == (int)LPK_JOINT_HINGE && d->lower < d->upper ? LPK_JOINT_LIMIT : 0u;
+	j->flags |= d->type == (int)LPK_JOINT_HINGE && d->motor ? LPK_JOINT_MOTOR : 0u;
+	j->lower = Q32( d->lower, LPK_S_A );
+	j->upper = Q32( d->upper, LPK_S_A );
 	w->jointOn[k] = 1;
 	Joined( w );
 	return k;
+}
+
+void lpIw_SetServo( lpIWorld* w, int joint, double target, double gain, double feed, double top, double maxTorque )
+{
+	lpkJoint* j = w->joints + joint;
+	j->target = Q32( target, LPK_S_A );
+	j->gain = Q32( gain, LPK_S_BR );
+	j->feed = Q32( feed, LPK_S_W );
+	j->top = Q32( top, LPK_S_W );
+	j->torqueE = ExpFor( maxTorque, 30 );
+	j->torque = Q32( maxTorque, j->torqueE );
+}
+
+double lpIw_GetMotorTorque( const lpIWorld* w, int joint )
+{
+	const lpkJoint* j = w->joints + joint;
+	return ldexp( j->motorImpulse, -j->eP ) * w->def.hz * w->def.substeps;
 }
 
 void lpIw_RemoveJoint( lpIWorld* w, int joint )
@@ -1305,8 +1327,8 @@ static void ListJoints( lpIWorld* w )
 		}
 		w->flags[j->bodyA] |= ( fb & LP_IW_AWAKE ) && ( fa & LP_IW_DYNAMIC ) && !( fa & LP_IW_AWAKE ) ? LP_IW_WAKE : 0u;
 		w->flags[j->bodyB] |= ( fa & LP_IW_AWAKE ) && ( fb & LP_IW_DYNAMIC ) && !( fb & LP_IW_AWAKE ) ? LP_IW_WAKE : 0u;
-		j->flags = ( j->flags & LPK_JOINT_SPRING ) | ( fa & LP_IW_AWAKE ? LPK_SOLVE_A : 0u ) |
-				   ( fb & LP_IW_AWAKE ? LPK_SOLVE_B : 0u );
+		uint32_t kept = j->flags & ( LPK_JOINT_SPRING | LPK_JOINT_LIMIT | LPK_JOINT_MOTOR );
+		j->flags = kept | ( fa & LP_IW_AWAKE ? LPK_SOLVE_A : 0u ) | ( fb & LP_IW_AWAKE ? LPK_SOLVE_B : 0u );
 		j->gather = (uint32_t)( w->rowCount + w->jointRows );
 		w->jointList[w->jointRows++] = (uint32_t)k;
 	}

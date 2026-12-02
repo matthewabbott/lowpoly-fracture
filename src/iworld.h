@@ -84,6 +84,8 @@ typedef struct lpIwJointDef
 	double pA[3], qA[4]; // A's frame: a hinge turns about its z (q: x, y, z, s)
 	double pB[3], qB[4];
 	double hertz, dampingRatio; // a weld's stiffness (0: rigid)
+	double lower, upper;		// a hinge's limits, rad: limited when lower < upper
+	bool motor;					// a hinge's servo (lpIw_SetServo; it holds still until set)
 } lpIwJointDef;
 
 lpIwJointDef lpIw_DefaultJointDef( void ); // a rigid weld of bodies 0 and 1 at their origins
@@ -94,6 +96,10 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* def ); // its index; a body ad
 void lpIw_RemoveBody( lpIWorld* w, int body );			 // it collides with nothing from the next step on
 int lpIw_AddJoint( lpIWorld* w, const lpIwJointDef* def ); // its index (its key); bodies at rest stay asleep
 void lpIw_RemoveJoint( lpIWorld* w, int joint );
+// A hinge's servo (§3, link.c's lpDriveMotors in the substep): speed gain (target - angle) + feed within +-top, its
+// torque at most maxTorque; top 0 holds it still
+void lpIw_SetServo( lpIWorld* w, int joint, double target, double gain, double feed, double top, double maxTorque );
+double lpIw_GetMotorTorque( const lpIWorld* w, int joint ); // a hinge's, N m, at the last substep (Box3D's read)
 void lpIw_Step( lpIWorld* w );
 
 // Reads, in doubles from the integers

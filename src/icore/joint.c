@@ -113,6 +113,19 @@ LPK_FN lpkSym3 lpkSymAdd( lpkSym3 a, lpkSym3 b )
 	return r;
 }
 
+LPK_FN lpkQ4 lpkConj( lpkQ4 q )
+{
+	return lpkQ4Make( -q.x, -q.y, -q.z, q.s );
+}
+
+// A hinge's axis block Jacobian (b3PrepareRevoluteJoint's perpAxisX, Y): half of qA turning rel.s e + rel.v x e, for e
+// the x axis or (y) the y axis, Q1.30
+LPK_FN lpkV3 lpkPerpAxis( lpkQ4 qA, lpkQ4 rel, bool y )
+{
+	lpkV3 v = y ? lpkV3Make( -rel.z, rel.s, rel.x ) : lpkV3Make( rel.s, rel.z, -rel.y );
+	return lpkRescale3( lpkRotate( qA, v ), 1 );
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // lpkPrepareJoints (b3PrepareJoint and the types' prepares): the frames and anchors in the world, the masses (a split
 // body's times its count, e_P from the true ones), the exponents and shifts, last tick's impulses taken to this e_P
@@ -181,6 +194,22 @@ LPK_KERNEL( lpkPrepareJoints, lpkJointArgs )
 	j.eP = eP;
 	j.linearImpulse = lpkRescale3( j.linearImpulse, shP );
 	j.angularImpulse = lpkRescale3( j.angularImpulse, shP );
+	j.perpX = lpkRescale( j.perpX, shP );
+	j.perpY = lpkRescale( j.perpY, shP );
+	j.motorImpulse = lpkRescale( j.motorImpulse, shP );
+	j.lowerImpulse = lpkRescale( j.lowerImpulse, shP );
+	j.upperImpulse = lpkRescale( j.upperImpulse, shP );
+
+	// a hinge's axis, its axial mass (1 / z (IA + IB) z, as the contact's twist mass), the warm start's axis block, the
+	// motor's cap over a substep
+	lpkQ4 rel = lpkQuatMul( lpkConj( j.frameQA ), j.frameQB );
+	j.axisZ = lpkRotate( j.frameQA, lpkV3Make( 0, 0, LPK_ONE ) );
+	lpkMantissa am = lpkRecipE( lpkDot3( j.axisZ, lpkMulSym( j.invISum, j.axisZ, LPK_S_Q ), LPK_S_Q ), j.eT );
+	j.axialMass = am.m;
+	j.shAx = lpkShiftOf( am.e + LPK_S_W - eP );
+	j.perpAxisX = lpkPerpAxis( j.frameQA, rel, false );
+	j.perpAxisY = lpkPerpAxis( j.frameQA, rel, true );
+	j.maxImpulse = lpkMul( j.torque, LPK_BUF( params )[0u].h, lpkShiftOf( j.torqueE + LPK_S_H - eP ) );
 	LPK_BUF( joints )[k] = j;
 }
 
@@ -199,7 +228,14 @@ LPK_KERNEL( lpkWarmStartJoints, lpkJointArgs )
 	lpkJointPair s = lpkJointLoad( LPK_ARGS_PASS j );
 	lpkV3 rA = lpkRotate( s.a.dq, j.frameA );
 	lpkV3 rB = lpkRotate( s.b.dq, j.frameB );
-	s = lpkJointApply( s, j, rA, rB, j.linearImpulse, j.angularImpulse );
+	lpkV3 l = j.angularImpulse;
+	if ( j.type == LPK_JOINT_HINGE )
+	{
+		int32_t axial = lpkSubSat( lpkAddSat( j.motorImpulse, j.lowerImpulse ), j.upperImpulse );
+		l = lpkAddSat3( lpkMulSV( j.perpX, j.perpAxisX, LPK_S_Q ), lpkMulSV( j.perpY, j.perpAxisY, LPK_S_Q ) );
+		l = lpkAddSat3( l, lpkMulSV( axial, j.axisZ, LPK_S_Q ) );
+	}
+	s = lpkJointApply( s, j, rA, rB, j.linearImpulse, l );
 	lpkJointFinish( LPK_ARGS_PASS j, s );
 }
 
@@ -275,17 +311,36 @@ LPK_FN lpkV3 lpkSoftImpulse( lpkSoft f, lpkV3 x, lpkV3 old )
 	return lpkSubSat3( lpkMulSV( -f.massScale, x, LPK_S_Q ), lpkMulSV( f.impulseScale, old, LPK_S_Q ) );
 }
 
-LPK_FN lpkQ4 lpkConj( lpkQ4 q )
-{
-	return lpkQ4Make( -q.x, -q.y, -q.z, q.s );
-}
-
 // A joint being solved: its record (impulses updated) and its bodies
 LPK_STRUCT( lpkJointRun )
 {
 	lpkJoint j;
 	lpkJointPair s;
 };
+
+// The relative rotation of the substep's frames, conj( qA ) qB with qB on qA's hemisphere (b3DotQuat < 0: negated)
+LPK_FN lpkQ4 lpkRelative( lpkQ4 qA, lpkQ4 qB )
+{
+	int64_t dot = lpkMulWide( qA.x, qB.x ) + lpkMulWide( qA.y, qB.y ) + lpkMulWide( qA.z, qB.z ) +
+				  lpkMulWide( qA.s, qB.s );
+	lpkQ4 b = dot < 0 ? lpkQ4Make( -qB.x, -qB.y, -qB.z, -qB.s ) : qB;
+	return lpkQuatMul( lpkConj( qA ), b );
+}
+
+// The point-to-point block (every type but the rope): the anchors' relative velocity and, biased, the soft step's push
+// on their gap
+LPK_FN lpkJointRun lpkSolvePoint( lpkJointRun r, lpkSoft f, bool biased )
+{
+	lpkV3 none = lpkV3Make( 0, 0, 0 );
+	lpkV3 rA = lpkRotate( r.s.a.dq, r.j.frameA );
+	lpkV3 rB = lpkRotate( r.s.b.dq, r.j.frameB );
+	lpkV3 lin = biased ? lpkMulSV( f.biasRate, lpkAnchorGap( r.s, r.j, rA, rB ), LPK_S_BR + LPK_S_R - LPK_S_V ) : none;
+	lpkV3 v = lpkAddSat3( lpkAnchorVelocity( r.s, r.j, rA, rB ), lin );
+	lpkV3 impulse = lpkSoftImpulse( f, lpkPointBlock( r.j, rA, rB, v ), r.j.linearImpulse );
+	r.j.linearImpulse = lpkAddSat3( r.j.linearImpulse, impulse );
+	r.s = lpkJointApply( r.s, r.j, rA, rB, impulse, none );
+	return r;
+}
 
 // b3SolveWeldJoint: the angular block (IA + IB)^-1 (lpkSolve3 each solve, as the point block), then the point block;
 // a soft weld's bias in both stages. The rotation error: relQ = conj( qA ) qB on one hemisphere, its rotation vector
@@ -297,11 +352,7 @@ LPK_FN lpkJointRun lpkSolveWeld( lpkJointParams p, lpkJointRun r, bool useBias )
 	lpkSoft f = lpkSoftOf( p, j, useBias );
 	bool biased = useBias || ( j.flags & LPK_JOINT_SPRING ) != 0u;
 	lpkQ4 qA = lpkQuatMul( s.a.dq, j.frameQA );
-	lpkQ4 qB = lpkQuatMul( s.b.dq, j.frameQB );
-	int64_t dot = lpkMulWide( qA.x, qB.x ) + lpkMulWide( qA.y, qB.y ) + lpkMulWide( qA.z, qB.z ) +
-				  lpkMulWide( qA.s, qB.s );
-	qB = dot < 0 ? lpkQ4Make( -qB.x, -qB.y, -qB.z, -qB.s ) : qB;
-	lpkQ4 rel = lpkQuatMul( lpkConj( qA ), qB );
+	lpkQ4 rel = lpkRelative( qA, lpkQuatMul( s.b.dq, j.frameQB ) );
 	lpkV3 bias = lpkV3Make( 0, 0, 0 );
 	if ( biased )
 	{
@@ -317,17 +368,96 @@ LPK_FN lpkJointRun lpkSolveWeld( lpkJointParams p, lpkJointRun r, bool useBias )
 	lpkV3 impulse = lpkSoftImpulse( f, x, j.angularImpulse );
 	j.angularImpulse = lpkAddSat3( j.angularImpulse, impulse );
 	lpkV3 none = lpkV3Make( 0, 0, 0 );
-	s = lpkJointApply( s, j, none, none, none, impulse );
-
-	lpkV3 rA = lpkRotate( s.a.dq, j.frameA );
-	lpkV3 rB = lpkRotate( s.b.dq, j.frameB );
-	lpkV3 lin = biased ? lpkMulSV( f.biasRate, lpkAnchorGap( s, j, rA, rB ), LPK_S_BR + LPK_S_R - LPK_S_V ) : none;
-	lpkV3 v = lpkAddSat3( lpkAnchorVelocity( s, j, rA, rB ), lin );
-	impulse = lpkSoftImpulse( f, lpkPointBlock( j, rA, rB, v ), j.linearImpulse );
-	j.linearImpulse = lpkAddSat3( j.linearImpulse, impulse );
-	r.s = lpkJointApply( s, j, rA, rB, impulse, none );
+	r.s = lpkJointApply( s, j, none, none, none, impulse );
 	r.j = j;
-	return r;
+	return lpkSolvePoint( r, f, biased );
+}
+
+// A one-sided limit on the hinge's angle (b3SolveRevoluteJoint's): the gap c (Q2.29, > 0 apart: speculative, c / h),
+// soft with the bias when past, rigid in the relax; the rate cdot (Q11.20) and the accumulated impulse old (e_P);
+// returns the new accumulated impulse, at least 0
+LPK_FN int32_t lpkLimit( lpkJointParams p, lpkJoint j, bool useBias, int32_t c, int32_t cdot, int32_t old )
+{
+	int32_t bias = 0;
+	int32_t ms = LPK_ONE;
+	int32_t is = 0;
+	if ( c > 0 )
+	{
+		bias = lpkMul( c, p.invH, LPK_S_A + LPK_S_IH - LPK_S_W );
+	}
+	else if ( useBias )
+	{
+		bias = lpkMul( p.biasRate, c, LPK_S_BR + LPK_S_A - LPK_S_W );
+		ms = p.massScale;
+		is = p.impulseScale;
+	}
+	int32_t x = lpkMul( j.axialMass, lpkAddSat( cdot, bias ), j.shAx );
+	return lpkMax( lpkAddSat( old, lpkSubSat( lpkMul( -ms, x, LPK_S_Q ), lpkMul( is, old, LPK_S_Q ) ) ), 0 );
+}
+
+// An angular impulse d (e_P) along the hinge's axis on B, its negative on A
+LPK_FN lpkJointPair lpkAxial( lpkJointPair s, lpkJoint j, int32_t d )
+{
+	lpkV3 none = lpkV3Make( 0, 0, 0 );
+	return lpkJointApply( s, j, none, none, none, lpkMulSV( d, j.axisZ, LPK_S_Q ) );
+}
+
+// b3SolveRevoluteJoint: the motor (the servo's speed from the substep's angle, §3: gain (target - angle) + feed within
+// +-top, as link.c's lpDriveMotors; the torque cap), the limits, the axis block (a 2x2 by lpkSolve3 with a decoupled
+// third row), the point block. Box3D's spring and fixed rotation test are not used (phys.h has neither).
+LPK_FN lpkJointRun lpkSolveHinge( lpkJointParams p, lpkJointRun r, bool useBias )
+{
+	lpkJoint j = r.j;
+	lpkJointPair s = r.s;
+	lpkSoft f = lpkSoftOf( p, j, useBias );
+	lpkQ4 qA = lpkQuatMul( s.a.dq, j.frameQA );
+	lpkQ4 rel = lpkRelative( qA, lpkQuatMul( s.b.dq, j.frameQB ) );
+	j.angle = lpkTwist( rel );
+	if ( ( j.flags & LPK_JOINT_MOTOR ) != 0u )
+	{
+		int32_t speed = lpkMul( j.gain, lpkSubSat( j.target, j.angle ), LPK_S_BR + LPK_S_A - LPK_S_W );
+		speed = lpkClamp( lpkAddSat( speed, j.feed ), -j.top, j.top );
+		int32_t cdot = lpkSubSat( lpkDot3( lpkSubSat3( s.b.w, s.a.w ), j.axisZ, LPK_S_Q ), speed );
+		int32_t old = j.motorImpulse;
+		j.motorImpulse = lpkClamp( lpkSubSat( old, lpkMul( j.axialMass, cdot, j.shAx ) ), -j.maxImpulse, j.maxImpulse );
+		s = lpkAxial( s, j, lpkSubSat( j.motorImpulse, old ) );
+	}
+	if ( ( j.flags & LPK_JOINT_LIMIT ) != 0u )
+	{
+		int32_t old = j.lowerImpulse;
+		int32_t cdot = lpkDot3( lpkSubSat3( s.b.w, s.a.w ), j.axisZ, LPK_S_Q );
+		j.lowerImpulse = lpkLimit( p, j, useBias, lpkSubSat( j.angle, j.lower ), cdot, old );
+		s = lpkAxial( s, j, lpkSubSat( j.lowerImpulse, old ) );
+		old = j.upperImpulse;
+		cdot = lpkDot3( lpkSubSat3( s.a.w, s.b.w ), j.axisZ, LPK_S_Q );
+		j.upperImpulse = lpkLimit( p, j, useBias, lpkSubSat( j.upper, j.angle ), cdot, old );
+		s = lpkAxial( s, j, lpkSubSat( old, j.upperImpulse ) );
+	}
+	lpkV3 bias = lpkV3Make( 0, 0, 0 );
+	if ( useBias )
+	{
+		bias.x = lpkMul( f.biasRate, rel.x, LPK_S_BR + LPK_S_Q - LPK_S_W );
+		bias.y = lpkMul( f.biasRate, rel.y, LPK_S_BR + LPK_S_Q - LPK_S_W );
+	}
+	j.perpAxisX = lpkPerpAxis( qA, rel, false );
+	j.perpAxisY = lpkPerpAxis( qA, rel, true );
+	lpkV3 ux = lpkMulSym( j.invISum, j.perpAxisX, LPK_S_Q );
+	lpkV3 uy = lpkMulSym( j.invISum, j.perpAxisY, LPK_S_Q );
+	int32_t kxx = lpkDot3( j.perpAxisX, ux, LPK_S_Q );
+	int32_t kxy = lpkDot3( j.perpAxisX, uy, LPK_S_Q );
+	int32_t kyy = lpkDot3( j.perpAxisY, uy, LPK_S_Q );
+	lpkV3 w = lpkSubSat3( s.b.w, s.a.w );
+	lpkV3 cdot = lpkV3Make( lpkDot3( w, j.perpAxisX, LPK_S_Q ), lpkDot3( w, j.perpAxisY, LPK_S_Q ), 0 );
+	lpkV3 x = lpkSolve3( lpkV3Make( kxx, kxy, 0 ), lpkV3Make( kxy, kyy, 0 ), lpkV3Make( 0, 0, lpkMax( kxx, kyy ) ),
+						 lpkAddSat3( cdot, bias ), j.eP + j.eT - LPK_S_W );
+	lpkV3 d = lpkSoftImpulse( f, x, lpkV3Make( j.perpX, j.perpY, 0 ) );
+	j.perpX = lpkAddSat( j.perpX, d.x );
+	j.perpY = lpkAddSat( j.perpY, d.y );
+	lpkV3 none = lpkV3Make( 0, 0, 0 );
+	lpkV3 l = lpkAddSat3( lpkMulSV( d.x, j.perpAxisX, LPK_S_Q ), lpkMulSV( d.y, j.perpAxisY, LPK_S_Q ) );
+	r.s = lpkJointApply( s, j, none, none, none, l );
+	r.j = j;
+	return lpkSolvePoint( r, f, useBias );
 }
 
 LPK_FN void lpkSolveJoint( LPK_ARGS_PARAM( lpkJointArgs ) uint32_t k, bool useBias )
@@ -339,6 +469,10 @@ LPK_FN void lpkSolveJoint( LPK_ARGS_PARAM( lpkJointArgs ) uint32_t k, bool useBi
 	if ( r.j.type == LPK_JOINT_WELD )
 	{
 		r = lpkSolveWeld( p, r, useBias );
+	}
+	if ( r.j.type == LPK_JOINT_HINGE )
+	{
+		r = lpkSolveHinge( p, r, useBias );
 	}
 	LPK_BUF( joints )[k] = r.j;
 	lpkJointFinish( LPK_ARGS_PASS r.j, r.s );

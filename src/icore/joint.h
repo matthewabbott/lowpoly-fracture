@@ -19,6 +19,8 @@
 
 // A joint's flags beside contact.h's LPK_SOLVE_A, LPK_SOLVE_B, LPK_COPY_A and LPK_COPY_B
 #define LPK_JOINT_SPRING 32u // a weld with its own stiffness (its spring's constants)
+#define LPK_JOINT_LIMIT 64u	 // a hinge's angle limits
+#define LPK_JOINT_MOTOR 128u // a hinge's servo (the motor's speed from its target each solve, §3)
 
 LPK_STRUCT( lpkJoint )
 {
@@ -36,6 +38,14 @@ LPK_STRUCT( lpkJoint )
 	int32_t springBiasRate; // a soft weld's (b3MakeSoft at its hertz and damping, the substep): Q8.24
 	int32_t springMassScale;	 // Q1.30
 	int32_t springImpulseScale; // Q1.30
+	int32_t lower;				// a hinge's limits, Q2.29
+	int32_t upper;
+	int32_t target; // the servo (§3): speed = clamp( gain (target - angle) + feed, +-top ); target Q2.29
+	int32_t gain;	// 1/s, Q8.24
+	int32_t feed;	// rad/s, Q11.20
+	int32_t top;	// rad/s, Q11.20 (0: the motor holds still)
+	int32_t torque; // the motor's torque cap, a mantissa: torque 2^-torqueE N m
+	int32_t torqueE;
 
 	// prepared a tick (b3Prepare*Joint)
 	lpkQ4 frameQA; // the frames' rotations in the world, Q1.30
@@ -63,17 +73,30 @@ LPK_STRUCT( lpkJoint )
 	int32_t shLA; // a lever's share of the point block -> eK (lpkLeverMass's)
 	int32_t shLB;
 	lpkSym3 invISum; // IA + IB in eT (the angular blocks)
+	lpkV3 axisZ;	 // a hinge's axis (A's frame's z in the world), Q1.30
+	lpkV3 perpAxisX; // its axis block's Jacobians (half length), Q1.30: the warm start's, then each solve's
+	lpkV3 perpAxisY;
+	int32_t axialMass; // 1 / (z . (IA + IB) z), a mantissa, and its shift: x angular velocity -> impulse (e_P)
+	int32_t shAx;
+	int32_t maxImpulse; // the motor's cap over a substep, e_P
+	int32_t angle;		// the hinge's angle at the last solve, Q2.29 (the host's read)
 
 	// carried from tick to tick (Box3D's warm starting), at e_P
 	int32_t eP; // the impulses' exponent (0: none yet)
 	lpkV3 linearImpulse;
 	lpkV3 angularImpulse; // a weld's
+	int32_t perpX;		  // a hinge's axis block
+	int32_t perpY;
+	int32_t motorImpulse;
+	int32_t lowerImpulse;
+	int32_t upperImpulse;
 };
 
 // The joints' softness (Box3D's constraint hertz 60, at most a quarter of 1/h, damping ratio 2: b3PrepareJoint)
 LPK_STRUCT( lpkJointParams )
 {
 	int32_t invH;		  // substeps a second, Q23.8
+	int32_t h;			  // the substep, Q0.32
 	int32_t biasRate;	  // Q8.24
 	int32_t massScale;	  // Q1.30
 	int32_t impulseScale; // Q1.30

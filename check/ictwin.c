@@ -23,6 +23,7 @@ struct lpIcTwin
 	lpIwBodyDef* defs;
 	int count, capacity;
 	lpPhysJoint* joints;
+	double ( *servos )[5]; // Box3D's: target, gain, feed, top, maxTorque (top < 0: none)
 	int jointCount;
 };
 
@@ -56,6 +57,7 @@ void lpIcTwin_Destroy( lpIcTwin* t )
 	free( t->bodies );
 	free( t->defs );
 	free( t->joints );
+	free( t->servos );
 	free( t );
 }
 
@@ -335,7 +337,34 @@ void lpIcTwin_Step( lpIcTwin* t )
 		lpIw_Step( t->world );
 		return;
 	}
+	for ( int k = 0; k < t->jointCount; ++k ) // link.c's servo: the motor's speed from the angle at the step's start
+	{
+		const double* m = t->servos[k];
+		double speed = m[1] * ( m[0] - lpPhys_GetHingeAngle( t->phys, t->joints[k] ) ) + m[2];
+		speed = speed > m[3] ? m[3] : ( speed < -m[3] ? -m[3] : speed );
+		if ( m[3] >= 0 )
+		{
+			lpPhys_SetHingeMotor( t->phys, t->joints[k], (float)speed );
+			lpPhys_SetMotorMaxTorque( t->phys, t->joints[k], (float)m[4] );
+		}
+	}
 	lpPhys_Step( t->phys, 1.0f / (float)t->def.hz, t->def.substeps );
+}
+
+double lpIcTwin_MotorTorque( const lpIcTwin* t, int joint )
+{
+	return t->world ? lpIw_GetMotorTorque( t->world, joint ) : lpPhys_GetHingeMotorTorque( t->phys, t->joints[joint] );
+}
+
+void lpIcTwin_SetServo( lpIcTwin* t, int joint, double target, double gain, double feed, double top, double torque )
+{
+	if ( t->world )
+	{
+		lpIw_SetServo( t->world, joint, target, gain, feed, top, torque );
+		return;
+	}
+	double* m = t->servos[joint];
+	m[0] = target, m[1] = gain, m[2] = feed, m[3] = top, m[4] = torque;
 }
 
 static lpTransform Frame( const double* p, const double* q )
@@ -355,7 +384,10 @@ int lpIcTwin_AddJoint( lpIcTwin* t, const lpIwJointDef* d )
 	jd.type = types[d->type], jd.bodyA = t->bodies[d->bodyA], jd.bodyB = t->bodies[d->bodyB];
 	jd.frameA = Frame( d->pA, d->qA ), jd.frameB = Frame( d->pB, d->qB );
 	jd.hertz = (float)d->hertz, jd.dampingRatio = (float)d->dampingRatio;
+	jd.lowerAngle = (float)d->lower, jd.upperAngle = (float)d->upper, jd.enableMotor = d->motor;
 	t->joints = (lpPhysJoint*)realloc( t->joints, (size_t)( t->jointCount + 1 ) * sizeof( lpPhysJoint ) );
+	t->servos = (double( * )[5])realloc( t->servos, (size_t)( t->jointCount + 1 ) * sizeof( t->servos[0] ) );
+	t->servos[t->jointCount][3] = -1;
 	t->joints[t->jointCount] = lpPhys_CreateJoint( t->phys, &jd );
 	return t->jointCount++;
 }

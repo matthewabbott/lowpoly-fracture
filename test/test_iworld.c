@@ -944,6 +944,113 @@ static int TestIworldWeld( void )
 	return 0;
 }
 
+// Rows 3 and 4's arm (3b): 0.5 m of 2 kg (0.1 x 0.5 x 0.1 m at 400 kg/m^3) hanging at angle 0 from a hinge about z at
+// (0, 2, 0), at the angle whose half has the sine hs and cosine hc, turning at w; limited to +-lim (0: free); the arm
+static int HingeArm( lpIcTwin* t, double hs, double hc, double w, double lim, bool motor )
+{
+	double s = 2 * hs * hc, c = hc * hc - hs * hs;
+	lpIwBodyDef a = lpIcBox( 0.1, 0.1, 0.1, 0, 2, 0, 0 );
+	lpIwBodyDef b = lpIcBox( 0.05, 0.25, 0.05, 0.25 * s, 2 - 0.25 * c, 0, 400 );
+	b.q[2] = hs, b.q[3] = hc, b.w[2] = w, b.v[0] = 0.25 * w * c, b.v[1] = 0.25 * w * s;
+	lpIwJointDef d = lpIw_DefaultJointDef();
+	d.type = LPK_JOINT_HINGE, d.bodyA = lpIcTwin_Add( t, &a ), d.bodyB = lpIcTwin_Add( t, &b ), d.pB[1] = 0.25;
+	d.lower = -lim, d.upper = lim, d.motor = motor;
+	lpIcTwin_AddJoint( t, &d );
+	return d.bodyB;
+}
+
+// The arm's angle, and the largest gap so far between its anchor and the pivot
+static double ArmAngle( lpIcTwin* t, int arm, double* gap )
+{
+	lpIcBodyRead r = lpIcTwin_Read( t, arm );
+	double x = r.p[0] + 0.5 * ( r.q[0] * r.q[1] - r.q[3] * r.q[2] );
+	double z = r.p[2] + 0.5 * ( r.q[1] * r.q[2] + r.q[3] * r.q[0] );
+	double y = r.p[1] + 0.25 * ( 1 - 2 * ( r.q[0] * r.q[0] + r.q[2] * r.q[2] ) ) - 2;
+	*gap = fmax( *gap, sqrt( x * x + y * y + z * z ) );
+	return 2 * atan2( r.q[2], r.q[3] );
+}
+
+// Row 3: the arm free, released at 1 rad: its angle at 2 s within Box3D's 19-run range +-0.02 rad (the angle each
+// 0.25 s is the off-repo harness's row). Limited to +-0.5, from 0.45 rad at -3 rad/s: past a limit at most 0.01 rad
+// from its first touch. The anchors within 1 mm every tick; 0 saturations
+static int TestIworldHinge( void )
+{
+	for ( int limited = 0; limited < 2; ++limited )
+	{
+		lpIcTwin* t = lpIcTwin_Ground( false, 10, 10 );
+		double hs = limited ? 0.22310636213174545 : 0.479425538604203; // the sine and cosine of 0.225 or 0.5
+		double hc = limited ? 0.9747941070689433 : 0.8775825618903728;
+		int arm = HingeArm( t, hs, hc, limited ? -3 : 0, limited ? 0.5 : 0, false );
+		double over = 0, gap = 0, angle = 0;
+		bool touched = false;
+		for ( int k = 1; k <= 120; ++k )
+		{
+			lpIcTwin_Step( t );
+			angle = ArmAngle( t, arm, &gap );
+			touched = touched || fabs( angle ) >= 0.5;
+			over = touched ? fmax( over, fabs( angle ) - 0.5 ) : over;
+		}
+		printf( "  %s: at 2 s %+.6f rad, past %.5f rad, gap %.2e m\n", limited ? "limited" : "free", angle, over, gap );
+		ENSURE( limited || ( angle >= -0.701075884 - 0.02 && angle <= -0.700990882 + 0.02 ) );
+		ENSURE( gap <= 0.001 && ( !limited || ( touched && over <= 0.01 ) ) );
+		ENSURE( lpIw_GetStats( lpIcTwin_World( t ) ).saturationsTotal == 0 );
+		lpIcTwin_Destroy( t );
+	}
+	return 0;
+}
+
+// Row 4, the servo (the lead's bars; the 19-run ranges, each 0.25 s, the stall's turning points and its torque before
+// the first peak per tick, are the off-repo harness's): the arm limited to +-1.4 rad, the hexapod's servo (gain 4 /s,
+// top 4 rad/s, 150 N m), targets 0.4, -0.3, 0 for 3 s each: the error at most 1 mrad over each target's last 1 s, the
+// gap 1 mm. The stall: a 50 kg cube welded at the arm's end (52 kg hung), target 1.2, 3 s: the torque at most the cap
+// + 1% from tick 1, within 1% of it from the first peak above the balance on; each swing's centre (from that peak)
+// within 0.02 rad of the balance asin( cap / the load's torque level ), from the masses; no peak above the first +
+// 0.005; the gap at most Box3D's worst (4.7714 mm) + 0.25 mm. Limit overshoot 0.01, 0 saturations
+static int TestIworldServo( void )
+{
+	for ( int stall = 0; stall < 2; ++stall )
+	{
+		lpIcTwin* t = lpIcTwin_Ground( false, 10, 10 );
+		int arm = HingeArm( t, 0, 1, 0, 1.4, true ), load = -1, bad = 0, turns = 0;
+		if ( stall )
+		{
+			lpIwBodyDef c = lpIcBox( 0.05, 0.05, 0.05, 0, 1.5, 0, 50000 );
+			lpIwJointDef e = lpIw_DefaultJointDef();
+			e.bodyA = arm, e.bodyB = load = lpIcTwin_Add( t, &c ), e.pA[1] = -0.25;
+			lpIcTwin_AddJoint( t, &e );
+		}
+		double gap = 0, last = 1, ext = 0, peak = -1, angle = 0, balance = 0;
+		balance = stall ? asin( 150 / ( 10 * ( 0.25 * lpIcTwin_Mass( t, arm ) + 0.5 * lpIcTwin_Mass( t, load ) ) ) ) : 0;
+		const double targets[3] = { 0.4, -0.3, 0 };
+		for ( int k = 1; k <= ( stall ? 180 : 540 ); ++k )
+		{
+			double target = stall ? 1.2 : targets[( k - 1 ) / 180];
+			lpIcTwin_SetServo( t, 0, target, 4, 0, 4, 150 );
+			lpIcTwin_Step( t );
+			angle = ArmAngle( t, arm, &gap );
+			double tq = fabs( lpIcTwin_MotorTorque( t, 0 ) ), w = lpIcTwin_Read( t, arm ).w[2];
+			bad += ( !stall && ( k - 1 ) % 180 >= 120 && fabs( angle - target ) > 0.001 ) || fabs( angle ) > 1.41;
+			bad += tq > 151.5 || ( peak > 0 && tq < 148.5 );
+			if ( stall && w * last < 0 )
+			{
+				bad += peak > 0 && fabs( ( ext + angle ) / 2 - balance ) > 0.02; // a swing's centre
+				printf( "  turn at %d: %.5f (balance %.5f)\n", k, angle, balance );
+				peak = peak < 0 && last > 0 && angle > balance ? angle : peak;
+				bad += peak > 0 && last > 0 && angle > peak + 0.005;
+				turns += peak > 0 ? 1 : 0;
+				ext = angle;
+			}
+			last = w != 0 ? w : last;
+		}
+		printf( "  %s: end %+.6f, gap %.2e m, %d turns from the first peak, %d off\n", stall ? "stall" : "servo", angle,
+				gap, turns, bad );
+		ENSURE( bad == 0 && gap <= ( stall ? 0.0047714 + 0.00025 : 0.001 ) && ( !stall || turns == 3 ) );
+		ENSURE( lpIw_GetStats( lpIcTwin_World( t ) ).saturationsTotal == 0 );
+		lpIcTwin_Destroy( t );
+	}
+	return 0;
+}
+
 int IworldTest( void )
 {
 	RUN_TEST( TestIworldRangeAnchors, MECHANISM );
@@ -958,5 +1065,7 @@ int IworldTest( void )
 	RUN_TEST( TestIworldGyro, MECHANISM );
 	RUN_TEST( TestIworldJointHost, MECHANISM );
 	RUN_TEST( TestIworldWeld, MECHANISM );
+	RUN_TEST( TestIworldHinge, MECHANISM );
+	RUN_TEST( TestIworldServo, MECHANISM );
 	return 0;
 }
