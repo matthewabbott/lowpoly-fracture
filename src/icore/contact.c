@@ -853,9 +853,23 @@ LPK_KERNEL( lpkPrepareBodies, lpkSolveArgs )
 	LPK_BUF( masses )[i] = bm;
 }
 
+// Column c of the gyroscopic step's J = n + skew(h w) n - skew(h n w) (lpkIntegrateVelocities), Q5.26: n_c + e_c x
+// h n w + h w x n_c, from w (Q11.20, any), h (Q0.32) and the normalised inertia n (Q1.30). Nothing saturates for h at
+// most 1/240 s (lpIw_Create's contract) and |n_ij| <= 2^29 + 64 (half the largest diagonal: a physical inertia), any
+// w (ProveGyroColumn); past them it saturates, counted (a lower step rate needs J scaled by h)
+LPK_FN lpkV3 lpkGyroColumn( lpkSym3 n, lpkV3 w, int32_t h, int32_t c )
+{
+	lpkV3 u = lpkMulSV( h, w, LPK_S_H + LPK_S_W - LPK_S_DP ); // h w: below 8.6 at h <= 1/240 s
+	lpkV3 nc = c == 0 ? lpkV3Make( n.xx, n.xy, n.xz ) : lpkV3Make( n.xz, n.yz, n.zz );
+	nc = c == 1 ? lpkV3Make( n.xy, n.yy, n.yz ) : nc;
+	lpkV3 e = lpkV3Make( c == 0 ? 1 : 0, c == 1 ? 1 : 0, c == 2 ? 1 : 0 );
+	lpkV3 j = lpkAddSat3( lpkRescale3( nc, 4 ), lpkCross3( e, lpkMulSym( n, u, LPK_S_Q ), 0 ) );
+	return lpkAddSat3( j, lpkCross3( u, nc, LPK_S_Q ) );
+}
+
 // b3IntegrateVelocitiesTask: gravity, and the gyroscopic term's one Newton step on I (w2 - w1) + h w2 x I w2 = 0 in
 // the body's frame (w1 its w, I its normalised inertia): w2 = w1 - J^-1 b, b = h w1 x I w1 (exact, then narrowed: 0 on
-// an isotropic body), J = I + skew(h w1) I - skew(h I w1) in Q2.29 (Box3D's), J^-1 b turned to the world and taken
+// an isotropic body), J = I + skew(h w1) I - skew(h I w1) (lpkGyroColumn), J^-1 b turned to the world and taken
 // from w (Box3D turns w to the body and back; the delta keeps w's bits when b or det J is 0)
 LPK_KERNEL( lpkIntegrateVelocities, lpkSolveArgs )
 {
@@ -873,15 +887,9 @@ LPK_KERNEL( lpkIntegrateVelocities, lpkSolveArgs )
 	lpkV3 iw = lpkMulSym( n, w, LPK_S_Q );
 	int32_t ec = lpkMax( lpkCrossMsb( w, iw ) - 28, 0 ); // w x I w, Q22.40 2^-ec; b in 2^(ec - 46)
 	lpkV3 b = lpkMulSV( sp.h, lpkCrossNarrow( w, iw, ec ), 26 );
-	lpkV3 u = lpkMulSV( sp.h, w, LPK_S_H + LPK_S_W - LPK_S_A ); // h w, Q2.29
-	lpkV3 iu = lpkMulSym( n, u, LPK_S_Q );
-	lpkV3 j0 = lpkAdd3( lpkRescale3( lpkV3Make( n.xx, n.xy, n.xz ), 1 ), lpkV3Make( 0, -iu.z, iu.y ) );
-	lpkV3 j1 = lpkAdd3( lpkRescale3( lpkV3Make( n.xy, n.yy, n.yz ), 1 ), lpkV3Make( iu.z, 0, -iu.x ) );
-	lpkV3 j2 = lpkAdd3( lpkRescale3( lpkV3Make( n.xz, n.yz, n.zz ), 1 ), lpkV3Make( -iu.y, iu.x, 0 ) );
-	j0 = lpkAdd3( j0, lpkCross3( u, lpkV3Make( n.xx, n.xy, n.xz ), LPK_S_Q ) );
-	j1 = lpkAdd3( j1, lpkCross3( u, lpkV3Make( n.xy, n.yy, n.yz ), LPK_S_Q ) );
-	j2 = lpkAdd3( j2, lpkCross3( u, lpkV3Make( n.xz, n.yz, n.zz ), LPK_S_Q ) );
-	lpkV3 d = lpkSolve3( j0, j1, j2, b, ec + LPK_S_A + LPK_S_W - 46 ); // J^-1 b, Q11.20
+	lpkV3 j0 = lpkGyroColumn( n, w, sp.h, 0 );
+	lpkV3 j1 = lpkGyroColumn( n, w, sp.h, 1 );
+	lpkV3 d = lpkSolve3( j0, j1, lpkGyroColumn( n, w, sp.h, 2 ), b, ec + LPK_S_DP + LPK_S_W - 46 ); // J^-1 b, Q11.20
 	s.w = lpkSubSat3( s.w, lpkRotate( q, d ) );
 	LPK_BUF( bodies )[i] = s;
 }

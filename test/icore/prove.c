@@ -522,3 +522,15 @@ void ProveStep3Small( void )
 	ASSUME( m >= 0 );
 	(void)lpkClampLen3( AnyVector(), m );
 }
+
+// The gyroscopic step's J (3a), lpkGyroColumn: no saturation for any w, h in (0, 1/240 s] and a normalised inertia
+// (diagonal 0 to 2^30, off-diagonals within 2^29 + 64: measured on every body, graveyard 35c29f7)
+void ProveGyroColumn( void )
+{
+	int32_t h = nondet_int32(), c = nondet_int32(), m = ( 1 << 29 ) + 64, d = 1 << 30;
+	lpkSym3 n = { AnyValue(), AnyValue(), AnyValue(), AnyValue(), AnyValue(), AnyValue() };
+	ASSUME( h > 0 && h <= 17895697 && c >= 0 && c <= 2 && n.xx >= 0 && n.xx <= d && n.yy >= 0 && n.yy <= d );
+	ASSUME( n.zz >= 0 && n.zz <= d && n.xy >= -m && n.xy <= m && n.xz >= -m && n.xz <= m && n.yz >= -m && n.yz <= m );
+	(void)lpkGyroColumn( n, AnyVector(), h, c );
+	ASSERT( lpk_saturations == 0u, "nothing saturates" );
+}

@@ -176,7 +176,7 @@ static void SoftConstants( double hz, double zeta, double h, int32_t* biasRate, 
 lpIWorld* lpIw_Create( const lpIwDef* def )
 {
 	lpIWorld* w = (lpIWorld*)calloc( 1, sizeof( lpIWorld ) );
-	LP_ASSERT( def->hz > 0 && def->substeps >= 1 && def->substeps <= 16 );
+	LP_ASSERT( def->substeps >= 1 && def->substeps <= 16 && (int64_t)def->hz * def->substeps >= 240 ); // h <= 1/240 s
 	LP_ASSERT( def->colours >= 1 && def->colours <= LP_IW_MAX_COLOURS && def->rounds >= 1 );
 	LP_ASSERT( def->deferRatio >= 0 && def->deferRatio <= 4096 );
 	w->def = *def;

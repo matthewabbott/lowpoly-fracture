@@ -18,7 +18,7 @@ typedef struct lpIWorld lpIWorld;
 
 typedef struct lpIwDef
 {
-	int hz;			  // ticks a second
+	int hz;			  // ticks a second; hz substeps at least 240 (h <= 1/240 s: lpkGyroColumn)
 	int substeps;	  // 1 to 16
 	double gravity;	  // m/s^2, along -y
 	double pushSpeed; // the overlap bias's largest speed, m/s (Box3D's contactSpeed is 3; the core's cap 1, §4)
