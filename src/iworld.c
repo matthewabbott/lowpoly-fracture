@@ -187,6 +187,14 @@ static void SoftConstants( double hz, double zeta, double h, int32_t* biasRate, 
 	*impulseScale = Q32( a3, LPK_S_MS );
 }
 
+// A joint's bias rate (b3MakeSoft's omega / a1: the joints scale the bias with the mass, the contacts' constants above
+// hold massScale x biasRate), Q8.24
+static int32_t JointBias( double hz, double zeta, double h )
+{
+	double omega = 2.0 * 3.14159265358979323846 * hz;
+	return Q32( omega / ( 2.0 * zeta + h * omega ), LPK_S_BR );
+}
+
 lpIWorld* lpIw_Create( const lpIwDef* def )
 {
 	lpIWorld* w = (lpIWorld*)calloc( 1, sizeof( lpIWorld ) );
@@ -212,6 +220,7 @@ lpIWorld* lpIw_Create( const lpIwDef* def )
 	jp->invH = p->invH;
 	SoftConstants( fmin( 60.0, 0.25 * def->hz * def->substeps ), 2.0, h, &jp->biasRate, &jp->massScale,
 				   &jp->impulseScale );
+	jp->biasRate = JointBias( fmin( 60.0, 0.25 * def->hz * def->substeps ), 2.0, h );
 	return w;
 }
 
@@ -789,8 +798,9 @@ int lpIw_AddJoint( lpIWorld* w, const lpIwJointDef* d )
 	if ( d->type == (int)LPK_JOINT_WELD && d->hertz > 0.0 )
 	{
 		j->flags |= LPK_JOINT_SPRING;
-		SoftConstants( d->hertz, d->dampingRatio, 1.0 / ( w->def.hz * w->def.substeps ), &j->springBiasRate,
-					   &j->springMassScale, &j->springImpulseScale );
+		double h = 1.0 / ( w->def.hz * w->def.substeps );
+		SoftConstants( d->hertz, d->dampingRatio, h, &j->springBiasRate, &j->springMassScale, &j->springImpulseScale );
+		j->springBiasRate = JointBias( d->hertz, d->dampingRatio, h );
 	}
 	w->jointOn[k] = 1;
 	Joined( w );
@@ -2109,9 +2119,9 @@ void lpIw_Step( lpIWorld* w )
 	{
 		Bodies( w, lpkIntegrateVelocities );
 		Rows( w, lpkWarmStart, lpkWarmStartJoints );
-		Rows( w, lpkPushContacts, NULL );
+		Rows( w, lpkPushContacts, lpkPushJoints );
 		Bodies( w, lpkIntegratePositions );
-		Rows( w, lpkSolveContacts, NULL );
+		Rows( w, lpkSolveContacts, lpkRelaxJoints );
 	}
 	if ( w->jointRows > 0 ) // the joints' shares stay zero while restitution leaves them (§5's gathers)
 	{

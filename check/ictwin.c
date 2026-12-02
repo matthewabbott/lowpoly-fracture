@@ -22,6 +22,8 @@ struct lpIcTwin
 	lpPhysBody* bodies;
 	lpIwBodyDef* defs;
 	int count, capacity;
+	lpPhysJoint* joints;
+	int jointCount;
 };
 
 lpIcTwin* lpIcTwin_Create( bool box3d, const lpIwDef* def )
@@ -53,6 +55,7 @@ void lpIcTwin_Destroy( lpIcTwin* t )
 	}
 	free( t->bodies );
 	free( t->defs );
+	free( t->joints );
 	free( t );
 }
 
@@ -333,6 +336,28 @@ void lpIcTwin_Step( lpIcTwin* t )
 		return;
 	}
 	lpPhys_Step( t->phys, 1.0f / (float)t->def.hz, t->def.substeps );
+}
+
+static lpTransform Frame( const double* p, const double* q )
+{
+	return ( lpTransform ){ V( p ), { { (float)q[0], (float)q[1], (float)q[2] }, (float)q[3] } };
+}
+
+int lpIcTwin_AddJoint( lpIcTwin* t, const lpIwJointDef* d )
+{
+	if ( t->world )
+	{
+		return lpIw_AddJoint( t->world, d );
+	}
+	static const lpPhysJointType types[4] = { lp_physWeld, lp_physHinge, lp_physBall, lp_physRope };
+	lpPhysJointDef jd;
+	memset( &jd, 0, sizeof( jd ) );
+	jd.type = types[d->type], jd.bodyA = t->bodies[d->bodyA], jd.bodyB = t->bodies[d->bodyB];
+	jd.frameA = Frame( d->pA, d->qA ), jd.frameB = Frame( d->pB, d->qB );
+	jd.hertz = (float)d->hertz, jd.dampingRatio = (float)d->dampingRatio;
+	t->joints = (lpPhysJoint*)realloc( t->joints, (size_t)( t->jointCount + 1 ) * sizeof( lpPhysJoint ) );
+	t->joints[t->jointCount] = lpPhys_CreateJoint( t->phys, &jd );
+	return t->jointCount++;
 }
 
 lpIcBodyRead lpIcTwin_Read( const lpIcTwin* t, int body )

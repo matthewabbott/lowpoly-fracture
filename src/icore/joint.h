@@ -60,6 +60,9 @@ LPK_STRUCT( lpkJoint )
 	int32_t shIB;
 	int32_t shRA; // LPK_S_R - e_r
 	int32_t shRB;
+	int32_t shLA; // a lever's share of the point block -> eK (lpkLeverMass's)
+	int32_t shLB;
+	lpkSym3 invISum; // IA + IB in eT (the angular blocks)
 
 	// carried from tick to tick (Box3D's warm starting), at e_P
 	int32_t eP; // the impulses' exponent (0: none yet)
@@ -91,6 +94,8 @@ LPK_ARGS_END( lpkJointArgs )
 #if !defined( __SLANG__ )
 uint32_t lpkPrepareJoints( const lpkJointArgs* args, uint32_t begin, uint32_t end );
 uint32_t lpkWarmStartJoints( const lpkJointArgs* args, uint32_t begin, uint32_t end );
+uint32_t lpkPushJoints( const lpkJointArgs* args, uint32_t begin, uint32_t end );	// Box3D's solve with the bias
+uint32_t lpkRelaxJoints( const lpkJointArgs* args, uint32_t begin, uint32_t end ); // and without
 #endif
 
 #endif

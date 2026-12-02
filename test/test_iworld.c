@@ -900,6 +900,50 @@ static int TestIworldJointHost( void )
 	return 0;
 }
 
+// The welds (3b, gates 1 and 2), the core alone against Box3D's 19-run ranges (the step-3 harness, graveyard 53f09b9):
+// a 1 x 0.1 x 0.1 m beam welded by its end to a static cube, rigid and level: its free end's sag and its tilt at 2 s
+// within +-1 mm and +-0.02 rad; at hertz 2, damping 0.1, released 0.2 rad down: its angle each 0.5 s within +-0.02
+// rad and the ticks its swing turns (w about z changes sign) within +-3; 0 saturations
+static int TestIworldWeld( void )
+{
+	const double angles[4][2] = {
+		{ -0.515070195, -0.515062466 }, { -0.34015883, -0.34015789 }, { -0.235831376, -0.235823623 },
+		{ -0.517195335, -0.517186287 } };
+	const int turns[4] = { 9, 42, 79, 119 };
+	for ( int soft = 0; soft < 2; ++soft )
+	{
+		lpIcTwin* t = lpIcTwin_Ground( false, 10, 10 );
+		double c = soft ? 0.9800665778412416 : 1.0, s = soft ? -0.19866933079506122 : 0.0, last = 1.0, angle = 0.0;
+		lpIwBodyDef a = lpIcBox( 0.1, 0.1, 0.1, 0, 2, 0, 0 );
+		lpIwBodyDef b = lpIcBox( 0.5, 0.05, 0.05, 0.1 + 0.5 * c, 2 + 0.5 * s, 0, 1000 ); // cos and sin of -0.2
+		b.q[2] = soft ? -0.09983341664682815 : 0.0, b.q[3] = soft ? 0.9950041652780258 : 1.0; // 0.2 rad about -z
+		lpIwJointDef d = lpIw_DefaultJointDef();
+		d.bodyA = lpIcTwin_Add( t, &a ), d.bodyB = lpIcTwin_Add( t, &b );
+		d.pA[0] = 0.1, d.pB[0] = -0.5, d.hertz = soft ? 2 : 0, d.dampingRatio = 0.1;
+		lpIcTwin_AddJoint( t, &d );
+		int n = 0, bad = 0;
+		lpIcBodyRead r;
+		for ( int k = 1; k <= 120; ++k )
+		{
+			lpIcTwin_Step( t );
+			r = lpIcTwin_Read( t, d.bodyB );
+			angle = atan2( 2 * ( r.q[0] * r.q[1] + r.q[3] * r.q[2] ), 1 - 2 * ( r.q[1] * r.q[1] + r.q[2] * r.q[2] ) );
+			bool off = k % 30 == 0 && ( angle < angles[k / 30 - 1][0] - 0.02 || angle > angles[k / 30 - 1][1] + 0.02 );
+			bad += soft && off ? 1 : 0;
+			bool turn = r.w[2] * last < 0 && n < 4;
+			bad += soft && turn && abs( k - turns[n++] ) > 3 ? 1 : 0;
+			last = r.w[2] != 0 ? r.w[2] : last;
+		}
+		double sag = r.p[1] + 0.5 * sin( angle ) - 2;
+		printf( "  %s: end %+.7f m, angle %+.7f, turns %d\n", soft ? "soft" : "rigid", sag, angle, n );
+		ENSURE( soft || ( fabs( sag + 0.000697256415 ) <= 0.001 && fabs( angle + 0.000417950342 ) <= 0.02 ) );
+		ENSURE( !soft || ( bad == 0 && n == 4 ) );
+		ENSURE( lpIw_GetStats( lpIcTwin_World( t ) ).saturationsTotal == 0 );
+		lpIcTwin_Destroy( t );
+	}
+	return 0;
+}
+
 int IworldTest( void )
 {
 	RUN_TEST( TestIworldRangeAnchors, MECHANISM );
@@ -913,5 +957,6 @@ int IworldTest( void )
 	RUN_TEST( TestIworldCompounds, MECHANISM );
 	RUN_TEST( TestIworldGyro, MECHANISM );
 	RUN_TEST( TestIworldJointHost, MECHANISM );
+	RUN_TEST( TestIworldWeld, MECHANISM );
 	return 0;
 }

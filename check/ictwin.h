@@ -20,6 +20,7 @@ int lpIcTwin_Add( lpIcTwin* t, const lpIwBodyDef* def );
 void lpIcTwin_Remove( lpIcTwin* t, int body );
 void lpIcTwin_SetVelocity( lpIcTwin* t, int body, const double v[3], const double w[3] );
 void lpIcTwin_Step( lpIcTwin* t );
+int lpIcTwin_AddJoint( lpIcTwin* t, const lpIwJointDef* def ); // Box3D's through phys.h (collideConnected false)
 lpIcBodyRead lpIcTwin_Read( const lpIcTwin* t, int body );
 double lpIcTwin_Mass( const lpIcTwin* t, int body );
 lpIWorld* lpIcTwin_World( lpIcTwin* t ); // NULL on Box3D
