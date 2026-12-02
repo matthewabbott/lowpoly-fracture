@@ -254,11 +254,21 @@ Nothing is born overlapping in pile200; over 300 ticks the deepest points are th
 The 300-tick core row is the first 2a run; 2a's last (53d386a) 2.99-5.95 cm against the pit and 10.47-21.65 cm box
 on box, 2b's coloured core 3.52-8.17 cm and 12.09-20.43 cm.
 (a) and (b) are met; (c) is not: 2c's gate, with the box sweeps against statics; if they do not close it, it goes to
-the lead, not to tuning. Seed 2's 3.33 cm under the coloured solve is a transient, not a resting overlap: at tick 189
-body 147 lands on body 77 at 1.6 m/s and 4.8 rad/s from a free fall of about 0.25 m (vy grows by g / 60 a tick from
-tick 183 to 188, its horizontal speed constant), and the pair is apart by tick 250. No creep on any seed in any of
-the three (largest rise over the windows: coloured, pit seed 5, 0.095 mm; Box3D box seed 6, 0.002 mm). Peak speeds
-after tick 150, seed 2 (each pile is its own: the solve order changes where the boxes come to lie):
+the lead, not to tuning. 2b moved (c)'s worst from 5.95 cm (seed 5) to 8.17 cm (seed 7). By seed, serial 671835f ->
+coloured 16e378f, cm: 5.58 -> 4.39, 4.69 -> 4.69, 4.99 -> 4.74, 4.32 -> 4.33, 5.95 -> 5.95, 5.01 -> 5.01, 5.83 ->
+8.17, 2.99 -> 3.52. Three seeds are the same, two better and three worse, and pile200 defers no row (no hub and no
+remainder on any seed), so only the colour order differs. Seed 7's worst is body 7, of the first layer, against
+the ground at tick 51 at 2.52 m/s and 9.68 rad/s (1.29 and 6.77 the tick before). The box tumbles, is 1.5 cm in at
+tick 50, and is driven to 8.2 cm through tick 51 as box 32 of the next layer, falling at 7.8 m/s, comes down on it
+(touching from tick 52). The serial core's seed 7 is body 20 at tick 63 (0.52 m/s, 5.31 rad/s); Box3D's is body 140
+at tick 92 (3.09 m/s, 0.40 rad/s). The serial core's own worst, seed 5's (body 10, tick 47, 4.41 m/s, 15.9 rad/s,
+the same in both cores), is the same kind of event: a fast-turning box's corner driven into a static within a tick,
+which 2c's box sweeps against statics address. Seed 2's 3.33 cm under the coloured solve is a transient, not a
+resting overlap: at tick 189 body 147 lands on body 77 at 1.6 m/s and 4.8 rad/s from a free fall of about 0.25 m
+(vy grows by g / 60 a tick from tick 183 to 188, its horizontal speed constant), and the pair is apart by tick 250.
+No creep on any seed in any of the three (largest rise over the windows: coloured, pit seed 5, 0.095 mm; Box3D box
+seed 6, 0.002 mm). Peak speeds after tick 150, seed 2 (each pile is its own: the solve order changes where the boxes
+come to lie):
 
 | seed 2, after tick 150 | body 147 | the fastest body |
 |---|---|---|
@@ -645,6 +655,9 @@ none of it shown yet:
   so a rounded product is about six operations against three scalar; NEON's `vrshr` rounds half up, so half away is
   written out (abs, add, shift, sign). Priced in 2a on one row kernel;
 - fewer row passes: a hub's deferred rows apply to it once a colour, not once a row;
+- a hub's shares summed per hub in one common format, its inverse mass and inertia applied once a colour rather than
+  floored per row: set aside in 2b (it departs from §5's per-row terms), untested; it would save the per-row share
+  products, about 3% of the deck's samples at one worker;
 - Box3D's narrowphase savings kept, and reads at the seam from a float snapshot written once per moved body.
 Intrinsics come only if the compiler-vectorised rows miss the gate (step 8).
 
@@ -783,6 +796,18 @@ the manifold copied) 13.8%, the split masses in prepare 1.6%, the row kernels' c
 0.33 ms a tick for 5,612 rows), the gathers 0.5%, the remainder none. Two plain costs were removed before these
 numbers: manifolds passed by value to the gather (13.35 s) and a pool dispatch per colour per kernel even when empty
 (pile200 at 8 workers 1.39 s); a kernel over fewer than 256 indices now runs on the caller.
+
+**After items 2 and 3**, each against the commit before it in one script under the same lock. Item 2 (the gather's
+lever read from the stored row, bit-identical): at 1 worker the deck 11.956 -> 11.826 s, the slab 9.109 -> 8.976
+(-1.1%, -1.5%). Rerun beside item 3 the same binary gave 11.520 and 8.966, so a run moves by up to 2.7%. Against
+serial 53d386a (9.993 and 7.650 in the first script) that is +15 to +18% on the deck and +17% on the slab: still over
+the +10% bar. Item 3 (the copied sides' impulses summed inside the row loops) is bit-identical on these scenes: the
+deck, slab, pile200 and iscene hashes are unchanged, because the shares round to the same hub velocities. It is
+slower: deck 11.520 -> 11.937 (+3.6%), slab 8.966 -> 9.111 (+1.6%), pile200 0.312 -> 0.324 (+3.8%, with no copied
+row). The larger row kernels stop gcc inlining `lpkMulSym`, `lpkAddSat3` and `lpkInvRotate`. Item 3 is not committed;
+it awaits the lead's ruling. After item 2, at 8 workers: the deck 5.1-5.7 s, the slab 3.8-4.3 s, pile200 0.24-0.25
+s, which is 3.6-4.0, 3.2-3.6 and 4.6-4.7 times Box3D at 8. At 1 worker the deck is 5.6-5.8 times Box3D (serial
+4.85).
 
 ### 12. Scope moves and cuts (R11, the accepted cuts)
 
