@@ -287,7 +287,9 @@ typedef struct SceneRun
 	double m[4], rise;
 	int first, asleep, caught; // caught: a drop's catch tick
 	uint64_t hash;
-	double w[240]; // a drop's |w| a tick
+	double w[240];		 // a drop's |w| a tick
+	int ref[240];		 // its contact's reference a tick (lpIcTwin_Reference)
+	bool tie[240];		 // the core's an exact tie
 } SceneRun;
 
 static const double scDown[3] = { -0.9063077870366499, -0.42261826174069944, 0.0 }; // down the ramp (literals: no libm)
@@ -363,6 +365,7 @@ static SceneRun SceneRunOne( bool box3d, int scene, int ticks, lpIwDef d, const 
 			o.caught = o.m[1] < 0.0 && k > 1 && r.v[1] > vy + 1e-3 ? k : o.caught;
 			o.m[1] = o.caught == k ? wn : o.m[1];
 			o.w[k - 1] = wn;
+			o.ref[k - 1] = lpIcTwin_Reference( t, &o.tie[k - 1] );
 			o.m[3] = o.m[1] < 0.0 && fabs( r.v[1] ) / d.hz > 0.5 * inner ? 1.0 : o.m[3];
 		}
 		o.m[2] = scene == SC_RAMP && k == 180 ? SceneAlong( lpIcTwin_Read( t, 3 ), r1 ) : o.m[2]; // the slider at 180
@@ -422,6 +425,55 @@ static int TestIworldScenes( void )
 	return 0;
 }
 
+// A quaternion turn of a vector, and a turn of h / 2 radians about axis e as a quaternion (x, y, z, s); h within
+// 1e-5, its sine h to 1e-16 (no libm)
+static void DropTurn( const double q[4], const double v[3], double out[3] )
+{
+	double t[3] = { 2 * ( q[1] * v[2] - q[2] * v[1] ), 2 * ( q[2] * v[0] - q[0] * v[2] ),
+					2 * ( q[0] * v[1] - q[1] * v[0] ) };
+	out[0] = v[0] + q[3] * t[0] + q[1] * t[2] - q[2] * t[1];
+	out[1] = v[1] + q[3] * t[1] + q[2] * t[0] - q[0] * t[2];
+	out[2] = v[2] + q[3] * t[2] + q[0] * t[1] - q[1] * t[0];
+}
+
+// The corpus's 18 jitters (§4) on the dropped body's start: j < 6 moves it 1e-5 m along an axis either way, 6-11 turns
+// it 1e-5 rad about an axis of its centre, 12-17 about the ground's centre the other way (the ground turned)
+static lpIwBodyDef DropJitter( lpIwBodyDef b, int j )
+{
+	if ( j < 6 )
+	{
+		b.p[j / 2] += j & 1 ? -1e-5 : 1e-5;
+		return b;
+	}
+	double h = ( ( j & 1 ) != ( j >= 12 ) ? -5e-6 : 5e-6 ), t[4] = { 0.0, 0.0, 0.0, sqrt( 1.0 - h * h ) }, q[4], d[3];
+	t[( j / 2 ) % 3] = h;
+	q[0] = t[3] * b.q[0] + t[0] * b.q[3] + t[1] * b.q[2] - t[2] * b.q[1];
+	q[1] = t[3] * b.q[1] - t[0] * b.q[2] + t[1] * b.q[3] + t[2] * b.q[0];
+	q[2] = t[3] * b.q[2] + t[0] * b.q[1] - t[1] * b.q[0] + t[2] * b.q[3];
+	q[3] = t[3] * b.q[3] - t[0] * b.q[0] - t[1] * b.q[1] - t[2] * b.q[2];
+	memcpy( b.q, q, sizeof( q ) );
+	if ( j >= 12 )
+	{
+		double r[3] = { b.p[0], b.p[1] + 0.5, b.p[2] };
+		DropTurn( t, r, d );
+		b.p[0] = d[0];
+		b.p[1] = d[1] - 0.5;
+		b.p[2] = d[2];
+	}
+	return b;
+}
+
+// The largest |w| of a run from release to the later catch's next tick
+static double DropLargest( const SceneRun* r, int caught )
+{
+	double most = 0.0;
+	for ( int t = 0; t <= caught && t < 240; ++t )
+	{
+		most = fmax( most, r->w[t] );
+	}
+	return most;
+}
+
 // §5's range gauge, its gated part: a cube, slab and column (half extents 0.25, 0.5 x 0.1 x 0.5, 0.1 x 0.5 x 0.1)
 // dropped flat from 3 to 30 cm by 1 cm and from 0.4, 0.8 and 1.75 m at restitution 0, 0.1 and 0.5, like with like:
 // recycling off in both engines (pairs are born on other ticks than Box3D's enlarged boxes make them, which shifts
@@ -429,54 +481,110 @@ static int TestIworldScenes( void )
 // measured in §4). On every row Box3D does not sweep (2c's): |w| at the catch within 0.02 rad/s (a fifth of the spin
 // bars' 0.1 floor), and the largest |w| from release to the later catch's next tick, the same ticks in both, no more
 // than Box3D's + 0.02 (after a near-zero hop the box lands again, on the tick's phase); the first apex within 1e-3 m
-// at restitution 0.5 (below it the "apex" ends on vy's sign at 1e-6 m/s: printed, not gated). One row is excepted from
-// the largest |w| (§5: cube, 9 cm, e 0.1, where carried impulses meet Box3D's changed point order): it runs again last
-// with warm start and carry off in both, its largest |w| within 0.02 rad/s
+// at restitution 0.5 (below it the "apex" ends on vy's sign at 1e-6 m/s: printed, not gated). A tie row (§5): on some
+// tick of that window the contact's reference (face A, face B or the edge) differs from Box3D's and the core's
+// choice was an exact tie, where Box3D's is one sample of its float rounding: its bars are taken over Box3D's base run
+// and its 18 jitters (§4's), the largest |w| no more than the largest of the 19 + 0.02, the catch and the apex within
+// the 19's range widened alike. A reference that differs without an exact tie fails; the swept rows' trajectories part
+// before, so they are not checked
 static int TestIworldDrops( void )
 {
 	static const double half[3][3] = { { 0.25, 0.25, 0.25 }, { 0.5, 0.1, 0.5 }, { 0.1, 0.5, 0.1 } };
 	lpIwDef d = lpIw_DefaultDef();
 	d.recycle = false;
 	d.pushSpeed = 3.0;
-	int rows = 0, apart[4] = { 0, 0, 0, 0 };
+	int rows = 0, apart[4] = { 0, 0, 0, 0 }, marked = 0, untied = 0, rescued = 0, others = 0, skipped = 0;
 	double bias = 0.0;
-	for ( int k = 0; k < 280; ++k )
+	for ( int k = 0; k < 279; ++k )
 	{
-		int j = k < 279 ? k : 37, s = j / 93, h = j % 31, e = j / 31 % 3;
-		d.carry = k < 279;
+		int s = k / 93, h = k % 31, e = k / 31 % 3;
 		lpIwBodyDef b = lpIcBox( half[s][0], half[s][1], half[s][2], 0, half[s][1], 0, 1000 );
 		b.p[1] += h < 28 ? ( h + 3 ) / 100.0 : h == 28 ? 0.4 : h == 29 ? 0.8 : 1.75;
 		b.restitution = e == 2 ? 0.5 : e == 1 ? 0.1 : 0.0;
-		SceneRun x = SceneRunOne( true, SC_DROP, 240, d, &b );
-		SceneRun c = SceneRunOne( false, SC_DROP, 240, d, &b );
-		double wx = 0.0, wc = 0.0;
-		for ( int t = 0; t <= ( x.caught > c.caught ? x.caught : c.caught ) && t < 240; ++t )
+		static SceneRun x, c, xj;
+		x = SceneRunOne( true, SC_DROP, 240, d, &b );
+		c = SceneRunOne( false, SC_DROP, 240, d, &b );
+		int window = x.caught > c.caught ? x.caught : c.caught;
+		bool tie = false, gated = x.m[3] == 0.0;
+		for ( int t = 0; gated && t <= window && t < 240; ++t )
 		{
-			wx = fmax( wx, x.w[t] );
-			wc = fmax( wc, c.w[t] );
+			bool differs = x.ref[t] != 0 && c.ref[t] != 0 && x.ref[t] != c.ref[t];
+			tie = tie || ( differs && c.tie[t] );
+			untied += differs && !c.tie[t] ? 1 : 0;
 		}
-		bool gated = x.m[3] == 0.0;
+		double wc = DropLargest( &c, window ), wx = DropLargest( &x, window );
+		double lo[2] = { x.m[0], x.m[1] }, hi[2] = { x.m[0], x.m[1] }, most = wx;
+		for ( int j = 0; tie && j < 18; ++j )
+		{
+			lpIwBodyDef bj = DropJitter( b, j );
+			xj = SceneRunOne( true, SC_DROP, 240, d, &bj );
+			int wj = xj.caught > c.caught ? xj.caught : c.caught;
+			most = fmax( most, DropLargest( &xj, wj ) );
+			for ( int i = 0; i < 2; ++i )
+			{
+				lo[i] = fmin( lo[i], xj.m[i] );
+				hi[i] = fmax( hi[i], xj.m[i] );
+			}
+			printf( "%s%.4f%s", j == 0 ? "  a tie row's 19 Box3D runs, largest |w|: " : "", DropLargest( &xj, wj ),
+					j == 17 ? "\n" : ", " );
+		}
+		marked += tie ? 1 : 0;
+		others += tie && s != 1 ? 1 : 0;
+		skipped += gated ? 0 : 1;
+		rescued += gated && wc > wx + 0.02 && wc <= most + 0.02 ? 1 : 0;
+		if ( tie )
+		{
+			printf( "  tie row %d (%s, %d cm, e %.1f): largest |w| core %.4f, Box3D %.4f (the 19's largest %.4f)\n", k,
+					s == 0 ? "cube" : s == 1 ? "slab" : "column", h + 3, b.restitution, wc, wx, most );
+		}
 		rows += gated ? 1 : 0;
-		if ( j == 37 )
-		{
-			printf( "  the excepted row%s: largest |w| %.4f, Box3D %.4f\n", k < 279 ? "" : ", carry off", wc,
-					wx );
-		}
 		bias += gated ? c.m[1] - x.m[1] : 0.0;
-		apart[e == 2 ? 0 : 3] += gated && fabs( c.m[0] - x.m[0] ) > 1e-3 ? 1 : 0;
-		apart[1] += gated && fabs( c.m[1] - x.m[1] ) > 0.02 ? 1 : 0;
-		apart[2] += gated && ( k == 279 ? fabs( wc - wx ) > 0.02 : k != 37 && wc > wx + 0.02 ) ? 1 : 0;
+		apart[e == 2 ? 0 : 3] += gated && ( c.m[0] < lo[0] - 1e-3 || c.m[0] > hi[0] + 1e-3 ) ? 1 : 0;
+		apart[1] += gated && ( c.m[1] < lo[1] - 0.02 || c.m[1] > hi[1] + 0.02 ) ? 1 : 0;
+		apart[2] += gated && wc > most + 0.02 ? 1 : 0;
 	}
-	printf( "  drops, recycling off, push 3 m/s: %d rows, one twice (%d swept: 2c's); off by more: apex at e 0.5 %d "
+	printf( "  drops, recycling off, push 3 m/s: %d rows (%d swept: 2c's, not checked for ties), %d tie rows (%d not the "
+			"slab's), %d rescued by the tie bar, %d ticks a reference differs untied; off by more: apex at e 0.5 %d "
 			"(below it %d, not gated), catch %d, largest |w| to the catch %d; catch's mean difference %+.5f rad/s\n",
-			rows, 280 - rows, apart[0], apart[3], apart[1], apart[2], bias / rows );
-	ENSURE( rows == 268 && apart[0] == 0 && apart[1] == 0 && apart[2] == 0 );
+			rows, skipped, marked, others, rescued, untied, apart[0], apart[3], apart[1], apart[2], bias / rows );
+	ENSURE( rows == 267 && untied == 0 && apart[0] == 0 && apart[1] == 0 && apart[2] == 0 );
+	ENSURE( rescued <= 1 && others == 0 ); // the lead's tripwires (§5): a second rescued row or another shape's tie
+	return 0;
+}
+
+// The tie flag (§5) lives as long as its cache entry: a slab laid flat on the ground ties face A with face B (the
+// core takes B). Lifted at 0.6 m/s and turned at 0.3 rad/s, its kept cache (within the slop of the cache's
+// separation) stays a tie; once its edge is past the slop, the fresh choice, face A and no tie, clears the flag
+static int TestIworldTieFlag( void )
+{
+	lpIwDef d = lpIw_DefaultDef();
+	d.recycle = false;
+	lpIcTwin* t = lpIcTwin_Create( false, &d );
+	lpIwBodyDef g = lpIcBox( 10, 0.5, 10, 0, -0.5, 0, 0 ), b = lpIcBox( 0.5, 0.1, 0.5, 0, 0.101, 0, 1000 );
+	lpIcTwin_Add( t, &g );
+	lpIcTwin_Add( t, &b );
+	int ref[4];
+	bool tie[4];
+	for ( int k = 0; k < 4; ++k )
+	{
+		lpIcTwin_Step( t );
+		ref[k] = lpIcTwin_Reference( t, &tie[k] );
+		if ( k == 0 )
+		{
+			lpIcTwin_SetVelocity( t, 1, ( double[3] ){ 0, 0.6, 0 }, ( double[3] ){ 0.3, 0, 0 } );
+		}
+	}
+	printf( "  tie flag: reference (tie) a tick: %d (%d), %d (%d), %d (%d), %d (%d)\n", ref[0], tie[0], ref[1], tie[1],
+			ref[2], tie[2], ref[3], tie[3] );
+	lpIcTwin_Destroy( t );
+	ENSURE( ref[0] == 3 && tie[0] && ref[1] == 3 && tie[1] && ref[3] == 2 && !tie[3] );
 	return 0;
 }
 
 int IworldTest( void )
 {
 	RUN_TEST( TestIworldRangeAnchors, MECHANISM );
+	RUN_TEST( TestIworldTieFlag, MECHANISM );
 	RUN_TEST( TestIworldRangeSpin, MECHANISM );
 	RUN_TEST( TestIworldSqueezes, MECHANISM );
 	RUN_TEST( TestIworldBornUnderSlab, MECHANISM );

@@ -1,27 +1,62 @@
 // SPDX-License-Identifier: MIT
-// narrow.h: step 2a's narrowphase (docs/research/m12-integer-core.md §4), spheres and boxes, in the kernel subset.
-// A pair is solved in body A's frame at the pair's scale e_p = max( e_rA, e_rB ) + 2 (Q8.24 x 2^e_p, §2): box-box by
-// the separating axes of the two boxes (Box3D's face preferences) and the incident face clipped to the reference face,
-// at most four points kept; sphere-box by the closest feature; sphere-sphere. Every point within the pair's margin is
-// a point, with its separation, a feature id that persists while the same features touch, and its anchors from each
-// centre in the world frame at the body's own e_r. Hulls (2c) replace the box path.
+// narrow.h: the narrowphase (docs/research/m12-integer-core.md §4), spheres and convex hulls, in the kernel subset.
+// A pair is solved in body A's frame at the pair's scale e_p = max( e_rA, e_rB ) + 2 (Q8.24 x 2^e_p, §2). Hull against
+// hull is Box3D's (convex_manifold.c as vendored: b3CollideHulls with its SAT cache, b3ComputeSeparatingAxis with its
+// culls, b3BuildPolygon, b3ClipPolygon, the 4-point reduction, the edge contact; ids, point order and ties as Box3D's);
+// sphere against hull by the closest feature; sphere against sphere. Every point is a point with its separation, a
+// feature id that persists while the same features touch (Box3D's), and its anchors from each centre in the world
+// frame at the body's own e_r. A box is a hull (its faces as b3CreateHullFromFaces numbers them).
 #ifndef LPK_NARROW_H
 #define LPK_NARROW_H
 
 #include "lpnum.h"
 
 #define LPK_SHAPE_SPHERE 0
-#define LPK_SHAPE_BOX 1
+#define LPK_SHAPE_BOX 1 // a body definition's box: its shape is a hull
+#define LPK_SHAPE_HULL 2
+#define LPK_HULL_VERTICES 128 // a hull's limits: vertices, faces and half-edges (Box3D's, phys.h's)
+#define LPK_HULL_FACES 128
+#define LPK_HULL_EDGES 256
+#define LPK_CLIP_MAX 64 // b3BuildPolygon's and b3ClipPolygon's points (B3_MAX_CLIP_POINTS)
 
-// A body's shape about its centre of mass, at its anchor exponent e_r (Q8.24 x 2^e_r)
+#define LPK_AXIS_NONE 0 // the SAT cache's kinds (b3SeparatingFeature)
+#define LPK_AXIS_FACE_A 2
+#define LPK_AXIS_FACE_B 3
+#define LPK_AXIS_EDGE 4
+
+// A body's shape about its centre of mass, at its anchor exponent e_r (Q8.24 x 2^e_r). A hull's vertices, faces and
+// half-edges are ranges of the hull buffers
 LPK_STRUCT( lpkShape )
 {
-	lpkV3 ext;		// a box's ext extents
-	int32_t radius; // a sphere's radius
-	int32_t type;	// LPK_SHAPE_*
+	lpkV3 ext;		// the local bounding box's half extents (a sphere: its radius on each axis)
+	lpkV3 mid;		// its centre (a sphere: 0)
+	lpkV3 center;	// a hull's centroid (the SAT's culls)
+	int32_t radius; // a sphere's radius; a hull's inner radius (the centroid's least depth under a face)
+	int32_t type;	// LPK_SHAPE_SPHERE or LPK_SHAPE_HULL
 	int32_t eR;		// 0 to 4
 	int32_t fixed;	// 1 for a static body (no extent in the recycling test)
+	uint32_t vertexStart;
+	uint32_t vertexCount;
+	uint32_t faceStart;
+	uint32_t faceCount;
+	uint32_t edgeStart;
+	uint32_t edgeCount; // half-edges, twins at 2k and 2k + 1
 };
+
+LPK_STRUCT( lpkHullVertex )
+{
+	lpkV3 p;	   // at e_r
+	uint32_t edge; // the last half-edge leaving it (b3HullVertex.edge)
+};
+
+LPK_STRUCT( lpkHullFace )
+{
+	lpkV3 normal;	// outward, Q1.30
+	int32_t offset; // normal . p on the face, at e_r
+	uint32_t edge;	// its first half-edge
+};
+
+// A half-edge is one word: next | twin << 8 | origin << 16 | face << 24 (b3HullHalfEdge, indices in its hull)
 
 LPK_STRUCT( lpkPose )
 {
@@ -34,11 +69,12 @@ LPK_STRUCT( lpkPointOut )
 	lpkV3 anchorA;		// from A's centre, world frame, at A's e_r
 	lpkV3 anchorB;		// at B's e_r
 	int32_t separation; // Q9.22, negative when overlapping
-	uint32_t id;		// the touching features
+	uint32_t id;		// the touching features (b3MakeFeatureId)
 };
 
-// What the narrowphase found for a pair, with Box3D's recycling cache: the poses at the last full narrowphase and its
-// separations. A recycled contact keeps its normal, anchors and ids; only its separations follow the bodies.
+// What the narrowphase found for a pair, with Box3D's two caches: the poses at the last full narrowphase and its
+// separations (recycling: a recycled contact keeps its normal, anchors and ids, only its separations follow the
+// bodies), and the separating axis (b3SATCache: its kind, features and separation)
 LPK_STRUCT( lpkContactOut )
 {
 	LPK_ARRAY( lpkPointOut, points, 4 );
@@ -50,16 +86,22 @@ LPK_STRUCT( lpkContactOut )
 	lpkQ4 qB;
 	lpkV3 relP; // B's centre in A's frame at the cache, P units
 	lpkQ4 relQ; // qA* qB at the cache
+	uint32_t satType; // LPK_AXIS_*
+	uint32_t satA;	  // A's feature: a face, a vertex or a half-edge
+	uint32_t satB;
+	int32_t satSep; // P units
+	uint32_t tie;	// 1 when the reference choice (face A or B, or the edge) was an exact tie, or kept from one: unhashed
 };
 
-// The pairs to collide: body indices, each pair's margin (Q9.22: the speculative distance grown by the approach) and
-// its last contact (1 + its index in prev, 0 for none or when neither may recycle: a fast body, recycling off)
+// The pairs to collide: body indices, each pair's margin (Q9.22: the speculative distance grown by the approach), its
+// last contact (1 + its index in prev, 0 for none) and whether that may be recycled (not a fast body, recycling on)
 LPK_STRUCT( lpkPairIn )
 {
 	uint32_t bodyA;
 	uint32_t bodyB;
 	int32_t margin;
 	uint32_t prev;
+	uint32_t recycle;
 };
 
 LPK_ARGS_BEGIN( lpkCollideArgs )
@@ -69,6 +111,9 @@ LPK_RO( lpkPairIn, pairs, 2 )
 LPK_RO( uint32_t, list, 3 )	   // into pairs
 LPK_RW( lpkContactOut, contacts, 4 ) // by pair
 LPK_RO( lpkContactOut, prev, 5 )	 // last tick's, by pair.prev - 1
+LPK_RO( lpkHullVertex, vertices, 6 )
+LPK_RO( lpkHullFace, faces, 7 )
+LPK_RO( uint32_t, edges, 8 )
 LPK_ARGS_END( lpkCollideArgs )
 
 #if !defined( __SLANG__ )

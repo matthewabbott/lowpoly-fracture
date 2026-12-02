@@ -5,6 +5,7 @@
 // property stated beside it. The battery (check/battery.c) runs the same helpers on every leg; these hold for every
 // input. Never compiled into the engine or the tests.
 #include "icore/contact.c" // its static helpers too (lpkFloorSum, lpkSumWide)
+#include "icore/narrow.c" // the narrowphase's helpers (2c)
 
 LPK_THREAD_LOCAL uint32_t lpk_saturations;
 
@@ -345,4 +346,36 @@ void ProveSmall( void )
 	(void)lpkPosDelta( ( lpkPos3 ){ p, r, p }, ( lpkPos3 ){ r, p, r } );
 	(void)lpkGridSpan( p, a, b );
 	(void)lpkHashEnd( lpkHashWord( lpkHashStart( nondet_uint32(), nondet_uint32() ), nondet_uint32() ) );
+}
+
+// The narrowphase's helpers (2c, narrow.c), each free of UB on what its callers give it (§8): the bias, the support
+// key's truncation, the plane area and the matrix of a unit quaternion; the bias and the truncation with their property
+void ProveNarrow( void )
+{
+	int64_t x = (int64_t)nondet_uint64();
+	int64_t r = lpkBias( x );
+	ASSUME( x > INT64_MIN );
+	ASSERT( lpkBias( -x ) == -r, "the bias is odd" );
+	ASSERT( x < 0 || ( r <= x && r >= x - ( x >> 4 ) ), "0.95 x within x / 16 of x, never past it" );
+	int32_t k = AnyValue();
+	int32_t t = lpkTrunc17( k );
+	ASSERT( k <= 0 ? t == k : t <= k && k - t <= ( k >> 16 ), "the lowest bits cleared: 17 kept" );
+	(void)lpkArea( AnyValue(), AnyValue(), AnyValue(), AnyValue(), AnyValue(), AnyValue() );
+	(void)lpkDeltaAt( (int64_t)nondet_uint64(), (int64_t)nondet_uint64(), 10 + (int32_t)( nondet_uint32() % 5u ) );
+	(void)lpkFlipPair( nondet_uint32() );
+	lpkV3 a = lpkV3Make( AnyValue(), AnyValue(), AnyValue() );
+	(void)lpkMid3( a, lpkNeg3( a ) );
+	(void)lpkRescale3( a, nondet_int32() % 31 );
+}
+
+// lpkMatrix of a unit quaternion (its components within 2^30 + 1024) and lpkArcCanReach on dots of unit vectors:
+// free of UB, and the arc's sum within int64 without wrapping (§8)
+void ProveNarrowUnit( void )
+{
+	lpkQ4 q = lpkQ4Make( UnitComponent(), UnitComponent(), UnitComponent(), UnitComponent() );
+	(void)lpkMatrix( q );
+	int32_t a = UnitComponent(), b = UnitComponent(), c = UnitComponent();
+	(void)lpkArcCanReach( a, b, c, AnyValue(), AnyValue() );
+	int64_t sq = (int64_t)( (uint64_t)( (int64_t)a * a ) + (uint64_t)( (int64_t)b * b ) );
+	ASSERT( sq >= 0 && sq < (int64_t)1 << 62, "a^2 + b^2 below 2^62" );
 }

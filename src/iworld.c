@@ -52,7 +52,7 @@ struct lpIWorld
 	uint32_t* pairList;
 	lpkContactOut* contacts;
 	int pairCount, pairCapacity;
-	lpkContactOut* lastContacts; // last tick's pairs, for recycling
+	lpkContactOut* lastContacts; // last tick's pairs: recycling, the SAT cache
 	uint64_t* lastKeys;
 	int lastCount, lastCapacity;
 
@@ -65,6 +65,11 @@ struct lpIWorld
 	uint64_t* prevKeys;
 	int32_t* prevBirth;
 	int prevCount, prevCapacity;
+
+	lpkHullVertex* hullVertices; // the hulls' (a box's 8, its 6 faces; the box's half-edges are the first 24)
+	lpkHullFace* hullFaces;
+	uint32_t* hullEdges;
+	int hullVertexCount, hullFaceCount, hullEdgeCount;
 
 	int32_t* parent; // union-find
 
@@ -187,7 +192,7 @@ void lpIw_Destroy( lpIWorld* w )
 					   w->pairKeys, w->pairList, w->contacts, w->rows,	   w->rowKeys,	w->rowBirth,  w->rowList,
 					   w->prev,		w->prevKeys, w->prevBirth, w->parent, w->inner, w->lastContacts, w->lastKeys,
 					   w->order,	w->colour,	 w->hubSide,  w->hubs,	   w->entries,	w->items,	  w->copies,
-					   w->gathers,	w->degree,	 w->best,	  w->used };
+					   w->gathers,	w->degree,	 w->best,	  w->used,	   w->hullVertices, w->hullFaces, w->hullEdges };
 	for ( size_t i = 0; i < sizeof( arrays ) / sizeof( arrays[0] ); ++i )
 	{
 		free( arrays[i] );
@@ -196,6 +201,47 @@ void lpIw_Destroy( lpIWorld* w )
 }
 
 #define GROW( ptr, n ) ptr = realloc( ptr, (size_t)( n ) * sizeof( *( ptr ) ) )
+
+// A box as Box3D's hull of its faces (check/ictwin.c's loops through b3CreateHullFromFaces): corner k has +x for bit 0,
+// +y for bit 1, +z for bit 2; face f lies on axis f / 2, negative when f is odd. The half-edges (next | twin << 8 |
+// origin << 16 | face << 24), each corner's last outgoing half-edge and each face's first, as Box3D numbers them
+static const uint32_t boxEdges[24] = {
+	0x00010102, 0x05030015, 0x00030304, 0x02070212, 0x00070506, 0x04050411, 0x00050700, 0x03010616,
+	0x0100090a, 0x03040814, 0x01040b0c, 0x04060a17, 0x01060d0e, 0x02020c10, 0x01020f08, 0x05000e13,
+	0x02061103, 0x0407100b, 0x0203130d, 0x05021201, 0x03001507, 0x0501140f, 0x03051709, 0x04041605 };
+static const uint32_t boxVertexEdges[8] = { 20, 21, 19, 18, 23, 22, 16, 17 };
+static const uint32_t boxFaceEdges[6] = { 0, 8, 13, 20, 23, 15 };
+
+static void BoxHull( lpIWorld* w, lpkShape* s )
+{
+	if ( w->hullEdgeCount == 0 )
+	{
+		w->hullEdges = (uint32_t*)malloc( sizeof( boxEdges ) );
+		memcpy( w->hullEdges, boxEdges, sizeof( boxEdges ) );
+		w->hullEdgeCount = 24;
+	}
+	s->radius = lpkMin( s->ext.x, lpkMin( s->ext.y, s->ext.z ) ); // the inner radius
+	s->vertexStart = (uint32_t)w->hullVertexCount;
+	s->vertexCount = 8u;
+	s->faceStart = (uint32_t)w->hullFaceCount;
+	s->faceCount = 6u;
+	s->edgeStart = 0u;
+	s->edgeCount = 24u;
+	for ( int k = 0; k < 8; ++k )
+	{
+		lpkHullVertex* v = w->hullVertices + w->hullVertexCount++;
+		v->p = lpkV3Make( k & 1 ? s->ext.x : -s->ext.x, k & 2 ? s->ext.y : -s->ext.y, k & 4 ? s->ext.z : -s->ext.z );
+		v->edge = boxVertexEdges[k];
+	}
+	for ( int f = 0; f < 6; ++f )
+	{
+		lpkHullFace* h = w->hullFaces + w->hullFaceCount++;
+		int32_t one = f & 1 ? -( 1 << LPK_S_Q ) : 1 << LPK_S_Q;
+		h->normal = lpkV3Make( f / 2 == 0 ? one : 0, f / 2 == 1 ? one : 0, f / 2 == 2 ? one : 0 );
+		h->offset = f / 2 == 0 ? s->ext.x : ( f / 2 == 1 ? s->ext.y : s->ext.z );
+		h->edge = boxFaceEdges[f];
+	}
+}
 
 int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 {
@@ -223,6 +269,11 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 	}
 	int i = w->count++;
 	bool box = d->shape == LPK_SHAPE_BOX;
+	if ( box )
+	{
+		GROW( w->hullVertices, w->hullVertexCount + 8 );
+		GROW( w->hullFaces, w->hullFaceCount + 6 );
+	}
 	double reach = box ? sqrt( d->half[0] * d->half[0] + d->half[1] * d->half[1] + d->half[2] * d->half[2] ) : d->radius;
 	int eR = 0;
 	while ( reach >= ldexp( 32.0, eR ) && eR < 4 )
@@ -231,12 +282,16 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 	}
 	lpkShape* s = w->shapes + i;
 	memset( s, 0, sizeof( *s ) );
-	s->type = d->shape;
+	s->type = box ? LPK_SHAPE_HULL : LPK_SHAPE_SPHERE;
 	s->eR = eR;
 	s->ext = lpkV3Make( Q32( d->half[0], LPK_S_R - eR ), Q32( d->half[1], LPK_S_R - eR ),
 						Q32( d->half[2], LPK_S_R - eR ) );
 	s->radius = Q32( d->radius, LPK_S_R - eR );
 	s->fixed = d->dynamic ? 0 : 1;
+	if ( box )
+	{
+		BoxHull( w, s );
+	}
 	w->extent[i] = Q32( reach, LPK_S_S );
 	w->inner[i] = Q32( box ? fmin( d->half[0], fmin( d->half[1], d->half[2] ) ) : d->radius, LPK_S_S );
 
@@ -404,7 +459,7 @@ static void Bound( lpIWorld* w, int i )
 {
 	const lpkShape* s = w->shapes + i;
 	lpkV3 e = lpkV3Make( s->radius, s->radius, s->radius ); // at e_r
-	if ( s->type == LPK_SHAPE_BOX )
+	if ( s->type == LPK_SHAPE_HULL ) // its bounding box (a box: mid is 0)
 	{
 		lpkQ4 q = w->poses[i].q;
 		lpkV3 ax = lpkRotate( q, lpkV3Make( 1 << LPK_S_Q, 0, 0 ) );
@@ -542,15 +597,17 @@ static void FindPairs( lpIWorld* w )
 		p->bodyB = (uint32_t)w->pairKeys[k];
 		p->margin = Margin( w, (int)p->bodyA, (int)p->bodyB );
 		p->prev = 0u;
+		p->recycle = 0u;
 		w->pairList[k] = (uint32_t)k;
 		while ( last < w->lastCount && w->lastKeys[last] < w->pairKeys[k] )
 		{
 			last += 1;
 		}
 		bool fast = ( ( w->flags[p->bodyA] | w->flags[p->bodyB] ) & LP_IW_FAST ) != 0;
-		if ( w->def.recycle && !fast && last < w->lastCount && w->lastKeys[last] == w->pairKeys[k] )
+		if ( last < w->lastCount && w->lastKeys[last] == w->pairKeys[k] )
 		{
 			p->prev = (uint32_t)last + 1u;
+			p->recycle = w->def.recycle && !fast ? 1u : 0u;
 		}
 	}
 	free( e );
@@ -607,6 +664,8 @@ static void MakeRows( lpIWorld* w )
 		}
 		w->stats.points += (int)c->pointCount;
 		w->stats.recycled += (int)c->recycled;
+		w->stats.ties += c->recycled ? 0 : (int)c->tie;
+		w->stats.reference[c->satType & 7u] += 1;
 		w->stats.grownRows += w->pairs[k].margin > LP_IW_SPECULATIVE ? 1 : 0;
 		w->rowKeys[r] = key;
 		w->rowList[r] = (uint32_t)r;
@@ -904,9 +963,12 @@ static int32_t Gap( const lpkShape* s, lpkV3 c, int32_t radius, int ep )
 	lpkV3 e = lpkV3Make( lpkRescale( s->ext.x, ep - s->eR ), lpkRescale( s->ext.y, ep - s->eR ),
 						 lpkRescale( s->ext.z, ep - s->eR ) );
 	lpkV3 d = c;
-	if ( s->type == LPK_SHAPE_BOX )
+	if ( s->type == LPK_SHAPE_HULL ) // its bounding box: a lower bound on the gap
 	{
-		d = lpkSubSat3( c, lpkV3Make( lpkClamp( c.x, -e.x, e.x ), lpkClamp( c.y, -e.y, e.y ), lpkClamp( c.z, -e.z, e.z ) ) );
+		lpkV3 m = lpkV3Make( lpkRescale( s->mid.x, ep - s->eR ), lpkRescale( s->mid.y, ep - s->eR ),
+							 lpkRescale( s->mid.z, ep - s->eR ) );
+		d = lpkSubSat3( c, lpkV3Make( lpkClamp( c.x, m.x - e.x, m.x + e.x ), lpkClamp( c.y, m.y - e.y, m.y + e.y ),
+									  lpkClamp( c.z, m.z - e.z, m.z + e.z ) ) );
 	}
 	else
 	{
@@ -1077,8 +1139,8 @@ void lpIw_Step( lpIWorld* w )
 	}
 	Bodies( w, lpkPrepareBodies );
 	FindPairs( w );
-	lpkCollideArgs ca = { 0,		 (uint32_t)w->pairCount, w->shapes, w->poses, w->pairs, w->pairList,
-						  w->contacts, w->lastContacts };
+	lpkCollideArgs ca = { 0,		   (uint32_t)w->pairCount, w->shapes,	 w->poses,	   w->pairs, w->pairList,
+						  w->contacts, w->lastContacts,			 w->hullVertices, w->hullFaces, w->hullEdges };
 	lpIwRun run = { NULL, NULL, &ca, (uint32_t)w->pairCount, { 0 } };
 	RunChunks( w, &run );
 	MakeRows( w );

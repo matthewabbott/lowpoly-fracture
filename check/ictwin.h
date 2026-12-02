@@ -23,6 +23,9 @@ void lpIcTwin_Step( lpIcTwin* t );
 lpIcBodyRead lpIcTwin_Read( const lpIcTwin* t, int body );
 double lpIcTwin_Mass( const lpIcTwin* t, int body );
 lpIWorld* lpIcTwin_World( lpIcTwin* t ); // NULL on Box3D
+// The last step's reference choice of its touching hull pairs, the largest of them (2 face A, 3 face B, 4 an edge
+// pair; 0 for none: one pair in the range gauge's drops), and on the core whether one was an exact tie
+int lpIcTwin_Reference( const lpIcTwin* t, bool* tie );
 
 // The tests' bodies: a box (density 0: static) and a ball; and a twin without sleep on a ground half wide, its top at 0
 lpIwBodyDef lpIcBox( double hx, double hy, double hz, double x, double y, double z, double density );

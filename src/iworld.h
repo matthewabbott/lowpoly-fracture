@@ -74,6 +74,7 @@ typedef struct lpIwStats
 	int grownRows;		  // rows whose margin was grown past the speculative distance
 	int sweeps, sweepHits; // spheres swept, and moved back to their time of impact
 	int recycled;		   // pairs whose last contact was kept
+	int ties, reference[8]; // touching contacts whose reference was an exact tie, and by reference (LPK_AXIS_*)
 	int colours, rounds;   // the colours used and Jones-Plassmann's rounds
 	int deferred, hubs;	   // rows deferred, and the bodies they defer to
 	int remainder;		   // rows in the remainder

@@ -277,6 +277,31 @@ lpIWorld* lpIcTwin_World( lpIcTwin* t )
 	return t->world;
 }
 
+static void IcReference( int pieceA, int pieceB, bool staticA, bool staticB, int points, int feature, void* context )
+{
+	(void)pieceA, (void)pieceB, (void)staticA, (void)staticB, (void)points;
+	int* r = (int*)context;
+	*r = *r > feature ? *r : feature;
+}
+
+int lpIcTwin_Reference( const lpIcTwin* t, bool* tie )
+{
+	int r = 0;
+	*tie = false;
+	if ( t->phys )
+	{
+		lpPhys_VisitContacts( t->phys, IcReference, &r );
+		return r;
+	}
+	lpIwStats s = lpIw_GetStats( t->world );
+	for ( int k = 2; k <= 4; ++k )
+	{
+		r = s.reference[k] > 0 ? k : r;
+	}
+	*tie = s.ties > 0;
+	return r;
+}
+
 double lpIcTwin_Energy( const lpIcTwin* t )
 {
 	double e = 0.0;

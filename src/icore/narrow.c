@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: MIT
-// narrow.c: step 2a's narrowphase (narrow.h), a kernel of the subset (lpk.h). Lengths inside a pair are at the pair's
-// scale e_p ("P units", Q8.24 x 2^e_p); directions and rotations Q1.30.
+// narrow.c: the narrowphase (narrow.h), a kernel of the subset (lpk.h). Lengths inside a pair are at the pair's scale
+// e_p ("P units", Q8.24 x 2^e_p); directions and rotations Q1.30. Box3D's names are given where its code is ported
+// (convex_manifold.c, manifold.c, hull.c as vendored), its tests in its order, strictness and ties. Where Box3D tests
+// against its speculative distance the pair's margin stands (the distance grown by the approach, §4).
 #include "narrow.h"
 
-// Box3D's tolerances at the pair's scale are computed from these (Q8.24 at e_p = 0)
-#define LPK_FACE_TOLERANCE 41943 // 0.5 linear slop, 2.5 mm: face B over face A, and the edge's absolute preference
-#define LPK_EDGE_RELATIVE 966367642 // 0.9: an edge contact replaces the face's when edge > 0.9 face + tolerance
-#define LPK_PARALLEL_SQ 26844		// 0.005^2: edges closer to parallel give no axis (B3_PARALLEL_EDGE_TOL)
-#define LPK_RECYCLE 209715			// Box3D's recycle distance, 10 linear slop (5 cm), Q9.22
-#define LPK_SPECULATIVE 83886		// Box3D's speculative distance, 4 linear slop (2 cm), Q9.22
+#define LPK_SLOP 20972				   // Box3D's linear slop, 5 mm, Q9.22
+#define LPK_SPECULATIVE 83886		   // its speculative distance, 4 linear slop (2 cm), Q9.22
+#define LPK_RECYCLE 209715			   // its recycle distance, 10 linear slop (5 cm), Q9.22
 #define LPK_RECYCLE_APART LPK_SPECULATIVE // a pair without points recycles within it
 #define LPK_RECYCLE_ANGULAR 1065585552 // cos^2 of 5 degrees, Q1.30 (B3_CONTACT_RECYCLE_ANGULAR_DISTANCE)
+#define LPK_PARALLEL 5368709		   // 0.005, Q1.30 (B3_PARALLEL_EDGE_TOL)
+#define LPK_ARC_PARALLEL 107374		   // 1e-4, Q1.30 (B3_PARALLEL_TOL)
+#define LPK_MILLI 1073742			   // 0.001, Q1.30 (the culls' relative slack)
+#define LPK_DEEP 201				   // 100 FLT_EPSILON m, Q8.24 (the sphere's deep case)
+#define LPK_ONE ( 1 << LPK_S_Q )
+#define LPK_MIN32 ( -LPK_MAX32 - 1 ) // below every saturated value: Box3D's -FLT_MAX and -INFINITY
 
-// Three columns: a rotation's matrix, or one body's axes in another's frame
+// Three columns: a rotation's matrix
 LPK_STRUCT( lpkM3 )
 {
 	lpkV3 c0;
@@ -20,50 +25,17 @@ LPK_STRUCT( lpkM3 )
 	lpkV3 c2;
 };
 
-LPK_FN int32_t lpkGet( lpkV3 v, int32_t i )
-{
-	return i == 0 ? v.x : ( i == 1 ? v.y : v.z );
-}
-
-LPK_FN lpkV3 lpkSet( lpkV3 v, int32_t i, int32_t x )
-{
-	lpkV3 r = v;
-	if ( i == 0 )
-	{
-		r.x = x;
-	}
-	else if ( i == 1 )
-	{
-		r.y = x;
-	}
-	else
-	{
-		r.z = x;
-	}
-	return r;
-}
-
-LPK_FN lpkV3 lpkCol( lpkM3 m, int32_t j )
-{
-	return j == 0 ? m.c0 : ( j == 1 ? m.c1 : m.c2 );
-}
-
-LPK_FN int32_t lpkSign( int32_t x )
-{
-	return x < 0 ? -1 : 1;
-}
-
 // b3MakeMatrixFromQuat, Q1.30
 LPK_FN lpkM3 lpkMatrix( lpkQ4 q )
 {
-	int32_t one = 1 << LPK_S_Q;
 	lpkM3 m;
-	m.c0 = lpkV3Make( lpkSubSat( one, lpkSum2( q.y, q.y, q.z, q.z, 29 ) ), lpkSum2( q.x, q.y, q.s, q.z, 29 ),
+	int32_t h = 1 << 29; // the diagonal 1 - 2 (a^2 + b^2) in one rounding: 2 (a^2 + b^2) reaches 2^31 at 180 degrees
+	m.c0 = lpkV3Make( lpkMas( LPK_ONE, h, -q.y, q.y, -q.z, q.z, 29 ), lpkSum2( q.x, q.y, q.s, q.z, 29 ),
 					  lpkDif2( q.x, q.z, q.s, q.y, 29 ) );
-	m.c1 = lpkV3Make( lpkDif2( q.x, q.y, q.s, q.z, 29 ), lpkSubSat( one, lpkSum2( q.x, q.x, q.z, q.z, 29 ) ),
+	m.c1 = lpkV3Make( lpkDif2( q.x, q.y, q.s, q.z, 29 ), lpkMas( LPK_ONE, h, -q.x, q.x, -q.z, q.z, 29 ),
 					  lpkSum2( q.y, q.z, q.s, q.x, 29 ) );
 	m.c2 = lpkV3Make( lpkSum2( q.x, q.z, q.s, q.y, 29 ), lpkDif2( q.y, q.z, q.s, q.x, 29 ),
-					  lpkSubSat( one, lpkSum2( q.x, q.x, q.y, q.y, 29 ) ) );
+					  lpkMas( LPK_ONE, h, -q.x, q.x, -q.y, q.y, 29 ) );
 	return m;
 }
 
@@ -81,13 +53,21 @@ LPK_FN lpkV3 lpkMulMV( lpkM3 m, lpkV3 v )
 					  lpkSum3( m.c0.z, v.x, m.c1.z, v.y, m.c2.z, v.z, LPK_S_Q ) );
 }
 
-LPK_FN lpkM3 lpkTranspose( lpkM3 m )
+LPK_FN lpkV3 lpkNeg3( lpkV3 a )
 {
-	lpkM3 t;
-	t.c0 = lpkV3Make( m.c0.x, m.c1.x, m.c2.x );
-	t.c1 = lpkV3Make( m.c0.y, m.c1.y, m.c2.y );
-	t.c2 = lpkV3Make( m.c0.z, m.c1.z, m.c2.z );
-	return t;
+	return lpkV3Make( -a.x, -a.y, -a.z );
+}
+
+// each component's format changed by sh bits (lpkRescale)
+LPK_FN lpkV3 lpkRescale3( lpkV3 a, int32_t sh )
+{
+	return lpkV3Make( lpkRescale( a.x, sh ), lpkRescale( a.y, sh ), lpkRescale( a.z, sh ) );
+}
+
+LPK_FN lpkV3 lpkMid3( lpkV3 a, lpkV3 b )
+{
+	return lpkV3Make( lpkAsr32( lpkAddSat( a.x, b.x ), 1 ), lpkAsr32( lpkAddSat( a.y, b.y ), 1 ),
+					  lpkAsr32( lpkAddSat( a.z, b.z ), 1 ) );
 }
 
 // (b - a) on one axis, from Q32.32 to a shift sh more bits, rounded as lpkPosDeltaAxis
@@ -98,27 +78,951 @@ LPK_FN int32_t lpkDeltaAt( int64_t a, int64_t b, int32_t sh )
 	return lpkSat32( lpkAsr64( lpkAddWrap64( d, d < 0 ? offset - 1 : offset ), sh ) );
 }
 
-LPK_FN lpkV3 lpkHalfP( lpkShape s, int32_t ep )
+// 0.95 x, the reduction's pecking-order bias: |x| less 0.05 |x| to 24 binary digits (each term floored), the sign
+// put back, so -x gives the negation. Free of UB on any x (INT64_MIN, never reached, gives a value of no meaning)
+LPK_FN int64_t lpkBias( int64_t x )
 {
-	return lpkV3Make( lpkRescale( s.ext.x, ep - s.eR ), lpkRescale( s.ext.y, ep - s.eR ),
-					  lpkRescale( s.ext.z, ep - s.eR ) );
+	int64_t m = x < 0 ? lpkSubWrap64( 0, x ) : x;
+	int64_t f = 0;
+	for ( int32_t k = 0; k < 6; ++k )
+	{
+		f = lpkAddWrap64( f, lpkAddWrap64( lpkAsr64( m, 4 * k + 5 ), lpkAsr64( m, 4 * k + 6 ) ) );
+	}
+	return x < 0 ? lpkSubWrap64( f, m ) : lpkSubWrap64( m, f );
 }
 
-// One point at p (the frame body's frame, P units) with separation sep (P units); kept within the margin
-LPK_FN lpkContactOut lpkAddPoint( lpkContactOut c, lpkV3 p, int32_t sep, uint32_t id, int32_t margin )
+// x > 0 with all but its 17 highest bits cleared: a float's 24 less the 7 that Box3D's support search replaces with
+// the vertex index (b3EmbedIndexW)
+LPK_FN int32_t lpkTrunc17( int32_t x )
 {
-	lpkContactOut r = c;
-	if ( sep <= margin && r.pointCount < 4u )
+	int32_t s = lpkMsb( x ) - 16;
+	return x > 0 && s > 0 ? lpkAsr32( x, s ) * ( 1 << s ) : x;
+}
+
+// (p - o) x (q - o) of plane coordinates, P^2
+LPK_FN int64_t lpkArea( int32_t px, int32_t py, int32_t ox, int32_t oy, int32_t qx, int32_t qy )
+{
+	return lpkMulWide( lpkSubSat( px, ox ), lpkSubSat( qy, oy ) ) - lpkMulWide( lpkSubSat( py, oy ), lpkSubSat( qx, ox ) );
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Frames and hulls
+// ---------------------------------------------------------------------------------------------------------------------
+
+// One body's frame in another's: x -> r x + t, P units
+LPK_STRUCT( lpkFrame )
+{
+	lpkM3 r;
+	lpkV3 t;
+};
+
+LPK_FN lpkV3 lpkToFrame( lpkFrame f, lpkV3 x )
+{
+	return lpkAddSat3( lpkMulMV( f.r, x ), f.t );
+}
+
+LPK_FN lpkFrame lpkInvert( lpkFrame f )
+{
+	lpkFrame g;
+	g.r.c0 = lpkV3Make( f.r.c0.x, f.r.c1.x, f.r.c2.x );
+	g.r.c1 = lpkV3Make( f.r.c0.y, f.r.c1.y, f.r.c2.y );
+	g.r.c2 = lpkV3Make( f.r.c0.z, f.r.c1.z, f.r.c2.z );
+	g.t = lpkNeg3( lpkMulTV( f.r, f.t ) );
+	return g;
+}
+
+// a hull's vertex at e_r, and in P units
+LPK_FN lpkV3 lpkRaw( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape s, uint32_t v )
+{
+	return LPK_BUF( vertices )[s.vertexStart + v].p;
+}
+
+LPK_FN lpkV3 lpkVertex( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape s, uint32_t v, int32_t ep )
+{
+	return lpkRescale3( LPK_BUF( vertices )[s.vertexStart + v].p, ep - s.eR );
+}
+
+LPK_FN lpkV3 lpkNormal( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape s, uint32_t f )
+{
+	return LPK_BUF( faces )[s.faceStart + f].normal;
+}
+
+LPK_FN int32_t lpkOffset( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape s, uint32_t f, int32_t ep )
+{
+	return lpkRescale( LPK_BUF( faces )[s.faceStart + f].offset, ep - s.eR );
+}
+
+LPK_FN uint32_t lpkEdge( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape s, uint32_t e )
+{
+	return LPK_BUF( edges )[s.edgeStart + e];
+}
+
+LPK_FN uint32_t lpkNext( uint32_t w )
+{
+	return w & 255u;
+}
+
+LPK_FN uint32_t lpkTwin( uint32_t w )
+{
+	return ( w >> 8u ) & 255u;
+}
+
+LPK_FN uint32_t lpkOrigin( uint32_t w )
+{
+	return ( w >> 16u ) & 255u;
+}
+
+LPK_FN uint32_t lpkFaceOf( uint32_t w )
+{
+	return w >> 24u;
+}
+
+// b3MakeFeaturePair as b3MakeFeatureId's word: owner 0 is A, 1 is B
+LPK_FN uint32_t lpkPair( uint32_t owner1, uint32_t index1, uint32_t owner2, uint32_t index2 )
+{
+	return owner1 << 24u | index1 << 16u | owner2 << 8u | index2;
+}
+
+// b3FlipPair: the owners swapped and each the other's, the indices swapped
+LPK_FN uint32_t lpkFlipPair( uint32_t id )
+{
+	return lpkPair( 1u - ( ( id >> 8u ) & 255u ), id & 255u, 1u - ( id >> 24u ), ( id >> 16u ) & 255u );
+}
+
+// b3FindHullSupportVertex: the vertex farthest along d (the hull's frame), the first on ties
+LPK_FN uint32_t lpkSupport( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape s, lpkV3 d )
+{
+	uint32_t best = 0u;
+	int32_t bestDot = LPK_MIN32;
+	for ( uint32_t v = 0u; v < s.vertexCount; ++v )
 	{
-		lpkPointOut o;
-		o.anchorA = p;
-		o.anchorB = lpkV3Make( 0, 0, 0 );
-		o.separation = sep;
-		o.id = id;
-		r.points[r.pointCount] = o;
-		r.pointCount = r.pointCount + 1u;
+		int32_t x = lpkDot3( d, lpkRaw( LPK_ARGS_PASS s, v ), LPK_S_Q );
+		if ( x > bestDot )
+		{
+			best = v;
+			bestDot = x;
+		}
 	}
-	return r;
+	return best;
+}
+
+// b3GetSupportWide's choice: the least bias - d . v as Box3D compares its floats with the index in their 7 lowest
+// mantissa bits: 17 significant bits, then the first vertex. The bias is b3GetFaceSeparation's, from the bounding box
+LPK_FN uint32_t lpkSupportWide( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape s, lpkV3 d )
+{
+	int32_t box = lpkSum3( lpkAbs( d.x ), s.ext.x, lpkAbs( d.y ), s.ext.y, lpkAbs( d.z ), s.ext.z, LPK_S_Q );
+	int32_t bias = lpkAddSat( lpkDot3( d, s.mid, LPK_S_Q ), lpkAddSat( box, lpkAsr32( box, 4 ) ) );
+	uint32_t best = 0u;
+	int32_t bestKey = LPK_MAX32;
+	for ( uint32_t v = 0u; v < s.vertexCount; ++v )
+	{
+		int32_t key = lpkTrunc17( lpkSubSat( bias, lpkDot3( d, lpkRaw( LPK_ARGS_PASS s, v ), LPK_S_Q ) ) );
+		if ( v == 0u || key < bestKey )
+		{
+			best = v;
+			bestKey = key;
+		}
+	}
+	return best;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The separating axes (b3ComputeSeparatingAxis)
+// ---------------------------------------------------------------------------------------------------------------------
+
+LPK_STRUCT( lpkAxis )
+{
+	lpkV3 normal; // A's frame, from A to B
+	int32_t sep;  // P units
+	int32_t a;	  // A's face, vertex or half-edge; -1 for none
+	int32_t b;
+};
+
+LPK_STRUCT( lpkAxes )
+{
+	lpkAxis faceA;
+	lpkAxis faceB;
+	lpkAxis edge;
+	uint32_t separated; // LPK_AXIS_*: the axis found past the margin when stopping early
+};
+
+LPK_FN lpkAxis lpkNoAxis( void )
+{
+	lpkAxis x;
+	x.normal = lpkV3Make( 0, 0, 0 );
+	x.sep = LPK_MIN32;
+	x.a = -1;
+	x.b = -1;
+	return x;
+}
+
+// face i of r against o's vertices (o's frame into r's by f): the least separation, at b3GetSupportWide's vertex
+LPK_FN lpkAxis lpkFaceAxis( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape r, lpkShape o, lpkFrame f, uint32_t i,
+							int32_t ep )
+{
+	lpkV3 n = lpkNormal( LPK_ARGS_PASS r, i );
+	uint32_t v = lpkSupportWide( LPK_ARGS_PASS o, lpkNeg3( lpkMulTV( f.r, n ) ) );
+	lpkAxis x;
+	x.normal = n;
+	x.sep = lpkSubSat( lpkDot3( n, lpkToFrame( f, lpkVertex( LPK_ARGS_PASS o, v, ep ) ), LPK_S_Q ),
+					   lpkOffset( LPK_ARGS_PASS r, i, ep ) );
+	x.a = (int32_t)i;
+	x.b = (int32_t)v;
+	return x;
+}
+
+// b3ArcCanReach: whether an edge between faces of normals u and v (a = u . d, b = v . d, c = u . v, length = |d|)
+// may give an axis whose separation's bound reaches `bound`
+LPK_FN bool lpkArcCanReach( int32_t a, int32_t b, int32_t c, int32_t length, int32_t bound )
+{
+	int32_t s = lpkSubSat( LPK_ONE, lpkMul( c, c, LPK_S_Q ) );
+	int64_t t = lpkSubWrap64( lpkAddWrap64( lpkMulWide( a, a ), lpkMulWide( b, b ) ),
+							  lpkShl64( lpkMulWide( a, lpkMul( b, c, LPK_S_Q ) ), 1 ) ); // within 2^63: §8
+	bool endpoint = lpkMax( a, b ) >= bound;
+	bool interior = a >= lpkMul( c, b, LPK_S_Q ) && b >= lpkMul( c, a, LPK_S_Q ) && length >= bound;
+	bool reach = bound <= 0 || s < LPK_ARC_PARALLEL;
+	if ( interior && !reach )
+	{
+		reach = t >= lpkMulWide( bound, lpkMul( bound, s, LPK_S_Q ) );
+	}
+	return endpoint || ( interior && reach );
+}
+
+// A's faces against B's vertices, B's faces against A's, then the edge pairs that make a Minkowski face, each culled
+// by the bound the inner radii give. `early` stops at the first axis past `spec`, the culls starting from floors then
+LPK_FN lpkAxes lpkSat( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape sa, lpkShape sb, lpkFrame f, int32_t ep, int32_t spec,
+					   bool early )
+{
+	lpkAxes q;
+	q.faceA = lpkNoAxis();
+	q.faceB = lpkNoAxis();
+	q.edge = lpkNoAxis();
+	q.separated = LPK_AXIS_NONE;
+	lpkFrame g = lpkInvert( f );
+	lpkV3 dc = lpkSubSat3( lpkToFrame( f, lpkRescale3( sb.center, ep - sb.eR ) ), lpkRescale3( sa.center, ep - sa.eR ) );
+	int32_t dist = lpkLen3( dc );
+	int32_t radius = lpkAddSat( lpkRescale( sa.radius, ep - sa.eR ), lpkRescale( sb.radius, ep - sb.eR ) );
+	int32_t slack = lpkAddSat( lpkRescale( LPK_SLOP, ep - 2 ), lpkMul( LPK_MILLI, lpkAddSat( dist, radius ), LPK_S_Q ) );
+	int32_t rb = lpkSubSat( radius, slack );
+
+	LPK_ARRAY( int32_t, dotA, LPK_HULL_FACES );
+	LPK_ARRAY( int32_t, dotB, LPK_HULL_FACES );
+	uint32_t seed = 0u;
+	for ( uint32_t i = 0u; i < sa.faceCount; ++i )
+	{
+		dotA[i] = lpkDot3( lpkNormal( LPK_ARGS_PASS sa, i ), dc, LPK_S_Q );
+		seed = dotA[i] > dotA[seed] ? i : seed;
+	}
+	int32_t floor = LPK_MIN32;
+	if ( early )
+	{
+		floor = lpkMin( lpkFaceAxis( LPK_ARGS_PASS sa, sb, f, seed, ep ).sep, spec );
+	}
+	for ( uint32_t i = 0u; i < sa.faceCount; ++i )
+	{
+		if ( lpkSubSat( dotA[i], rb ) >= lpkMax( floor, q.faceA.sep ) )
+		{
+			lpkAxis x = lpkFaceAxis( LPK_ARGS_PASS sa, sb, f, i, ep );
+			if ( x.sep > q.faceA.sep )
+			{
+				q.faceA = x;
+				if ( x.sep > spec && early )
+				{
+					q.separated = LPK_AXIS_FACE_A;
+					return q;
+				}
+			}
+		}
+	}
+
+	lpkV3 dcB = lpkNeg3( lpkMulTV( f.r, dc ) );
+	seed = 0u;
+	for ( uint32_t i = 0u; i < sb.faceCount; ++i )
+	{
+		dotB[i] = lpkDot3( lpkNormal( LPK_ARGS_PASS sb, i ), dcB, LPK_S_Q );
+		seed = dotB[i] > dotB[seed] ? i : seed;
+	}
+	floor = LPK_MIN32;
+	if ( early )
+	{
+		floor = lpkMin( lpkMax( lpkFaceAxis( LPK_ARGS_PASS sb, sa, g, seed, ep ).sep, q.faceA.sep ), spec );
+	}
+	for ( uint32_t i = 0u; i < sb.faceCount; ++i )
+	{
+		if ( lpkSubSat( dotB[i], rb ) >= lpkMax( floor, q.faceB.sep ) )
+		{
+			lpkAxis x = lpkFaceAxis( LPK_ARGS_PASS sb, sa, g, i, ep );
+			if ( x.sep > q.faceB.sep )
+			{
+				q.faceB.normal = lpkNeg3( lpkMulMV( f.r, x.normal ) );
+				q.faceB.sep = x.sep;
+				q.faceB.a = x.b;
+				q.faceB.b = x.a;
+				if ( x.sep > spec && early )
+				{
+					q.separated = LPK_AXIS_FACE_B;
+					return q;
+				}
+			}
+		}
+	}
+
+	// the edges whose arc on the Gauss map may beat the faces (all of them when not stopping early)
+	int32_t bound = early ? lpkAddSat( lpkMax( q.faceA.sep, q.faceB.sep ), rb ) : LPK_MIN32;
+	LPK_ARRAY( uint32_t, edgesA, LPK_HULL_FACES );
+	LPK_ARRAY( uint32_t, edgesB, LPK_HULL_FACES );
+	LPK_ARRAY( lpkV3, originA, LPK_HULL_FACES );
+	LPK_ARRAY( lpkV3, dirA, LPK_HULL_FACES );
+	LPK_ARRAY( int32_t, tolA, LPK_HULL_FACES );
+	uint32_t na = 0u;
+	for ( uint32_t i = 0u; i < sa.edgeCount; i += 2u )
+	{
+		uint32_t w = lpkEdge( LPK_ARGS_PASS sa, i );
+		uint32_t wt = lpkEdge( LPK_ARGS_PASS sa, i + 1u );
+		int32_t c = lpkDot3( lpkNormal( LPK_ARGS_PASS sa, lpkFaceOf( w ) ), lpkNormal( LPK_ARGS_PASS sa, lpkFaceOf( wt ) ),
+							 LPK_S_Q );
+		if ( lpkArcCanReach( dotA[lpkFaceOf( w )], dotA[lpkFaceOf( wt )], c, dist, bound ) )
+		{
+			edgesA[na] = i;
+			originA[na] = lpkVertex( LPK_ARGS_PASS sa, lpkOrigin( w ), ep );
+			dirA[na] = lpkSubSat3( lpkVertex( LPK_ARGS_PASS sa, lpkOrigin( wt ), ep ), originA[na] );
+			tolA[na] = lpkMul( LPK_PARALLEL, lpkLen3( dirA[na] ), LPK_S_Q );
+			na = na + 1u;
+		}
+	}
+	uint32_t nb = 0u;
+	for ( uint32_t i = 0u; i < sb.edgeCount; i += 2u )
+	{
+		uint32_t f1 = lpkFaceOf( lpkEdge( LPK_ARGS_PASS sb, i ) );
+		uint32_t f2 = lpkFaceOf( lpkEdge( LPK_ARGS_PASS sb, i + 1u ) );
+		int32_t c = lpkDot3( lpkNormal( LPK_ARGS_PASS sb, f1 ), lpkNormal( LPK_ARGS_PASS sb, f2 ), LPK_S_Q );
+		edgesB[nb] = i;
+		nb = nb + ( lpkArcCanReach( dotB[f1], dotB[f2], c, dist, bound ) ? 1u : 0u );
+	}
+
+	// B's edges outer, A's inner: the Minkowski-face tests (products against -1e-4 m^2), the parallel test, then the
+	// separation along the normal between B's two face normals (C, D: negated, in A's frame)
+	int64_t eps = lpkAsr64( lpkShl64( (int64_t)27487791, 10 ), 2 * ep );
+	for ( uint32_t j = 0u; j < nb; ++j )
+	{
+		uint32_t w = lpkEdge( LPK_ARGS_PASS sb, edgesB[j] );
+		uint32_t wt = lpkEdge( LPK_ARGS_PASS sb, edgesB[j] + 1u );
+		lpkV3 c = lpkNeg3( lpkMulMV( f.r, lpkNormal( LPK_ARGS_PASS sb, lpkFaceOf( w ) ) ) );
+		lpkV3 d = lpkNeg3( lpkMulMV( f.r, lpkNormal( LPK_ARGS_PASS sb, lpkFaceOf( wt ) ) ) );
+		lpkV3 v0 = lpkToFrame( f, lpkVertex( LPK_ARGS_PASS sb, lpkOrigin( w ), ep ) );
+		lpkV3 dcEdge = lpkSubSat3( v0, lpkToFrame( f, lpkVertex( LPK_ARGS_PASS sb, lpkOrigin( wt ), ep ) ) );
+		for ( uint32_t i = 0u; i < na; ++i )
+		{
+			int32_t cba = lpkDot3( c, dirA[i], LPK_S_Q );
+			int32_t dba = lpkDot3( d, dirA[i], LPK_S_Q );
+			if ( lpkMulWide( cba, dba ) >= -eps )
+			{
+				continue;
+			}
+			int32_t adc = lpkDot3( lpkNormal( LPK_ARGS_PASS sa, lpkFaceOf( lpkEdge( LPK_ARGS_PASS sa, edgesA[i] ) ) ),
+								   dcEdge, LPK_S_Q );
+			int32_t bdc = lpkDot3( lpkNormal( LPK_ARGS_PASS sa, lpkFaceOf( lpkEdge( LPK_ARGS_PASS sa, edgesA[i] + 1u ) ) ),
+								   dcEdge, LPK_S_Q );
+			if ( lpkMulWide( adc, bdc ) >= -eps || lpkMulWide( cba, bdc ) >= -eps ||
+				 lpkMax( lpkAbs( cba ), lpkAbs( dba ) ) <= tolA[i] )
+			{
+				continue;
+			}
+			int32_t t = lpkDivQ31( lpkAbs( cba ), lpkAddSat( lpkAbs( cba ), lpkAbs( dba ) ), LPK_S_Q );
+			int32_t t1 = LPK_ONE - t;
+			lpkV3 n = lpkUnit3( lpkV3Make( lpkSum2( t1, c.x, t, d.x, LPK_S_Q ), lpkSum2( t1, c.y, t, d.y, LPK_S_Q ),
+										   lpkSum2( t1, c.z, t, d.z, LPK_S_Q ) ) );
+			int32_t sep = lpkDot3( n, lpkSubSat3( v0, originA[i] ), LPK_S_Q );
+			if ( sep > q.edge.sep )
+			{
+				q.edge.normal = n;
+				q.edge.sep = sep;
+				q.edge.a = (int32_t)edgesA[i];
+				q.edge.b = (int32_t)edgesB[j];
+				if ( sep > spec && early )
+				{
+					q.separated = LPK_AXIS_EDGE;
+					return q;
+				}
+			}
+		}
+	}
+	return q;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Contacts: the face contact (incident face, polygon, clipping, reduction) and the edge contact
+// ---------------------------------------------------------------------------------------------------------------------
+
+// a polygon being clipped (b3ClipVertex): points in the reference body's frame, separations, feature ids
+LPK_STRUCT( lpkPoly )
+{
+	LPK_ARRAY( lpkV3, pos, LPK_CLIP_MAX );
+	LPK_ARRAY( int32_t, sep, LPK_CLIP_MAX );
+	LPK_ARRAY( uint32_t, id, LPK_CLIP_MAX );
+	uint32_t count;
+};
+
+// a manifold in one body's frame (b3LocalManifold), and the SAT cache it leaves (none: LPK_AXIS_NONE)
+LPK_STRUCT( lpkLocal )
+{
+	LPK_ARRAY( lpkV3, point, 4 );
+	LPK_ARRAY( int32_t, sep, 4 );
+	LPK_ARRAY( uint32_t, id, 4 );
+	lpkV3 normal;
+	uint32_t count;
+	uint32_t satType;
+	uint32_t satA;
+	uint32_t satB;
+	int32_t satSep;
+	uint32_t tie;
+};
+
+LPK_FN lpkLocal lpkNoLocal( void )
+{
+	lpkLocal m;
+	for ( uint32_t k = 0u; k < 4u; ++k )
+	{
+		m.point[k] = lpkV3Make( 0, 0, 0 );
+		m.sep[k] = 0;
+		m.id[k] = 0u;
+	}
+	m.normal = lpkV3Make( 0, LPK_ONE, 0 );
+	m.count = 0u;
+	m.satType = LPK_AXIS_NONE;
+	m.satA = 0u;
+	m.satB = 0u;
+	m.satSep = 0;
+	m.tie = 0u;
+	return m;
+}
+
+// b3FindIncidentFace: of the edges leaving the support vertex v, the one most perpendicular to the reference normal n
+// (the hull's frame), then of its two faces the one most against n
+LPK_FN uint32_t lpkIncident( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape s, lpkV3 n, uint32_t v )
+{
+	uint32_t first = LPK_BUF( vertices )[s.vertexStart + v].edge;
+	lpkV3 o = lpkRaw( LPK_ARGS_PASS s, v );
+	uint32_t e = first;
+	uint32_t minEdge = first;
+	int32_t minProj = LPK_MAX32;
+	for ( uint32_t g = 0u; g < LPK_HULL_EDGES; ++g )
+	{
+		uint32_t tw = lpkEdge( LPK_ARGS_PASS s, lpkTwin( lpkEdge( LPK_ARGS_PASS s, e ) ) );
+		lpkV3 axis = lpkUnit3( lpkSubSat3( lpkRaw( LPK_ARGS_PASS s, lpkOrigin( tw ) ), o ) );
+		int32_t proj = lpkAbs( lpkDot3( axis, n, LPK_S_Q ) );
+		if ( proj < minProj )
+		{
+			minEdge = e;
+			minProj = proj;
+		}
+		e = lpkNext( tw );
+		if ( e == first )
+		{
+			break;
+		}
+	}
+	uint32_t w = lpkEdge( LPK_ARGS_PASS s, minEdge );
+	uint32_t f1 = lpkFaceOf( w );
+	uint32_t f2 = lpkFaceOf( lpkEdge( LPK_ARGS_PASS s, lpkTwin( w ) ) );
+	int32_t d1 = lpkDot3( lpkNormal( LPK_ARGS_PASS s, f1 ), n, LPK_S_Q );
+	int32_t d2 = lpkDot3( lpkNormal( LPK_ARGS_PASS s, f2 ), n, LPK_S_Q );
+	return d1 < d2 ? f1 : f2;
+}
+
+// b3ClipPolygon (Sutherland-Hodgman): p against the plane through v1 of normal bn, kept where bn . (x - v1) <= 0; a new
+// point takes the reference half-edge `edge` into its id and its separation from the plane (n, offset)
+LPK_FN lpkPoly lpkClip( lpkPoly p, lpkV3 bn, lpkV3 v1, uint32_t edge, lpkV3 n, int32_t offset )
+{
+	lpkPoly o = p;
+	o.count = 0u;
+	uint32_t last = p.count - 1u;
+	lpkV3 x1 = p.pos[last];
+	uint32_t id1 = p.id[last];
+	int32_t d1 = lpkDot3( bn, lpkSubSat3( x1, v1 ), LPK_S_Q );
+	for ( uint32_t i = 0u; i < p.count; ++i )
+	{
+		lpkV3 x2 = p.pos[i];
+		int32_t d2 = lpkDot3( bn, lpkSubSat3( x2, v1 ), LPK_S_Q );
+		if ( ( d1 <= 0 ) != ( d2 <= 0 ) && o.count < LPK_CLIP_MAX )
+		{
+			int32_t frac = lpkDivQ31( d1, lpkSubSat( d1, d2 ), LPK_S_Q );
+			lpkV3 x = lpkAddSat3( x1, lpkMulSV( frac, lpkSubSat3( x2, x1 ), LPK_S_Q ) );
+			o.pos[o.count] = x;
+			o.sep[o.count] = lpkSubSat( lpkDot3( n, x, LPK_S_Q ), offset );
+			o.id[o.count] = d1 <= 0 ? ( p.id[i] & 0xffff0000u ) | edge : ( id1 & 0x0000ffffu ) | edge << 16u;
+			o.count = o.count + 1u;
+		}
+		if ( d2 <= 0 && o.count < LPK_CLIP_MAX )
+		{
+			o.pos[o.count] = x2;
+			o.sep[o.count] = p.sep[i];
+			o.id[o.count] = p.id[i];
+			o.count = o.count + 1u;
+		}
+		x1 = x2;
+		id1 = p.id[i];
+		d1 = d2;
+	}
+	return o;
+}
+
+// b3ArbitraryPerp, Q1.30
+LPK_FN lpkV3 lpkArbitraryPerp( lpkV3 n )
+{
+	int32_t a = 719407022;	// 0.67
+	int32_t b = -450971566; // -0.42
+	int32_t h = 1 << 29;	// 0.5
+	lpkV3 p = lpkV3Make( lpkMul( a, n.z, LPK_S_Q ), lpkMul( b, n.z, LPK_S_Q ), lpkDif2( -a, n.x, b, n.y, LPK_S_Q ) );
+	if ( n.x < -h || h < n.x )
+	{
+		p = lpkV3Make( lpkSum2( a, n.y, b, n.z, LPK_S_Q ), lpkMul( -a, n.x, LPK_S_Q ), lpkMul( -b, n.x, LPK_S_Q ) );
+	}
+	else if ( n.y < -h || h < n.y )
+	{
+		p = lpkV3Make( lpkMul( a, n.y, LPK_S_Q ), lpkSum2( -a, n.x, b, n.z, LPK_S_Q ), lpkMul( -b, n.y, LPK_S_Q ) );
+	}
+	return lpkUnit3( p );
+}
+
+// b3ReduceManifoldPoints, its four steps with the 0.95 pecking-order bias: the deepest point within the margin extreme
+// along an arbitrary tangent, the farthest from it, the largest triangle, the most area outside it; up to four points
+// pass as they are. In the plane's coordinates (x along the tangent u, y along n x u), where Box3D's in-plane lengths
+// and the normal components of its cross products are the same numbers. tolSq: the squared speculative distance
+LPK_FN lpkLocal lpkReduce( lpkPoly p, lpkV3 n, int32_t margin, int64_t tolSq )
+{
+	lpkLocal m = lpkNoLocal();
+	m.normal = n;
+	LPK_ARRAY( uint32_t, pick, 4 );
+	for ( uint32_t k = 0u; k < 4u; ++k )
+	{
+		pick[k] = k;
+	}
+	uint32_t picked = p.count < 4u ? p.count : 4u;
+	if ( p.count > 4u )
+	{
+		lpkV3 u = lpkArbitraryPerp( n );
+		lpkV3 v = lpkCross3( n, u, LPK_S_Q );
+		LPK_ARRAY( int32_t, x, LPK_CLIP_MAX );
+		LPK_ARRAY( int32_t, y, LPK_CLIP_MAX );
+		LPK_ARRAY( uint32_t, at, LPK_CLIP_MAX );
+		uint32_t count = p.count;
+		for ( uint32_t k = 0u; k < count; ++k )
+		{
+			x[k] = lpkDot3( u, p.pos[k], LPK_S_Q );
+			y[k] = lpkDot3( v, p.pos[k], LPK_S_Q );
+			at[k] = k;
+		}
+		picked = 0u;
+		bool flip = false; // the triangle's area negative
+		for ( uint32_t step = 0u; step < 4u; ++step )
+		{
+			int32_t best = -1;
+			int64_t bestScore = step == 1u ? 0 : tolSq;
+			int64_t bestArea = 0;
+			uint32_t a = pick[0];
+			uint32_t b = pick[1];
+			uint32_t c = pick[2];
+			for ( uint32_t k = 0u; k < count; ++k )
+			{
+				uint32_t i = at[k];
+				int64_t score = 0;
+				int64_t area = 0;
+				bool better = false;
+				if ( step == 0u )
+				{
+					score = (int64_t)x[i] - p.sep[i];
+					better = p.sep[i] <= margin && ( best < 0 || lpkBias( score ) > bestScore );
+				}
+				else if ( step == 1u )
+				{
+					int32_t dx = lpkSubSat( x[i], x[a] );
+					int32_t dy = lpkSubSat( y[i], y[a] );
+					int32_t d = lpkMax( 0, -p.sep[i] );
+					score = lpkAddWrap64( lpkAddWrap64( lpkMulWide( dx, dx ), lpkMulWide( dy, dy ) ),
+										  lpkShl64( lpkMulWide( d, d ), 2 ) ); // within 2^63: §8
+					better = lpkBias( score ) > bestScore;
+				}
+				else if ( step == 2u )
+				{
+					area = lpkArea( x[b], y[b], x[a], y[a], x[i], y[i] );
+					score = area < 0 ? -area : area;
+					better = lpkBias( score ) >= bestScore;
+				}
+				else
+				{
+					int64_t u1 = lpkArea( x[i], y[i], x[a], y[a], x[b], y[b] );
+					int64_t u2 = lpkArea( x[i], y[i], x[b], y[b], x[c], y[c] );
+					int64_t u3 = lpkArea( x[i], y[i], x[c], y[c], x[a], y[a] );
+					u1 = flip ? -u1 : u1;
+					u2 = flip ? -u2 : u2;
+					u3 = flip ? -u3 : u3;
+					score = u1 > u2 ? ( u1 > u3 ? u1 : u3 ) : ( u2 > u3 ? u2 : u3 );
+					better = lpkBias( score ) > bestScore;
+				}
+				if ( better )
+				{
+					best = (int32_t)k;
+					bestScore = score;
+					bestArea = area;
+				}
+			}
+			if ( best < 0 || ( step == 1u && bestScore < tolSq ) )
+			{
+				break;
+			}
+			// Box3D's removal: the last remaining point takes the pick's place
+			pick[step] = at[best];
+			at[best] = at[count - 1u];
+			count = count - 1u;
+			picked = step + 1u;
+			flip = step == 2u ? bestArea < 0 : flip;
+		}
+	}
+	for ( uint32_t k = 0u; k < picked; ++k )
+	{
+		m.point[k] = p.pos[pick[k]];
+		m.sep[k] = p.sep[pick[k]];
+		m.id[k] = p.id[pick[k]];
+	}
+	m.count = picked;
+	return m;
+}
+
+LPK_FN lpkPoly lpkNoPoly( void )
+{
+	lpkPoly p;
+	for ( uint32_t k = 0u; k < LPK_CLIP_MAX; ++k )
+	{
+		p.pos[k] = lpkV3Make( 0, 0, 0 );
+		p.sep[k] = 0;
+		p.id[k] = 0u;
+	}
+	p.count = 0u;
+	return p;
+}
+
+// b3BuildFaceAContact: r's face `ref` against o's incident face (o's frame into r's by f; v o's support vertex),
+// clipped to the reference face's sides, each point halfway between the faces, reduced. In r's frame, owner 0 r's
+// features; touching (the least separation under the margin), its cache is FACE_A (ref, v, that separation)
+LPK_FN lpkLocal lpkFaceContact( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape r, lpkShape o, lpkFrame f, uint32_t ref,
+								uint32_t v, int32_t ep, int32_t margin, int64_t tolSq )
+{
+	lpkLocal m = lpkNoLocal();
+	lpkV3 n = lpkNormal( LPK_ARGS_PASS r, ref );
+	int32_t offset = lpkOffset( LPK_ARGS_PASS r, ref, ep );
+	uint32_t inc = lpkIncident( LPK_ARGS_PASS o, lpkMulTV( f.r, n ), v );
+
+	// b3BuildPolygon: each half-edge of the incident face gives the vertex it ends at
+	lpkPoly p = lpkNoPoly();
+	uint32_t start = LPK_BUF( faces )[o.faceStart + inc].edge;
+	uint32_t e = start;
+	for ( uint32_t k = 0u; k < LPK_CLIP_MAX; ++k )
+	{
+		uint32_t nx = lpkNext( lpkEdge( LPK_ARGS_PASS o, e ) );
+		lpkV3 x = lpkToFrame( f, lpkVertex( LPK_ARGS_PASS o, lpkOrigin( lpkEdge( LPK_ARGS_PASS o, nx ) ), ep ) );
+		p.pos[k] = x;
+		p.sep[k] = lpkSubSat( lpkDot3( n, x, LPK_S_Q ), offset );
+		p.id[k] = lpkPair( 1u, e, 1u, nx );
+		p.count = k + 1u;
+		e = nx;
+		if ( e == start )
+		{
+			break;
+		}
+	}
+
+	uint32_t rs = LPK_BUF( faces )[r.faceStart + ref].edge;
+	e = rs;
+	bool kept = true;
+	for ( uint32_t k = 0u; k < LPK_HULL_EDGES; ++k )
+	{
+		uint32_t nx = lpkNext( lpkEdge( LPK_ARGS_PASS r, e ) );
+		lpkV3 v1 = lpkVertex( LPK_ARGS_PASS r, lpkOrigin( lpkEdge( LPK_ARGS_PASS r, e ) ), ep );
+		lpkV3 v2 = lpkVertex( LPK_ARGS_PASS r, lpkOrigin( lpkEdge( LPK_ARGS_PASS r, nx ) ), ep );
+		lpkV3 bn = lpkCross3( lpkUnit3( lpkSubSat3( v2, v1 ) ), n, LPK_S_Q );
+		p = lpkClip( p, bn, v1, e, n, offset );
+		if ( p.count < 3u )
+		{
+			kept = false;
+			break;
+		}
+		e = nx;
+		if ( e == rs )
+		{
+			break;
+		}
+	}
+	if ( kept )
+	{
+		int32_t least = LPK_MAX32;
+		for ( uint32_t k = 0u; k < p.count; ++k )
+		{
+			p.pos[k] = lpkSubSat3( p.pos[k], lpkMulSV( p.sep[k], n, LPK_S_Q + 1 ) );
+			least = lpkMin( least, p.sep[k] );
+		}
+		if ( least < margin )
+		{
+			m = lpkReduce( p, n, margin, tolSq );
+			m.satType = LPK_AXIS_FACE_A;
+			m.satA = ref;
+			m.satB = v;
+			m.satSep = least;
+		}
+	}
+	return m;
+}
+
+// b3BuildFaceBContact: B's face `ref` as the reference, v A's support vertex; back in A's frame, the normal from A to
+// B, the ids flipped (the same pair either way round)
+LPK_FN lpkLocal lpkFaceContactB( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape sa, lpkShape sb, lpkFrame f, uint32_t ref,
+								 uint32_t v, int32_t ep, int32_t margin, int64_t tolSq )
+{
+	lpkLocal m = lpkFaceContact( LPK_ARGS_PASS sb, sa, lpkInvert( f ), ref, v, ep, margin, tolSq );
+	if ( m.satType != LPK_AXIS_NONE )
+	{
+		m.normal = lpkNeg3( lpkMulMV( f.r, m.normal ) );
+		for ( uint32_t k = 0u; k < m.count; ++k )
+		{
+			m.point[k] = lpkToFrame( f, m.point[k] );
+			m.id[k] = lpkFlipPair( m.id[k] );
+		}
+		m.satType = LPK_AXIS_FACE_B;
+		m.satA = v;
+		m.satB = ref;
+	}
+	return m;
+}
+
+// b3BuildEdgeContact: A's half-edge ea and B's eb along the normal n (A's frame): one point halfway between the lines'
+// closest points when both lie within their edges (b3LineDistance, b3IsWithinSegments); its cache EDGE
+LPK_FN lpkLocal lpkEdgeContact( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape sa, lpkShape sb, lpkFrame f, uint32_t ea,
+								uint32_t eb, lpkV3 n, int32_t ep )
+{
+	lpkLocal m = lpkNoLocal();
+	uint32_t wa = lpkEdge( LPK_ARGS_PASS sa, ea );
+	uint32_t wb = lpkEdge( LPK_ARGS_PASS sb, eb );
+	lpkV3 pA = lpkVertex( LPK_ARGS_PASS sa, lpkOrigin( wa ), ep );
+	lpkV3 dA =
+		lpkSubSat3( lpkVertex( LPK_ARGS_PASS sa, lpkOrigin( lpkEdge( LPK_ARGS_PASS sa, lpkTwin( wa ) ) ), ep ), pA );
+	lpkV3 pB = lpkToFrame( f, lpkVertex( LPK_ARGS_PASS sb, lpkOrigin( wb ), ep ) );
+	lpkV3 dB = lpkSubSat3(
+		lpkToFrame( f, lpkVertex( LPK_ARGS_PASS sb, lpkOrigin( lpkEdge( LPK_ARGS_PASS sb, lpkTwin( wb ) ) ), ep ) ), pB );
+	int32_t la = lpkLen3( dA );
+	int32_t lb = lpkLen3( dB );
+	lpkV3 ua = lpkUnit3( dA );
+	lpkV3 ub = lpkUnit3( dB );
+	lpkV3 w = lpkSubSat3( pB, pA );
+	int32_t b = lpkDot3( ua, ub, LPK_S_Q );
+	int32_t d = lpkDot3( ua, w, LPK_S_Q );
+	int32_t c = lpkDot3( ub, w, LPK_S_Q );
+	int32_t den = lpkSubSat( LPK_ONE, lpkMul( b, b, LPK_S_Q ) );
+	int32_t s1 = d; // parallel lines: B's origin onto A's line
+	int32_t s2 = 0;
+	if ( den > 0 )
+	{
+		s1 = lpkDivClamp( lpkDif2( d, LPK_ONE, b, c, LPK_S_Q ), den, LPK_S_Q, lpkAddSat( lpkAddSat( la, la ), 1 ) );
+		s2 = lpkDivClamp( lpkDif2( b, d, c, LPK_ONE, LPK_S_Q ), den, LPK_S_Q, lpkAddSat( lpkAddSat( lb, lb ), 1 ) );
+	}
+	if ( s1 >= 0 && s1 <= la && s2 >= 0 && s2 <= lb )
+	{
+		lpkV3 p1 = lpkAddSat3( pA, lpkMulSV( s1, ua, LPK_S_Q ) );
+		lpkV3 p2 = lpkAddSat3( pB, lpkMulSV( s2, ub, LPK_S_Q ) );
+		m.point[0] = lpkMid3( p1, p2 );
+		m.sep[0] = lpkDot3( n, lpkSubSat3( p2, p1 ), LPK_S_Q );
+		m.id[0] = lpkPair( 0u, ea, 1u, eb );
+		m.normal = n;
+		m.count = 1u;
+		m.satType = LPK_AXIS_EDGE;
+		m.satA = ea;
+		m.satB = eb;
+		m.satSep = m.sep[0];
+	}
+	return m;
+}
+
+// b3CollideHulls in A's frame: last tick's axis first (b3SATCache: separated still, or its contact rebuilt within the
+// linear slop of its separation keeps the cache), else the full SAT, the face contact on the better face, and the edge
+// contact when the face gives no point or the edge is better by the linear slop
+LPK_FN lpkLocal lpkHulls( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape sa, lpkShape sb, lpkFrame f, int32_t ep,
+						  int32_t margin, lpkLocal cache )
+{
+	int32_t slop = lpkRescale( LPK_SLOP, ep - 2 );
+	int32_t spec = lpkRescale( LPK_SPECULATIVE, ep - 2 );
+	int64_t tolSq = lpkMulWide( spec, spec );
+	lpkLocal m = lpkNoLocal();
+	bool tried = false;		// a contact rebuilt on last tick's axis
+	bool separated = false; // separated along it past the margin
+	if ( cache.satType == LPK_AXIS_FACE_A )
+	{
+		lpkV3 n = lpkNormal( LPK_ARGS_PASS sa, cache.satA );
+		uint32_t v = lpkSupport( LPK_ARGS_PASS sb, lpkNeg3( lpkMulTV( f.r, n ) ) );
+		int32_t sep = lpkSubSat( lpkDot3( n, lpkToFrame( f, lpkVertex( LPK_ARGS_PASS sb, v, ep ) ), LPK_S_Q ),
+								 lpkOffset( LPK_ARGS_PASS sa, cache.satA, ep ) );
+		m = sep < margin ? lpkFaceContact( LPK_ARGS_PASS sa, sb, f, cache.satA, v, ep, margin, tolSq ) : m;
+		tried = sep < margin;
+		separated = !tried;
+	}
+	else if ( cache.satType == LPK_AXIS_FACE_B )
+	{
+		lpkV3 n = lpkNormal( LPK_ARGS_PASS sb, cache.satB );
+		uint32_t v = lpkSupport( LPK_ARGS_PASS sa, lpkNeg3( lpkMulMV( f.r, n ) ) );
+		int32_t sep = lpkSubSat( lpkDot3( n, lpkToFrame( lpkInvert( f ), lpkVertex( LPK_ARGS_PASS sa, v, ep ) ), LPK_S_Q ),
+								 lpkOffset( LPK_ARGS_PASS sb, cache.satB, ep ) );
+		m = sep < margin ? lpkFaceContactB( LPK_ARGS_PASS sa, sb, f, cache.satB, v, ep, margin, tolSq ) : m;
+		tried = sep < margin;
+		separated = !tried;
+	}
+	else if ( cache.satType == LPK_AXIS_EDGE )
+	{
+		uint32_t wa = lpkEdge( LPK_ARGS_PASS sa, cache.satA );
+		uint32_t wb = lpkEdge( LPK_ARGS_PASS sb, cache.satB );
+		lpkV3 qA = lpkVertex( LPK_ARGS_PASS sa, lpkOrigin( lpkEdge( LPK_ARGS_PASS sa, lpkTwin( wa ) ) ), ep );
+		lpkV3 eA = lpkSubSat3( qA, lpkVertex( LPK_ARGS_PASS sa, lpkOrigin( wa ), ep ) );
+		lpkV3 qB =
+			lpkToFrame( f, lpkVertex( LPK_ARGS_PASS sb, lpkOrigin( lpkEdge( LPK_ARGS_PASS sb, lpkTwin( wb ) ) ), ep ) );
+		lpkV3 eB = lpkSubSat3( qB, lpkToFrame( f, lpkVertex( LPK_ARGS_PASS sb, lpkOrigin( wb ), ep ) ) );
+		lpkV3 uB = lpkMulMV( f.r, lpkNormal( LPK_ARGS_PASS sb, lpkFaceOf( wb ) ) );
+		lpkV3 vB = lpkMulMV( f.r, lpkNormal( LPK_ARGS_PASS sb, lpkFaceOf( lpkEdge( LPK_ARGS_PASS sb, lpkTwin( wb ) ) ) ) );
+		int32_t cba = lpkDot3( uB, eA, LPK_S_Q );
+		int32_t dba = lpkDot3( vB, eA, LPK_S_Q );
+		int32_t adc = -lpkDot3( lpkNormal( LPK_ARGS_PASS sa, lpkFaceOf( wa ) ), eB, LPK_S_Q );
+		int32_t bdc = -lpkDot3( lpkNormal( LPK_ARGS_PASS sa, lpkFaceOf( lpkEdge( LPK_ARGS_PASS sa, lpkTwin( wa ) ) ) ), eB,
+								LPK_S_Q );
+		if ( lpkMulWide( cba, dba ) < 0 && lpkMulWide( adc, bdc ) < 0 && lpkMulWide( cba, bdc ) > 0 &&
+			 lpkMax( lpkAbs( cba ), lpkAbs( dba ) ) >= lpkMul( LPK_PARALLEL, lpkLen3( eA ), LPK_S_Q ) )
+		{
+			int32_t t = lpkDivQ31( lpkAbs( cba ), lpkAddSat( lpkAbs( cba ), lpkAbs( dba ) ), LPK_S_Q );
+			int32_t t1 = LPK_ONE - t;
+			lpkV3 axis = lpkUnit3( lpkV3Make( lpkSum2( t1, uB.x, t, vB.x, LPK_S_Q ), lpkSum2( t1, uB.y, t, vB.y, LPK_S_Q ),
+											  lpkSum2( t1, uB.z, t, vB.z, LPK_S_Q ) ) );
+			int32_t sep = lpkDot3( axis, lpkSubSat3( qA, qB ), LPK_S_Q );
+			m = sep <= margin ? lpkEdgeContact( LPK_ARGS_PASS sa, sb, f, cache.satA, cache.satB, lpkNeg3( axis ), ep ) : m;
+			tried = sep <= margin;
+			separated = !tried;
+		}
+	}
+	if ( separated )
+	{
+		return cache; // separated along last tick's axis
+	}
+	if ( tried && m.satType != LPK_AXIS_NONE && lpkAbs( lpkSubSat( cache.satSep, m.satSep ) ) < slop )
+	{
+		m.satType = cache.satType; // Box3D keeps the cache as it was
+		m.satA = cache.satA;
+		m.satB = cache.satB;
+		m.satSep = cache.satSep;
+		m.tie = cache.tie; // a choice kept from a tie stays one
+		return m;
+	}
+
+	lpkAxes q = lpkSat( LPK_ARGS_PASS sa, sb, f, ep, margin, true );
+	m = lpkNoLocal();
+	if ( q.separated != LPK_AXIS_NONE )
+	{
+		lpkAxis x = q.separated == LPK_AXIS_FACE_A ? q.faceA : ( q.separated == LPK_AXIS_FACE_B ? q.faceB : q.edge );
+		m.satType = q.separated;
+		m.satA = (uint32_t)x.a;
+		m.satB = (uint32_t)x.b;
+		m.satSep = x.sep;
+		return m;
+	}
+	if ( q.faceA.sep > q.faceB.sep )
+	{
+		m = lpkFaceContact( LPK_ARGS_PASS sa, sb, f, (uint32_t)q.faceA.a, (uint32_t)q.faceA.b, ep, margin, tolSq );
+	}
+	else
+	{
+		m = lpkFaceContactB( LPK_ARGS_PASS sa, sb, f, (uint32_t)q.faceB.b, (uint32_t)q.faceB.a, ep, margin, tolSq );
+	}
+	lpkAxis edge = q.edge;
+	if ( m.count == 0u && edge.sep < lpkMax( q.faceA.sep, q.faceB.sep ) )
+	{
+		edge = lpkSat( LPK_ARGS_PASS sa, sb, f, ep, margin, false ).edge;
+	}
+	bool tie = q.faceA.sep == q.faceB.sep || ( edge.a >= 0 && m.count > 0u && edge.sep == lpkAddSat( m.satSep, slop ) );
+	if ( edge.a >= 0 && ( m.count == 0u || edge.sep > lpkAddSat( m.satSep, slop ) ) )
+	{
+		lpkLocal em = lpkEdgeContact( LPK_ARGS_PASS sa, sb, f, (uint32_t)edge.a, (uint32_t)edge.b, edge.normal, ep );
+		m = em.count == 1u ? em : m;
+	}
+	m.tie = tie ? 1u : 0u;
+	return m;
+}
+
+// b3CollideHullAndSphere: the centre c (the hull's frame, P units) against the hull, its closest point by the closest
+// feature (Box3D's GJK: a face it projects into, else the nearest edge or vertex); within 100 FLT_EPSILON of the hull
+// or inside it, the face of greatest separation. The point halfway between the hull and the sphere's deepest point
+LPK_FN lpkLocal lpkHullSphere( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape s, lpkV3 c, int32_t rad, int32_t ep,
+							   int32_t margin )
+{
+	lpkLocal m = lpkNoLocal();
+	LPK_ARRAY( int32_t, sepF, LPK_HULL_FACES );
+	int32_t best = LPK_MIN32;
+	uint32_t bestFace = 0u;
+	for ( uint32_t i = 0u; i < s.faceCount; ++i )
+	{
+		sepF[i] = lpkSubSat( lpkDot3( lpkNormal( LPK_ARGS_PASS s, i ), c, LPK_S_Q ), lpkOffset( LPK_ARGS_PASS s, i, ep ) );
+		bestFace = sepF[i] > best ? i : bestFace;
+		best = lpkMax( best, sepF[i] );
+	}
+	lpkV3 closest = c;
+	int32_t dist = 0;
+	int32_t face = -1;
+	for ( uint32_t i = 0u; i < s.faceCount && best > 0 && face < 0; ++i )
+	{
+		lpkV3 n = lpkNormal( LPK_ARGS_PASS s, i );
+		lpkV3 x = lpkSubSat3( c, lpkMulSV( sepF[i], n, LPK_S_Q ) );
+		uint32_t start = LPK_BUF( faces )[s.faceStart + i].edge;
+		uint32_t e = start;
+		bool inside = sepF[i] > 0;
+		for ( uint32_t k = 0u; k < LPK_HULL_EDGES && inside; ++k )
+		{
+			uint32_t nx = lpkNext( lpkEdge( LPK_ARGS_PASS s, e ) );
+			lpkV3 v1 = lpkVertex( LPK_ARGS_PASS s, lpkOrigin( lpkEdge( LPK_ARGS_PASS s, e ) ), ep );
+			lpkV3 v2 = lpkVertex( LPK_ARGS_PASS s, lpkOrigin( lpkEdge( LPK_ARGS_PASS s, nx ) ), ep );
+			lpkV3 bn = lpkCross3( lpkUnit3( lpkSubSat3( v2, v1 ) ), n, LPK_S_Q );
+			inside = lpkDot3( bn, lpkSubSat3( x, v1 ), LPK_S_Q ) <= 0;
+			e = nx;
+			k = e == start ? LPK_HULL_EDGES : k;
+		}
+		closest = inside ? x : closest;
+		dist = inside ? sepF[i] : dist;
+		face = inside ? (int32_t)i : face;
+	}
+	if ( best > 0 && face < 0 )
+	{
+		dist = LPK_MAX32;
+		for ( uint32_t i = 0u; i < s.edgeCount; i += 2u )
+		{
+			uint32_t w = lpkEdge( LPK_ARGS_PASS s, i );
+			uint32_t wt = lpkEdge( LPK_ARGS_PASS s, i + 1u );
+			if ( sepF[lpkFaceOf( w )] > 0 || sepF[lpkFaceOf( wt )] > 0 )
+			{
+				lpkV3 v1 = lpkVertex( LPK_ARGS_PASS s, lpkOrigin( w ), ep );
+				lpkV3 d = lpkSubSat3( lpkVertex( LPK_ARGS_PASS s, lpkOrigin( wt ), ep ), v1 );
+				lpkV3 u = lpkUnit3( d );
+				lpkV3 x = lpkAddSat3( v1, lpkMulSV( lpkClamp( lpkDot3( u, lpkSubSat3( c, v1 ), LPK_S_Q ), 0, lpkLen3( d ) ), u,
+													 LPK_S_Q ) );
+				int32_t dx = lpkLen3( lpkSubSat3( c, x ) );
+				closest = dx < dist ? x : closest;
+				dist = lpkMin( dist, dx );
+			}
+		}
+	}
+	if ( dist <= lpkAddSat( rad, margin ) )
+	{
+		bool deep = dist <= lpkRescale( LPK_DEEP, ep );
+		lpkV3 n = lpkNormal( LPK_ARGS_PASS s, deep ? bestFace : (uint32_t)lpkMax( face, 0 ) );
+		n = deep || face >= 0 ? n : lpkUnit3( lpkSubSat3( c, closest ) );
+		lpkV3 ca = lpkSubSat3( c, lpkMulSV( lpkDot3( lpkSubSat3( c, closest ), n, LPK_S_Q ), n, LPK_S_Q ) );
+		lpkV3 cb = lpkSubSat3( c, lpkMulSV( rad, n, LPK_S_Q ) );
+		m.point[0] = lpkMid3( ca, cb );
+		m.sep[0] = lpkSubSat( deep ? best : dist, rad );
+		m.normal = n;
+		m.count = 1u;
+	}
+	return m;
 }
 
 LPK_FN lpkContactOut lpkEmptyContact( void )
@@ -132,344 +1036,21 @@ LPK_FN lpkContactOut lpkEmptyContact( void )
 	for ( uint32_t i = 0u; i < 4u; ++i )
 	{
 		c.points[i] = o;
-	}
-	c.normal = lpkV3Make( 0, 0, 1 << LPK_S_Q );
-	c.pointCount = 0u;
-	c.recycled = 0u;
-	for ( uint32_t i = 0u; i < 4u; ++i )
-	{
 		c.base[i] = 0;
 	}
-	c.qA = lpkQ4Make( 0, 0, 0, 1 << LPK_S_Q );
+	c.normal = lpkV3Make( 0, 0, LPK_ONE );
+	c.pointCount = 0u;
+	c.recycled = 0u;
+	c.qA = lpkQ4Make( 0, 0, 0, LPK_ONE );
 	c.qB = c.qA;
 	c.relP = lpkV3Make( 0, 0, 0 );
 	c.relQ = c.qA;
+	c.satType = LPK_AXIS_NONE;
+	c.satA = 0u;
+	c.satB = 0u;
+	c.satSep = 0;
+	c.tie = 0u;
 	return c;
-}
-
-// The plane of a side of the reference face: d = sgn x_axis - lim (inside when d <= 0)
-LPK_FN int32_t lpkSide( lpkV3 p, int32_t axis, int32_t sgn, int32_t lim )
-{
-	return lpkSubSat( sgn * lpkGet( p, axis ), lim );
-}
-
-// The reference box's face `axis` (half extents a) against the incident box (half extents b, centre t and axes m in the
-// reference frame): the incident face most against the normal, clipped to the reference face's four sides (Sutherland-
-// Hodgman), its points within the margin at the middle between the two faces, at most four kept (the deepest, the
-// farthest from it, then the largest triangle on each side). Points in the reference frame, normal toward the incident
-// box.
-LPK_FN lpkContactOut lpkFaceClip( lpkV3 a, lpkV3 b, lpkV3 t, lpkM3 m, int32_t axis, int32_t margin, uint32_t idBase )
-{
-	int32_t s = lpkSign( lpkGet( t, axis ) );
-	int32_t j = 0;
-	int32_t best = -1;
-	for ( int32_t k = 0; k < 3; ++k )
-	{
-		int32_t c = lpkAbs( lpkGet( lpkCol( m, k ), axis ) );
-		if ( c > best )
-		{
-			best = c;
-			j = k;
-		}
-	}
-	int32_t towards = -s * lpkSign( lpkGet( lpkCol( m, j ), axis ) ); // the incident face's side of its centre
-	int32_t k1 = j == 2 ? 0 : j + 1;
-	int32_t k2 = 3 - j - k1;
-	lpkV3 fc = lpkAddSat3( t, lpkMulSV( towards * lpkGet( b, j ), lpkCol( m, j ), LPK_S_Q ) );
-	lpkV3 u = lpkMulSV( lpkGet( b, k1 ), lpkCol( m, k1 ), LPK_S_Q );
-	lpkV3 w = lpkMulSV( lpkGet( b, k2 ), lpkCol( m, k2 ), LPK_S_Q );
-
-	LPK_ARRAY( lpkV3, poly, 8 );
-	LPK_ARRAY( uint32_t, ids, 8 );
-	LPK_ARRAY( lpkV3, next, 8 );
-	LPK_ARRAY( uint32_t, nextIds, 8 );
-	poly[0] = lpkAddSat3( lpkAddSat3( fc, u ), w );
-	poly[1] = lpkAddSat3( lpkSubSat3( fc, u ), w );
-	poly[2] = lpkSubSat3( lpkSubSat3( fc, u ), w );
-	poly[3] = lpkSubSat3( lpkAddSat3( fc, u ), w );
-	for ( uint32_t i = 0u; i < 4u; ++i )
-	{
-		ids[i] = i + 1u;
-		next[i] = poly[i];
-		nextIds[i] = 0u;
-	}
-	for ( uint32_t i = 4u; i < 8u; ++i )
-	{
-		poly[i] = poly[0];
-		ids[i] = 0u;
-		next[i] = poly[0];
-		nextIds[i] = 0u;
-	}
-	uint32_t count = 4u;
-	int32_t i1 = axis == 2 ? 0 : axis + 1;
-	int32_t i2 = 3 - axis - i1;
-	for ( uint32_t plane = 0u; plane < 4u; ++plane )
-	{
-		int32_t pa = plane < 2u ? i1 : i2;
-		int32_t ps = ( plane & 1u ) == 0u ? 1 : -1;
-		int32_t lim = lpkGet( a, pa );
-		uint32_t n = 0u;
-		for ( uint32_t e = 0u; e < count; ++e )
-		{
-			lpkV3 p = poly[e];
-			lpkV3 q = poly[e + 1u < count ? e + 1u : 0u];
-			int32_t dp = lpkSide( p, pa, ps, lim );
-			int32_t dq = lpkSide( q, pa, ps, lim );
-			if ( dp <= 0 && n < 8u )
-			{
-				next[n] = p;
-				nextIds[n] = ids[e];
-				n = n + 1u;
-			}
-			if ( ( ( dp < 0 && dq > 0 ) || ( dp > 0 && dq < 0 ) ) && n < 8u )
-			{
-				int32_t f = lpkDivQ31( dp, lpkSubSat( dp, dq ), LPK_S_Q ); // in [0, 1]
-				lpkV3 d = lpkSubSat3( q, p );
-				next[n] = lpkAddSat3( p, lpkMulSV( f, d, LPK_S_Q ) );
-				nextIds[n] = 16u | plane << 2u | ( e & 3u ) | ( dp <= 0 ? 0u : 64u );
-				n = n + 1u;
-			}
-		}
-		for ( uint32_t e = 0u; e < n; ++e )
-		{
-			poly[e] = next[e];
-			ids[e] = nextIds[e];
-		}
-		count = n;
-	}
-
-	// separations, and the deepest point
-	LPK_ARRAY( int32_t, seps, 8 );
-	uint32_t deepest = 0u;
-	for ( uint32_t e = 0u; e < 8u; ++e )
-	{
-		seps[e] = 0;
-		if ( e < count )
-		{
-			seps[e] = lpkSubSat( s * lpkGet( poly[e], axis ), lpkGet( a, axis ) );
-			deepest = seps[e] < seps[deepest] ? e : deepest;
-		}
-	}
-	// the reduction: the deepest, the farthest from it in the face, the largest triangle each side of their line
-	uint32_t pick0 = deepest;
-	uint32_t pick1 = deepest;
-	int32_t far = -1;
-	for ( uint32_t e = 0u; e < count; ++e )
-	{
-		lpkV3 d = lpkSubSat3( poly[e], poly[pick0] );
-		int32_t d2 = lpkSum2( lpkGet( d, i1 ), lpkGet( d, i1 ), lpkGet( d, i2 ), lpkGet( d, i2 ), 24 );
-		if ( d2 > far )
-		{
-			far = d2;
-			pick1 = e;
-		}
-	}
-	uint32_t pick2 = pick0;
-	uint32_t pick3 = pick0;
-	int32_t maxArea = 0;
-	int32_t minArea = 0;
-	lpkV3 edge = lpkSubSat3( poly[pick1], poly[pick0] );
-	for ( uint32_t e = 0u; e < count; ++e )
-	{
-		lpkV3 d = lpkSubSat3( poly[e], poly[pick0] );
-		int32_t area = lpkDif2( lpkGet( edge, i1 ), lpkGet( d, i2 ), lpkGet( edge, i2 ), lpkGet( d, i1 ), 24 );
-		if ( area > maxArea )
-		{
-			maxArea = area;
-			pick2 = e;
-		}
-		if ( area < minArea )
-		{
-			minArea = area;
-			pick3 = e;
-		}
-	}
-
-	lpkContactOut r = lpkEmptyContact();
-	for ( uint32_t e = 0u; e < count; ++e )
-	{
-		bool keep = count <= 4u || e == pick0 || e == pick1 || e == pick2 || e == pick3;
-		if ( keep )
-		{
-			// at the middle: half the separation back toward the reference face
-			lpkV3 p = lpkSet( poly[e], axis, lpkSubSat( lpkGet( poly[e], axis ), s * lpkAsr32( seps[e], 1 ) ) );
-			r = lpkAddPoint( r, p, seps[e], idBase | (uint32_t)j << 8u | ids[e], margin );
-		}
-	}
-	r.normal = lpkSet( lpkV3Make( 0, 0, 0 ), axis, s * ( 1 << LPK_S_Q ) );
-	return r;
-}
-
-// Two boxes in A's frame: t B's centre, m B's axes; the separating axes, then a face clip or an edge pair
-LPK_FN lpkContactOut lpkBoxBox( lpkV3 a, lpkV3 b, lpkV3 t, lpkM3 m, int32_t margin, int32_t ep )
-{
-	int32_t tol = lpkRescale( LPK_FACE_TOLERANCE, ep );
-	lpkM3 mt = lpkTranspose( m ); // A's axes in B's frame
-	int32_t faceA = -LPK_MAX32;
-	int32_t axisA = 0;
-	int32_t faceB = -LPK_MAX32;
-	int32_t axisB = 0;
-	lpkV3 tb = lpkMulTV( m, t ); // B's centre from A, in B's frame
-	for ( int32_t i = 0; i < 3; ++i )
-	{
-		lpkV3 r = lpkCol( mt, i ); // row i of m
-		int32_t rb = lpkSum3( lpkAbs( r.x ), b.x, lpkAbs( r.y ), b.y, lpkAbs( r.z ), b.z, LPK_S_Q );
-		int32_t sa = lpkSubSat( lpkSubSat( lpkAbs( lpkGet( t, i ) ), lpkGet( a, i ) ), rb );
-		if ( sa > faceA )
-		{
-			faceA = sa;
-			axisA = i;
-		}
-		lpkV3 c = lpkCol( m, i );
-		int32_t ra = lpkSum3( lpkAbs( c.x ), a.x, lpkAbs( c.y ), a.y, lpkAbs( c.z ), a.z, LPK_S_Q );
-		int32_t sb = lpkSubSat( lpkSubSat( lpkAbs( lpkGet( tb, i ) ), lpkGet( b, i ) ), ra );
-		if ( sb > faceB )
-		{
-			faceB = sb;
-			axisB = i;
-		}
-	}
-	// edges: L = A_i x B_j, |L| = sqrt( 1 - m_ij^2 ); its separation ( |t.L| - rA - rB ) / |L|
-	int32_t edgeSep = -LPK_MAX32;
-	lpkV3 edgeAxis = lpkV3Make( 0, 0, 0 );
-	int32_t edgeI = -1;
-	int32_t edgeJ = 0;
-	for ( int32_t i = 0; i < 3; ++i )
-	{
-		for ( int32_t j = 0; j < 3; ++j )
-		{
-			lpkV3 c = lpkCol( m, j );
-			int32_t cij = lpkGet( c, i );
-			int32_t l2 = lpkSubSat( 1 << LPK_S_Q, lpkMul( cij, cij, LPK_S_Q ) );
-			if ( l2 > LPK_PARALLEL_SQ )
-			{
-				lpkV3 ei = lpkSet( lpkV3Make( 0, 0, 0 ), i, 1 << LPK_S_Q );
-				lpkV3 l = lpkCross3( ei, c, LPK_S_Q );
-				int32_t len = lpkSqrt( l2, LPK_S_Q );
-				int32_t ra = lpkSum3( lpkAbs( l.x ), a.x, lpkAbs( l.y ), a.y, lpkAbs( l.z ), a.z, LPK_S_Q );
-				lpkV3 lb = lpkMulTV( m, l ); // L in B's frame
-				int32_t rb = lpkSum3( lpkAbs( lb.x ), b.x, lpkAbs( lb.y ), b.y, lpkAbs( lb.z ), b.z, LPK_S_Q );
-				int32_t tl = lpkDot3( t, l, LPK_S_Q );
-				int32_t num = lpkSubSat( lpkSubSat( lpkAbs( tl ), ra ), rb );
-				int32_t sep = lpkDivQ31( num, len, LPK_S_Q );
-				if ( sep > edgeSep )
-				{
-					edgeSep = sep;
-					edgeI = i;
-					edgeJ = j;
-					edgeAxis = lpkUnit3( tl < 0 ? lpkV3Make( -l.x, -l.y, -l.z ) : l );
-				}
-			}
-		}
-	}
-	lpkContactOut r = lpkEmptyContact();
-	int32_t worst = lpkMax( lpkMax( faceA, faceB ), edgeSep );
-	if ( worst > margin )
-	{
-		return r;
-	}
-	bool useB = faceB > lpkAddSat( faceA, tol );
-	int32_t face = useB ? faceB : faceA;
-	// Box3D tuned the edge's relative slack (0.1 face) for faces within its speculative distance; a grown margin lets
-	// a face lie farther, so past that distance the slack stays at its value there and an edge must truly be nearer
-	int32_t within = lpkMin( face, lpkRescale( LPK_SPECULATIVE, ep - 2 ) );
-	int32_t prefer = lpkAddSat( lpkMul( LPK_EDGE_RELATIVE, within, LPK_S_Q ), lpkSubSat( face, within ) );
-	if ( edgeI >= 0 && edgeSep > lpkAddSat( prefer, tol ) )
-	{
-		// the edge pair: A's edge along i and B's along j at their supports, the middle of their closest points
-		lpkV3 pa = lpkV3Make( 0, 0, 0 );
-		lpkV3 pb = t;
-		for ( int32_t k = 0; k < 3; ++k )
-		{
-			if ( k != edgeI )
-			{
-				pa = lpkSet( pa, k, lpkSign( lpkGet( edgeAxis, k ) ) * lpkGet( a, k ) );
-			}
-			if ( k != edgeJ )
-			{
-				lpkV3 c = lpkCol( m, k );
-				int32_t side = -lpkSign( lpkDot3( c, edgeAxis, LPK_S_Q ) );
-				pb = lpkAddSat3( pb, lpkMulSV( side * lpkGet( b, k ), c, LPK_S_Q ) );
-			}
-		}
-		// closest points of pa + x e_i and pb + y c_j: x = ( d - b e ) / den, y = ( b d - e ) / den with
-		// b = e_i . c_j, d = e_i . (pb - pa), e = c_j . (pb - pa), den = 1 - b^2 (> the parallel tolerance)
-		lpkV3 cj = lpkCol( m, edgeJ );
-		lpkV3 w = lpkSubSat3( pb, pa );
-		int32_t bb = lpkGet( cj, edgeI );
-		int32_t d = lpkGet( w, edgeI );
-		int32_t e = lpkDot3( cj, w, LPK_S_Q );
-		int32_t den = lpkSubSat( 1 << LPK_S_Q, lpkMul( bb, bb, LPK_S_Q ) );
-		int32_t x = lpkDivClamp( lpkDif2( d, 1 << LPK_S_Q, bb, e, LPK_S_Q ), den, LPK_S_Q, lpkGet( a, edgeI ) );
-		int32_t y = lpkDivClamp( lpkDif2( bb, d, e, 1 << LPK_S_Q, LPK_S_Q ), den, LPK_S_Q, lpkGet( b, edgeJ ) );
-		lpkV3 qa = lpkSet( pa, edgeI, x );
-		lpkV3 qb = lpkAddSat3( pb, lpkMulSV( y, cj, LPK_S_Q ) );
-		lpkV3 mid = lpkV3Make( lpkAsr32( lpkAddSat( qa.x, qb.x ), 1 ), lpkAsr32( lpkAddSat( qa.y, qb.y ), 1 ),
-							   lpkAsr32( lpkAddSat( qa.z, qb.z ), 1 ) );
-		r = lpkAddPoint( r, mid, edgeSep, 0x80000000u | (uint32_t)edgeI << 4u | (uint32_t)edgeJ, margin );
-		r.normal = edgeAxis;
-	}
-	else if ( useB )
-	{
-		// B's face is the reference: A's centre and axes in B's frame, the points back in A's frame
-		lpkV3 ta = lpkMulTV( m, lpkV3Make( -t.x, -t.y, -t.z ) );
-		lpkContactOut f = lpkFaceClip( b, a, ta, mt, axisB, margin, 0x40000000u | (uint32_t)axisB << 12u );
-		for ( uint32_t k = 0u; k < f.pointCount; ++k )
-		{
-			lpkPointOut p = f.points[k];
-			p.anchorA = lpkAddSat3( lpkMulMV( m, p.anchorA ), t );
-			f.points[k] = p;
-		}
-		lpkV3 n = lpkMulMV( m, f.normal );
-		f.normal = lpkV3Make( -n.x, -n.y, -n.z );
-		r = f;
-	}
-	else
-	{
-		r = lpkFaceClip( a, b, t, m, axisA, margin, (uint32_t)axisA << 12u );
-	}
-	return r;
-}
-
-// A sphere (centre c in the box's frame, radius rad) against a box (half extents a): the box's closest point, or for a
-// centre inside, the nearest face. The point at the middle of the gap; the normal from the box to the sphere.
-LPK_FN lpkContactOut lpkSphereBox( lpkV3 a, lpkV3 c, int32_t rad, int32_t margin )
-{
-	lpkV3 q = lpkV3Make( lpkClamp( c.x, -a.x, a.x ), lpkClamp( c.y, -a.y, a.y ), lpkClamp( c.z, -a.z, a.z ) );
-	lpkV3 d = lpkSubSat3( c, q );
-	lpkV3 n = lpkV3Make( 0, 1 << LPK_S_Q, 0 );
-	int32_t dist = 0;
-	uint32_t id = 0u;
-	if ( d.x == 0 && d.y == 0 && d.z == 0 )
-	{
-		// inside: the face with the least depth
-		int32_t axis = 0;
-		int32_t depth = LPK_MAX32;
-		for ( int32_t i = 0; i < 3; ++i )
-		{
-			int32_t di = lpkSubSat( lpkGet( a, i ), lpkAbs( lpkGet( c, i ) ) );
-			if ( di < depth )
-			{
-				depth = di;
-				axis = i;
-			}
-		}
-		int32_t s = lpkSign( lpkGet( c, axis ) );
-		n = lpkSet( lpkV3Make( 0, 0, 0 ), axis, s * ( 1 << LPK_S_Q ) );
-		q = lpkSet( c, axis, s * lpkGet( a, axis ) );
-		dist = -depth;
-		id = 1u + (uint32_t)axis;
-	}
-	else
-	{
-		n = lpkUnit3( d );
-		dist = lpkLen3( d );
-	}
-	int32_t sep = lpkSubSat( dist, rad );
-	lpkV3 p = lpkAddSat3( q, lpkMulSV( lpkAsr32( sep, 1 ), n, LPK_S_Q ) );
-	lpkContactOut r = lpkAddPoint( lpkEmptyContact(), p, sep, id, margin );
-	r.normal = n;
-	return r;
 }
 
 LPK_FN lpkQ4 lpkConj( lpkQ4 q )
@@ -486,7 +1067,10 @@ LPK_FN int32_t lpkDotQ( lpkQ4 a, lpkQ4 b )
 LPK_FN lpkV3 lpkExtentP( lpkShape s, int32_t ep )
 {
 	int32_t r = lpkRescale( s.radius, ep - s.eR );
-	lpkV3 e = s.type == LPK_SHAPE_BOX ? lpkHalfP( s, ep ) : lpkV3Make( r, r, r );
+	lpkV3 h = lpkRescale3( lpkV3Make( lpkAddSat( s.ext.x, lpkAbs( s.mid.x ) ), lpkAddSat( s.ext.y, lpkAbs( s.mid.y ) ),
+									  lpkAddSat( s.ext.z, lpkAbs( s.mid.z ) ) ),
+						   ep - s.eR );
+	lpkV3 e = s.type == LPK_SHAPE_SPHERE ? lpkV3Make( r, r, r ) : h;
 	return s.fixed != 0 ? lpkV3Make( 0, 0, 0 ) : e;
 }
 
@@ -567,79 +1151,77 @@ LPK_KERNEL( lpkCollide, lpkCollideArgs )
 		return;
 	}
 	lpkV3 rel = lpkInvRotate( pa.q, dw );
+	lpkLocal cache = lpkNoLocal();
 	if ( pr.prev != 0u )
 	{
 		lpkContactOut last = LPK_BUF( prev )[pr.prev - 1u];
 		lpkV3 ea = lpkExtentP( sa, ep );
 		lpkV3 eb = lpkExtentP( sb, ep );
 		lpkV3 e = lpkV3Make( lpkMax( ea.x, eb.x ), lpkMax( ea.y, eb.y ), lpkMax( ea.z, eb.z ) );
-		if ( lpkRecycleTest( last, pa, pb, rel, e, ep ) )
+		if ( pr.recycle != 0u && lpkRecycleTest( last, pa, pb, rel, e, ep ) )
 		{
 			LPK_BUF( contacts )[k] = lpkRecycle( last, pa, pb, sa, sb, dw, ep );
 			return;
 		}
+		cache.satType = last.satType;
+		cache.satA = last.satA;
+		cache.satB = last.satB;
+		cache.satSep = last.satSep;
+		cache.tie = last.tie;
 	}
 
-	// the frame body F: the box against a sphere, else A (a sphere pair works in the world frame)
-	bool frameB = sa.type == LPK_SHAPE_SPHERE && sb.type == LPK_SHAPE_BOX;
+	// the frame body F: the hull against a sphere, else A (a sphere pair works in the world frame)
+	bool frameB = sa.type == LPK_SHAPE_SPHERE && sb.type != LPK_SHAPE_SPHERE;
 	lpkQ4 qf = frameB ? pb.q : pa.q;
-	lpkContactOut c = lpkEmptyContact();
-	if ( sa.type == LPK_SHAPE_BOX && sb.type == LPK_SHAPE_BOX )
+	lpkLocal m = lpkNoLocal();
+	if ( sa.type != LPK_SHAPE_SPHERE && sb.type != LPK_SHAPE_SPHERE )
 	{
-		lpkQ4 qa = lpkQ4Make( -pa.q.x, -pa.q.y, -pa.q.z, pa.q.s );
-		lpkM3 m = lpkMatrix( lpkQuatMul( qa, pb.q ) );
-		c = lpkBoxBox( lpkHalfP( sa, ep ), lpkHalfP( sb, ep ), lpkInvRotate( pa.q, dw ), m, margin, ep );
+		lpkFrame f;
+		f.r = lpkMatrix( lpkQuatMul( lpkConj( pa.q ), pb.q ) );
+		f.t = rel;
+		m = lpkHulls( LPK_ARGS_PASS sa, sb, f, ep, margin, cache );
 	}
 	else if ( sa.type == LPK_SHAPE_SPHERE && sb.type == LPK_SHAPE_SPHERE )
 	{
-		qf = lpkQ4Make( 0, 0, 0, 1 << LPK_S_Q );
+		qf = lpkQ4Make( 0, 0, 0, LPK_ONE );
 		int32_t ra = lpkRescale( sa.radius, ep - sa.eR );
 		int32_t rb = lpkRescale( sb.radius, ep - sb.eR );
-		lpkV3 n = lpkV3Make( 0, 1 << LPK_S_Q, 0 );
+		lpkV3 n = lpkV3Make( 0, LPK_ONE, 0 );
 		if ( dw.x != 0 || dw.y != 0 || dw.z != 0 )
 		{
 			n = lpkUnit3( dw );
 		}
 		int32_t sep = lpkSubSat( lpkSubSat( lpkLen3( dw ), ra ), rb );
-		lpkV3 p = lpkMulSV( lpkAddSat( ra, lpkAsr32( sep, 1 ) ), n, LPK_S_Q );
-		c = lpkAddPoint( c, p, sep, 0u, margin );
-		c.normal = n;
+		m.point[0] = lpkMulSV( lpkAddSat( ra, lpkAsr32( sep, 1 ) ), n, LPK_S_Q );
+		m.sep[0] = sep;
+		m.normal = n;
+		m.count = sep <= margin ? 1u : 0u;
 	}
 	else
 	{
-		// the sphere's centre in the box's frame; the normal from the box to the sphere, so from A to B when A is the box
-		lpkShape box = frameB ? sb : sa;
+		// the sphere's centre in the hull's frame; the normal from the hull to the sphere, so from A to B when A is the hull
+		lpkShape hull = frameB ? sb : sa;
 		lpkShape ball = frameB ? sa : sb;
-		lpkV3 dball = frameB ? lpkV3Make( -dw.x, -dw.y, -dw.z ) : dw;
-		lpkContactOut f = lpkSphereBox( lpkHalfP( box, ep ), lpkInvRotate( qf, dball ),
-										lpkRescale( ball.radius, ep - ball.eR ), margin );
-		if ( frameB )
-		{
-			f.normal = lpkV3Make( -f.normal.x, -f.normal.y, -f.normal.z );
-		}
-		c = f;
+		m = lpkHullSphere( LPK_ARGS_PASS hull, lpkInvRotate( qf, frameB ? lpkNeg3( dw ) : dw ),
+						   lpkRescale( ball.radius, ep - ball.eR ), ep, margin );
+		m.normal = frameB ? lpkNeg3( m.normal ) : m.normal;
 	}
 
 	// to the world: anchors from each centre at each body's exponent, separations in Q9.22
 	lpkContactOut r = lpkEmptyContact();
-	r.normal = lpkRotate( qf, c.normal );
-	r.pointCount = c.pointCount;
+	r.normal = lpkRotate( qf, m.normal );
+	r.pointCount = m.count;
 	for ( uint32_t i = 0u; i < 4u; ++i )
 	{
-		if ( i < c.pointCount )
+		if ( i < m.count )
 		{
-			lpkPointOut p = c.points[i];
-			lpkV3 fromF = lpkRotate( qf, p.anchorA );
+			lpkV3 fromF = lpkRotate( qf, m.point[i] );
 			lpkV3 fromOther = frameB ? lpkAddSat3( fromF, dw ) : lpkSubSat3( fromF, dw );
-			lpkV3 fromA = frameB ? fromOther : fromF;
-			lpkV3 fromB = frameB ? fromF : fromOther;
 			lpkPointOut o;
-			o.anchorA = lpkV3Make( lpkRescale( fromA.x, sa.eR - ep ), lpkRescale( fromA.y, sa.eR - ep ),
-								   lpkRescale( fromA.z, sa.eR - ep ) );
-			o.anchorB = lpkV3Make( lpkRescale( fromB.x, sb.eR - ep ), lpkRescale( fromB.y, sb.eR - ep ),
-								   lpkRescale( fromB.z, sb.eR - ep ) );
-			o.separation = lpkRescale( p.separation, 2 - ep );
-			o.id = p.id;
+			o.anchorA = lpkRescale3( frameB ? fromOther : fromF, sa.eR - ep );
+			o.anchorB = lpkRescale3( frameB ? fromF : fromOther, sb.eR - ep );
+			o.separation = lpkRescale( m.sep[i], 2 - ep );
+			o.id = m.id[i];
 			r.points[i] = o;
 			r.base[i] = o.separation;
 		}
@@ -648,5 +1230,10 @@ LPK_KERNEL( lpkCollide, lpkCollideArgs )
 	r.qB = pb.q;
 	r.relP = rel;
 	r.relQ = lpkQuatMul( lpkConj( pa.q ), pb.q );
+	r.satType = m.satType;
+	r.satA = m.satA;
+	r.satB = m.satB;
+	r.satSep = m.satSep;
+	r.tie = m.tie;
 	LPK_BUF( contacts )[k] = r;
 }

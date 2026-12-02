@@ -189,9 +189,12 @@ islands never couple through one (§6).
 3. **Broadphase** (CPU; a radix-sort kernel in 13): sort-and-sweep of awake bodies against a persistent sorted index of
    sleeping and static ones (updated on sleep, wake and move, so an all-asleep tick visits no body record); the class
    table applied; then the pair carry (last tick's SAT cache and warm starts, by pair key).
-4. **Narrowphase:** hull-hull by the toy's SAT and clip (Box3D's: cached axis, inscribed-sphere cull, 4 points with
-   feature ids, contact recycling, which boxes have from 2a); sphere-hull by the closest feature (face distances
-   alone accept false corners); sphere-sphere. A pair's rows are its points within its margin.
+4. **Narrowphase:** hull-hull is Box3D's `b3CollideHulls` ported (2c; the SIMD path Box3D compiles,
+   convex_manifold.c:2017): the cached axis, the inner-radius culls, the edge pairs that make a Minkowski face,
+   `b3BuildPolygon`, `b3ClipPolygon` and `b3ReduceManifoldPoints` (4 points, Box3D's feature ids and pecking order),
+   contact recycling; boxes are hulls numbered as `b3CreateHullFromFaces` numbers them. Sphere-hull by the closest
+   feature (face distances alone accept false corners); sphere-sphere. A pair's rows are its points within its
+   margin. Checked against Box3D below.
 5. **Ghost edges:** a static face is flagged where a static neighbour covers it on the same exact plane
    (`lpShape_ContactExact` gives the shared polygon); a contact feature is refused only inside the covered patch,
    separating axes are kept, adjacency is recomputed when a piece fractures, thaws or loses its neighbour. Tests: a
@@ -220,8 +223,9 @@ moon panel asked for:
 - *Time of impact* for a fast body (Box3D's test) against statics and, where its class pair's sweep ratio R_s is set,
   bodies at least R_s times heavier with which it has a row (R_s is its own column: R_c = 0, never deferred, does not
   mean swept against everything): an integer sweep (a ray against the hull's planes grown by the radius for spheres,
-  exact; conservative advancement on the shared GJK for hulls, from 2c), the body moved back to the time of impact, as
-  Box3D does.
+  exact; for hulls from 2c, conservative advancement on the SAT's separation: the largest gap along an axis it
+  measures, rounded toward the bodies, against a bound on the approach in every direction, the iterations capped by
+  Box3D's count, §8), the body moved back to the time of impact, as Box3D does.
 - *A ball's swept promotion* (the moon's): a ball with a grown row against an awake hull is in that hull's solve.
 
 Because sweeps only reach bodies a row already joins, an island holds everything a body can touch in the tick.
@@ -241,7 +245,35 @@ speculative distance: Box3D's rule (an edge replaces the face when nearer than 0
 within 2 cm, and on a grown margin it chose a far corner's edge, one point that turned the chip (225 rad/s) rather
 than stopping it. Now the face's four points stop it at the wall, turning it as a rigid corner impact does (up to
 1,324 rad/s on the stopping tick, against Box3D's 47 over the shot, whose sweep and soft contact stop it more gently).
-Nothing is born overlapping in pile200; over 300 ticks the deepest points are the drop's impacts:
+**The narrowphase against Box3D (2c step 1, once; the checker and its command line in the graveyard's
+`research/2026-12-02-m12-2c-corpus`).** The toy's 10,000-pair corpus (box-box 4,048, box-chunk 2,962, chunk-chunk
+2,990, in seven pose categories) on quantised hulls (vertices Q8.24, planes Q1.30 and Q8.24, built by Box3D's
+`b3CreateHullFromFaces`, the core's buffers copied from that hull) and quantised poses, through `lpkCollide` and
+vendored Box3D's `b3CollideHulls`: pass 1 fresh, pass 2 with B moved and the core's pass-1 cache given to both. A
+pair is a tie when Box3D's decision (axis kind and indices, point count, ids in order) changes under one of 18 jitters
+(B moved 1e-5 m along each axis both ways and turned 1e-5 rad about each, A turned likewise), or when one of its
+decisions lies within 1e-5 m (face A against face B, the edge against the clipped face plus the linear slop, the best
+axis against the speculative distance). Outside ties the core must make Box3D's decision and its geometry. A tie must
+match the geometry of one of Box3D's 19 answers (the base and the jitters), points as an unordered set and ids not
+compared (they change when the reference face flips; the geometry does not). The tolerances, the same both ways: the
+normal 1e-4 rad, each point 1e-4 m (in the world about A's centre), each separation 5e-5 m. A point that Box3D itself
+moves by more than 1e-4 m across its 19 answers (two nearly parallel edges crossing: 534 points, spreads to 2.4 cm) is
+held to that spread: the core's largest error on one is 4.8e-4 m, at most 0.50 of its spread (about 2 P units of input
+at a centimetre's spread). An unmatched tie passes only when the core stands on the other side of one of those three
+decisions from Box3D with the two quantities within 1e-5 m (margin-explained); any other is a STOP. Result (§11):
+mismatches outside ties 0 and unexplained ties 0 on both passes in every category; 16 margin-explained (0.16%, pass
+1, parallel faces); saturations 0. Ties are 42.4% of pass 1, nearly all in the degenerate poses the corpus builds on
+purpose and the core meets all day (stacks, parallel faces, a vertex on a face). The toy counted 8.1% on the same
+poses with its margin rule alone; here 18 jitters are added. At 1e-6 the generic, tilted and edge categories' ties
+fall from 58 to 5 (11.6 times, with the jitter): boundary sensitivity, not noise. The degenerate categories at 1e-6
+show 18 mismatches among twisted parallel faces, where Box3D's own rounding (above 1e-6 m) decides face A against B;
+1e-6 is not their gate. The range gauge (§5) applies the same idea to the drops: its 12 swept rows are not checked
+for differing references, since their trajectories part before the catch (the sweeps are step 2's).
+
+On pile200 the core's manifolds equal Box3D's on the same poses (six poses, contacts and points exact, §11), but
+its pile sleeps whole at about tick 226 where Box3D's keeps 190 bodies awake past tick 300: recorded, not gated, and a
+caution for per-tick comparisons there. Nothing is born overlapping in pile200; over 300 ticks the deepest points are
+the drop's impacts:
 
 | pile200, 8 seeds | against the pit | box on box |
 |---|---|---|
@@ -415,17 +447,34 @@ inner radius, solver.c:778: the slab and column from 0.8 m, 12 rows) are recorde
 the pit. It has two parts:
 - *Equivalence, gated (267 rows):* like with like, recycling off in both engines (`lpPhys_SetContactCaches`,
   phys_extra.h) and the core's push at Box3D's 3 m/s (its 1 m/s cap is its own departure, measured above). |w| at
-  the catch within 0.02 rad/s both ways (a fifth of the spin bars' 0.1 floor; mean difference core - Box3D -0.00012),
+  the catch within 0.02 rad/s both ways (a fifth of the spin bars' 0.1 floor; mean difference core - Box3D -0.00013),
   the largest |w| no more than Box3D's + 0.02, and the apex within 1e-3 m at restitution 0.5 only. Below 0.5 the
   "apex" of a near-zero hop ends on vy's sign at about 1e-6 m/s (the cube from 1.75 m at e 0.1: 0.2476 against
   0.2499 m with positions within 0.07 mm on every tick), so it is printed, not gated. The window ends at the catch
   plus one because after a near-zero hop the box lands again on the tick's phase (the cube from 15 cm at e 0.1 settles
   at 0.103 rad/s against 0.055 a tick after the apex, the bounce itself equal to 1e-5).
-- *One excepted row* (the cube from 9 cm at e 0.1), its largest |w| only: through tick 8 the core is Box3D's state
-  turned 90 degrees about y (its face points start a corner later); at tick 9 Box3D's manifold changes its point
-  order and the carried impulses are solved in another order (0.110 against 0.011 rad/s). With warm start and carry
-  off in both it is identical (0.1272), and that is its gate (`build/hub/row4.c`). The box clip is the core's own;
-  2c's hull path ports Box3D's (b3BuildPolygon, b3ClipPolygon) and the gauge reruns there with no exception.
+- *No exception (2c step 1).* 2a's excepted row (the cube from 9 cm at e 0.1, 0.110 against Box3D's 0.011 rad/s,
+  carried impulses meeting Box3D's other point order) is gone on hull boxes: 0.0106 against 0.0106. The gate is met
+  by a mechanical rule with no hand list, and exactly one row passes only under it.
+- *Tie rows (2c step 1).* The core keeps Box3D's `>` (face A only when its separation is greater), as the SIMD path
+  Box3D compiles does (convex_manifold.c:2279); Box3D's scalar path (:2788) prefers face A within half the linear
+  slop, so Box3D itself has no single tie convention. A slab lying flat ties face A with face B exactly in integers,
+  where Box3D's floats break the tie by rounding (face A at a positive gap, B in overlap). A row is a tie row when, on
+  some tick of its window, the core's reference (face A, face B or the edge) differs from Box3D's base run and the
+  core's comparison was an exact tie, or kept from one by the cache (`lpkContactOut.tie`, unhashed; a rebuild that is
+  not a tie clears it, `TestIworldTieFlag`). Box3D's number there is one sample of its rounding: the bars are taken
+  over its base run and the corpus's 18 jitters on the dropped body's start (§4), the largest |w| at most the 19's
+  largest + 0.02, the catch and the apex within their range widened by 0.02 and 1e-3. A reference that differs
+  without a tie fails. 63 rows are marked, all the slab's (the cube and the column none); 0 ticks differ untied; the
+  12 swept rows are not checked (§4). One row is rescued (over Box3D's base + 0.02, within the tie bar): the slab from
+  6 cm at e 0.1, 0.0847 rad/s against Box3D's base 0.0458 (bar 0.0658) and its jitters' 0.0458 sixteen times and
+  0.0692 twice (bar 0.0892). On tick 7, its first contact (7.9 mm apart), Box3D's w is (-0.0037, 0, -0.0152) rad/s on
+  face A, the core's (0.0156, 0, 0.0038) on face B: the same four points in another order, solved in another order.
+  With `>=` (face A on the tie) the core's tick 7 is (-0.0038, 0, -0.0156) and the row 0.0641, under the base bar by
+  0.0017: not adopted, a convention picked to pass. Six tie rows lie above the 19's largest, by 0.0001-0.0155 (the
+  slab at 3, 6, 10 cm and e 0; 6 cm at e 0.1; 6 and 10 cm at e 0.5); of the other five, three are over Box3D's base
+  (3, 6 and 10 cm at e 0: by 0.0028, 0.0034, 0.0052, each within base + 0.02). Tripwires in the
+  test: a second rescued row, a tie row on another shape, or a tick differing untied fails it (each goes to the lead).
 - *As shipped, unjudged (the owner's A, B or C is open):* recycling on, the rows where either engine's |w| moves by
   more than 1e-3 when its own recycling is turned off are phase rows, the drops from 4 to 9 cm in every cell (the
   slab at 5 cm, e 0.1: 0.197 rad/s on the core against Box3D's 0.012); the slab's 3, 10 and 12 cm rows are not phase
@@ -681,6 +730,13 @@ none of it shown yet:
   - the split masses in prepare, 1.5%;
   - the row kernels' copy loads, 2.5%;
   - the gathers, 0.6%;
+- 2c's costs (§11, pile200 at one worker), each a step-8 item:
+  - the row kernels' cost a contact point (prepare, solve, push): the port's manifolds keep Box3D's four points where
+    b0ce9d6's box clip kept fewer (164,747 -> 295,645 points over 300 ticks, +79%, rows 80,110 -> 77,736; samples
+    push 1,265 -> 1,951, prepare 2,817 -> 3,406, solve 1,769 -> 2,074, the narrowphase 1,505 -> 1,244). Step 8 may
+    cut what a point costs, never how many there are: the manifolds stay Box3D's, which the corpus gate compares. So
+    b0ce9d6's 5.9 times Box3D understated the core and 6.85 is the like-for-like figure;
+  - the full culls on boxes: at most 3.7% (`lpkSat` itself 1.7%, `lpkFaceAxis` 0.9%);
 - deferral at 0.84 us a row, priced at one worker: the overpass's 2.38 ms at tick 64. Candidate remedies: a parallel
   gather across workers; a vectorised gather;
 - Box3D's narrowphase savings kept, and reads at the seam from a float snapshot written once per moved body.
@@ -893,6 +949,40 @@ Scaled the same way, tick 64 would cost 0.56 + 2.38 / 1.79, about 1.9 ms, at 8 w
 **Against §10's guess.** §10 guessed 0.1-0.3 ms for colouring. Measured, it is 0.17-0.60 ms at the worst tick, and the
 overpass is the high end. The remainder peaks at 111 rows.
 
+**2c step 1 timed** (the hull port; wall time of the step loop, `tools/timed.py`, best of 3, the deck and the slab
+600 ticks, pile200 seed 1 300 ticks; b0ce9d6 against the port, in one script under the same lock):
+
+| scene | core 1 worker, b0ce9d6 -> port | Box3D 1 worker | ratio | core 8 workers, b0ce9d6 -> port | Box3D 8 |
+|---|---|---|---|---|---|
+| deck | 11.643 -> 11.733 s (+0.8%) | 2.077 s | 5.65 | 5.113 -> 4.944 s | 2.053 s |
+| slab | 8.899 -> 8.917 s (+0.2%) | 1.577 s | 5.65 | 3.788 -> 3.793 s | 1.564 s |
+| pile200 | 0.317 -> 0.370 s (+16.7%) | 0.054 s | 6.85 | 0.247 -> 0.286 s | 0.055 s |
+
+The repeat at 1 worker: deck 11.797 -> 11.753, slab 8.962 -> 8.944, pile200 0.322 -> 0.373. Pile200's rise is boxes
+taking the full hull path, as the port means them to. The narrowphase itself got cheaper: pinned perf samples of
+pile200 alone (core 5, 10 runs), b0ce9d6's box clip (`lpkBoxBox`, `lpkFaceClip`, `lpkCollide`) 1,505, the port's
+1,244. The rise is in the row kernels (push 1,265 -> 1,951, prepare 2,817 -> 3,406, solve 1,769 -> 2,074): over the
+300 ticks the rows are about the same (80,110 -> 77,736), the points 164,747 -> 295,645, Box3D's reduce keeping four
+where the box clip kept fewer. Shares of the port's pile200 step: `lpkCollide` with what it calls 14.7%, `lpkSat` 3.7%
+(the edge query inside it, under §13's 10%), the face contact and clip 3.4%, the recycle test 3.0%. The hull limits'
+per-call buffers (128 faces, 256 half-edges, 64 clip points) are not worth an item: sized for boxes in a probe, the
+hashes are the same and pile200 is about 0.5% faster (0.364 / 0.368 s against 0.366 / 0.369).
+
+The work behind the ratio (pile200 seed 1, 300 ticks; probes in the graveyard's `research/2026-12-02-m12-2c-corpus`):
+
+| pile200, 300 ticks | touching contacts | points | points a contact | awake bodies at ticks 25, ..., 225 / 250-300 |
+|---|---|---|---|---|
+| Box3D | 99,748 | 380,606 | 3.82 | 197 ... 190 / 190 |
+| core | 77,736 | 295,645 | 3.80 | 197 ... 193 / 0 |
+
+The manifolds are Box3D's: either engine's pile at ticks 100, 200 and 299, put into a fresh world of each and stepped
+once, gives the same contacts and points in both, all six poses exactly (Box3D's tick 299: 456 and 1,759). The totals
+differ because the piles develop differently (to tick 225 the core counts 271,005 points to Box3D's 247,955) and
+because the core's whole pile sleeps at about tick 226 while Box3D has 190 bodies awake at tick 300. So the wall-clock
+6.85 flatters the core: per touching point it is about 8.8 times Box3D at one worker (6.85 / 0.777). Both figures go
+to the owner at step 8; the 7.5 tripwire is on wall-clock time. The early whole-pile sleep is a difference from Box3D,
+recorded, not gated, and a caution for any per-tick comparison on pile200 past tick 225.
+
 ### 12. Scope moves and cuts (R11, the accepted cuts)
 
 Moved out of 12, each with its reason:
@@ -998,7 +1088,8 @@ Gates, and what sends the design back:
   speculative points, and the other way round. Phase only, no bias found (§5's gauge, recycling off: equal); the
   phase rows are the drops from 4 to 9 cm (the slab at 5 cm: 0.197 rad/s against Box3D's 0.012). Matching would take
   Box3D's broadphase margins, not funded. 2c's gate: the gauge reruns on hull boxes, every row gated, no exception, the
-  swept rows included once the hull sweep is in.
+  swept rows included once the hull sweep is in. Step 1 met it but the swept rows by §5's mechanical tie rule, no hand
+  list: exactly one row (the slab from 6 cm at e 0.1) passes only under it.
 - *A fast box arrives spinning:* a turned 5 cm chip's grown row, a tick ahead of the wall, turns it: its largest
   angular speed up to the wall is 32 and 93 rad/s at 10 and 30 m/s on the core against Box3D's 16 and 12 (at 68 m/s
   the face's points now stop it at the wall, 1,324 rad/s on that tick against Box3D's 47 over the shot). 2c's hull
