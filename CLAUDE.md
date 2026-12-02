@@ -98,7 +98,7 @@ Development happens on Linux (the Spark, `spark-d683`); Windows machines are tes
 binaries over ssh. On Windows the same Python tools work (`python tools/build.py` builds `msvc-release`, `.exe` paths).
 
 ```bash
-python3 tools/check.py                          # the inner loop, ~12 s: gcc's tests, fourteen rungs fracture-checked, 28 hashes
+python3 tools/check.py                          # the inner loop, ~25 s: gcc's tests, fourteen rungs fracture-checked, 28 hashes
 python3 tools/check.py --full                   # the gate before a commit, ~45 s (--commit REV in a worktree, --potato, --stats)
 python3 tools/build.py --test                   # build gcc-release, run all tests (presets: gcc-debug, clang-release, gcc-portable, gcc-assert)
 python3 tools/build.py --preset gcc-asan --test # ASan + UBSan (UB fails the test), lpf asserts on; clang-asan too

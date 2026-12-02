@@ -22,4 +22,6 @@ add_test(NAME rigs COMMAND lpf_test rigs)
 add_test(NAME geom COMMAND lpf_test geom)
 add_test(NAME cuts COMMAND lpf_test cuts)
 add_test(NAME icore COMMAND lpf_test icore)
+add_test(NAME ihub COMMAND lpf_test ihub) # the hub tests, about 20 s: tools/check.py runs them in --full only
+set_tests_properties(ihub PROPERTIES LABELS full)
 add_test(NAME catalogue COMMAND lpf_test --check-catalogue ${PROJECT_SOURCE_DIR}/docs/catalogue.md)

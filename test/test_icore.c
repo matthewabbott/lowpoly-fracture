@@ -124,13 +124,11 @@ static int TestIcoreContactPush( void )
 }
 
 int IworldTest( void );
-int HubTest( void );
 
 int IcoreTest( void )
 {
 	RUN_TEST( TestIcoreBattery, MECHANISM );
 	RUN_TEST( TestIcoreContactRows, MECHANISM );
 	RUN_TEST( TestIcoreContactPush, MECHANISM );
-	int failed = IworldTest();
-	return failed != 0 ? failed : HubTest();
+	return IworldTest();
 }
