@@ -28,6 +28,7 @@ lpIWorld* lpIcTwin_World( lpIcTwin* t ); // NULL on Box3D
 lpIwBodyDef lpIcBox( double hx, double hy, double hz, double x, double y, double z, double density );
 lpIwBodyDef lpIcBall( double r, double x, double y, double z, double density );
 lpIcTwin* lpIcTwin_Ground( bool box3d, double half, double gravity );
+lpIcTwin* lpIcTwin_GroundOn( bool box3d, double half, double gravity, lpTaskPool* pool ); // the core on a pool
 
 // The toy's scenes (lab/gpu/toy/scene.c), for the tests and the bench: stack10, a 10 m ground and ten 0.5 m cubes
 // (bodies 0-10); pile200, a pit (a ground 12 m wide and four walls 2.5 m high, bodies 0-4) and 200 boxes of 0.2 to

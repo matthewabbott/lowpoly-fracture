@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
-// The hub tests on the serial solve (docs/research/m12-integer-core.md §5): the overpass's hubs reproduced in boxes
-// and balls, one scene function for both backends. The bars were written here from Box3D's runs before the integer
-// core ran them, and no tolerance is set from the core's own result.
+// The hub tests (docs/research/m12-integer-core.md §5; serial in 2a, coloured with deferral from 2b): the overpass's
+// hubs reproduced in boxes and balls, one scene function for both backends. The bars were written here from Box3D's
+// runs before the integer core ran them, and no tolerance is set from the core's own result.
 #include "test_macros.h"
 
 #include "ictwin.h"
+#include "tasks.h"
 
 #include <stdlib.h>
 #include <time.h>
@@ -47,6 +48,7 @@ typedef struct HubResult
 	double speed;			   // the wreck's largest vertical speed after tick 300, m/s
 	double seconds;
 	uint32_t saturations;
+	uint64_t hash; // the core's at tick 120
 } HubResult;
 
 // The deck's sag and tilt over the run, and its net vertical contact impulse from tick 60 on: gravity is its only
@@ -63,6 +65,7 @@ static HubResult HubRun( lpIcTwin* t, int top, int ticks, int watch )
 		r->saturations += lpIcTwin_World( t ) ? lpIw_GetStats( lpIcTwin_World( t ) ).saturations : 0u;
 		v60 = k + 1 == 60 ? lpIcTwin_Read( t, top ).v[1] : v60;
 		r->speed = k >= 300 && watch >= 0 ? fmax( r->speed, fabs( lpIcTwin_Read( t, watch ).v[1] ) ) : r->speed;
+		r->hash = k + 1 == 120 && lpIcTwin_World( t ) ? lpIw_Hash( lpIcTwin_World( t ) ) : r->hash;
 	}
 	r->seconds = ( (double)clock() - start ) / CLOCKS_PER_SEC;
 	lpIcBodyRead r1 = lpIcTwin_Read( t, top );
@@ -78,9 +81,9 @@ static HubResult HubRun( lpIcTwin* t, int top, int ticks, int watch )
 
 // The deck: a 1,008 t box with the overpass deck's footprint (8.4 by 52 m) on 2,800 boxes and balls 0.3 m high with
 // the rubble's masses, a 1.7 t box resting on it 10 m off centre, 600 ticks
-static HubResult HubDeck( bool box3d )
+static HubResult HubDeck( bool box3d, lpTaskPool* pool, int ticks )
 {
-	lpIcTwin* t = lpIcTwin_Ground( box3d, 40, HUB_G );
+	lpIcTwin* t = lpIcTwin_GroundOn( box3d, 40, HUB_G, pool );
 	uint32_t s = 12345u;
 	for ( int i = 0; i < 20; ++i )
 	{
@@ -97,13 +100,13 @@ static HubResult HubDeck( bool box3d )
 	lpIwBodyDef load = HubBox( 0.9, 0.7, 2.2, 0, 1.9, 10.0, 1700.0 );
 	int top = lpIcTwin_Add( t, &deck );
 	lpIcTwin_Add( t, &load );
-	return HubRun( t, top, 600, -1 );
+	return HubRun( t, top, ticks, -1 );
 }
 
 // The slab: a 1,000 t box (16 by 20 m) on 2,000 stones, boxes 0.3 m high of 0.2 to 0.38 m sides, 600 ticks
-static HubResult HubSlab( bool box3d )
+static HubResult HubSlab( bool box3d, lpTaskPool* pool, int ticks )
 {
-	lpIcTwin* t = lpIcTwin_Ground( box3d, 40, HUB_G );
+	lpIcTwin* t = lpIcTwin_GroundOn( box3d, 40, HUB_G, pool );
 	uint32_t s = 777u;
 	for ( int i = 0; i < 40; ++i )
 	{
@@ -116,14 +119,14 @@ static HubResult HubSlab( bool box3d )
 		}
 	}
 	lpIwBodyDef slab = HubBox( 8.0, 0.65, 10.0, 0, 0.95, 0, 1000e3 );
-	return HubRun( t, lpIcTwin_Add( t, &slab ), 600, -1 );
+	return HubRun( t, lpIcTwin_Add( t, &slab ), ticks, -1 );
 }
 
 // The wreck: a 1.2 t box (a car, 4.2 by 1.4 by 1.8 m) across the road under the middle of the deck box, which lies on
 // it and on 24 blocks of the piers' rubble as high as the car, 900 ticks
-static HubResult HubWreck( bool box3d )
+static HubResult HubWreck( bool box3d, lpTaskPool* pool, int ticks )
 {
-	lpIcTwin* t = lpIcTwin_Ground( box3d, 40, HUB_G );
+	lpIcTwin* t = lpIcTwin_GroundOn( box3d, 40, HUB_G, pool );
 	for ( int k = 0; k < 24; ++k )
 	{
 		lpIwBodyDef b = HubBox( 0.5, 0.7, 0.5, k & 1 ? 3.0 : -3.0, 0.7, 4.0 * ( ( k >> 1 ) - 6 + ( k >> 1 >= 6 ) ), 1680 );
@@ -132,7 +135,7 @@ static HubResult HubWreck( bool box3d )
 	lpIwBodyDef car = HubBox( 2.1, 0.7, 0.9, 0, 0.7, 0, 1200.0 );
 	int wreck = lpIcTwin_Add( t, &car );
 	lpIwBodyDef deck = HubBox( 4.2, 0.45, 26.0, 0, 1.85, 0, 1008e3 );
-	return HubRun( t, lpIcTwin_Add( t, &deck ), 900, wreck );
+	return HubRun( t, lpIcTwin_Add( t, &deck ), ticks, wreck );
 }
 
 // Box3D's runs, recorded before the core ran these scenes (the deck re-recorded with its draws in order, one a
@@ -173,7 +176,7 @@ static bool HubSame( double a, double b )
 
 static int TestHubBox3D( void )
 {
-	HubResult deck = HubDeck( true ), slab = HubSlab( true ), wreck = HubWreck( true );
+	HubResult deck = HubDeck( true, NULL, 600 ), slab = HubSlab( true, NULL, 600 ), wreck = HubWreck( true, NULL, 900 );
 	HubPrint( "deck", "Box3D", deck );
 	HubPrint( "slab", "Box3D", slab );
 	HubPrint( "wreck", "Box3D", wreck );
@@ -185,10 +188,17 @@ static int TestHubBox3D( void )
 	return 0;
 }
 
-// The integer core on the serial solve: no saturation, and §5's bars
+// The integer core, coloured with deferral (2b): no saturation, §5's bars, the tick-120 hash the same at 8 workers
 static int TestHubCore( void )
 {
-	HubResult deck = HubDeck( false ), slab = HubSlab( false ), wreck = HubWreck( false );
+	HubResult deck = HubDeck( false, NULL, 600 ), slab = HubSlab( false, NULL, 600 );
+	HubResult wreck = HubWreck( false, NULL, 900 );
+	lpTaskPool* pool = lpTaskPool_Create( 8 );
+	HubResult d8 = HubDeck( false, pool, 120 ), s8 = HubSlab( false, pool, 120 ), w8 = HubWreck( false, pool, 120 );
+	lpTaskPool_Destroy( pool );
+	bool same = d8.hash == deck.hash && s8.hash == slab.hash && w8.hash == wreck.hash;
+	printf( "  hubs at 8 workers, tick 120: %s\n", same ? "the hashes the same" : "a hash differs" );
+	ENSURE( same );
 	HubPrint( "deck", "core", deck );
 	HubPrint( "slab", "core", slab );
 	HubPrint( "wreck", "core", wreck );

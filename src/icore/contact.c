@@ -90,38 +90,200 @@ LPK_FN int32_t lpkSeparationAt( lpkManifold m, lpkContactPoint cp, int32_t norma
 	return lpkAddSat( lpkAddSat( normalSeparation, lpkSubSat( sb, sa ) ), cp.baseSeparation );
 }
 
-// The bodies of a row: a body solved as static reads as the identity state and is never written
-LPK_FN lpkBodyState lpkLoadA( LPK_ARGS_PARAM( lpkSolveArgs ) lpkManifold m )
+// The bodies of a row: a body solved as static reads as the identity state and is never written; a copied one reads
+// its colour's copy and is never written either (its share is gathered)
+LPK_FN lpkBodyState lpkLoadSide( LPK_ARGS_PARAM( lpkSolveArgs ) uint32_t body, bool solve, bool copy )
 {
 	lpkBodyState s = lpkStaticState();
-	if ( ( m.flags & LPK_SOLVE_A ) != 0u )
+	if ( solve )
 	{
-		s = LPK_BUF( bodies )[m.bodyA];
+		s = copy ? LPK_BUF( copies )[body] : LPK_BUF( bodies )[body];
 	}
 	return s;
+}
+
+LPK_FN lpkBodyState lpkLoadA( LPK_ARGS_PARAM( lpkSolveArgs ) lpkManifold m )
+{
+	return lpkLoadSide( LPK_ARGS_PASS m.bodyA, ( m.flags & LPK_SOLVE_A ) != 0u, ( m.flags & LPK_COPY_A ) != 0u );
 }
 
 LPK_FN lpkBodyState lpkLoadB( LPK_ARGS_PARAM( lpkSolveArgs ) lpkManifold m )
 {
-	lpkBodyState s = lpkStaticState();
-	if ( ( m.flags & LPK_SOLVE_B ) != 0u )
-	{
-		s = LPK_BUF( bodies )[m.bodyB];
-	}
-	return s;
+	return lpkLoadSide( LPK_ARGS_PASS m.bodyB, ( m.flags & LPK_SOLVE_B ) != 0u, ( m.flags & LPK_COPY_B ) != 0u );
 }
 
-LPK_FN void lpkStore( LPK_ARGS_PARAM( lpkSolveArgs ) lpkManifold m, lpkBodyState a, lpkBodyState b )
+// A row's accumulated impulses (a kernel's start, so its change can be gathered)
+LPK_STRUCT( lpkImpulses )
 {
-	if ( ( m.flags & LPK_SOLVE_A ) != 0u )
+	LPK_ARRAY( int32_t, normal, LPK_MANIFOLD_POINTS );
+	int32_t friction1;
+	int32_t friction2;
+	int32_t twist;
+};
+
+LPK_FN lpkImpulses lpkImpulsesIn( lpkManifold m )
+{
+	lpkImpulses r;
+	for ( uint32_t j = 0u; j < LPK_MANIFOLD_POINTS; ++j )
+	{
+		r.normal[j] = m.points[j].normalImpulse;
+	}
+	r.friction1 = m.frictionImpulse1;
+	r.friction2 = m.frictionImpulse2;
+	r.twist = m.twistImpulse;
+	return r;
+}
+
+LPK_FN lpkImpulses lpkImpulsesNone( void )
+{
+	lpkImpulses r;
+	for ( uint32_t j = 0u; j < LPK_MANIFOLD_POINTS; ++j )
+	{
+		r.normal[j] = 0;
+	}
+	r.friction1 = 0;
+	r.friction2 = 0;
+	r.twist = 0;
+	return r;
+}
+
+// The linear impulse of a row's impulses less base's (normal, friction, twist) and its angular impulses on A and B
+// (at e_P - e_r)
+LPK_STRUCT( lpkRowImpulse )
+{
+	lpkV3 linear;
+	lpkV3 angularA;
+	lpkV3 angularB;
+};
+
+LPK_FN lpkRowImpulse lpkImpulsesOf( lpkManifold m, lpkImpulses base )
+{
+	int32_t total = 0;
+	lpkV3 momentA = lpkV3Make( 0, 0, 0 );
+	lpkV3 momentB = lpkV3Make( 0, 0, 0 );
+	for ( uint32_t j = 0u; j < LPK_MANIFOLD_POINTS; ++j )
+	{
+		if ( j < m.pointCount )
+		{
+			int32_t p = lpkSubSat( m.points[j].normalImpulse, base.normal[j] );
+			total = lpkAddSat( total, p );
+			momentA = lpkAddSat3( momentA, lpkMulSV( p, m.points[j].anchorA, LPK_S_R ) ); // e_P - e_r
+			momentB = lpkAddSat3( momentB, lpkMulSV( p, m.points[j].anchorB, LPK_S_R ) );
+		}
+	}
+	lpkV3 n = m.normal;
+	int32_t f1 = lpkSubSat( m.frictionImpulse1, base.friction1 );
+	int32_t f2 = lpkSubSat( m.frictionImpulse2, base.friction2 );
+	lpkV3 friction = lpkMulAddSV( lpkMulSV( f1, m.tangent1, LPK_S_Q ), f2, m.tangent2, LPK_S_Q );
+	lpkV3 twist = lpkMulSV( lpkSubSat( m.twistImpulse, base.twist ), n, LPK_S_Q );
+	lpkRowImpulse r;
+	r.linear = lpkMulAddSV( friction, total, n, LPK_S_Q );
+	r.angularA = lpkAddSat3(
+		lpkAddSat3( lpkCross3( momentA, n, LPK_S_Q ), lpkCross3( m.centerA, friction, LPK_S_R ) ),
+		lpkAngularAt( twist, m.shRA ) );
+	r.angularB = lpkAddSat3(
+		lpkAddSat3( lpkCross3( momentB, n, LPK_S_Q ), lpkCross3( m.centerB, friction, LPK_S_R ) ),
+		lpkAngularAt( twist, m.shRB ) );
+	return r;
+}
+
+// floor( ( a b + c d + e f ) 2^-sh ), the shift clamped to [0, 62] and counted when it is not (the gather's bound: each
+// product below 2^61, so the sum below 2^63)
+LPK_FN int64_t lpkFloorSum( int32_t a, int32_t b, int32_t c, int32_t d, int32_t e, int32_t f, int32_t sh )
+{
+	int32_t s = sh;
+	if ( sh < 0 || sh > 62 )
+	{
+		LPK_SATURATED();
+		s = sh < 0 ? 0 : 62;
+	}
+	return lpkAsr64( lpkMulWide( a, b ) + lpkMulWide( c, d ) + lpkMulWide( e, f ), s );
+}
+
+// A copied body's share of an impulse: its velocity change with the true inverse mass and inertia, at LPK_GATHER_BITS
+// more fraction bits, floored (§5: each term floored, the sum rounded once)
+LPK_FN lpkGather lpkShare( lpkGather g, lpkBodyMass bm, int32_t eP, lpkV3 p, lpkV3 l, bool b )
+{
+	int32_t shM = bm.eM + eP - LPK_S_V - LPK_GATHER_BITS;
+	int32_t shI = bm.eI + eP - bm.eR - LPK_S_W - LPK_GATHER_BITS;
+	lpkSym3 i = bm.invIw;
+	lpkWide3 v;
+	v.x = lpkFloorSum( bm.invMass, p.x, 0, 0, 0, 0, shM );
+	v.y = lpkFloorSum( bm.invMass, p.y, 0, 0, 0, 0, shM );
+	v.z = lpkFloorSum( bm.invMass, p.z, 0, 0, 0, 0, shM );
+	lpkWide3 w;
+	w.x = lpkFloorSum( i.xx, l.x, i.xy, l.y, i.xz, l.z, shI );
+	w.y = lpkFloorSum( i.xy, l.x, i.yy, l.y, i.yz, l.z, shI );
+	w.z = lpkFloorSum( i.xz, l.x, i.yz, l.y, i.zz, l.z, shI );
+	lpkGather r = g;
+	if ( b )
+	{
+		r.vB = v;
+		r.wB = w;
+	}
+	else
+	{
+		r.vA = v;
+		r.wA = w;
+	}
+	return r;
+}
+
+LPK_FN lpkWide3 lpkWideZero( void )
+{
+	lpkWide3 z;
+	z.x = 0;
+	z.y = 0;
+	z.z = 0;
+	return z;
+}
+
+// A row's end: the manifold and its live bodies stored, its copied bodies' shares of its impulses (now less before)
+// gathered
+LPK_FN void lpkFinish( LPK_ARGS_PARAM( lpkSolveArgs ) uint32_t k, lpkImpulses before, lpkManifold m, lpkBodyState a,
+					   lpkBodyState b )
+{
+	bool copyA = ( m.flags & LPK_COPY_A ) != 0u;
+	bool copyB = ( m.flags & LPK_COPY_B ) != 0u;
+	LPK_BUF( manifolds )[k] = m;
+	if ( ( m.flags & LPK_SOLVE_A ) != 0u && !copyA )
 	{
 		LPK_BUF( bodies )[m.bodyA] = a;
 	}
-	if ( ( m.flags & LPK_SOLVE_B ) != 0u )
+	if ( ( m.flags & LPK_SOLVE_B ) != 0u && !copyB )
 	{
 		LPK_BUF( bodies )[m.bodyB] = b;
 	}
+	if ( copyA || copyB )
+	{
+		lpkRowImpulse r = lpkImpulsesOf( m, before );
+		lpkGather g;
+		g.vA = lpkWideZero();
+		g.wA = g.vA;
+		g.vB = g.vA;
+		g.wB = g.vA;
+		lpkV3 neg = lpkV3Make( -r.linear.x, -r.linear.y, -r.linear.z );
+		lpkV3 negA = lpkV3Make( -r.angularA.x, -r.angularA.y, -r.angularA.z );
+		g = copyA ? lpkShare( g, LPK_BUF( masses )[m.bodyA], m.eP, neg, negA, false ) : g;
+		g = copyB ? lpkShare( g, LPK_BUF( masses )[m.bodyB], m.eP, r.linear, r.angularB, true ) : g;
+		LPK_BUF( gathers )[k] = g;
+	}
 }
+
+// A row with copied bodies that applied nothing: its shares are zero
+LPK_FN lpkGather lpkNoGather( lpkGather g, lpkManifold m )
+{
+	lpkGather r = g;
+	if ( ( m.flags & ( LPK_COPY_A | LPK_COPY_B ) ) != 0u )
+	{
+		r.vA = lpkWideZero();
+		r.wA = r.vA;
+		r.vB = r.vA;
+		r.wB = r.vA;
+	}
+	return r;
+}
+
 
 // b3PerpW: a unit vector perpendicular to n
 LPK_FN lpkV3 lpkPerp( lpkV3 n )
@@ -138,9 +300,32 @@ LPK_FN int32_t lpkLeverMass( lpkSym3 invI, lpkV3 r, int32_t eR, int32_t eI, int3
 	return lpkDot3( r, u, lpkShiftOf( 2 * LPK_S_R - 29 - 2 * eR + eI - ek ) );
 }
 
+// A body's inverse mass and inertia times n (mass splitting, §5): the mantissas times n 2^-c, c the bits of n - 1, the
+// exponents c less; unchanged for n <= 1
+LPK_FN lpkBodyMass lpkSplitMass( lpkBodyMass bm, uint32_t n )
+{
+	lpkBodyMass r = bm;
+	if ( n > 1u )
+	{
+		int32_t c = 32 - lpkClz( n - 1u );
+		int32_t f = (int32_t)n << ( 30 - c );
+		r.invMass = lpkMul( bm.invMass, f, 30 );
+		r.invIw.xx = lpkMul( bm.invIw.xx, f, 30 );
+		r.invIw.xy = lpkMul( bm.invIw.xy, f, 30 );
+		r.invIw.xz = lpkMul( bm.invIw.xz, f, 30 );
+		r.invIw.yy = lpkMul( bm.invIw.yy, f, 30 );
+		r.invIw.yz = lpkMul( bm.invIw.yz, f, 30 );
+		r.invIw.zz = lpkMul( bm.invIw.zz, f, 30 );
+		r.eM = bm.eM - c;
+		r.eI = bm.eI - c;
+	}
+	return r;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // lpkPrepareContacts (b3PrepareContacts_Convex): the row from this tick's manifold (anchors, separations, normal and
-// the impulses carried by feature id at last tick's e_P, set by the caller), its exponents and shifts
+// the impulses carried by feature id at last tick's e_P, set by the caller), its exponents and shifts; a split body's
+// effective mass and in-row updates take its inverse mass and inertia times its count, e_P its true mass
 // ---------------------------------------------------------------------------------------------------------------------
 
 LPK_KERNEL( lpkPrepareContacts, lpkSolveArgs )
@@ -158,9 +343,12 @@ LPK_KERNEL( lpkPrepareContacts, lpkSolveArgs )
 	{
 		return;
 	}
-	m.flags = ( m.flags & ( LPK_SOLVE_A | LPK_SOLVE_B ) ) | ( dynA && dynB ? 0u : LPK_SOFT_STATIC );
-	lpkBodyMass ma = LPK_BUF( masses )[m.bodyA];
-	lpkBodyMass mb = LPK_BUF( masses )[m.bodyB];
+	m.flags = ( m.flags & ( LPK_SOLVE_A | LPK_SOLVE_B | LPK_COPY_A | LPK_COPY_B ) ) |
+			  ( dynA && dynB ? 0u : LPK_SOFT_STATIC );
+	lpkBodyMass trueA = LPK_BUF( masses )[m.bodyA];
+	lpkBodyMass trueB = LPK_BUF( masses )[m.bodyB];
+	lpkBodyMass ma = lpkSplitMass( trueA, m.split & 65535u );
+	lpkBodyMass mb = lpkSplitMass( trueB, m.split >> 16u );
 	m.shRA = LPK_S_R - ma.eR;
 	m.shRB = LPK_S_R - mb.eR;
 
@@ -181,9 +369,8 @@ LPK_KERNEL( lpkPrepareContacts, lpkSolveArgs )
 
 	// the impulses' e_P from the lighter solved body (the smaller eM), the effective-mass sums in eK, 8 bits under the
 	// larger inverse mass (headroom for the angular terms)
-	int32_t eMmin = dynA ? ( dynB ? lpkMin( ma.eM, mb.eM ) : ma.eM ) : mb.eM;
-	int32_t eP = 51 - eMmin;
-	int32_t eK = eMmin - 8;
+	int32_t eP = 51 - ( dynA ? ( dynB ? lpkMin( trueA.eM, trueB.eM ) : trueA.eM ) : trueB.eM );
+	int32_t eK = ( dynA ? ( dynB ? lpkMin( ma.eM, mb.eM ) : ma.eM ) : mb.eM ) - 8;
 	int32_t ePold = m.eP;
 	m.eP = eP;
 	m.shMA = dynA ? lpkShiftOf( ma.eM + eP - LPK_S_V ) : 0;
@@ -203,8 +390,8 @@ LPK_KERNEL( lpkPrepareContacts, lpkSolveArgs )
 	m.frictionImpulse2 = lpkRescale( lpkDot3( m.frictionImpulse, m.tangent2, LPK_S_Q ), shP );
 	m.twistImpulse = lpkRescale( m.twistImpulse, shP );
 
-	lpkBodyState a = lpkLoadA( LPK_ARGS_PASS m );
-	lpkBodyState b = lpkLoadB( LPK_ARGS_PASS m );
+	lpkBodyState a = lpkLoadSide( LPK_ARGS_PASS m.bodyA, dynA, false );
+	lpkBodyState b = lpkLoadSide( LPK_ARGS_PASS m.bodyB, dynB, false );
 
 	// the points; the friction centre's weights clamp( 2 - s / speculativeDistance, minWeight, 1 ), Q9.22
 	LPK_ARRAY( int32_t, weight, LPK_MANIFOLD_POINTS );
@@ -345,41 +532,18 @@ LPK_KERNEL( lpkWarmStart, lpkSolveArgs )
 	lpkManifold m = LPK_BUF( manifolds )[k];
 	lpkBodyState a = lpkLoadA( LPK_ARGS_PASS m );
 	lpkBodyState b = lpkLoadB( LPK_ARGS_PASS m );
-	int32_t total = 0;
-	lpkV3 momentA = lpkV3Make( 0, 0, 0 );
-	lpkV3 momentB = lpkV3Make( 0, 0, 0 );
-	for ( uint32_t j = 0u; j < LPK_MANIFOLD_POINTS; ++j )
-	{
-		if ( j < m.pointCount )
-		{
-			lpkContactPoint cp = m.points[j];
-			total = lpkAddSat( total, cp.normalImpulse );
-			momentA = lpkAddSat3( momentA, lpkMulSV( cp.normalImpulse, cp.anchorA, LPK_S_R ) ); // e_P - e_r
-			momentB = lpkAddSat3( momentB, lpkMulSV( cp.normalImpulse, cp.anchorB, LPK_S_R ) );
-		}
-	}
-	lpkV3 n = m.normal;
-	lpkV3 friction =
-		lpkMulAddSV( lpkMulSV( m.frictionImpulse1, m.tangent1, LPK_S_Q ), m.frictionImpulse2, m.tangent2, LPK_S_Q );
-	lpkV3 linear = lpkMulAddSV( friction, total, n, LPK_S_Q );
-	lpkV3 twist = lpkMulSV( m.twistImpulse, n, LPK_S_Q );
-	lpkV3 angularA = lpkAddSat3(
-		lpkAddSat3( lpkCross3( momentA, n, LPK_S_Q ), lpkCross3( m.centerA, friction, LPK_S_R ) ),
-		lpkAngularAt( twist, m.shRA ) );
-	lpkV3 angularB = lpkAddSat3(
-		lpkAddSat3( lpkCross3( momentB, n, LPK_S_Q ), lpkCross3( m.centerB, friction, LPK_S_R ) ),
-		lpkAngularAt( twist, m.shRB ) );
+	lpkRowImpulse r = lpkImpulsesOf( m, lpkImpulsesNone() );
 	if ( ( m.flags & LPK_SOLVE_A ) != 0u )
 	{
-		a.w = lpkSubSat3( a.w, lpkMulSym( m.invIA, angularA, m.shIA ) );
-		a.v = lpkSubSat3( a.v, lpkMulSV( m.invMassA, linear, m.shMA ) );
+		a.w = lpkSubSat3( a.w, lpkMulSym( m.invIA, r.angularA, m.shIA ) );
+		a.v = lpkSubSat3( a.v, lpkMulSV( m.invMassA, r.linear, m.shMA ) );
 	}
 	if ( ( m.flags & LPK_SOLVE_B ) != 0u )
 	{
-		b.w = lpkAddSat3( b.w, lpkMulSym( m.invIB, angularB, m.shIB ) );
-		b.v = lpkAddSat3( b.v, lpkMulSV( m.invMassB, linear, m.shMB ) );
+		b.w = lpkAddSat3( b.w, lpkMulSym( m.invIB, r.angularB, m.shIB ) );
+		b.v = lpkAddSat3( b.v, lpkMulSV( m.invMassB, r.linear, m.shMB ) );
 	}
-	lpkStore( LPK_ARGS_PASS m, a, b );
+	lpkFinish( LPK_ARGS_PASS k, lpkImpulsesNone(), m, a, b );
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -396,6 +560,7 @@ LPK_KERNEL( lpkPushContacts, lpkSolveArgs )
 	lpkSolveParams sp = LPK_BUF( params )[0u];
 	uint32_t k = LPK_BUF( list )[LPK_START + LPK_INDEX];
 	lpkManifold m = LPK_BUF( manifolds )[k];
+	lpkImpulses m0 = lpkImpulsesIn( m );
 	lpkBodyState a = lpkLoadA( LPK_ARGS_PASS m );
 	lpkBodyState b = lpkLoadB( LPK_ARGS_PASS m );
 	bool soft = ( m.flags & LPK_SOFT_STATIC ) != 0u;
@@ -427,8 +592,7 @@ LPK_KERNEL( lpkPushContacts, lpkSolveArgs )
 			b = lpkImpulseB( b, m, cp.anchorB, p );
 		}
 	}
-	LPK_BUF( manifolds )[k] = m;
-	lpkStore( LPK_ARGS_PASS m, a, b );
+	lpkFinish( LPK_ARGS_PASS k, m0, m, a, b );
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -445,6 +609,7 @@ LPK_KERNEL( lpkSolveContacts, lpkSolveArgs )
 	lpkSolveParams sp = LPK_BUF( params )[0u];
 	uint32_t k = LPK_BUF( list )[LPK_START + LPK_INDEX];
 	lpkManifold m = LPK_BUF( manifolds )[k];
+	lpkImpulses m0 = lpkImpulsesIn( m );
 	lpkBodyState a = lpkLoadA( LPK_ARGS_PASS m );
 	lpkBodyState b = lpkLoadB( LPK_ARGS_PASS m );
 	lpkV3 n = m.normal;
@@ -504,8 +669,7 @@ LPK_KERNEL( lpkSolveContacts, lpkSolveArgs )
 		a = lpkImpulseA( a, m, m.centerA, p );
 		b = lpkImpulseB( b, m, m.centerB, p );
 	}
-	LPK_BUF( manifolds )[k] = m;
-	lpkStore( LPK_ARGS_PASS m, a, b );
+	lpkFinish( LPK_ARGS_PASS k, m0, m, a, b );
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -525,8 +689,10 @@ LPK_KERNEL( lpkRestitution, lpkSolveArgs )
 	lpkManifold m = LPK_BUF( manifolds )[k];
 	if ( m.restitution <= 0 )
 	{
+		LPK_BUF( gathers )[k] = lpkNoGather( LPK_BUF( gathers )[k], m );
 		return;
 	}
+	lpkImpulses m0 = lpkImpulsesIn( m );
 	lpkBodyState a = lpkLoadA( LPK_ARGS_PASS m );
 	lpkBodyState b = lpkLoadB( LPK_ARGS_PASS m );
 	int32_t normalSeparation = lpkDot3( m.normal, lpkSubSat3( b.dp, a.dp ), LPK_S_Q + LPK_S_DP - LPK_S_S );
@@ -559,8 +725,7 @@ LPK_KERNEL( lpkRestitution, lpkSolveArgs )
 			b = lpkImpulseB( b, m, cp.anchorB, p );
 		}
 	}
-	LPK_BUF( manifolds )[k] = m;
-	lpkStore( LPK_ARGS_PASS m, a, b );
+	lpkFinish( LPK_ARGS_PASS k, m0, m, a, b );
 }
 
 // lpkStoreImpulses (b3StoreImpulses_Convex): the friction impulse as a world vector, so a new tangent basis reads it
@@ -657,4 +822,65 @@ LPK_KERNEL( lpkIntegratePositions, lpkSolveArgs )
 	s.dq = lpkQuatNormalize( lpkQ4Make( lpkAddSat( s.dq.x, qd.x ), lpkAddSat( s.dq.y, qd.y ), lpkAddSat( s.dq.z, qd.z ),
 										lpkAddSat( s.dq.s, qd.s ) ) );
 	LPK_BUF( bodies )[i] = s;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The hubs (§5): a colour's copied bodies copied before its rows, their gathered shares summed after (integers, so in
+// any order) and added once, rounded half away from zero
+// ---------------------------------------------------------------------------------------------------------------------
+
+LPK_KERNEL( lpkCopyHubs, lpkSolveArgs )
+{
+	if ( LPK_INDEX >= LPK_COUNT )
+	{
+		return;
+	}
+	uint32_t body = LPK_BUF( hubs )[LPK_START + LPK_INDEX].body;
+	LPK_BUF( copies )[body] = LPK_BUF( bodies )[body];
+}
+
+LPK_FN int32_t lpkRoundWide( int64_t x )
+{
+	int64_t offset = lpkAsr64( ( (int64_t)1 << LPK_GATHER_BITS ) + lpkAsr64( x, 63 ), 1 );
+	return lpkSat32( lpkAsr64( x + offset, LPK_GATHER_BITS ) );
+}
+
+LPK_FN lpkV3 lpkAddWide( lpkV3 v, lpkWide3 d )
+{
+	return lpkAddSat3( v, lpkV3Make( lpkRoundWide( d.x ), lpkRoundWide( d.y ), lpkRoundWide( d.z ) ) );
+}
+
+LPK_FN lpkWide3 lpkSumWide( lpkWide3 a, lpkWide3 b )
+{
+	lpkWide3 r;
+	r.x = lpkAddWrap64( a.x, b.x );
+	r.y = lpkAddWrap64( a.y, b.y );
+	r.z = lpkAddWrap64( a.z, b.z );
+	return r;
+}
+
+LPK_KERNEL( lpkGatherHubs, lpkSolveArgs )
+{
+	if ( LPK_INDEX >= LPK_COUNT )
+	{
+		return;
+	}
+	lpkHub h = LPK_BUF( hubs )[LPK_START + LPK_INDEX];
+	lpkWide3 v = lpkWideZero();
+	lpkWide3 w = v;
+	for ( uint32_t j = 0u; j < LPK_GATHER_MAX; ++j )
+	{
+		if ( j >= h.count )
+		{
+			break;
+		}
+		uint32_t e = LPK_BUF( entries )[h.begin + j];
+		lpkGather g = LPK_BUF( gathers )[e >> 1u];
+		v = lpkSumWide( v, ( e & 1u ) != 0u ? g.vB : g.vA );
+		w = lpkSumWide( w, ( e & 1u ) != 0u ? g.wB : g.wA );
+	}
+	lpkBodyState s = LPK_BUF( bodies )[h.body];
+	s.v = lpkAddWide( s.v, v );
+	s.w = lpkAddWide( s.w, w );
+	LPK_BUF( bodies )[h.body] = s;
 }

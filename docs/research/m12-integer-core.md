@@ -228,8 +228,11 @@ Because sweeps only reach bodies a row already joins, an island holds everything
 Tests (step 2a; hull chips in 2c): a 5 cm ball and a chip at 10, 30 and 68 m/s into a 5 cm piece, a 20 cm wall and the
 ground, over 16 launch phases of the tick and at grazing edges: no tunnelling, and the hit reported. Sinking in
 pile200 (8 seeds, the boxes' own overlap by separating axes, the pit and box on box apart): (a) settled (ticks
-150-299), every seed's deepest point at most 3 cm on both kinds; (b) over the 300 ticks (the drop's 12 m/s impacts)
-box on box, the worst of 8 seeds no deeper than Box3D's worst; (c) against the pit likewise, a gate of 2c's.
+150-299), against the pit every seed at most 3 cm, box on box the worst of 8 seeds no deeper than max( 3 cm, Box3D's
+worst settled, 6.00 ); and no creep, every seed and both kinds: the deepest over ticks 250-299 at most that over
+150-199 + 1 mm; (b) over the 300 ticks (the drop's 12 m/s impacts) box on box, the worst of 8 seeds no deeper than
+Box3D's worst; (c) against the pit likewise, a gate of 2c's. (a) was every seed at most 3 cm on both kinds until 2b;
+the lead changed it there (the solve order moved seed 2 to 3.33 cm, and Box3D is over 3 cm on 6 seeds of 8).
 
 *Measured (2a, `lpf_test iccd`; Box3D's numbers committed first):* every ball and chip shot caught, the piece
 included (Box3D, sweeping only against statics, tunnels through it in 10-15 phases of 16), the chip at 68 m/s into
@@ -244,11 +247,27 @@ Nothing is born overlapping in pile200; over 300 ticks the deepest points are th
 |---|---|---|
 | core, 300 ticks | 2.04-6.20 cm (5.18 before the edge rule) | 11.89-15.49 cm (17.35 before) |
 | Box3D, 300 ticks | 1.32-3.03 cm | 16.63-23.36 cm |
-| core, settled | 0.16-0.52 cm | 1.05-2.03 cm |
+| core, settled, serial (53d386a) | 0.20-2.02 cm | 0.97-1.98 cm |
+| core, settled, coloured (2b) | 0.33-0.78 cm | 0.99-3.33 cm |
 | Box3D, settled | 0.20-1.47 cm | 2.86-6.00 cm |
 
-(a) and (b) are met; (c) is not (6.20 against 3.03 cm): 2c's gate, with the box sweeps against statics; if they do
-not close it, it goes to the lead, not to tuning.
+The 300-tick core row is the first 2a run; 2a's last (53d386a) 2.99-5.95 cm against the pit and 10.47-21.65 cm box
+on box, 2b's coloured core 3.52-8.17 cm and 12.09-20.43 cm.
+(a) and (b) are met; (c) is not: 2c's gate, with the box sweeps against statics; if they do not close it, it goes to
+the lead, not to tuning. Seed 2's 3.33 cm under the coloured solve is a transient, not a resting overlap: at tick 189
+body 147 lands on body 77 at 1.6 m/s and 4.8 rad/s from a free fall of about 0.25 m (vy grows by g / 60 a tick from
+tick 183 to 188, its horizontal speed constant), and the pair is apart by tick 250. No creep on any seed in any of
+the three (largest rise over the windows: coloured, pit seed 5, 0.095 mm; Box3D box seed 6, 0.002 mm). Peak speeds
+after tick 150, seed 2 (each pile is its own: the solve order changes where the boxes come to lie):
+
+| seed 2, after tick 150 | body 147 | the fastest body |
+|---|---|---|
+| core, coloured | 1.63 m/s, 4.77 rad/s | 2.68 m/s |
+| core, serial (53d386a) | 0.12 m/s, 0.56 rad/s | 1.97 m/s |
+| Box3D | 0.03 m/s, 0.13 rad/s | 3.52 m/s |
+
+The tick by which all 200 sleep (recorded, not gated): coloured 227-286 and seed 2 at 428; serial 215-259; Box3D
+236-325.
 
 **The push, and the squeeze it must not inherit.** Box3D's soft step adds the overlap bias (up to 3 m/s a point) to
 real velocities and takes most of it back in the relax; with the keeper merge's overlap at a split, what stays
@@ -356,6 +375,13 @@ core, no saturation, and every bar met:
 The wreck's largest vertical speed after tick 300: 1.16e-4 m/s on the core, 1.55e-5 on Box3D (bar 1 mm/s); the deck
 box over it sags 6.6145 mm against Box3D's 6.6142. (The deck as first committed drew two halves inside one call's
 arguments, so its rubble differed by compiler; re-recorded with one draw a declarator.) Timed in §11.
+
+**Coloured with deferral (2b, `test/test_ihub.c`):** the same tests on Jones-Plassmann with deferral, every bar met
+with no fallback: the deck sags 1.1845 mm, tilts 0.000197 degrees, net impulse +0.00001% (2,801 of its 5,612 rows
+deferred, 4 colours in 5 rounds, no remainder); the slab 3.0065 mm and 0.000030 degrees, +0.00004%; the wreck 2.96e-5
+m/s after tick 300. No saturation; the hashes at tick 120 are the same at 1 and 8 workers. The coloured deck rests
+about a hundred times calmer than the serial one (the rubble's mean speed from tick 60 4.1e-6 m/s against 5.4e-4),
+with the same recycling (96.8% of pairs).
 
 **The range gauge (2a, `lpf_test icore TestIworldDrops`).** The toy's bounce (one 0.5 m box from 2 m) was judged at one
 height, and one height mostly measures the recycling's phase: Box3D's own spin on a flat catch goes from 0.02 to 0.78
@@ -727,6 +753,22 @@ subset's form: no pointers), then `lpkMulSym` 5.6%, `FindPairs` 3.8%; the narrow
 At 2a's close (aae8d0e: two restitution passes, Box3D's fast-pair margins, the compaction) against 8d96456,
 interleaved 3 + 3 at load below 2.5: the deck 9.92 s against 9.85 on the mean (+0.7%), the slab 7.62 against 7.57
 (+0.7%); best to best +2.1% and +1.9%, within the +5% the lead set.
+
+**2b timed** (wall time of the step loop, `tools/timed.py`, best of 3, pile200 seed 1 over 300 ticks, the deck and
+the slab over 600; serial is 53d386a; profiles pinned to core 5, the cluster `timed.py` uses, PMU armv8_pmuv3_1):
+
+| s | serial, 1 worker | 2b, 1 worker | 2b, 8 workers | Box3D, 1 worker | Box3D, 8 workers |
+|---|---|---|---|---|---|
+| the deck | 9.950 | 11.939 (+20.0%) | 5.500 | 2.050 | 1.440 |
+| the slab | 7.487 | 8.871 (+18.5%) | 4.028 | 1.562 | 1.180 |
+| pile200 | 0.330 | 0.317 (-4%) | 0.240 | 0.053 | 0.053 |
+
+At 8 workers 2b is 3.8 (deck), 3.4 (slab) and 4.5 (pile200) times Box3D at 8; at 1 worker the deck is 5.8 times
+(serial 4.85). The deck's extra 19.8% of samples: deferred rows' shares (each row's impulses recomputed at its end,
+the manifold copied) 13.8%, the split masses in prepare 1.6%, the row kernels' copy loads 1.3%, colouring 2.1% (about
+0.33 ms a tick for 5,612 rows), the gathers 0.5%, the remainder none. Two plain costs were removed before these
+numbers: manifolds passed by value to the gather (13.35 s) and a pool dispatch per colour per kernel even when empty
+(pile200 at 8 workers 1.39 s); a kernel over fewer than 256 indices now runs on the caller.
 
 ### 12. Scope moves and cuts (R11, the accepted cuts)
 

@@ -15,6 +15,10 @@
 #define LPK_SOLVE_A 1u		// the row moves body A (an awake dynamic body); else A is solved as static
 #define LPK_SOLVE_B 2u
 #define LPK_SOFT_STATIC 4u // the static softness (a pair with a static or kinematic body)
+#define LPK_COPY_A 8u	   // A read from its colour's copy, its share gathered (a hub's deferred row, §5; the remainder)
+#define LPK_COPY_B 16u
+#define LPK_GATHER_BITS 16 // a gathered share's fraction bits below the body's velocity unit
+#define LPK_GATHER_MAX 4096 // a hub's rows a colour (§2's bound: 2^47 a row, 2^59 summed)
 
 #define LPK_S_MS 30 // dimensionless scales: mass scale, friction, restitution (Q1.30)
 #define LPK_S_H 32	// the substep and the step: Q0.32
@@ -94,8 +98,35 @@ LPK_STRUCT( lpkManifold )
 	int32_t shRA; // the anchors' format: LPK_S_R - e_r
 	int32_t shRB;
 	int32_t shT;  // the tangent mass x velocity -> impulse
-	int32_t shTw; // the twist mass x angular velocity -> angular impulse
-	int32_t pad;
+	int32_t shTw;	// the twist mass x angular velocity -> angular impulse
+	uint32_t split; // mass splitting (§5): A's count in the low 16 bits, B's in the high (0 or 1: none), set by the host
+};
+
+// A body copied for a colour (a hub with deferred rows, or every body of the remainder): its index and its entries in
+// the gather list (each a row index times 2, plus 1 for side B)
+LPK_STRUCT( lpkHub )
+{
+	uint32_t body;
+	uint32_t begin;
+	uint32_t count;
+	uint32_t pad;
+};
+
+LPK_STRUCT( lpkWide3 )
+{
+	int64_t x;
+	int64_t y;
+	int64_t z;
+};
+
+// A row's shares of its copied bodies' velocity changes (the true inverse mass and inertia applied to its impulse), at
+// LPK_GATHER_BITS more fraction bits than Q9.22 and Q11.20, floored
+LPK_STRUCT( lpkGather )
+{
+	lpkWide3 vA;
+	lpkWide3 wA;
+	lpkWide3 vB;
+	lpkWide3 wB;
 };
 
 // The solve's constants for a step (Box3D's b3MakeSoft at the substep, the world's contact settings)
@@ -118,8 +149,8 @@ LPK_STRUCT( lpkSolveParams )
 	lpkV3 gravityDelta;				 // h g, Q9.22
 };
 
-// The solve's buffers, one set for every kernel here: the row kernels take a list of manifolds (a colour's, no two
-// sharing a moved body, or in 2a every row in key order), the body kernels a list of awake dynamic bodies
+// The solve's buffers, one set for every kernel here: the row kernels take a list of manifolds (a colour's: no two
+// write one body live), the body kernels a list of awake dynamic bodies, the hub kernels a list of hubs
 LPK_ARGS_BEGIN( lpkSolveArgs )
 LPK_RO( lpkSolveParams, params, 0 )
 LPK_RO( uint32_t, list, 1 )
@@ -127,6 +158,10 @@ LPK_RW( lpkManifold, manifolds, 2 )
 LPK_RW( lpkBodyState, bodies, 3 )
 LPK_RW( lpkBodyMass, masses, 4 )
 LPK_RO( lpkQ4, rotations, 5 )
+LPK_RW( lpkBodyState, copies, 6 ) // by body: a copied body's state at its colour's start
+LPK_RW( lpkGather, gathers, 7 )	  // by row
+LPK_RO( lpkHub, hubs, 8 )
+LPK_RO( uint32_t, entries, 9 )
 LPK_ARGS_END( lpkSolveArgs )
 
 #if !defined( __SLANG__ )
@@ -139,6 +174,8 @@ uint32_t lpkStoreImpulses( const lpkSolveArgs* args, uint32_t begin, uint32_t en
 uint32_t lpkPrepareBodies( const lpkSolveArgs* args, uint32_t begin, uint32_t end );
 uint32_t lpkIntegrateVelocities( const lpkSolveArgs* args, uint32_t begin, uint32_t end );
 uint32_t lpkIntegratePositions( const lpkSolveArgs* args, uint32_t begin, uint32_t end );
+uint32_t lpkCopyHubs( const lpkSolveArgs* args, uint32_t begin, uint32_t end );
+uint32_t lpkGatherHubs( const lpkSolveArgs* args, uint32_t begin, uint32_t end );
 #endif
 
 #endif

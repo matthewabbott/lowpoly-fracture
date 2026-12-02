@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
-// iworld.h: the integer core's host side for step 2a (docs/research/m12-integer-core.md §4): spheres and boxes on
-// static ground, stepped by the kernels of src/icore (narrow.c, contact.c) with a serial solve in pair-key order: the
-// push is Box3D's soft step with the birth allowance and the overlap bias capped at 1 m/s (§4's experiment). Not
-// behind phys.h yet (the seam is step 5): the tests and the bench build worlds here and Box3D's beside them. Integer C
-// in the step; doubles only where a body is made (its mass, inertia and formats, once).
+// iworld.h: the integer core's host side, steps 2a and 2b (docs/research/m12-integer-core.md §4, §5): spheres and
+// boxes on static ground, stepped by the kernels of src/icore (narrow.c, contact.c), the rows coloured per tick
+// (Jones-Plassmann, hubs' rows deferred, a Jacobi remainder): the push is Box3D's soft step with the birth allowance
+// and the overlap bias capped at 1 m/s (§4's experiment). Not behind phys.h yet (the seam is step 5): the tests and the
+// bench build worlds here and Box3D's beside them. Integer C in the step; doubles only where a body is made (its mass,
+// inertia and formats, once).
 #pragma once
 
 #include <stdbool.h>
@@ -27,6 +28,10 @@ typedef struct lpIwDef
 	bool grown;		  // speculative margins grown by the pair's approach over the tick
 	bool sweep;		  // spheres swept against statics (time of impact)
 	bool sleep;		  // islands sleep after 30 still ticks
+	int colours;	  // C: Jones-Plassmann's colours (at most 32); the rows past them are the remainder (§5)
+	int rounds;		  // R: its rounds
+	int deferRatio;	  // R_c: a row is deferred when its body H has more than C rows and R_c times the other's mass
+					  // (0: never; at most 4096)
 	lpTaskPool* pool; // the narrowphase and body kernels split over workers; NULL: one
 } lpIwDef;
 
@@ -69,6 +74,10 @@ typedef struct lpIwStats
 	int grownRows;		  // rows whose margin was grown past the speculative distance
 	int sweeps, sweepHits; // spheres swept, and moved back to their time of impact
 	int recycled;		   // pairs whose last contact was kept
+	int colours, rounds;   // the colours used and Jones-Plassmann's rounds
+	int deferred, hubs;	   // rows deferred, and the bodies they defer to
+	int remainder;		   // rows in the remainder
+	int splitBodies;	   // bodies copied in the remainder
 	uint32_t saturations; // this step's
 	uint64_t saturationsTotal;
 	double deepest; // the deepest point this step, m (>= 0)

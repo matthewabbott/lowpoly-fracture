@@ -77,9 +77,15 @@ lpIwBodyDef lpIcBall( double r, double x, double y, double z, double density )
 
 lpIcTwin* lpIcTwin_Ground( bool box3d, double half, double gravity )
 {
+	return lpIcTwin_GroundOn( box3d, half, gravity, NULL );
+}
+
+lpIcTwin* lpIcTwin_GroundOn( bool box3d, double half, double gravity, lpTaskPool* pool )
+{
 	lpIwDef d = lpIw_DefaultDef();
 	d.sleep = false;
 	d.gravity = gravity;
+	d.pool = pool;
 	lpIcTwin* t = lpIcTwin_Create( box3d, &d );
 	lpIwBodyDef ground = lpIcBox( half, 0.5, half, 0, -0.5, 0, 0 );
 	lpIcTwin_Add( t, &ground );

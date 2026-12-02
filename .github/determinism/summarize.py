@@ -142,7 +142,8 @@ def main():
     problems = verdict(ref_leg, ref_hashes, leg_hashes)
     rule = (f"every leg but `{CONTROL}` (the control, which must differ on every row) and "
             + ", ".join(f"`{leg}`" for leg in sorted(INFORMATIONAL)) + " (informational) {} the reference on all "
-            + f"{2 * len(RUNGS)} rows, with its worker counts agreeing")
+            + f"{len(ref_hashes)} rows ({2 * len(RUNGS)} rungs, the battery and iscene), with its worker counts "
+            "agreeing")
     if problems:
         lines = [f"**FAIL**: {rule.format('must match')}.\n"] + [f"- {p}" for p in problems]
     else:

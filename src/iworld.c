@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
-// iworld.c: the integer core's host side for step 2a (iworld.h). A tick: bodies (world inertia), bounds and pairs
-// (sort and sweep), the narrowphase (last tick's contacts recycled), rows by pair key with last tick's impulses
-// carried by feature id and the birth allowance, the serial solve (Box3D's stages and soft step, rows in key order),
-// spheres swept against statics, poses, still counters and islands.
+// iworld.c: the integer core's host side (iworld.h). A tick: bodies (world inertia), bounds and pairs (sort and
+// sweep), the narrowphase (last tick's contacts recycled), rows by pair key with last tick's impulses carried by
+// feature id and the birth allowance, the colouring (§5), the solve (Box3D's stages and soft step, colour by colour,
+// the remainder last), spheres swept against statics, poses, still counters and islands.
 #include "iworld.h"
 
 #include "core.h"
@@ -23,7 +23,9 @@
 #define LP_IW_SLEEP_SPEED 209715 // 0.05 m/s, Q9.22
 #define LP_IW_SLEEP_TICKS 30
 #define LP_IW_RESTITUTION_PASSES 2 // Box3D's default (b3DefaultWorldDef: restitutionIterations = 2)
+#define LP_IW_MAX_COLOURS 32
 #define LP_IW_CHUNKS 16 // the parallel kernels' ranges: fixed, so any worker count gives the same calls
+#define LP_IW_POOLED 256 // a kernel over fewer indices runs on the caller (any split gives the same bits)
 
 struct lpIWorld
 {
@@ -65,6 +67,22 @@ struct lpIWorld
 	int prevCount, prevCapacity;
 
 	int32_t* parent; // union-find
+
+	// the colouring (§5), rebuilt each tick: rows by colour (the remainder last), the copied bodies by colour
+	uint32_t* order;
+	int32_t* colour; // by row; the remainder is def.colours
+	int32_t* hubSide; // by row: 1 when A is a deferred hub, 2 when B is
+	int32_t colourStart[LP_IW_MAX_COLOURS + 2];
+	lpkHub* hubs;
+	uint32_t* entries;
+	uint64_t* items; // (colour, body, entry), sorted
+	int hubStart[LP_IW_MAX_COLOURS + 2];
+	int itemCapacity;
+	lpkBodyState* copies; // by body
+	lpkGather* gathers;	  // by row
+	int32_t* degree;	  // by body: the rows that write it
+	int32_t* best;		  // by body: the round's highest uncoloured row
+	uint32_t* used;		  // by body: the colours its rows took
 	lpkSolveParams params;
 	lpIwStats stats;
 };
@@ -83,6 +101,9 @@ lpIwDef lpIw_DefaultDef( void )
 	d.grown = true;
 	d.sweep = true;
 	d.sleep = true;
+	d.colours = 16;
+	d.rounds = 24;
+	d.deferRatio = 100;
 	return d;
 }
 
@@ -139,6 +160,8 @@ lpIWorld* lpIw_Create( const lpIwDef* def )
 {
 	lpIWorld* w = (lpIWorld*)calloc( 1, sizeof( lpIWorld ) );
 	LP_ASSERT( def->hz > 0 && def->substeps >= 1 && def->substeps <= 16 );
+	LP_ASSERT( def->colours >= 1 && def->colours <= LP_IW_MAX_COLOURS && def->rounds >= 1 );
+	LP_ASSERT( def->deferRatio >= 0 && def->deferRatio <= 4096 );
 	w->def = *def;
 	double h = 1.0 / ( def->hz * def->substeps );
 	lpkSolveParams* p = &w->params;
@@ -162,7 +185,9 @@ void lpIw_Destroy( lpIWorld* w )
 	void* arrays[] = { w->shapes,	w->poses,	 w->states,	  w->masses,   w->rotations, w->flags,
 					   w->still,	w->born,	 w->extent,	  w->island,   w->bounds,	w->awake,	  w->pairs,
 					   w->pairKeys, w->pairList, w->contacts, w->rows,	   w->rowKeys,	w->rowBirth,  w->rowList,
-					   w->prev,		w->prevKeys, w->prevBirth, w->parent, w->inner, w->lastContacts, w->lastKeys };
+					   w->prev,		w->prevKeys, w->prevBirth, w->parent, w->inner, w->lastContacts, w->lastKeys,
+					   w->order,	w->colour,	 w->hubSide,  w->hubs,	   w->entries,	w->items,	  w->copies,
+					   w->gathers,	w->degree,	 w->best,	  w->used };
 	for ( size_t i = 0; i < sizeof( arrays ) / sizeof( arrays[0] ); ++i )
 	{
 		free( arrays[i] );
@@ -191,6 +216,10 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 		GROW( w->bounds, 6 * c );
 		GROW( w->awake, c );
 		GROW( w->parent, c );
+		GROW( w->copies, c );
+		GROW( w->degree, c );
+		GROW( w->best, c );
+		GROW( w->used, c );
 	}
 	int i = w->count++;
 	bool box = d->shape == LPK_SHAPE_BOX;
@@ -262,8 +291,8 @@ void lpIw_RemoveBody( lpIWorld* w, int body )
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Kernels over index ranges: the body kernels and the narrowphase in LP_IW_CHUNKS fixed ranges (on the pool when
-// there is one), the rows one call in key order
+// Kernels over index ranges, each in LP_IW_CHUNKS fixed ranges (on the pool when there is one and the range is long):
+// the body kernels, the narrowphase, a colour's rows and its hubs
 // ---------------------------------------------------------------------------------------------------------------------
 
 typedef struct lpIwRun
@@ -285,7 +314,11 @@ static void RunChunk( int c, void* context )
 
 static void RunChunks( lpIWorld* w, lpIwRun* r )
 {
-	if ( w->def.pool )
+	if ( r->count == 0 )
+	{
+		return;
+	}
+	if ( w->def.pool && r->count >= LP_IW_POOLED )
 	{
 		lpTaskPool_ParallelFor( w->def.pool, LP_IW_CHUNKS, RunChunk, r );
 	}
@@ -314,6 +347,10 @@ static lpkSolveArgs SolveArgs( lpIWorld* w, const lpkSolveParams* params, const 
 	a.bodies = w->states;
 	a.masses = w->masses;
 	a.rotations = w->rotations;
+	a.copies = w->copies;
+	a.gathers = w->gathers;
+	a.hubs = w->hubs;
+	a.entries = w->entries;
 	return a;
 }
 
@@ -324,11 +361,33 @@ static void Bodies( lpIWorld* w, uint32_t ( *kernel )( const lpkSolveArgs*, uint
 	RunChunks( w, &r );
 }
 
-static void Rows( lpIWorld* w, const lpkSolveParams* params,
-				  uint32_t ( *kernel )( const lpkSolveArgs*, uint32_t, uint32_t ) )
+// Every row at once (prepare, store: no row writes a body)
+static void AllRows( lpIWorld* w, uint32_t ( *kernel )( const lpkSolveArgs*, uint32_t, uint32_t ) )
 {
-	lpkSolveArgs a = SolveArgs( w, params, w->rowList, w->rowCount );
-	w->stats.saturations += kernel( &a, 0, (uint32_t)w->rowCount );
+	lpkSolveArgs a = SolveArgs( w, &w->params, w->rowList, w->rowCount );
+	lpIwRun r = { kernel, &a, NULL, (uint32_t)w->rowCount, { 0 } };
+	RunChunks( w, &r );
+}
+
+// The rows colour by colour, the remainder last: a colour's copied bodies copied, its rows, their shares gathered
+static void Rows( lpIWorld* w, uint32_t ( *kernel )( const lpkSolveArgs*, uint32_t, uint32_t ) )
+{
+	for ( int c = 0; c <= w->def.colours; ++c )
+	{
+		int hubs = w->hubStart[c + 1] - w->hubStart[c], rows = w->colourStart[c + 1] - w->colourStart[c];
+		lpkSolveArgs h = SolveArgs( w, &w->params, NULL, hubs );
+		h.start = (uint32_t)w->hubStart[c];
+		lpIwRun copy = { lpkCopyHubs, &h, NULL, (uint32_t)hubs, { 0 } };
+		lpIwRun gather = { lpkGatherHubs, &h, NULL, (uint32_t)hubs, { 0 } };
+		lpkSolveArgs a = SolveArgs( w, &w->params, w->order + w->colourStart[c], rows );
+		lpIwRun run = { kernel, &a, NULL, (uint32_t)rows, { 0 } };
+		if ( rows > 0 )
+		{
+			RunChunks( w, &copy );
+			RunChunks( w, &run );
+			RunChunks( w, &gather );
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -522,6 +581,10 @@ static void MakeRows( lpIWorld* w )
 			GROW( w->rowKeys, w->rowCapacity );
 			GROW( w->rowBirth, 2 * w->rowCapacity );
 			GROW( w->rowList, w->rowCapacity );
+			GROW( w->order, w->rowCapacity );
+			GROW( w->colour, w->rowCapacity );
+			GROW( w->hubSide, w->rowCapacity );
+			GROW( w->gathers, w->rowCapacity );
 		}
 		int r = w->rowCount++;
 		uint64_t key = w->pairKeys[k];
@@ -590,6 +653,243 @@ static void MakeRows( lpIWorld* w )
 		{
 			w->flags[a] |= LP_IW_WAKE;
 		}
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The colouring (§5): Jones-Plassmann over the rows that share a written body, priority lpMix64( key ) with ties by
+// key, first fit, at most C colours in R rounds; the rest are the remainder (Jacobi with mass splitting). A row is
+// deferred when its heavier body H has more than C rows and R_c times the other's mass: coloured on the lighter body
+// alone, it reads H's copy of its colour and H takes the rows' gathered shares once the colour ends
+// ---------------------------------------------------------------------------------------------------------------------
+
+// m_h >= R_c m_l, from the mantissas (each in [2^30, 2^31)): invMass_l 2^(eM_h - eM_l) >= R_c invMass_h
+static bool Heavier( const lpIWorld* w, uint32_t h, uint32_t l )
+{
+	int d = w->masses[h].eM - w->masses[l].eM;
+	uint64_t a = (uint64_t)w->masses[l].invMass, b = (uint64_t)w->def.deferRatio * (uint64_t)w->masses[h].invMass;
+	return d > 20 ? true : d < -20 ? false : ( d >= 0 ? a << d >= b : a >= b << -d );
+}
+
+// The bodies a row is coloured on: written and not its deferred hub
+static int Nodes( const lpIWorld* w, int r, uint32_t node[2] )
+{
+	const lpkManifold* m = w->rows + r;
+	int n = 0;
+	if ( ( m->flags & LPK_SOLVE_A ) && w->hubSide[r] != 1 )
+	{
+		node[n++] = m->bodyA;
+	}
+	if ( ( m->flags & LPK_SOLVE_B ) && w->hubSide[r] != 2 )
+	{
+		node[n++] = m->bodyB;
+	}
+	return n;
+}
+
+static bool Before( const lpIWorld* w, int r, int s )
+{
+	uint64_t a = lpMix64( w->rowKeys[r] ), b = lpMix64( w->rowKeys[s] );
+	return a != b ? a > b : w->rowKeys[r] < w->rowKeys[s];
+}
+
+static void JonesPlassmann( lpIWorld* w )
+{
+	int C = w->def.colours, open = w->rowCount;
+	uint32_t* list = w->order; // the uncoloured rows
+	for ( int r = 0; r < w->rowCount; ++r )
+	{
+		list[r] = (uint32_t)r;
+		w->colour[r] = -1;
+	}
+	for ( int round = 0; round < w->def.rounds && open > 0; ++round )
+	{
+		uint32_t node[2];
+		for ( int k = 0; k < open; ++k )
+		{
+			for ( int n = Nodes( w, (int)list[k], node ), i = 0; i < n; ++i )
+			{
+				w->best[node[i]] = -1;
+			}
+		}
+		for ( int k = 0; k < open; ++k )
+		{
+			int r = (int)list[k];
+			for ( int n = Nodes( w, r, node ), i = 0; i < n; ++i )
+			{
+				w->best[node[i]] = w->best[node[i]] < 0 || Before( w, r, w->best[node[i]] ) ? r : w->best[node[i]];
+			}
+		}
+		int left = 0;
+		for ( int k = 0; k < open; ++k )
+		{
+			int r = (int)list[k], n = Nodes( w, r, node );
+			bool local = true;
+			uint32_t taken = 0;
+			for ( int i = 0; i < n; ++i )
+			{
+				local = local && w->best[node[i]] == r;
+				taken |= w->used[node[i]];
+			}
+			if ( !local )
+			{
+				list[left++] = (uint32_t)r;
+				continue;
+			}
+			int c = 0;
+			while ( c < C && ( taken >> c & 1u ) )
+			{
+				c += 1;
+			}
+			w->colour[r] = c; // c == C: the remainder
+			for ( int i = 0; i < n && c < C; ++i )
+			{
+				w->used[node[i]] |= 1u << c;
+			}
+		}
+		open = left;
+		w->stats.rounds = round + 1;
+	}
+	for ( int k = 0; k < open; ++k )
+	{
+		w->colour[list[k]] = C;
+	}
+}
+
+static int CompareItems( const void* a, const void* b )
+{
+	uint64_t x = *(const uint64_t*)a, y = *(const uint64_t*)b;
+	return x < y ? -1 : x > y;
+}
+
+static void AddItem( lpIWorld* w, int* count, uint64_t c, uint32_t body, int r, int side )
+{
+	if ( *count == w->itemCapacity )
+	{
+		w->itemCapacity = w->itemCapacity ? 2 * w->itemCapacity : 1024;
+		GROW( w->items, w->itemCapacity );
+		GROW( w->entries, w->itemCapacity );
+		GROW( w->hubs, w->itemCapacity );
+	}
+	w->items[( *count )++] = c << 59 | (uint64_t)body << 32 | (uint64_t)( 2 * r + side );
+}
+
+// The copied bodies by colour: a deferred row's hub; in the remainder, every written body with two or more rows there.
+// Returns false when a hub has more than LPK_GATHER_MAX rows in a colour (the rest moved to the remainder: again)
+static bool Gathers( lpIWorld* w )
+{
+	int C = w->def.colours, count = 0;
+	for ( int r = 0; r < w->rowCount; ++r )
+	{
+		lpkManifold* m = w->rows + r;
+		bool rest = w->colour[r] == C;
+		if ( ( m->flags & LPK_SOLVE_A ) && ( rest || w->hubSide[r] == 1 ) )
+		{
+			AddItem( w, &count, (uint64_t)w->colour[r], m->bodyA, r, 0 );
+		}
+		if ( ( m->flags & LPK_SOLVE_B ) && ( rest || w->hubSide[r] == 2 ) )
+		{
+			AddItem( w, &count, (uint64_t)w->colour[r], m->bodyB, r, 1 );
+		}
+		m->flags &= ~( LPK_COPY_A | LPK_COPY_B );
+		m->split = 0;
+	}
+	if ( count > 0 )
+	{
+		qsort( w->items, (size_t)count, sizeof( uint64_t ), CompareItems );
+	}
+	int hubs = 0, entries = 0, c = 0;
+	bool again = false;
+	w->hubStart[0] = 0;
+	for ( int k = 0; k < count; )
+	{
+		int end = k + 1;
+		while ( end < count && w->items[end] >> 32 == w->items[k] >> 32 )
+		{
+			end += 1;
+		}
+		int colour = (int)( w->items[k] >> 59 ), n = end - k;
+		uint32_t body = (uint32_t)( w->items[k] >> 32 ) & 0x7ffffffu;
+		for ( int i = k + LPK_GATHER_MAX; colour < C && i < end; ++i )
+		{
+			w->colour[(uint32_t)w->items[i] >> 1] = C;
+			again = true;
+		}
+		while ( c < colour )
+		{
+			w->hubStart[++c] = hubs;
+		}
+		if ( n >= 2 || colour < C ) // a body with one row in the remainder is written live
+		{
+			w->hubs[hubs++] = (lpkHub){ body, (uint32_t)entries, (uint32_t)n, 0u };
+			w->stats.splitBodies += colour == C;
+		}
+		for ( int i = k; i < end; ++i )
+		{
+			uint32_t e = (uint32_t)w->items[i];
+			lpkManifold* m = w->rows + ( e >> 1 );
+			if ( n >= 2 || colour < C )
+			{
+				w->entries[entries++] = e;
+				m->flags |= e & 1u ? LPK_COPY_B : LPK_COPY_A;
+				m->split |= (uint32_t)( n < 65535 ? n : 65535 ) << ( e & 1u ? 16 : 0 );
+			}
+		}
+		k = end;
+	}
+	while ( c <= C )
+	{
+		w->hubStart[++c] = hubs;
+	}
+	return !again;
+}
+
+static void Colour( lpIWorld* w )
+{
+	int C = w->def.colours;
+	memset( w->degree, 0, (size_t)w->count * sizeof( int32_t ) );
+	memset( w->used, 0, (size_t)w->count * sizeof( uint32_t ) );
+	for ( int r = 0; r < w->rowCount; ++r )
+	{
+		const lpkManifold* m = w->rows + r;
+		w->degree[m->bodyA] += ( m->flags & LPK_SOLVE_A ) ? 1 : 0;
+		w->degree[m->bodyB] += ( m->flags & LPK_SOLVE_B ) ? 1 : 0;
+	}
+	for ( int r = 0; r < w->rowCount; ++r )
+	{
+		const lpkManifold* m = w->rows + r;
+		uint32_t a = m->bodyA, b = m->bodyB;
+		bool both = ( m->flags & LPK_SOLVE_A ) && ( m->flags & LPK_SOLVE_B ) && w->def.deferRatio > 0;
+		bool deferA = both && w->degree[a] > C && Heavier( w, a, b );
+		w->hubSide[r] = deferA ? 1 : both && w->degree[b] > C && Heavier( w, b, a ) ? 2 : 0;
+		w->stats.deferred += w->hubSide[r] != 0;
+	}
+	JonesPlassmann( w );
+	while ( !Gathers( w ) )
+	{
+		w->stats.splitBodies = 0;
+	}
+	// the rows by colour, in key order within one
+	memset( w->colourStart, 0, sizeof( w->colourStart ) );
+	for ( int r = 0; r < w->rowCount; ++r )
+	{
+		w->colourStart[w->colour[r] + 1] += 1;
+	}
+	for ( int c = 0; c <= C; ++c )
+	{
+		w->colourStart[c + 1] += w->colourStart[c];
+		w->stats.colours += c < C && w->colourStart[c + 1] > w->colourStart[c];
+	}
+	int at[LP_IW_MAX_COLOURS + 1];
+	memcpy( at, w->colourStart, sizeof( at ) );
+	for ( int r = 0; r < w->rowCount; ++r )
+	{
+		w->order[at[w->colour[r]]++] = (uint32_t)r;
+	}
+	w->stats.remainder = w->colourStart[C + 1] - w->colourStart[C];
+	for ( int c = 0; c < C; ++c )
+	{
+		w->stats.hubs += w->hubStart[c + 1] - w->hubStart[c];
 	}
 }
 
@@ -782,21 +1082,22 @@ void lpIw_Step( lpIWorld* w )
 	lpIwRun run = { NULL, NULL, &ca, (uint32_t)w->pairCount, { 0 } };
 	RunChunks( w, &run );
 	MakeRows( w );
+	Colour( w );
 
-	Rows( w, &w->params, lpkPrepareContacts );
+	AllRows( w, lpkPrepareContacts );
 	for ( int sub = 0; sub < w->def.substeps; ++sub )
 	{
 		Bodies( w, lpkIntegrateVelocities );
-		Rows( w, &w->params, lpkWarmStart );
-		Rows( w, &w->params, lpkPushContacts );
+		Rows( w, lpkWarmStart );
+		Rows( w, lpkPushContacts );
 		Bodies( w, lpkIntegratePositions );
-		Rows( w, &w->params, lpkSolveContacts );
+		Rows( w, lpkSolveContacts );
 	}
 	for ( int pass = 0; pass < LP_IW_RESTITUTION_PASSES; ++pass )
 	{
-		Rows( w, &w->params, lpkRestitution );
+		Rows( w, lpkRestitution );
 	}
-	Rows( w, &w->params, lpkStoreImpulses );
+	AllRows( w, lpkStoreImpulses );
 	if ( w->def.sweep )
 	{
 		for ( int k = 0; k < w->awakeCount; ++k )
