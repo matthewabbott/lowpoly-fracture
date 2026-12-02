@@ -45,7 +45,7 @@ static int TestIcoreBattery( void )
 // Tame rows (no saturation) and wild ones (saturating): the same bits whatever the split, and pinned
 static int TestIcoreContactRows( void )
 {
-	const uint64_t pinned[2] = { 0x1e77421491610ed2ull, 0x5996feb8f76ddff7ull };
+	const uint64_t pinned[2] = { 0x7b4b5f5d37b11a5aull, 0x322a45a38619b49aull };
 	for ( int wild = 0; wild < 2; ++wild )
 	{
 		uint64_t hashes[3];

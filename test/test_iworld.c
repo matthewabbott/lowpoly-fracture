@@ -238,8 +238,92 @@ static int TestIworldBornUnderSlab( void )
 	return 0;
 }
 
+// §2's ranges: a 512 m plate (points 256 m out on two axes and 362 m in norm: e_r = 4, the largest) on four pillars,
+// with a box and a ball resting on each far corner: no saturation in 600 ticks, and everything where Box3D has it
+static void Plate( bool box3d, double out[5], uint32_t* saturations )
+{
+	lpIcTwin* t = Make( box3d );
+	for ( int k = 0; k < 4; ++k )
+	{
+		lpIwBodyDef pillar = Box( 2, 1, 2, k & 1 ? 240 : -240, 1, k & 2 ? 240 : -240, 0 );
+		lpIcTwin_Add( t, &pillar );
+	}
+	lpIwBodyDef plate = Box( 256, 0.5, 256, 0, 2.5, 0, 10 );
+	int bodies[5] = { lpIcTwin_Add( t, &plate ) };
+	for ( int k = 0; k < 4; ++k )
+	{
+		lpIwBodyDef b = Box( 0.1, 0.1, 0.1, k & 1 ? 255.5 : -255.5, 3.1, k & 2 ? 255.5 : -255.5, 1000 );
+		b.shape = k < 2 ? LPK_SHAPE_BOX : LPK_SHAPE_SPHERE;
+		b.radius = 0.1;
+		bodies[k + 1] = lpIcTwin_Add( t, &b );
+	}
+	*saturations = 0;
+	for ( int k = 0; k < 600; ++k )
+	{
+		lpIcTwin_Step( t );
+		*saturations += box3d ? 0u : lpIw_GetStats( lpIcTwin_World( t ) ).saturations;
+	}
+	for ( int k = 0; k < 5; ++k )
+	{
+		out[k] = lpIcTwin_Read( t, bodies[k] ).p[1];
+	}
+	lpIcTwin_Destroy( t );
+}
+
+static int TestIworldRangeAnchors( void )
+{
+	double core[5], box3d[5];
+	uint32_t saturations = 0, none = 0;
+	Plate( false, core, &saturations );
+	Plate( true, box3d, &none );
+	printf( "  plate at e_r 4: %u saturations; heights against Box3D's:", saturations );
+	for ( int k = 0; k < 5; ++k )
+	{
+		printf( " %+.2f mm", ( core[k] - box3d[k] ) * 1e3 );
+	}
+	printf( "\n" );
+	ENSURE( saturations == 0 );
+	for ( int k = 0; k < 5; ++k )
+	{
+		ENSURE_NEAR( core[k], box3d[k], 1e-3 );
+	}
+	return 0;
+}
+
+// §2's angular range: a 2 cm ball skidding into the ground at 300 m/s with friction 1 wants tens of thousands of
+// rad/s; the change saturates at 2,048 rad/s a component and is counted, and the ball goes on, never through the ground
+static int TestIworldRangeSpin( void )
+{
+	lpIcTwin* t = Make( false );
+	lpIwBodyDef ball = lpIw_DefaultBodyDef();
+	ball.shape = LPK_SHAPE_SPHERE;
+	ball.radius = 0.02;
+	ball.dynamic = true;
+	ball.friction = 1.0;
+	ball.p[0] = -15.0; // on the ground for the 6 ticks watched
+	ball.p[1] = 0.5;
+	ball.v[0] = 300.0;
+	ball.v[1] = -100.0;
+	int b = lpIcTwin_Add( t, &ball );
+	uint32_t first = 0;
+	for ( int k = 0; k < 6; ++k )
+	{
+		lpIcTwin_Step( t );
+		lpIcBodyRead r = lpIcTwin_Read( t, b );
+		first = k == 0 ? lpIw_GetStats( lpIcTwin_World( t ) ).saturations : first;
+		ENSURE( fabs( r.w[0] ) <= 2048.0 && fabs( r.w[1] ) <= 2048.0 && fabs( r.w[2] ) <= 2048.0 );
+		ENSURE( r.p[1] > 0.0 && fabs( r.v[0] ) <= 400.0 );
+	}
+	printf( "  the skidding ball's first tick: %u saturations\n", first );
+	ENSURE( first > 0 );
+	lpIcTwin_Destroy( t );
+	return 0;
+}
+
 int IworldTest( void )
 {
+	RUN_TEST( TestIworldRangeAnchors, MECHANISM );
+	RUN_TEST( TestIworldRangeSpin, MECHANISM );
 	RUN_TEST( TestIworldSqueezes, MECHANISM );
 	RUN_TEST( TestIworldBornUnderSlab, MECHANISM );
 	return 0;

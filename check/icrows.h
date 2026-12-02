@@ -128,13 +128,13 @@ static inline void lpIcRows_Make( lpIcRows* rows, uint64_t seed, int bodyCount, 
 			m->invMassB = isStatic[b] ? 0 : 1 << 30;
 			m->shMA = lpkShiftOf( 30 + massExp[a] + eP - LPK_S_V );
 			m->shMB = lpkShiftOf( 30 + massExp[b] + eP - LPK_S_V );
-			// a diagonal inverse inertia, about 2.5 / (m r^2) with r = 2^e_r m: angular impulse (eP) -> Q11.20
+			// a diagonal inverse inertia, about 2.5 / (m r^2) with r = 2^e_r m: angular impulse (e_P - e_r) -> Q11.20
 			int32_t ia = lpIcInt( r, 1 << 29, 1 << 30 );
 			int32_t ib = lpIcInt( r, 1 << 29, 1 << 30 );
 			m->invIA.xx = m->invIA.yy = m->invIA.zz = isStatic[a] ? 0 : ia;
 			m->invIB.xx = m->invIB.yy = m->invIB.zz = isStatic[b] ? 0 : ib;
-			m->shIA = lpkShiftOf( 29 + massExp[a] + 2 * radiusExp[a] + eP - LPK_S_W );
-			m->shIB = lpkShiftOf( 29 + massExp[b] + 2 * radiusExp[b] + eP - LPK_S_W );
+			m->shIA = lpkShiftOf( 29 + massExp[a] + radiusExp[a] + eP - LPK_S_W );
+			m->shIB = lpkShiftOf( 29 + massExp[b] + radiusExp[b] + eP - LPK_S_W );
 			m->pointCount = (uint32_t)lpIcInt( r, 1, LPK_MANIFOLD_POINTS );
 			for ( uint32_t j = 0; j < m->pointCount; ++j )
 			{

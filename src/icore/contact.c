@@ -30,13 +30,14 @@ LPK_FN int32_t lpkNormalVelocity( lpkBodyState a, lpkBodyState b, lpkManifold m,
 	return lpkDot3( lpkRelativeVelocity( a, b, m, cp.anchorA, cp.anchorB ), m.normal, LPK_S_Q );
 }
 
-// An impulse p (e_P) at the anchors: v -= mA p, wA -= IA (rA x p), and the same added for B
+// An impulse p (e_P) at the anchors: v -= mA p, wA -= IA (rA x p), and the same added for B. Angular impulses are at
+// e_P - e_r (§2: the anchor's exponent joins the angular terms, so every bound holds in units as at e_r = 0)
 LPK_FN lpkBodyState lpkImpulseA( lpkBodyState a, lpkManifold m, lpkV3 ra, lpkV3 p )
 {
 	lpkBodyState r = a;
 	if ( ( m.flags & LPK_SOLVE_A ) != 0u )
 	{
-		r.w = lpkSubSat3( a.w, lpkMulSym( m.invIA, lpkCross3( ra, p, m.shRA ), m.shIA ) );
+		r.w = lpkSubSat3( a.w, lpkMulSym( m.invIA, lpkCross3( ra, p, LPK_S_R ), m.shIA ) );
 		r.v = lpkSubSat3( a.v, lpkMulSV( m.invMassA, p, m.shMA ) );
 	}
 	return r;
@@ -47,10 +48,17 @@ LPK_FN lpkBodyState lpkImpulseB( lpkBodyState b, lpkManifold m, lpkV3 rb, lpkV3 
 	lpkBodyState r = b;
 	if ( ( m.flags & LPK_SOLVE_B ) != 0u )
 	{
-		r.w = lpkAddSat3( b.w, lpkMulSym( m.invIB, lpkCross3( rb, p, m.shRB ), m.shIB ) );
+		r.w = lpkAddSat3( b.w, lpkMulSym( m.invIB, lpkCross3( rb, p, LPK_S_R ), m.shIB ) );
 		r.v = lpkAddSat3( b.v, lpkMulSV( m.invMassB, p, m.shMB ) );
 	}
 	return r;
+}
+
+// An angular impulse at e_P taken to e_P - e_r (the anchors' shift shR is LPK_S_R - e_r)
+LPK_FN lpkV3 lpkAngularAt( lpkV3 l, int32_t shR )
+{
+	int32_t e = LPK_S_R - shR;
+	return lpkV3Make( lpkRescale( l.x, e ), lpkRescale( l.y, e ), lpkRescale( l.z, e ) );
 }
 
 // An angular impulse l (e_P): wA -= IA l, wB += IB l
@@ -59,7 +67,7 @@ LPK_FN lpkBodyState lpkAngularA( lpkBodyState a, lpkManifold m, lpkV3 l )
 	lpkBodyState r = a;
 	if ( ( m.flags & LPK_SOLVE_A ) != 0u )
 	{
-		r.w = lpkSubSat3( a.w, lpkMulSym( m.invIA, l, m.shIA ) );
+		r.w = lpkSubSat3( a.w, lpkMulSym( m.invIA, lpkAngularAt( l, m.shRA ), m.shIA ) );
 	}
 	return r;
 }
@@ -69,7 +77,7 @@ LPK_FN lpkBodyState lpkAngularB( lpkBodyState b, lpkManifold m, lpkV3 l )
 	lpkBodyState r = b;
 	if ( ( m.flags & LPK_SOLVE_B ) != 0u )
 	{
-		r.w = lpkAddSat3( b.w, lpkMulSym( m.invIB, l, m.shIB ) );
+		r.w = lpkAddSat3( b.w, lpkMulSym( m.invIB, lpkAngularAt( l, m.shRB ), m.shIB ) );
 	}
 	return r;
 }
@@ -122,11 +130,12 @@ LPK_FN lpkV3 lpkPerp( lpkV3 n )
 	return lpkUnit3( big ? lpkV3Make( n.y, -n.x, 0 ) : lpkV3Make( 0, n.z, -n.y ) );
 }
 
-// A body's share of an effective mass: r . (invI r) for the lever r (shift shR), in format ek (invI's mantissa in eI)
-LPK_FN int32_t lpkLeverMass( lpkSym3 invI, lpkV3 r, int32_t shR, int32_t eI, int32_t ek )
+// A body's share of an effective mass: r . (invI r) for the lever r (below 2^29 units at e_r), in format ek (invI's
+// mantissa in eI, row sums below 2^30): u = invI r >> 29 stays below 2^30 at format eI - 5 - e_r, whatever the lever
+LPK_FN int32_t lpkLeverMass( lpkSym3 invI, lpkV3 r, int32_t eR, int32_t eI, int32_t ek )
 {
-	lpkV3 u = lpkMulSym( invI, r, shR ); // format eI
-	return lpkDot3( r, u, lpkShiftOf( shR + eI - ek ) );
+	lpkV3 u = lpkMulSym( invI, r, 29 );
+	return lpkDot3( r, u, lpkShiftOf( 2 * LPK_S_R - 29 - 2 * eR + eI - ek ) );
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -179,8 +188,8 @@ LPK_KERNEL( lpkPrepareContacts, lpkSolveArgs )
 	m.eP = eP;
 	m.shMA = dynA ? lpkShiftOf( ma.eM + eP - LPK_S_V ) : 0;
 	m.shMB = dynB ? lpkShiftOf( mb.eM + eP - LPK_S_V ) : 0;
-	m.shIA = dynA ? lpkShiftOf( ma.eI + eP - LPK_S_W ) : 0;
-	m.shIB = dynB ? lpkShiftOf( mb.eI + eP - LPK_S_W ) : 0;
+	m.shIA = dynA ? lpkShiftOf( ma.eI + eP - ma.eR - LPK_S_W ) : 0; // angular impulses at e_P - e_r
+	m.shIB = dynB ? lpkShiftOf( mb.eI + eP - mb.eR - LPK_S_W ) : 0;
 	int32_t mak = dynA ? lpkRescale( ma.invMass, lpkShiftOf( ma.eM - eK ) ) : 0;
 	int32_t mbk = dynB ? lpkRescale( mb.invMass, lpkShiftOf( mb.eM - eK ) ) : 0;
 
@@ -221,8 +230,8 @@ LPK_KERNEL( lpkPrepareContacts, lpkSolveArgs )
 			// kNormal = mA + mB + rnA . IA rnA + rnB . IB rnB (format eK), normalMass = 1 / kNormal
 			lpkV3 rna = lpkCross3( cp.anchorA, n, LPK_S_Q );
 			lpkV3 rnb = lpkCross3( cp.anchorB, n, LPK_S_Q );
-			int32_t ka = dynA ? lpkLeverMass( m.invIA, rna, m.shRA, ma.eI, eK ) : 0;
-			int32_t kb = dynB ? lpkLeverMass( m.invIB, rnb, m.shRB, mb.eI, eK ) : 0;
+			int32_t ka = dynA ? lpkLeverMass( m.invIA, rna, ma.eR, ma.eI, eK ) : 0;
+			int32_t kb = dynB ? lpkLeverMass( m.invIB, rnb, mb.eR, mb.eI, eK ) : 0;
 			lpkMantissa nm = lpkRecipE( lpkAddSat( lpkAddSat( lpkAddSat( mak, mbk ), ka ), kb ), eK );
 			cp.normalMass = nm.m;
 			cp.shN = lpkShiftOf( nm.e + LPK_S_V - eP );
@@ -272,18 +281,18 @@ LPK_KERNEL( lpkPrepareContacts, lpkSolveArgs )
 		int32_t kxy = 0;
 		if ( dynA )
 		{
-			lpkV3 u1 = lpkMulSym( m.invIA, rta1, m.shRA );
-			lpkV3 u2 = lpkMulSym( m.invIA, rta2, m.shRA );
-			int32_t sh = lpkShiftOf( m.shRA + ma.eI - eK );
+			lpkV3 u1 = lpkMulSym( m.invIA, rta1, 29 ); // as lpkLeverMass
+			lpkV3 u2 = lpkMulSym( m.invIA, rta2, 29 );
+			int32_t sh = lpkShiftOf( 2 * LPK_S_R - 29 - 2 * ma.eR + ma.eI - eK );
 			kxx = lpkAddSat( kxx, lpkDot3( rta1, u1, sh ) );
 			kyy = lpkAddSat( kyy, lpkDot3( rta2, u2, sh ) );
 			kxy = lpkAddSat( kxy, lpkDot3( rta1, u2, sh ) );
 		}
 		if ( dynB )
 		{
-			lpkV3 u1 = lpkMulSym( m.invIB, rtb1, m.shRB );
-			lpkV3 u2 = lpkMulSym( m.invIB, rtb2, m.shRB );
-			int32_t sh = lpkShiftOf( m.shRB + mb.eI - eK );
+			lpkV3 u1 = lpkMulSym( m.invIB, rtb1, 29 );
+			lpkV3 u2 = lpkMulSym( m.invIB, rtb2, 29 );
+			int32_t sh = lpkShiftOf( 2 * LPK_S_R - 29 - 2 * mb.eR + mb.eI - eK );
 			kxx = lpkAddSat( kxx, lpkDot3( rtb1, u1, sh ) );
 			kyy = lpkAddSat( kyy, lpkDot3( rtb2, u2, sh ) );
 			kxy = lpkAddSat( kxy, lpkDot3( rtb1, u2, sh ) );
@@ -345,8 +354,8 @@ LPK_KERNEL( lpkWarmStart, lpkSolveArgs )
 		{
 			lpkContactPoint cp = m.points[j];
 			total = lpkAddSat( total, cp.normalImpulse );
-			momentA = lpkAddSat3( momentA, lpkMulSV( cp.normalImpulse, cp.anchorA, m.shRA ) );
-			momentB = lpkAddSat3( momentB, lpkMulSV( cp.normalImpulse, cp.anchorB, m.shRB ) );
+			momentA = lpkAddSat3( momentA, lpkMulSV( cp.normalImpulse, cp.anchorA, LPK_S_R ) ); // e_P - e_r
+			momentB = lpkAddSat3( momentB, lpkMulSV( cp.normalImpulse, cp.anchorB, LPK_S_R ) );
 		}
 	}
 	lpkV3 n = m.normal;
@@ -355,9 +364,11 @@ LPK_KERNEL( lpkWarmStart, lpkSolveArgs )
 	lpkV3 linear = lpkMulAddSV( friction, total, n, LPK_S_Q );
 	lpkV3 twist = lpkMulSV( m.twistImpulse, n, LPK_S_Q );
 	lpkV3 angularA = lpkAddSat3(
-		lpkAddSat3( lpkCross3( momentA, n, LPK_S_Q ), lpkCross3( m.centerA, friction, m.shRA ) ), twist );
+		lpkAddSat3( lpkCross3( momentA, n, LPK_S_Q ), lpkCross3( m.centerA, friction, LPK_S_R ) ),
+		lpkAngularAt( twist, m.shRA ) );
 	lpkV3 angularB = lpkAddSat3(
-		lpkAddSat3( lpkCross3( momentB, n, LPK_S_Q ), lpkCross3( m.centerB, friction, m.shRB ) ), twist );
+		lpkAddSat3( lpkCross3( momentB, n, LPK_S_Q ), lpkCross3( m.centerB, friction, LPK_S_R ) ),
+		lpkAngularAt( twist, m.shRB ) );
 	if ( ( m.flags & LPK_SOLVE_A ) != 0u )
 	{
 		a.w = lpkSubSat3( a.w, lpkMulSym( m.invIA, angularA, m.shIA ) );

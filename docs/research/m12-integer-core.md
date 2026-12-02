@@ -107,8 +107,16 @@ feeds state (m11-gpu-lab.md, "Rounding bias"), floored for alignments; every nar
   the integer nearest 1 / timeStep (refused if they differ by more than 1e-6 relative) and n substeps in 1 to 16:
   inv_h = hz n, at most 960 (the mech's tests run 8 substeps: 480, test_rigs.c:98). Position integration keeps m7's
   pre-shift, independent of n.
-- **Tests of the ranges** (step 2a): a body with points at both legal grid ends of an axis and its centre near one;
-  a lopsided compound (a heavy block and a light one 250 m apart in one object); the 2,048 rad/s saturation counted.
+- **Tests of the ranges** (step 2a, `lpf_test icore`): a 512 m plate at e_r = 4 (points 256 m out on two axes, 362 m
+  in norm) on four pillars with a box and a ball on each far corner, 600 ticks with no saturation and every height
+  within 1 mm of Box3D's, 0.00 mm seen (`TestIworldRangeAnchors`); a 2 cm ball skidding in at 300 m/s, its change of
+  angular velocity saturated at 2,048 rad/s and counted, never through the ground (`TestIworldRangeSpin`). The centre
+  near one end and the lopsided compound (a heavy block and a light one 250 m apart) need bodies of several shapes,
+  which come with 2c's hull descriptors: their tests move there; 2a's plate puts anchors at the same 256 m on an axis.
+  The plate found the angular terms at the metric scale, as the toy had them: a lever mass saturated past a 2 m lever
+  whatever e_r, and an angular impulse r x P overflowed 2^e_r times sooner than at e_r = 0. They now follow the rule
+  above: angular impulses at e_P - e_r, and `invI r` shifted by 29 (below 2^30 for any anchor), its dot at
+  e_I + 19 - 2 e_r - e_K.
 - **Mass from the exact cells:** volume and centroid as `lpXPoly_ComputeMassPrecise` (xpoly.h:156-157, about 2^-50),
   inertia from the same tetrahedra (new, about 80 lines), a body's sum by the parallel axis rule, in deterministic
   doubles once per piece, then mantissas and exponents by integer logic. The collision hull never touches mass. Exact
@@ -562,7 +570,7 @@ Lines: core + tests (callers where marked). Days: agent-days, re-estimated after
 | N | the seam's neutral half on Box3D: keys, cast skip lists, the class table (beside 1-2) | 600 | 5 |
 | 2a | spheres and boxes on static ground; serial solve, push, CCD, sleep, hash; experiments | 2,600 + 1,200 | 14 |
 | 2b | Jones-Plassmann, deferral, remainder; the recount; the hub tests again | 900 + 500 | 7 |
-| 2c | hulls to 128 edges: SAT cache, cull, hull recycling, clipping, ghost edges, hull sweeps | 1,800 + 600 | 10 |
+| 2c | hulls to 128 edges: SAT cache, cull, recycling, clipping, ghost edges, sweeps; compounds | 1,800 + 600 | 10 |
 | 3 | joints (weld, hinge with servo, ball, rope), joint loads, the wheel row | 1,800 + 500 | 9 |
 | 4 | queries: ray, rounded shape cast, overlap | 700 + 300 | 5 |
 | 5 | the dispatch table; commands, reads after writes, overlay, lag setting, hash, switches | 1,000 + 1,500 | 14 |
