@@ -22,8 +22,8 @@ and milestone 8's lag verdict (`git show docs-archive-2026-11:docs/roadmap.md`, 
   default**; lag 1 runs in CI as a listed, ungated set until milestone 13 decides. Box3D keeps its behaviour and hashes.
 - **Continuous collision stays:** margins grown by the tick's approach, time-of-impact sweeps against statics and much
   heavier bodies, a ball's swept promotion; counted per body (§4).
-- **Overlap is pushed out without momentum** (split impulse, a birth allowance), against Box3D's squeeze after a split;
-  an experiment against the soft step comes first in step 2a.
+- **Overlap is pushed out by Box3D's soft step** with a birth allowance and the bias capped at 1 m/s, chosen in 2a's
+  experiment over the split impulse, which could not stand a stack (§4); the squeezes launch nothing.
 - **Colouring per tick** (Jones-Plassmann, C = 16, R = 24, a Jacobi remainder) with **deferred reaction** for hubs,
   specified to the rounding (§5) and gated by four hub tests run serial in 2a; if the deck does not stand, the plan
   comes back to the lead.
@@ -182,16 +182,16 @@ islands never couple through one (§6).
    sleeping and static ones (updated on sleep, wake and move, so an all-asleep tick visits no body record); the class
    table applied; then the pair carry (last tick's SAT cache and warm starts, by pair key).
 4. **Narrowphase:** hull-hull by the toy's SAT and clip (Box3D's: cached axis, inscribed-sphere cull, 4 points with
-   feature ids, contact recycling); sphere-hull by the closest feature (face distances alone accept false corners);
-   sphere-sphere. A pair's rows are its points within its margin.
+   feature ids, contact recycling, which boxes have from 2a); sphere-hull by the closest feature (face distances
+   alone accept false corners); sphere-sphere. A pair's rows are its points within its margin.
 5. **Ghost edges:** a static face is flagged where a static neighbour covers it on the same exact plane
    (`lpShape_ContactExact` gives the shared polygon); a contact feature is refused only inside the covered patch,
    separating axes are kept, adjacency is recomputed when a piece fractures, thaws or loses its neighbour. Tests: a
    partly covered face, two transformed ground objects end to end, `TestSeamLikeParts` (catalogue S15).
 6. **Islands** (union-find over rows and joints through non-static bodies), **colouring** (§5), **prepare**.
-7. **Substeps** (n): integrate velocities; per colour, warm start and the velocity rows (speculative where apart,
-   `vn >= 0` where touching), then the hubs' gathers; the remainder; per colour the push; integrate positions with
-   velocity plus push under Box3D's caps; the push dropped.
+7. **Substeps** (n), Box3D's soft step: integrate velocities; per colour, warm start and the biased rows (speculative
+   where apart, the soft overlap bias where touching), then the hubs' gathers; the remainder; integrate positions
+   under Box3D's caps; per colour the relax rows (no bias where touching), the gathers, the remainder.
 8. **Continuous collision,** then restitution and store (friction, twist, rolling as Box3D's convex path).
 9. **Still and sleep:** still when the speed (linear, plus angular times the extent capped at 1 m) is under the body's
    threshold; an island sleeps when all its bodies have been still 30 ticks; sleepers stay colliders; a row with an
@@ -221,23 +221,39 @@ pile200 the deepest point at the 12 m/s impacts is at most 3 cm (the toy's 17-21
 **The push, and the squeeze it must not inherit.** Box3D's soft step adds the overlap bias (up to 3 m/s a point) to
 real velocities and takes most of it back in the relax; with the keeper merge's overlap at a split, what stays
 launches a light body at 20-58 m/s (roadmap, "A block squeezed out from under a collapse": five recorded cases). The
-core's candidate separates the jobs:
-- the velocity rows carry no bias where points touch; overlap is pushed out on a pseudo-velocity per body, linear and
-  angular (split impulse), solved per colour with `max( beta s, -contactSpeed )` and its own clamped accumulators,
-  used to move positions in that substep and dropped; hubs gather push rows as velocity rows (§5);
-- friction is bounded by the velocity rows' normal impulse, never the push's;
+core keeps the soft step and takes the squeeze's fuel away:
 - a manifold born with a body (split, spawn, thaw) or with a changed shape records its deepest separation at birth;
-  its push targets `min( 0, s0 + 0.5 m/s t )`, kept through feature churn (per manifold, not per feature id), in the
-  image and the hash.
+  its bias targets `min( 0, s0 + 0.5 m/s t )` (the birth allowance), kept through feature churn (per manifold, not per
+  feature id), in the image and the hash;
+- the overlap bias is capped at 1 m/s a point (Box3D's contact speed is 3);
+- last tick's impulses are carried by feature id (Box3D's warm start), and boxes recycle contacts (Box3D's b3Collide).
 
-**The experiment, first in step 2a, before anything else is tuned:** the candidate against the soft step (the toy's,
-with the birth allowance and a per-body bias cap as the second arm) on box reproductions of the recorded cases (a
-block on a piece that splits under a heavy section, a ball under a moving 941 kg box, chips wedged 5-11 cm in a block,
-a block born under a falling slab), on stack10 with sleep off (drift and sink over 3,600 ticks, the toy's bars) and on
-pile200 (penetration and time to sleep). Bars: in the recorded reproductions the light body leaves no faster than its
-partners' approach plus 1 m/s (a bar for these squeezes only: an elastic hit by a moving heavy body may launch a light
-one at nearly twice the approach), and no step adds kinetic energy beyond the work of gravity, motors and released
-joint energy. The arm that passes is the core's; if neither does, the plan stops on that bar before anything else.
+**The experiment (2a, done 2026-12-02; graveyard research/2026-12-02-m12-push).** Two arms on box reproductions of
+the recorded cases, run beside Box3D in the same program (`check/ictwin.h`): the split impulse (the velocity rows
+without bias, overlap pushed out on a per-body pseudo-velocity with its own accumulators, dropped after each
+substep; the plan's candidate) and the soft step with the allowance and the cap; each with carry on, off, and a
+filter (the lesser of a point's last two impulses). The squeezes (a block on a piece split under a 29 t section, a
+0.78 kg ball under a 941 kg box at 4.4 m/s, chips born 5-11 cm in a block) passed on every arm: the light body no
+faster than its partners' approach plus 1 m/s (pinched ball 4.53 m/s against 5.4, Box3D 2.79), and 0 J added.
+stack10 (sleep off, 3,600 ticks) stood on the soft step with carry and recycling as on Box3D (top drift 5.25 mm
+against 5.22, sink 26.03 mm on both, 0.005 mm/s; the toy's bars) and collapsed without carry; the split impulse
+collapsed it in every carry mode and never let pile200 sleep (soft 204-287 ticks over 8 seeds, Box3D 236-325). The
+soft step is the core's.
+
+The bar that no step add kinetic energy beyond gravity's work fails on a block born under a falling slab for every
+configuration that stands a stack, Box3D's included: the rise comes from carried impulses after the slab stops (with
+carry off the split impulse added 0 J, and both arms dropped the stack). Rise in J, carry on / filtered / off:
+
+| arm | slab 2.5 m/s | 3.3 m/s | 5.3 m/s |
+|---|---|---|---|
+| Box3D | 5,043 | 7,456 | 24,965 |
+| soft | 8,720 / 7,477 / 874 | 12,659 / 11,000 / 1,080 | 40,298 / 15,628 / 3,233 |
+| soft, allowance | 3,280 / 3,954 / 1,007 | 6,634 / 7,093 / 1,387 | 19,660 / 9,416 / 2,374 |
+| soft, allowance, cap (the core) | 3,294 / 3,112 / 336 | 6,007 / 4,408 / 333 | 13,005 / 8,011 / 520 |
+| split impulse | 1,064 / 0 / 0 | 2,069 / 197 / 0 | 0 / 2,808 / 0 |
+
+The bar stays written, open in §14; the gates are: the squeezes add 0 J, and the slab cases add no more than Box3D in
+the same run (`lpf_test icore TestIworldBornUnderSlab`, both backends live, never pinned numbers).
 
 Joints: weld, hinge, ball, rope (phys.h:230-251), not Box3D's others. n, C and R are tick inputs set by count from the
 last tick's load (the fidelity ladder), never by time; capacity is counted (64 rows a body, high-water marks).
@@ -254,9 +270,9 @@ applied with the true inverse mass and inertia, Tonge 2012 §4).
 **Deferred reaction.** A row of a pair with R_c > 0 is deferred when its heavier body H has more than C rows this tick
 and at least R_c times the mass of its partner L. It is coloured on L alone, so H's many rows no longer constrain the
 colours. Exactly:
-1. *Inputs.* At the start of colour c, a kernel copies the velocity and push velocity of every hub with deferred rows
-   in c. Those rows read only the copy. H's own coloured rows in c (it may have up to one) read and write H live, as
-   always; their effect reaches c's deferred rows at colour c + 1. Every input of the colour is thus fixed before it
+1. *Inputs.* At the start of colour c, a kernel copies the velocity of every hub with deferred rows in c. Those rows
+   read only the copy. H's own coloured rows in c (it may have up to one) read and write H live, as always; their
+   effect reaches c's deferred rows at colour c + 1. Every input of the colour is thus fixed before it
    runs, on any split of the list and on the GPU.
 2. *The row.* With N_c the number of H's deferred rows in c, the effective mass uses N_c times H's inverse mass and
    inverse world inertia (mass splitting, so N_c rows acting at once cannot overshoot); the impulse is clamped and
@@ -271,6 +287,9 @@ colours. Exactly:
    row instead, so the gather errs less than the solve it replaces.
 5. *Caps.* At most 4,096 deferred rows a hub a colour (the gather's bound, §2); past that, counted, the rest go to the
    remainder.
+
+With the soft step (§4) there is no push velocity: the biased rows and the relax rows are both velocity rows, and each
+pass's colours copy the hub, solve and gather as above. Deferred reaction holds unchanged, with one input fewer.
 
 **The hub tests (the design's gate).** Serial first: in 2a the core solves rows one at a time in key order (no colours,
 no deferral); in 2b the same tests run with Jones-Plassmann and deferral. 2a has only spheres and boxes, so 2a's tests
@@ -340,8 +359,8 @@ the same bits in permuted slots, and equals the world's step when the held bodie
 Collisions are counted either way. The index with its generation stays the API's handle.
 
 **Images.** A unit's image is its bodies' records, manifolds by pair key, joints' warm starts, still counters and
-birth allowances: integers, restored by key into any slots. Whether manifolds belong in it is measured in 2a (settling
-with and without carried pair state); the toy found recycling load-bearing, so the plan expects them to stay.
+birth allowances: integers, restored by key into any slots. Manifolds stay in it: 2a's experiment found carried
+impulses load-bearing (stack10 collapses without them, pile200 sleeps 4 to 8 times later).
 
 **Per-unit rates and the out-of-sight pause stay in 12** (the observers ruling): a held unit is not stepped and keeps
 its velocities; catch-up steps it k times, count-capped, from its own state. The ring of the last 8 ticks of images
@@ -543,7 +562,7 @@ Lines: core + tests (callers where marked). Days: agent-days, re-estimated after
 | N | the seam's neutral half on Box3D: keys, cast skip lists, the class table (beside 1-2) | 600 | 5 |
 | 2a | spheres and boxes on static ground; serial solve, push, CCD, sleep, hash; experiments | 2,600 + 1,200 | 14 |
 | 2b | Jones-Plassmann, deferral, remainder; the recount; the hub tests again | 900 + 500 | 7 |
-| 2c | hulls to 128 edges: SAT with cache, cull and recycling, clipping, ghost edges, hull sweeps | 1,800 + 600 | 10 |
+| 2c | hulls to 128 edges: SAT cache, cull, hull recycling, clipping, ghost edges, hull sweeps | 1,800 + 600 | 10 |
 | 3 | joints (weld, hinge with servo, ball, rope), joint loads, the wheel row | 1,800 + 500 | 9 |
 | 4 | queries: ray, rounded shape cast, overlap | 700 + 300 | 5 |
 | 5 | the dispatch table; commands, reads after writes, overlay, lag setting, hash, switches | 1,000 + 1,500 | 14 |
@@ -552,9 +571,10 @@ Lines: core + tests (callers where marked). Days: agent-days, re-estimated after
 | 8 | performance: profile, layouts, intrinsics only if needed; siege at 1 and 4 workers | 300-700 | 8 |
 | 9 | close: docs, perf-log, the simplicity review | docs | 4 |
 
-Step 1 came to 2,557 lines (3e468ae; core about 1,190, harness about 1,370: battery, row generator, proofs, the GPU
-runner, `tools/kernels.py`), over its 1,600 with the lead's waiver: all 22 helpers kept under gate 1. The later caps
-stand.
+Box recycling moved from 2c to 2a (the toy's stack bars were reached with it, so 2a's boxes cannot be judged without
+it), within 2a's cap. Step 1 came to 2,557 lines (3e468ae; core about 1,190, harness about 1,370: battery, row
+generator, proofs, the GPU runner, `tools/kernels.py`), over its 1,600 with the lead's waiver: all 22 helpers kept
+under gate 1. The later caps stand.
 
 About 12,200 lines of core and seam, 1,500 of callers and 4,100 of tests; 104 agent-days, about 94 on the critical
 path (N beside 1 and 2a; 3 and 4 beside each other after 2c).
@@ -567,7 +587,7 @@ Gates, and what sends the design back:
    real contact row compiled by Slang, run on the 780 Ti (potato-pc) and the twin, bit-equal. *Back:* a helper the
    subset cannot express is rewritten; if the subset needs more than the shim, §1 is reopened. N: the 28 hashes
    unchanged.
-2. 2a, in this order: the push experiment (§4; stop on a failed bar); the range tests (§2); the hub tests on the
+2. 2a, in this order: the push experiment (§4; done: the soft step); the range tests (§2); the hub tests on the
    serial solve (§5); the tunnelling and sinking tests (§4); stack10, the ramp, bounce and the chip at the toy's bars;
    settling with and without carried pair state; hashes equal at 1 and 8 workers, gcc and clang, x64 under box64; timed
    against Box3D on the same scenes (over 2.5 times: the lead hears first), the vectorised rounding priced. *Back:* if
@@ -593,8 +613,13 @@ Gates, and what sends the design back:
 
 ### 14. Risks not priced
 
-- *The push experiment fails both arms:* the squeeze's cause is not pinned down (bias left in velocity, separations
-  linearised over a substep, or the wedge itself). The plan stops at 2a and comes back.
+- *Energy from carried impulses (open):* a block born under a falling slab gains kinetic energy beyond gravity's work
+  on every configuration that stands a stack, Box3D's included (3,294-13,005 J on the core, 5,043-24,965 on Box3D,
+  §4); the bar that no step adds energy is not met, and the gate is Box3D's own rise. A fix would be a third
+  mechanism in the warm start, not funded now.
+- *Sinking at the floor:* in pile200 the soft step's deepest corners in the floor reach 2.4-4.9 cm (2.2-5.2 over 8
+  seeds with the core's arm) against Box3D's 1.3-3.0 cm; the sinking bar (§4, 3 cm) is measured later in 2a, floor and
+  box on box apart, Box3D beside them.
 - *The remainder's convergence:* up to 16% of rows (an upper bound) in Jacobi on the tower's worst tick. Measured in
   2b; if it bites, R rises or the remainder takes two passes.
 - *Grown margins:* false speculative contacts at speed (bumps sliding past corners), more rows and wider islands for
