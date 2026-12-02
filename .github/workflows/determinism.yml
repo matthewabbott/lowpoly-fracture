@@ -155,7 +155,8 @@ jobs:
 
       # One leg builds the sandbox (GL on X11) in a build of its own, so it cannot rot on Linux: the shader header is
       # what tools/shaders.py makes of scene.glsl, a scripted run under Xvfb (Mesa's llvmpipe) saves a screenshot, and
-      # its per-tick hashes are lpf_bench's for the same script. The hash ladder above never sees this build.
+      # its per-tick hashes are lpf_bench's for the same script. The hash ladder above never sees this build. The
+      # integer core's kernels.lock must match src/icore/ (tools/kernels.py, its SPIR-V checked on the Spark).
       - name: Sandbox on Linux
         if: matrix.sandbox
         shell: bash
@@ -165,6 +166,7 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends libx11-dev libxi-dev libxcursor-dev libgl-dev xvfb xauth \
             libgl1-mesa-dri > /dev/null
           python3 tools/shaders.py --check
+          python3 tools/kernels.py --check
           cmake -S . -B build/sandbox -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=${{ matrix.cc }} \
             -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} -DLPF_TESTS=OFF
           cmake --build build/sandbox --parallel 4 --target sandbox lpf_bench

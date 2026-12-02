@@ -8,6 +8,8 @@
                                         build/kernels/<entry>.spv, spirv-val (Vulkan 1.2), and the audit: capabilities
                                         Shader and Int64 only, no float instruction
   python3 tools/kernels.py --prove [P]  CBMC's proofs (test/icore/prove.c): every Prove* function, or those named
+  python3 tools/kernels.py --check      CI, any machine, no slangc: src/icore/'s sources against kernels.lock, which
+                                        the default run rewrites when every kernel passes (commit it with the change)
 
 slangc (Slang's release) and CBMC with MiniSat (Ubuntu's arm64 packages, unpacked) are fetched into tools/bin/
 (gitignored) on first use, each checked by its SHA-256; spirv-val and spirv-dis are the system's (spirv-tools).
@@ -25,6 +27,7 @@ import urllib.request
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(REPO, 'tools', 'bin')
 ICORE = os.path.join(REPO, 'src', 'icore')
+LOCK = os.path.join(ICORE, 'kernels.lock')
 SLANGC = os.path.join(BIN, 'slang-2026.23', 'bin', 'slangc')
 CBMC = os.path.join(BIN, 'cbmc-6.4.1')
 PORTS = 'http://ports.ubuntu.com/pool/universe/'
@@ -107,7 +110,29 @@ def scan_and_build():
         ok = ok and good
         print(f'{entry}: {os.path.getsize(spv)} bytes, capabilities {" ".join(sorted(caps))}, '
               f'float instructions {" ".join(floats) or "none"}: {"ok" if good else "FAIL"}')
+    if ok:
+        with open(LOCK, 'w', encoding='utf-8', newline='\n') as f:
+            f.write(lock_text())
     return ok
+
+
+def lock_text():
+    """sha256 of every source in src/icore/ (line ends as LF, so a Windows checkout agrees), one line a file"""
+    lines = []
+    for name in sorted(os.listdir(ICORE)):
+        if name.endswith(('.c', '.h', '.hpp')):
+            with open(os.path.join(ICORE, name), 'rb') as f:
+                digest = hashlib.sha256(f.read().replace(b'\r\n', b'\n')).hexdigest()
+            lines.append(f'{digest}  {name}\n')
+    return ''.join(lines)
+
+
+def check():
+    old = set(read(LOCK).splitlines(True)) if os.path.exists(LOCK) else set()
+    stale = sorted(line.split()[1] for line in set(lock_text().splitlines(True)) ^ old)
+    for name in sorted(set(stale)):
+        print(f'src/icore/{name}: changed since kernels.lock (python3 tools/kernels.py on the Spark rewrites it)')
+    return not stale
 
 
 def prove(names):
@@ -134,4 +159,6 @@ def prove(names):
 if __name__ == '__main__':
     if len(sys.argv) > 1 and sys.argv[1] == '--prove':
         sys.exit(0 if prove(sys.argv[2:]) else 1)
+    if len(sys.argv) > 1 and sys.argv[1] == '--check':
+        sys.exit(0 if check() else 1)
     sys.exit(0 if scan_and_build() else 1)
