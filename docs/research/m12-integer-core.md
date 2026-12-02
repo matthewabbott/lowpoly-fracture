@@ -1367,9 +1367,9 @@ the weld's, no twist limit, no prismatic, motor or wheel joint. Row 4 deviates f
   | total | 1,070 (1,130) |
 
 - *Tests, itemised (495; step 3 750 hard with 165 used, core 1,800 hard with 166 used):* the twin's Box3D joints
-  (check/ictwin.c) 80; weld 50; hinge and servo 70; ball 45; rope 40; loads 25; the limb chain 60; determinism (1 and
-  8 workers, a body with 20 welds, a jointless scene bit-identical) 30; CBMC on the new helpers (the servo's speed,
-  the cone, the limits' speculative distance) 40; total 440, 55 spare. No battery row: the battery may not move.
+  (check/ictwin.c) 80; weld 50; hinge and servo 70; ball 45; rope 40; loads 25; the limb chain 60 and its stance 30;
+  determinism (1 and 8 workers, a body with 20 welds, a jointless scene bit-identical) 30; CBMC on the new helpers
+  (the servo's speed, the cone, the limits' speculative distance) 40; total 470, 25 spare. No battery row.
 - *Gates.* Each in-repo row judges the core alone against Box3D's recorded range (constants citing their graveyard
   commit); the 19 runs live in the step 3 harness (`h3.c`), Box3D's base and 18 jitters of 1e-5 as in 3a. Widened
   by the gauge's slack: 0.02 rad, 0.02 rad/s, 1 mm. Every scene 60 Hz, 4 substeps, gravity 10, sleep off, no
@@ -1378,13 +1378,16 @@ the weld's, no twist limit, no prismatic, motor or wheel joint. Row 4 deviates f
      and its tilt at 2 s within the 19's range +-1 mm and +-0.02 rad.
   2. *Weld, soft:* the same beam at hertz 2, damping 0.1, released 0.2 rad down: its angle at 0.5, 1, 1.5 and 2 s
      within the 19's range +-0.02 rad, and each zero crossing within the 19's ticks +-3 (3a's slack).
-  3. *Hinge, free:* a 0.5 m arm of 2 kg on a hinge to a static, released at 1 rad: its angle each 0.25 s to 2 s
-     within the 19's range +-0.02 rad; limited to +-0.5 rad, the overshoot past a limit at most 0.01 rad (absolute)
-     and the anchors' gap at most 1 mm (absolute) every tick.
-  4. *Hinge servo, absolute (the toy's bars, DESIGN.md:98):* the same arm under hexapod gains (gain 4, top speed 4
-     rad/s), targets 0.4, -0.3 and 0 rad, 1.5 s each: at most 1 mrad from the target at rest, the gap at most 1 mm,
-     limit overshoot at most 0.01 rad; a 50 kg load past the cap: the motor torque within 1% of the cap; after
-     settling the error within 1 mrad for 1 s (no limit cycle).
+  3. *Hinge, free:* a 0.5 m arm of 2 kg on a horizontal hinge to a static (angle 0 hanging), released at 1 rad: its
+     angle each 0.25 s to 2 s within the 19's range +-0.02 rad. *Limited* to +-0.5 rad, started at 0.45 rad with
+     3 rad/s toward -0.5: from its first touch of a limit on, the overshoot past it at most 0.01 rad (absolute);
+     the anchors' gap at most 1 mm (absolute) every tick.
+  4. *Hinge servo, absolute (the toy's bars, DESIGN.md:98):* the same arm, limited to +-1.4 rad, with an lpMotorDef
+     of maxTorque 150 N m, maxSpeed 4 rad/s, gain 4 /s (the hexapod's speed and gain), targets 0.4, -0.3 and 0 rad,
+     1.5 s each: at most 1 mrad from the target at rest, the gap at most 1 mm, limit overshoot at most 0.01 rad;
+     after settling the error within 1 mrad for 1 s (no limit cycle). *Stall:* a 50 kg load at the arm's end and the
+     target 1.2 rad (the load's torque there 233 N m, 1.55 times the cap): the arm stops where the load's torque meets
+     the cap (near 0.64 rad), the motor torque within 1% of the cap.
   5. *Ball chain:* five links of 0.4 x 0.05 x 0.05 m, 1 kg, joined by balls with a 0.5 rad cone, hung from a static
      and released level, 4 s: the cone overshoot at most 0.01 rad and every anchor gap at most 1 mm every tick
      (absolute); the last link's centre within the 19's range +-1 mm to 0.5 s (later it is chaotic).
@@ -1398,12 +1401,16 @@ the weld's, no twist limit, no prismatic, motor or wheel joint. Row 4 deviates f
      U below 971 (core worse) and the core's worst at most 1.5 times Box3D's; off repo, rerun with the set.
   9. *The mech's limbs (gate 3's back clause):* the hexapod's heaviest leg (block, femur, tibia; masses, inertias,
      frames, limits, caps and gains from `lpAddHexapod`, scenes.c:1281) hanging from a static, then through a full
-     servo swing of each hinge: 0 saturations, the servo's bars of row 4; any saturation goes to the lead with a
-     row-scaling estimate.
+     servo swing of each hinge: 0 saturations, the servo's bars of row 4. *Stance:* the leg standing on its foot on
+     a static, carrying a third of the mech's mass as in a tripod stance (lpAddHexapod's torso with legs 0, 2 and 4,
+     the other three legs' mass added to the torso), the servos holding the stance pose for 2 s (the femur and knee
+     near 15 kN m, scenes.c:1351): 0 saturations, every hinge's gap at most 1 mm. Any saturation goes to the lead
+     with a row-scaling estimate, before any of the 60 held lines is written.
   10. *Determinism:* every scene above 1 and 8 workers the same; a body with 20 welds; gcc and clang.
 - *Hashes.* No hash may move: the 28 bench hashes, iscene's four, the battery 1c219bde96e50001, the rows
   07ae858aeabc54fd and the saturations 187,310 (no scene among them has a joint, and a jointless world takes no joint
-  category). A jointed scene's hash (row 10's) joins the determinism legs only by the lead's ruling at 3b's close.
+  category). Row 10's jointed scene becomes iscene's fifth hash (the lead's ruling), printed by `lpf_bench --iscene`
+  and checked on every CI leg from 3b's close, as 2d's rock hash was; no test lines.
 - *The lab (700, stop 720; 617 used).* Three families (prepare, warm start, solve joints) in families.c, about 60
   lines; one real scene with all four types (row 9's leg plus a weld, a ball and a rope); bit-equal on the 780 Ti, the
   GB10 and llvmpipe, and an empty family stops it.
