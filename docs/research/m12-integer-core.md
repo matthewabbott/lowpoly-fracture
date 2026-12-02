@@ -287,21 +287,30 @@ the drop's impacts:
 | core, settled, coloured (2b) | 0.33-0.78 cm | 0.99-3.33 cm |
 | Box3D, settled | 0.20-1.47 cm | 2.86-6.00 cm |
 
-*2c, step 1 (the hull port, 6b421c3) and step 2 (the hull sweep), cm, by seed 1-8 (not met at this commit):*
+*2c, cm, by seed 1-8: step 1 (the hull port, 6b421c3), step 2 (the hull sweep, 7a8bca3: not met there), step 2's
+static rows coloured last (§5: met):*
 
-| pile200 | against the pit (gate 3.0326) | box on box | settled box on box (bar 5.9986) |
-|---|---|---|---|
-| step 1 | 3.08 2.40 2.58 2.31 2.68 2.94 3.15 **5.08** | 8.62 11.76 8.40 11.78 7.42 10.94 12.23 11.25 | 2.79 3.62 3.04 2.60 3.23 2.97 3.33 4.18 |
-| step 2 | 2.57 2.15 2.47 **3.18** 2.77 **3.21** 2.18 2.70 | 9.43 13.98 11.45 10.53 9.62 11.00 9.42 12.53 | 2.71 1.48 4.45 4.81 3.67 2.49 3.92 2.40 |
-| Box3D | 3.03 1.90 2.03 1.38 2.14 1.32 2.37 1.76 | 19.11 21.27 18.07 19.48 18.87 23.36 16.63 17.45 | worst 6.00 |
+| pile200 | against the pit (gate 3.0326) |
+|---|---|
+| step 1 | 3.08 2.40 2.58 2.31 2.68 2.94 3.15 **5.08** |
+| sweep | 2.57 2.15 2.47 **3.18** 2.77 **3.21** 2.18 2.70 |
+| statics last | 2.30 1.87 1.98 1.93 2.03 2.04 2.28 1.67 |
+| Box3D | 3.03 1.90 2.03 1.38 2.14 1.32 2.37 1.76 |
 
-(c) is not met at this commit: the pit's worst is 3.2100 (seed 6) and 3.1790 (seed 4) against 3.0326, and every seed
-was deeper than Box3D's own at step 1 (box on box the other way). The sweep closed the fast events (seed 8, 5.08 to
-2.70); the two left are slow boxes under the pile that no sweep reaches: seed 6, body 28 at tick 57 against the
-ground at about 1.2 m/s and 2 rad/s; seed 4, body 13 at tick 63 at 0.4 m/s and 5.9 rad/s (in step 1 these seeds
-were 2.94 and 2.31: the sweeps moved the piles). The settled box on box rose from 4.1775 to 4.8135 (seed 4), inside
-its bar but rising. The sweep's iterations over the 8 seeds (`lpkSweep`'s items, a fast hull against a static it has
-a pair with):
+| pile200 | box on box | settled box on box (bar 5.9986) |
+|---|---|---|
+| step 1 | 8.62 11.76 8.40 11.78 7.42 10.94 12.23 11.25 | 2.79 3.62 3.04 2.60 3.23 2.97 3.33 4.18 |
+| sweep | 9.43 13.98 11.45 10.53 9.62 11.00 9.42 12.53 | 2.71 1.48 4.45 4.81 3.67 2.49 3.92 2.40 |
+| statics last | 9.56 12.71 8.61 12.04 17.13 11.10 9.42 12.44 | 3.98 2.52 1.98 5.82 2.39 3.24 2.41 3.06 |
+| Box3D | 19.11 21.27 18.07 19.48 18.87 23.36 16.63 17.45 | worst 6.00 |
+
+(c) was not met at the sweep's commit (7a8bca3): the pit's worst was 3.2100 (seed 6) and 3.1790 (seed 4) against 3.0326,
+and every seed was deeper than Box3D's own at step 1 (box on box the other way). The sweep closed the fast events (seed
+8, 5.08 to 2.70); the two left are slow boxes under the pile that no sweep reaches: seed 6, body 28 at tick 57 against
+the ground at about 1.2 m/s and 2 rad/s; seed 4, body 13 at tick 63 at 0.4 m/s and 5.9 rad/s (in step 1 these seeds were
+2.94 and 2.31: the sweeps moved the piles). The settled box on box rose from 4.1775 to 4.8135 (seed 4), inside its bar
+but rising. The sweep's iterations over the 8 seeds (`lpkSweep`'s items, a fast hull against a static it has a pair
+with):
 
 | items | touching at the start | gaps taken p50 / p90 / p99 / max | moved to a time of impact | capped at 25 |
 |---|---|---|---|---|
@@ -313,6 +322,18 @@ within the target and tolerance at t = 0) is no impact, as Box3D's fraction 0 is
 computes the shape's centroids but tests nothing with them. The difference: the core's gap is a lower bound, so it
 can call a start touching that Box3D's exact distance (above 6.25 mm) would sweep; the rows' 2 cm then hold it.
 pile200 seed 1 takes 0.344 s with the sweep, 0.362-0.368 without (one worker, timed.py, best of 3).
+
+What was left was the colour order. Seed 6's body 28 had its ground row in colour 0 and the box above it (53) in
+colour 1, so in each iteration 53's impulses came last and drove its corner from +1.1 mm to -27.3 mm in tick 57: the
+body left the solve at -1.22 m/s while touching the ground. No deferral, hub or remainder was involved, and neither
+the bias cap (a bias of about 0.42 m/s at the 12.9 mm overlap) nor the allowance held a row. Box3D solves a body's
+static contacts after its dynamic ones as a rule (constraint_graph.c:115); the core's colouring now does the same
+(§5), and (c) is met: 1.67-2.30 cm, every seed under 3.0326. Body 28's deepest static point at a tick's start went
+from 32.1 to 17.9 mm. Box on box rose to 17.13 cm (seed 5), inside Box3D's worst of 23.36; the settled box on box
+to 5.82 cm (seed 4), 1.8 mm under its bar (§14). Arms measured and not adopted (graveyard
+`research/2026-12-02-m12-2c-pit-arms`): Box3D's push speed of 3 m/s, worst 3.2100; the allowance off, identical
+(nothing is born overlapping in pile200); recycling off, 3.6059; statics without grown margins, 4.0308 (and a
+grazing ball tunnels at 68 m/s).
 
 The 300-tick core row is the first 2a run; 2a's last (53d386a) 2.99-5.95 cm against the pit and 10.47-21.65 cm box
 on box, 2b's coloured core 3.52-8.17 cm and 12.09-20.43 cm.
@@ -390,6 +411,20 @@ most R = 24 rounds; joints first. A row's colour depends only on the rows reacha
 which is its island. Rows not coloured within the caps form the remainder, solved by Jacobi with mass splitting (each
 body's inverse mass and inertia multiplied, in the row's effective mass, by its count of remainder rows; impulses
 applied with the true inverse mass and inertia, Tonge 2012 §4).
+
+**Static rows last (2c step 2).** A row with a static body takes the highest colour free for its dynamic body,
+counting down from C - 1 to 1, never colour 0; none free, the remainder. Rows between dynamic bodies, deferred hub
+rows among them, keep first fit from colour 0, so a body's static rows are solved after its dynamic ones as a rule:
+the ground has the last word in each iteration, as in Box3D (constraint_graph.c:77-140: dynamic pairs first fit in
+colours 0-19, a static pair from colour 22 down to 1, 23 the overflow). The differences: Box3D reserves 20-22 for
+static pairs, the core reserves none, so neither guarantees the order (a static row lands below a dynamic one when
+its body's higher colours are taken). Measured on pile200 seed 6, ticks 50-70, the share of bodies with both kinds
+whose static rows all come after their dynamic ones: 38.7% first fit, 100% now, Box3D 100%. Colours a tick (8
+seeds, 300 ticks): mean 8.26 -> 9.88, max 11 -> 13. Side effects: the wedged chips' launch 0.242 -> 0.063 m/s, the
+deck's sag 1.1845 -> 1.3547 mm (bar 2), the slab's 3.0065 -> 3.1114 mm; slab launch, C7b's energy, stack10, the
+gauge's line and the chips unchanged. Why it matters: §4's pit (seed 6's body 28). pile200 seed 1 at one worker takes
+0.369-0.371 s (the sweep 0.339-0.344, step 1 0.370-0.373): the pile sleeps later, 9.4% more points at a flat cost a
+point; the deck 1% and the slab 2% faster (timed.py, best of 3).
 
 **Deferred reaction.** A row of a pair with R_c > 0 is deferred when its heavier body H has more than C rows this tick
 and at least R_c times the mass of its partner L. It is coloured on L alone, so H's many rows no longer constrain the
@@ -1141,12 +1176,17 @@ Gates, and what sends the design back:
   Box3D's broadphase margins, not funded. 2c's gate: the gauge reruns on hull boxes, every row gated, no exception, the
   swept rows included once the hull sweep is in. Step 1 met it but the swept rows by §5's mechanical tie rule, no hand
   list: exactly one row (the slab from 6 cm at e 0.1) passes only under it.
-- *Not met at this commit (2c step 2):* pile200 against the pit, 3.2100 (seed 6) and 3.1790 (seed 4) against 3.0326
-  (§4's table); settled box on box 4.1775 -> 4.8135, inside 5.9986 and rising.
+- *The pile's settled box on box:* not met at the sweep's commit (7a8bca3: against the pit 3.2100, seed 6, and 3.1790,
+  seed 4, against 3.0326), met once static rows are coloured last (worst 2.2966, §4's tables). The settled box on box
+  went 3.3285 (b0ce9d6) -> 4.1775 (step 1) -> 4.8135 (the sweep) -> 5.8248 (statics last, seed 4): 1.8 mm under its
+  bar of 5.9986, rising at each step; box on box in flight 17.13 cm (seed 5), inside Box3D's worst of 23.36.
+- *A fast box's arrival spin, an arm not adopted:* the arrival spin below is equal to Box3D's (18.0 / 12.3 / 47.1 in
+  every phase) only with no grown margin against statics, which tunnels a grazing 5 cm ball at 68 m/s in 4 of 16
+  phases (graveyard `research/2026-12-02-m12-2c-pit-arms`).
 - *A fast box arrives spinning:* a turned 5 cm chip's grown row, a tick ahead of the wall, turns it: its largest
   angular speed up to the wall is 32 and 93 rad/s at 10 and 30 m/s on the core against Box3D's 16 and 12 (at 68 m/s
   the face's points now stop it at the wall, 1,324 rad/s on that tick against Box3D's 47 over the shot). 2c's hull
-  sweep must act before the margin's row does, or the chip still arrives spinning. Not met at this commit: with the
+  sweep must act before the margin's row does, or the chip still arrives spinning. Not met at 2c step 2: with the
   hull sweep (2c step 2) the chip into the wall, its largest |w| from launch to the tick it is stopped, median / max
   over 16 phases, is 12.6 / 25.0, 7.7 / 30.9 and 60.6 / 703.7 rad/s at 10, 30 and 68 m/s, against Box3D's 18.0, 12.3
   and 47.1 in every phase; unchanged by the sweep, since the grown row stops and turns the chip before it runs (a risk,

@@ -804,6 +804,19 @@ static void JonesPlassmann( lpIWorld* w )
 			{
 				c += 1;
 			}
+			// a row with a static body takes the highest colour free for its body, so a body's static rows are solved
+			// after its dynamic ones as a rule (Box3D's constraint_graph.c:115, §5); never colour 0, none free in
+			// 1..C-1: the remainder (Box3D's overflow)
+			const lpkManifold* sm = w->rows + r;
+			if ( !( w->flags[sm->bodyA] & LP_IW_DYNAMIC ) || !( w->flags[sm->bodyB] & LP_IW_DYNAMIC ) )
+			{
+				c = C - 1;
+				while ( c >= 1 && ( taken >> c & 1u ) )
+				{
+					c -= 1;
+				}
+				c = c < 1 ? C : c;
+			}
 			w->colour[r] = c; // c == C: the remainder
 			for ( int i = 0; i < n && c < C; ++i )
 			{
