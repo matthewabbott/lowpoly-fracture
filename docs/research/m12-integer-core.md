@@ -220,15 +220,16 @@ moon panel asked for:
   pair keeps the 2 cm, as Box3D's does: grown on every pair, the margin caught flat landings a tick early on uneven
   points and doubled their spin (the range gauge, §5). Every body takes at most 8 grown rows a tick (nearest first,
   ties by pair key); past that the rest are dropped, counted and shown in the stats.
-- *Time of impact* for a fast body (Box3D's test) against statics and, where its class pair's sweep ratio R_s is set,
-  bodies at least R_s times heavier with which it has a row (R_s is its own column: R_c = 0, never deferred, does not
-  mean swept against everything): an integer sweep (a ray against the hull's planes grown by the radius for spheres,
-  exact; for hulls from 2c, conservative advancement on the SAT's separation: the largest gap along an axis it
-  measures, rounded toward the bodies, against a bound on the approach in every direction, the iterations capped by
-  Box3D's count, §8), the body moved back to the time of impact, as Box3D does, and its velocity less the gravity of
-  the part of the tick it lost (Box3D's time loss, solver.c:568-575, gravity only; 2c): the body lived t of the tick,
-  so it keeps t of the tick's gravity. Without it a body stopped by a time of impact is handed the whole tick's fall
-  speed for a fraction of its fall, energy Box3D does not add (§14's energy item).
+- *Time of impact* for a fast body (Box3D's test) against statics and, where its class pair's sweep ratio R_s is
+  set, bodies at least R_s times heavier with which it has a row (R_s is its own column: R_c = 0, never deferred,
+  does not mean swept against everything): an integer sweep (a ray against the hull's planes grown by the radius for
+  spheres, exact; for hulls from 2c, conservative advancement on the SAT's separation: the largest gap along an axis
+  it measures, rounded toward the bodies, against a bound on the approach in every direction, the iterations capped
+  by Box3D's count, §8; measured with §4's pile200 below), the body moved back to the time of impact, as Box3D does,
+  and its velocity less the gravity of the part of the tick it lost (Box3D's time loss, solver.c:568-575, gravity
+  only; 2c): the body lived t of the tick, so it keeps t of the tick's gravity. Without it a body stopped by a time
+  of impact is handed the whole tick's fall speed for a fraction of its fall, energy Box3D does not add (§14's
+  energy item).
 - *A ball's swept promotion* (the moon's): a ball with a grown row against an awake hull is in that hull's solve.
 
 Because sweeps only reach bodies a row already joins, an island holds everything a body can touch in the tick.
@@ -285,6 +286,33 @@ the drop's impacts:
 | core, settled, serial (53d386a) | 0.20-2.02 cm | 0.97-1.98 cm |
 | core, settled, coloured (2b) | 0.33-0.78 cm | 0.99-3.33 cm |
 | Box3D, settled | 0.20-1.47 cm | 2.86-6.00 cm |
+
+*2c, step 1 (the hull port, 6b421c3) and step 2 (the hull sweep), cm, by seed 1-8 (not met at this commit):*
+
+| pile200 | against the pit (gate 3.0326) | box on box | settled box on box (bar 5.9986) |
+|---|---|---|---|
+| step 1 | 3.08 2.40 2.58 2.31 2.68 2.94 3.15 **5.08** | 8.62 11.76 8.40 11.78 7.42 10.94 12.23 11.25 | 2.79 3.62 3.04 2.60 3.23 2.97 3.33 4.18 |
+| step 2 | 2.57 2.15 2.47 **3.18** 2.77 **3.21** 2.18 2.70 | 9.43 13.98 11.45 10.53 9.62 11.00 9.42 12.53 | 2.71 1.48 4.45 4.81 3.67 2.49 3.92 2.40 |
+| Box3D | 3.03 1.90 2.03 1.38 2.14 1.32 2.37 1.76 | 19.11 21.27 18.07 19.48 18.87 23.36 16.63 17.45 | worst 6.00 |
+
+(c) is not met at this commit: the pit's worst is 3.2100 (seed 6) and 3.1790 (seed 4) against 3.0326, and every seed
+was deeper than Box3D's own at step 1 (box on box the other way). The sweep closed the fast events (seed 8, 5.08 to
+2.70); the two left are slow boxes under the pile that no sweep reaches: seed 6, body 28 at tick 57 against the
+ground at about 1.2 m/s and 2 rad/s; seed 4, body 13 at tick 63 at 0.4 m/s and 5.9 rad/s (in step 1 these seeds
+were 2.94 and 2.31: the sweeps moved the piles). The settled box on box rose from 4.1775 to 4.8135 (seed 4), inside
+its bar but rising. The sweep's iterations over the 8 seeds (`lpkSweep`'s items, a fast hull against a static it has
+a pair with):
+
+| items | touching at the start | gaps taken p50 / p90 / p99 / max | moved to a time of impact | capped at 25 |
+|---|---|---|---|---|
+| 3,156 | 1,388 | 2 / 11 / 25 / 25 | 668 | 49 (1.6%) |
+
+A capped sweep leaves the body at the last time whose gap was proved above the target (§8), as Box3D's failed state
+does (distance.c:1748, the solver taking any fraction in (0, 1)): safe, with time lost. Touching at the start (a gap
+within the target and tolerance at t = 0) is no impact, as Box3D's fraction 0 is ignored (solver.c:446); this Box3D
+computes the shape's centroids but tests nothing with them. The difference: the core's gap is a lower bound, so it
+can call a start touching that Box3D's exact distance (above 6.25 mm) would sweep; the rows' 2 cm then hold it.
+pile200 seed 1 takes 0.344 s with the sweep, 0.362-0.368 without (one worker, timed.py, best of 3).
 
 The 300-tick core row is the first 2a run; 2a's last (53d386a) 2.99-5.95 cm against the pit and 10.47-21.65 cm box
 on box, 2b's coloured core 3.52-8.17 cm and 12.09-20.43 cm.
@@ -680,6 +708,25 @@ row, then 2a, 2b, 2c, 3).
     rotation, a unit quaternion (`lpkQuatNormalize`, contact.c's integration). That normal is narrow.c:625's,
     kept as it is by a recycled contact: within 2^60 + 2^35 (sampled; ProveRotateOut unproved), in the open
     margin.
+- **The hull sweep's lower bound (2c step 2, narrow.c's `lpkSweepGap`, `lpkSweep`).** Claim: at each time t the gap
+  it returns is at most the distance between the two hulls in the core's own poses at t, so advancing by it never
+  passes the surface. (1) For convex A and B and any direction n, min over B of n.x less max over A of n.x is at most
+  |n| times their distance (the closest pair's difference projects to at most its length). (2) `lpkGapAlong` takes
+  that min and max over every vertex of both hulls, each projection exact in int64 (`ProveSweep`: a unit-ish axis
+  against points below 2^30 projects within 2^62, so the difference never wraps), and floors the shift: rounding
+  goes toward the bodies. The axes are the SAT's best face of A, face of B and edge pair; Box3D's culls, its 0.95
+  bias and the 17-bit support choice only pick them, never a number (the gap is not the SAT's own separation, which
+  takes the support vertex the truncated comparison picks). (3) |n| <= 1 + 2^-24 is checked (|n|^2 against
+  2^60 + 2^37), and a positive gap loses 2^-23 of itself and one unit: so the result is at most the distance
+  along a unit n. (4) B's vertices in A's frame carry the frame's rounding (the quaternion product, its matrix, the
+  turned offset): err = 8 units + 2^-22 of (B's reach + |dw| + |d|) is subtracted, eight times the 2^-25 relative error
+  of a matrix from a quaternion within 2^-26 of unit. The approach bound is rounded up: |d| + 2 and the turn
+  2 r c (1 + c^2 / 4) + 2, with c = |q1 - q0| rounded up and r B's reach + 2: nlerp's rate is the chord over |q(t)|,
+  at least sqrt( 1 - c^2 / 4 ) (q0 on q1's side, c^2 <= 2), and 1 / sqrt( 1 - x ) <= 1 + x on [0, 1/2]; a point at
+  r turns by at most 2 r |dq| for a rotation dq. Proved: `ProveSweep` (the projections, the turn's bound within
+  2^30), `ProveSweepLerp` (nlerp free of UB); argued, not proved: (1) and (4). A capped sweep stops at the last t whose
+  gap was proved above the
+  target, so the body is never moved to an unproved time; touching at the start is no impact (§4's pile200 note).
 - **Eva, not used:** CBMC on the helpers and rows, UBSan on real runs and saturating narrows cover it more cheaply.
   Reopened if UBSan finds an overflow in a kernel twice.
 - **Against the toy, once:** the helpers on its battery and the narrowphase on its 10,000-pair corpus, read from the
@@ -1094,10 +1141,16 @@ Gates, and what sends the design back:
   Box3D's broadphase margins, not funded. 2c's gate: the gauge reruns on hull boxes, every row gated, no exception, the
   swept rows included once the hull sweep is in. Step 1 met it but the swept rows by §5's mechanical tie rule, no hand
   list: exactly one row (the slab from 6 cm at e 0.1) passes only under it.
+- *Not met at this commit (2c step 2):* pile200 against the pit, 3.2100 (seed 6) and 3.1790 (seed 4) against 3.0326
+  (§4's table); settled box on box 4.1775 -> 4.8135, inside 5.9986 and rising.
 - *A fast box arrives spinning:* a turned 5 cm chip's grown row, a tick ahead of the wall, turns it: its largest
   angular speed up to the wall is 32 and 93 rad/s at 10 and 30 m/s on the core against Box3D's 16 and 12 (at 68 m/s
   the face's points now stop it at the wall, 1,324 rad/s on that tick against Box3D's 47 over the shot). 2c's hull
-  sweep must act before the margin's row does, or the chip still arrives spinning.
+  sweep must act before the margin's row does, or the chip still arrives spinning. Not met at this commit: with the
+  hull sweep (2c step 2) the chip into the wall, its largest |w| from launch to the tick it is stopped, median / max
+  over 16 phases, is 12.6 / 25.0, 7.7 / 30.9 and 60.6 / 703.7 rad/s at 10, 30 and 68 m/s, against Box3D's 18.0, 12.3
+  and 47.1 in every phase; unchanged by the sweep, since the grown row stops and turns the chip before it runs (a risk,
+  not a 2c gate: 0 of 16 through and the hit reported are R1's).
 - *Manifold copies:* each row kernel copies its manifold in and out (the subset has no pointers), 5.9% of the deck's
   time (§11); step 8 prices it.
 - *Hull size:* a physics hull may have 128 edges (phys.h:180), the toy's at most 24; the edge query is quadratic.

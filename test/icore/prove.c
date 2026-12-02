@@ -379,3 +379,31 @@ void ProveNarrowUnit( void )
 	int64_t sq = (int64_t)( (uint64_t)( (int64_t)a * a ) + (uint64_t)( (int64_t)b * b ) );
 	ASSERT( sq >= 0 && sq < (int64_t)1 << 62, "a^2 + b^2 below 2^62" );
 }
+
+// The hull sweep's arithmetic (narrow.c, §8): a unit-ish axis against points below 2^30 projects within 2^62 exactly,
+// so a gap (one projection less another) never wraps; the turn's bound from a unit rotation's chord (c^2 <= 2^61 + a
+// rounding's 2^33) and a reach below 2^28 stays below 2^31 with its two round-ups
+void ProveSweep( void )
+{
+	lpkV3 n = lpkV3Make( UnitComponent(), UnitComponent(), UnitComponent() );
+	int32_t px = nondet_int32(), py = nondet_int32(), pz = nondet_int32();
+	ASSUME( px > -( 1 << 30 ) && px < 1 << 30 && py > -( 1 << 30 ) && py < 1 << 30 && pz > -( 1 << 30 ) && pz < 1 << 30 );
+	int64_t x = lpkDot64( n, lpkV3Make( px, py, pz ) );
+	ASSERT( x > -( (int64_t)1 << 62 ) && x < (int64_t)1 << 62, "a projection within 2^62: a gap within 2^63" );
+	int64_t c2 = (int64_t)nondet_uint64();
+	ASSUME( c2 >= 0 && c2 <= ( (int64_t)1 << 61 ) + ( (int64_t)1 << 33 ) );
+	int32_t c = (int32_t)lpkIsqrt64( (uint64_t)c2 ) + 1;
+	int32_t r = nondet_int32();
+	ASSUME( r >= 0 && r < 1 << 28 );
+	int32_t turn = lpkSat32( lpkAsr64( lpkMulWide( r, c ), LPK_S_Q ) ) + 1;
+	int32_t more = lpkSat32( lpkAsr64( lpkMulWide( turn, (int32_t)lpkAsr64( c2, 32 ) ), LPK_S_Q ) ) + 1;
+	ASSERT( turn > 0 && more > 0 && (int64_t)turn + more < (int64_t)1 << 30, "the turn's bound within 2^30" );
+}
+
+// nlerp between unit quaternions at t in [0, 1]: free of undefined behaviour (its lerp saturates where it must)
+void ProveSweepLerp( void )
+{
+	int32_t t = nondet_int32();
+	ASSUME( t >= 0 && t <= 1 << 30 );
+	(void)lpkNLerp( UnitQuat(), UnitQuat(), t );
+}

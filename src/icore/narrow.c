@@ -1126,6 +1126,146 @@ LPK_FN lpkContactOut lpkRecycle( lpkContactOut c, lpkPose pa, lpkPose pb, lpkSha
 	return r;
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// The hull sweep (§4, §8): conservative advancement on the SAT's separation
+// ---------------------------------------------------------------------------------------------------------------------
+
+// a . b in 64 bits, unrounded (wrapping past 2^63: below it for the sweep's operands, §8)
+LPK_FN int64_t lpkDot64( lpkV3 a, lpkV3 b )
+{
+	return lpkAddWrap64( lpkAddWrap64( lpkMulWide( a.x, b.x ), lpkMulWide( a.y, b.y ) ), lpkMulWide( a.z, b.z ) );
+}
+
+// The gap along n (A's frame) between hull A and hull B (B's frame in A's by f): the least of B's vertices' projections
+// less the largest of A's, each exact in 64 bits (n Q1.30, points below 2^31 P units: sums below 2^63), floored
+LPK_FN int32_t lpkGapAlong( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape sa, lpkShape sb, lpkFrame f, lpkV3 n, int32_t ep )
+{
+	int64_t hiA = 0;
+	int64_t loB = 0;
+	for ( uint32_t v = 0u; v < LPK_HULL_VERTICES; ++v )
+	{
+		if ( v < sa.vertexCount )
+		{
+			int64_t x = lpkDot64( n, lpkVertex( LPK_ARGS_PASS sa, v, ep ) );
+			hiA = v == 0u || x > hiA ? x : hiA;
+		}
+		if ( v < sb.vertexCount )
+		{
+			int64_t x = lpkDot64( n, lpkToFrame( f, lpkVertex( LPK_ARGS_PASS sb, v, ep ) ) );
+			loB = v == 0u || x < loB ? x : loB;
+		}
+	}
+	return lpkSat32( lpkAsr64( lpkSubWrap64( loB, hiA ), LPK_S_Q ) );
+}
+
+// A lower bound on the distance between hulls A and B: the largest gap along the SAT's best face of A, face of B and
+// edge pair (Box3D's culls and the choice only pick them), each exact on the vertices given (lpkGapAlong), a positive
+// gap less 2^-23 of it and one unit (|n| <= 1 + 2^-24: an axis past it is not used), less err (the frame's rounding)
+LPK_FN int32_t lpkSweepGap( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape sa, lpkShape sb, lpkFrame f, int32_t ep,
+							int32_t err )
+{
+	lpkAxes q = lpkSat( LPK_ARGS_PASS sa, sb, f, ep, LPK_MIN32, false );
+	int32_t best = LPK_MIN32;
+	for ( uint32_t k = 0u; k < 3u; ++k )
+	{
+		lpkAxis x = k == 0u ? q.faceA : ( k == 1u ? q.faceB : q.edge );
+		lpkV3 n = x.normal;
+		int64_t n2 = lpkDot64( n, n );
+		if ( x.sep != LPK_MIN32 && n2 <= lpkAddWrap64( lpkShl64( 1, 60 ), lpkShl64( 1, 37 ) ) )
+		{
+			int32_t g = lpkGapAlong( LPK_ARGS_PASS sa, sb, f, n, ep );
+			g = g > 0 ? g - lpkAsr32( g, 23 ) - 1 : g;
+			best = lpkMax( best, g );
+		}
+	}
+	return best == LPK_MIN32 ? best : lpkSubSat( best, err );
+}
+
+// nlerp from q0 to q1 at t (Q1.30), q0 on q1's side (b3NLerp)
+LPK_FN lpkQ4 lpkNLerp( lpkQ4 q0, lpkQ4 q1, int32_t t )
+{
+	return lpkQuatNormalize( lpkQ4Make( lpkAddSat( q0.x, lpkMul( t, lpkSubSat( q1.x, q0.x ), LPK_S_Q ) ),
+										lpkAddSat( q0.y, lpkMul( t, lpkSubSat( q1.y, q0.y ), LPK_S_Q ) ),
+										lpkAddSat( q0.z, lpkMul( t, lpkSubSat( q1.z, q0.z ), LPK_S_Q ) ),
+										lpkAddSat( q0.s, lpkMul( t, lpkSubSat( q1.s, q0.s ), LPK_S_Q ) ) ) );
+}
+
+// The hull sweep (§4): the fast body B over its tick (its centre along dp, its rotation by nlerp to q1: Box3D's
+// b3GetSweepTransform) against the static A by conservative advancement. From a gap g at t no point of B comes nearer
+// than g - L (t' - t) by t', L the approach bound: |dp| and the turn at B's farthest point r, 2 r c (1 + c^2 / 4) for
+// c = |q1 - q0| (nlerp's rate is at most c / sqrt( 1 - c^2 / 4 ), §8), rounded up. So B advances by (g - target) / L,
+// floored, until the gap is within Box3D's target and tolerance (b3TimeOfImpact: the linear slop and a quarter of it):
+// its time of impact. Touching at the start is no impact (Box3D's fraction 0); Box3D's 25 iterations, at the cap B
+// stays at the last safe time. Out: the fraction (1 for none), and the pose change to it
+LPK_KERNEL( lpkSweep, lpkCollideArgs )
+{
+	if ( LPK_INDEX >= LPK_COUNT )
+	{
+		return;
+	}
+	lpkSweepItem it = LPK_BUF( sweeps )[LPK_START + LPK_INDEX];
+	lpkShape sa = LPK_BUF( shapes )[it.other];
+	lpkShape sb = LPK_BUF( shapes )[it.fast];
+	lpkPose pa = LPK_BUF( poses )[it.other];
+	lpkPose pb = LPK_BUF( poses )[it.fast];
+	int32_t ep = lpkMax( sa.eR, sb.eR ) + 2;
+	lpkV3 dw = lpkV3Make( lpkDeltaAt( pa.p.x, pb.p.x, 8 + ep ), lpkDeltaAt( pa.p.y, pb.p.y, 8 + ep ),
+						  lpkDeltaAt( pa.p.z, pb.p.z, 8 + ep ) );
+	lpkV3 d = lpkRescale3( it.dp, LPK_S_DP - LPK_S_R + ep );
+	it.fraction = LPK_ONE;
+	it.iterations = 0u;
+	it.capped = 0u;
+	if ( lpkMax( lpkMax( lpkAbs( dw.x ), lpkAbs( dw.y ) ), lpkAbs( dw.z ) ) < 1 << 28 &&
+		 lpkMax( lpkMax( lpkAbs( d.x ), lpkAbs( d.y ) ), lpkAbs( d.z ) ) < 1 << 28 )
+	{
+		lpkQ4 q0 = pb.q;
+		int64_t dot = lpkAddWrap64( lpkAddWrap64( lpkMulWide( q0.x, it.q1.x ), lpkMulWide( q0.y, it.q1.y ) ),
+									lpkAddWrap64( lpkMulWide( q0.z, it.q1.z ), lpkMulWide( q0.s, it.q1.s ) ) );
+		q0 = dot < 0 ? lpkQ4Make( -q0.x, -q0.y, -q0.z, -q0.s ) : q0;
+		lpkV3 dv = lpkV3Make( lpkSubSat( it.q1.x, q0.x ), lpkSubSat( it.q1.y, q0.y ), lpkSubSat( it.q1.z, q0.z ) );
+		int32_t ds = lpkSubSat( it.q1.s, q0.s );
+		int64_t c2 = lpkAddWrap64( lpkAddWrap64( lpkMulWide( dv.x, dv.x ), lpkMulWide( dv.y, dv.y ) ),
+								   lpkAddWrap64( lpkMulWide( dv.z, dv.z ), lpkMulWide( ds, ds ) ) ); // Q2.60, <= 2^61
+		int32_t c = (int32_t)lpkIsqrt64( (uint64_t)c2 ) + 1;										 // Q1.30, rounded up
+		int32_t r = lpkAddSat( lpkAddSat( lpkLen3( lpkRescale3( sb.ext, ep - sb.eR ) ),
+										  lpkLen3( lpkRescale3( sb.mid, ep - sb.eR ) ) ), 2 );
+		int32_t turn = lpkSat32( lpkAsr64( lpkMulWide( r, c ), LPK_S_Q ) ) + 1; // r c, then times 1 + c^2 / 4
+		turn = lpkAddSat( turn, lpkSat32( lpkAsr64( lpkMulWide( turn, (int32_t)lpkAsr64( c2, 32 ) ), LPK_S_Q ) ) + 1 );
+		int32_t bound = lpkAddSat( lpkAddSat( lpkLen3( d ), 2 ), lpkAddSat( turn, turn ) );
+		int32_t target = lpkRescale( LPK_SLOP, ep - 2 );
+		int32_t err = 8 + lpkAsr32( lpkAddSat( lpkAddSat( r, lpkLen3( dw ) ), lpkLen3( d ) ), 22 ); // §8
+		int32_t t = 0;
+		for ( uint32_t i = 0u; i < 25u; ++i )
+		{
+			lpkQ4 q = lpkNLerp( q0, it.q1, t );
+			lpkFrame f;
+			f.r = lpkMatrix( lpkQuatMul( lpkConj( pa.q ), q ) );
+			f.t = lpkInvRotate( pa.q, lpkAddSat3( dw, lpkMulSV( t, d, LPK_S_Q ) ) );
+			int32_t g = lpkSweepGap( LPK_ARGS_PASS sa, sb, f, ep, err );
+			it.iterations = i + 1u;
+			if ( g <= lpkAddSat( target, lpkAsr32( target, 2 ) ) )
+			{
+				it.fraction = i == 0u ? LPK_ONE : t;
+				break;
+			}
+			if ( i == 24u )
+			{
+				it.fraction = t;
+				it.capped = 1u;
+				break;
+			}
+			t = lpkAddSat( t, lpkDivClamp( lpkSubSat( g, target ), bound, LPK_S_Q, LPK_ONE ) );
+			if ( t >= LPK_ONE )
+			{
+				break;
+			}
+		}
+		it.dp = lpkMulSV( it.fraction, it.dp, LPK_S_Q );
+		it.dq = lpkQuatMul( lpkNLerp( q0, it.q1, it.fraction ), lpkConj( q0 ) );
+	}
+	LPK_BUF( sweeps )[LPK_START + LPK_INDEX] = it;
+}
+
 LPK_KERNEL( lpkCollide, lpkCollideArgs )
 {
 	if ( LPK_INDEX >= LPK_COUNT )

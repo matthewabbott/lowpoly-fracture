@@ -66,6 +66,9 @@ struct lpIWorld
 	int32_t* prevBirth;
 	int prevCount, prevCapacity;
 
+	lpkSweepItem* sweepItems; // the hull sweeps' (§4)
+	int sweepCapacity;
+
 	lpkHullVertex* hullVertices; // the hulls' (a box's 8, its 6 faces; the box's half-edges are the first 24)
 	lpkHullFace* hullFaces;
 	uint32_t* hullEdges;
@@ -192,7 +195,8 @@ void lpIw_Destroy( lpIWorld* w )
 					   w->pairKeys, w->pairList, w->contacts, w->rows,	   w->rowKeys,	w->rowBirth,  w->rowList,
 					   w->prev,		w->prevKeys, w->prevBirth, w->parent, w->inner, w->lastContacts, w->lastKeys,
 					   w->order,	w->colour,	 w->hubSide,  w->hubs,	   w->entries,	w->items,	  w->copies,
-					   w->gathers,	w->degree,	 w->best,	  w->used,	   w->hullVertices, w->hullFaces, w->hullEdges };
+					   w->gathers,	w->degree,	 w->best,	  w->used,	   w->hullVertices, w->hullFaces, w->hullEdges,
+					   w->sweepItems };
 	for ( size_t i = 0; i < sizeof( arrays ) / sizeof( arrays[0] ); ++i )
 	{
 		free( arrays[i] );
@@ -953,9 +957,20 @@ static void Colour( lpIWorld* w )
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// A body moved back to its time of impact t (Q1.30) by dp, its velocity less the gravity of the tick's part it lost
+// (Box3D's time loss, solver.c:568-575: gravity only)
+static void TimeOfImpact( lpIWorld* w, int i, int32_t t, lpkV3 dp )
+{
+	lpkBodyState* st = w->states + i;
+	w->stats.sweepHits += 1;
+	st->dp = dp;
+	lpkV3 h = w->params.gravityDelta; // g over a substep: n of them a tick, Q9.22
+	lpkV3 g = lpkV3Make( h.x * w->def.substeps, h.y * w->def.substeps, h.z * w->def.substeps );
+	st->v = lpkSubSat3( st->v, lpkMulSV( ( 1 << 30 ) - t, g, 30 ) );
+}
+
 // Spheres swept against statics (§4, R1): conservative advancement from the step's start to its end, stopped one
-// linear slop short of the surface; the body moved back to its time of impact, its velocity less the gravity of the
-// tick's part it lost (Box3D's time loss, solver.c:568-575: gravity only)
+// linear slop short of the surface; the body moved back to its time of impact (TimeOfImpact)
 // ---------------------------------------------------------------------------------------------------------------------
 
 // The gap between a sphere's centre c (in the static's frame, P units at e_p) and a static shape, less the radius
@@ -1034,11 +1049,68 @@ static void Sweep( lpIWorld* w, int i )
 	}
 	if ( best < ( (int64_t)1 << 30 ) )
 	{
-		w->stats.sweepHits += 1;
-		st->dp = lpkMulSV( (int32_t)best, st->dp, 30 );
-		lpkV3 h = w->params.gravityDelta; // g over a substep: n of them a tick, Q9.22
-		lpkV3 g = lpkV3Make( h.x * w->def.substeps, h.y * w->def.substeps, h.z * w->def.substeps );
-		st->v = lpkSubSat3( st->v, lpkMulSV( ( 1 << 30 ) - (int32_t)best, g, 30 ) );
+		TimeOfImpact( w, i, (int32_t)best, lpkMulSV( (int32_t)best, st->dp, 30 ) );
+	}
+}
+
+// Hulls swept against static hulls (§4, 2c): a fast hull (Box3D's isFast, solver.c:727-780: the larger of the step's
+// motion, its move and twice its turn at the farthest point, and its speed over a tick, past half its inner extent)
+// against each static hull it has a pair with, through lpkSweep; the body moved to the least time of impact, its
+// velocity less the gravity of the tick it lost, as the sphere's
+static void SweepHulls( lpIWorld* w )
+{
+	int n = 0;
+	for ( int k = 0; k < w->awakeCount; ++k )
+	{
+		int i = (int)w->awake[k];
+		const lpkBodyState* st = w->states + i;
+		int64_t turn = (int64_t)lpkLen3( lpkV3Make( st->dq.x, st->dq.y, st->dq.z ) ) * w->extent[i] >> ( LPK_S_Q - 1 );
+		int64_t moved = ( lpkLen3( st->dp ) >> ( LPK_S_DP - LPK_S_S ) ) + turn; // Q9.22
+		int64_t speed = ( lpkLen3( st->v ) + ( (int64_t)lpkLen3( st->w ) * w->extent[i] >> LPK_S_W ) ) / w->def.hz;
+		if ( w->shapes[i].type != LPK_SHAPE_HULL || ( moved > speed ? moved : speed ) <= w->inner[i] / 2 )
+		{
+			continue;
+		}
+		w->stats.sweeps += 1;
+		for ( int p = 0; p < w->pairCount; ++p )
+		{
+			int a = (int)w->pairs[p].bodyA, b = (int)w->pairs[p].bodyB, o = a == i ? b : ( b == i ? a : -1 );
+			if ( o >= 0 && !( w->flags[o] & LP_IW_DYNAMIC ) && w->shapes[o].type == LPK_SHAPE_HULL )
+			{
+				if ( n == w->sweepCapacity )
+				{
+					w->sweepCapacity = w->sweepCapacity ? 2 * w->sweepCapacity : 64;
+					GROW( w->sweepItems, w->sweepCapacity );
+				}
+				lpkSweepItem* it = w->sweepItems + n++;
+				memset( it, 0, sizeof( *it ) );
+				it->fast = (uint32_t)i;
+				it->other = (uint32_t)o;
+				it->dp = st->dp;
+				it->q1 = lpkQuatNormalize( lpkQuatMul( st->dq, w->poses[i].q ) ); // as Finalize
+			}
+		}
+	}
+	lpkCollideArgs ca = { 0, (uint32_t)n, w->shapes, w->poses, NULL, NULL, NULL, NULL, w->hullVertices, w->hullFaces,
+						  w->hullEdges, w->sweepItems };
+	w->stats.saturations += lpkSweep( &ca, 0, (uint32_t)n );
+	for ( int k = 0; k < n; )
+	{
+		int end = k, best = k, i = (int)w->sweepItems[k].fast;
+		for ( ; end < n && (int)w->sweepItems[end].fast == i; ++end )
+		{
+			const lpkSweepItem* it = w->sweepItems + end;
+			best = it->fraction < w->sweepItems[best].fraction ? end : best;
+			w->stats.sweepIterations += (int)it->iterations;
+			w->stats.sweepIterationsMax = lpkMax( w->stats.sweepIterationsMax, (int32_t)it->iterations );
+			w->stats.sweepCapped += (int)it->capped;
+		}
+		if ( w->sweepItems[best].fraction < 1 << LPK_S_Q )
+		{
+			TimeOfImpact( w, i, w->sweepItems[best].fraction, w->sweepItems[best].dp );
+			w->states[i].dq = w->sweepItems[best].dq;
+		}
+		k = end;
 	}
 }
 
@@ -1170,6 +1242,7 @@ void lpIw_Step( lpIWorld* w )
 		{
 			Sweep( w, (int)w->awake[k] );
 		}
+		SweepHulls( w );
 	}
 	Finalize( w );
 

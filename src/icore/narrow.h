@@ -104,6 +104,21 @@ LPK_STRUCT( lpkPairIn )
 	uint32_t recycle;
 };
 
+// A fast hull's sweep against a static hull (lpkSweep). In: the bodies, the fast body's position change over the tick
+// (Q5.26, as its state's) and its rotation at the tick's end. Out: the time of impact (Q1.30, 1 for none), the gaps
+// taken, 1 when the iterations ran out (the time is then the last safe one), and the pose change to the time (dp,
+// and dq with dq q0 the rotation there)
+LPK_STRUCT( lpkSweepItem )
+{
+	uint32_t fast;
+	uint32_t other;
+	lpkV3 dp;
+	lpkQ4 q1;
+	lpkQ4 dq;
+	int32_t fraction;
+	uint32_t iterations;
+	uint32_t capped;
+};
 LPK_ARGS_BEGIN( lpkCollideArgs )
 LPK_RO( lpkShape, shapes, 0 ) // by body
 LPK_RO( lpkPose, poses, 1 )	  // by body
@@ -114,10 +129,12 @@ LPK_RO( lpkContactOut, prev, 5 )	 // last tick's, by pair.prev - 1
 LPK_RO( lpkHullVertex, vertices, 6 )
 LPK_RO( lpkHullFace, faces, 7 )
 LPK_RO( uint32_t, edges, 8 )
+LPK_RW( lpkSweepItem, sweeps, 9 ) // lpkSweep's
 LPK_ARGS_END( lpkCollideArgs )
 
 #if !defined( __SLANG__ )
 uint32_t lpkCollide( const lpkCollideArgs* args, uint32_t begin, uint32_t end );
+uint32_t lpkSweep( const lpkCollideArgs* args, uint32_t begin, uint32_t end );
 #endif
 
 #endif
