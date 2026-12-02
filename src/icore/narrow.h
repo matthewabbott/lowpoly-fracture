@@ -127,6 +127,7 @@ LPK_STRUCT( lpkSweepItem )
 	uint32_t iterations;
 	uint32_t capped;
 };
+#if !( defined( __SLANG__ ) && defined( LPK_TYPES_ONLY ) ) // joint.h takes the types alone (Slang's globals)
 LPK_ARGS_BEGIN( lpkCollideArgs )
 LPK_RO( lpkShape, shapes, 0 ) // by body
 LPK_RO( lpkPose, poses, 1 )	  // by body
@@ -140,6 +141,7 @@ LPK_RO( uint32_t, edges, 8 )
 LPK_RW( lpkSweepItem, sweeps, 9 ) // lpkSweep's
 LPK_RO( lpkHullFace, patches, 10 ) // the ghost patches' planes
 LPK_ARGS_END( lpkCollideArgs )
+#endif
 
 #if !defined( __SLANG__ )
 uint32_t lpkCollide( const lpkCollideArgs* args, uint32_t begin, uint32_t end );

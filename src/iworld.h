@@ -11,6 +11,7 @@
 #include <stdint.h>
 
 #include "icore/contact.h"
+#include "icore/joint.h"
 #include "icore/narrow.h"
 
 typedef struct lpTaskPool lpTaskPool;
@@ -74,10 +75,25 @@ typedef struct lpIwBodyDef
 
 lpIwBodyDef lpIw_DefaultBodyDef( void ); // a static unit box at the origin, density 1000, friction 0.6
 
+// A joint (step 3b): Box3D's weld, revolute (hinge), spherical (ball) or distance (rope) joint as phys_box3d.c makes
+// them, its frames in each body's frame (from the origin lpIwBodyDef's p names); the bodies it joins never collide
+typedef struct lpIwJointDef
+{
+	int type; // LPK_JOINT_*
+	int bodyA, bodyB;
+	double pA[3], qA[4]; // A's frame: a hinge turns about its z (q: x, y, z, s)
+	double pB[3], qB[4];
+	double hertz, dampingRatio; // a weld's stiffness (0: rigid)
+} lpIwJointDef;
+
+lpIwJointDef lpIw_DefaultJointDef( void ); // a rigid weld of bodies 0 and 1 at their origins
+
 lpIWorld* lpIw_Create( const lpIwDef* def );
 void lpIw_Destroy( lpIWorld* w );
 int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* def ); // its index; a body added after the first step is born
 void lpIw_RemoveBody( lpIWorld* w, int body );			 // it collides with nothing from the next step on
+int lpIw_AddJoint( lpIWorld* w, const lpIwJointDef* def ); // its index (its key); bodies at rest stay asleep
+void lpIw_RemoveJoint( lpIWorld* w, int joint );
 void lpIw_Step( lpIWorld* w );
 
 // Reads, in doubles from the integers
@@ -97,6 +113,7 @@ typedef struct lpIwStats
 	int recycled;		   // pairs whose last contact was kept
 	int ghostPatches;	   // the static faces' covered patches (ghost edges)
 	int ties, reference[8]; // touching contacts whose reference was an exact tie, and by reference (LPK_AXIS_*)
+	int joints;			   // the tick's joints (a body awake)
 	int colours, rounds;   // the colours used and Jones-Plassmann's rounds
 	int deferred, hubs;	   // rows deferred, and the bodies they defer to
 	int remainder;		   // rows in the remainder
@@ -113,6 +130,7 @@ lpIwStats lpIw_GetStats( const lpIWorld* w );
 typedef void ( *lpIwLabHook )( const lpIWorld* w, const void* run, const lpkCollideArgs* sweep, bool after );
 extern lpIwLabHook lpIw_labHook;
 
-// The state's hash: every body's pose, velocities and sleep state, every manifold's points and impulses by pair key
+// The state's hash: every body's pose, velocities and sleep state, every manifold's points and impulses by pair key,
+// every joint's impulses by its key (none in a world without joints)
 uint64_t lpIw_Hash( const lpIWorld* w );
 uint64_t lpIw_HashGhosts( const lpIWorld* w ); // the ghost patches' words (built in doubles: the legs compare them)

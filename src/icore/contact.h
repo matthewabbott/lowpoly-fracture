@@ -153,6 +153,7 @@ LPK_STRUCT( lpkSolveParams )
 
 // The solve's buffers, one set for every kernel here: the row kernels take a list of manifolds (a colour's: no two
 // write one body live), the body kernels a list of awake dynamic bodies, the hub kernels a list of hubs
+#if !( defined( __SLANG__ ) && defined( LPK_TYPES_ONLY ) ) // joint.h takes the types alone (Slang's globals)
 LPK_ARGS_BEGIN( lpkSolveArgs )
 LPK_RO( lpkSolveParams, params, 0 )
 LPK_RO( uint32_t, list, 1 )
@@ -165,6 +166,119 @@ LPK_RW( lpkGather, gathers, 7 )	  // by row
 LPK_RO( lpkHub, hubs, 8 )
 LPK_RO( uint32_t, entries, 9 )
 LPK_ARGS_END( lpkSolveArgs )
+#endif
+
+// ---- shared by the contact and joint kernels ----
+
+#define LPK_ONE ( 1 << LPK_S_Q )
+
+// A body solved as static is Box3D's identity state
+LPK_FN lpkBodyState lpkStaticState( void )
+{
+	lpkBodyState s;
+	s.v = lpkV3Make( 0, 0, 0 );
+	s.w = lpkV3Make( 0, 0, 0 );
+	s.dp = lpkV3Make( 0, 0, 0 );
+	s.dq = lpkQ4Make( 0, 0, 0, LPK_ONE );
+	return s;
+}
+
+// floor( x 2^-sh ), the shift clamped to [0, 62] and the result to +-( 2^47 - 1 ), each counted when it acts (§2: a
+// share's term; LPK_GATHER_MAX of them stay below 2^59; e_M and e_P are independent, so nothing else bounds it)
+LPK_FN int64_t lpkFloorTerm( int64_t x, int32_t sh )
+{
+	int32_t s = sh;
+	if ( sh < 0 || sh > 62 )
+	{
+		LPK_SATURATED();
+		s = sh < 0 ? 0 : 62;
+	}
+	int64_t most = ( (int64_t)1 << 47 ) - 1;
+	int64_t r = lpkAsr64( x, s );
+	if ( r > most || r < -most )
+	{
+		LPK_SATURATED();
+		r = r > most ? most : -most;
+	}
+	return r;
+}
+
+// A share's term, lpkFloorTerm( a b + c d + e f, sh ). The sum stays in int64 for |a| + |c| + |e| < 2^32 (§8: a mass
+// mantissa below 2^31 alone, a row of the world inverse inertia's three entries, each below 2^30 + 2^8)
+LPK_FN int64_t lpkFloorSum( int32_t a, int32_t b, int32_t c, int32_t d, int32_t e, int32_t f, int32_t sh )
+{
+	return lpkFloorTerm( lpkMulWide( a, b ) + lpkMulWide( c, d ) + lpkMulWide( e, f ), sh );
+}
+
+// A copied body's share of an impulse: its velocity change with the true inverse mass and inertia, at LPK_GATHER_BITS
+// more fraction bits, floored (§5: each term floored, the sum rounded once)
+LPK_FN lpkGather lpkShare( lpkGather g, lpkBodyMass bm, int32_t eP, lpkV3 p, lpkV3 l, bool b )
+{
+	int32_t shM = bm.eM + eP - LPK_S_V - LPK_GATHER_BITS;
+	int32_t shI = bm.eI + eP - bm.eR - LPK_S_W - LPK_GATHER_BITS;
+	lpkSym3 i = bm.invIw;
+	lpkWide3 v;
+	v.x = lpkFloorSum( bm.invMass, p.x, 0, 0, 0, 0, shM );
+	v.y = lpkFloorSum( bm.invMass, p.y, 0, 0, 0, 0, shM );
+	v.z = lpkFloorSum( bm.invMass, p.z, 0, 0, 0, 0, shM );
+	lpkWide3 w;
+	w.x = lpkFloorSum( i.xx, l.x, i.xy, l.y, i.xz, l.z, shI );
+	w.y = lpkFloorSum( i.xy, l.x, i.yy, l.y, i.yz, l.z, shI );
+	w.z = lpkFloorSum( i.xz, l.x, i.yz, l.y, i.zz, l.z, shI );
+	lpkGather r = g;
+	if ( b )
+	{
+		r.vB = v;
+		r.wB = w;
+	}
+	else
+	{
+		r.vA = v;
+		r.wA = w;
+	}
+	return r;
+}
+
+LPK_FN lpkWide3 lpkWideZero( void )
+{
+	lpkWide3 z;
+	z.x = 0;
+	z.y = 0;
+	z.z = 0;
+	return z;
+}
+
+LPK_FN lpkGather lpkGatherZero( void )
+{
+	lpkGather g;
+	g.vA = lpkWideZero();
+	g.wA = g.vA;
+	g.vB = g.vA;
+	g.wB = g.vA;
+	return g;
+}
+
+// A body's inverse mass and inertia times n (mass splitting, §5): the mantissas times n 2^-c, c the bits of n - 1, the
+// exponents c less; unchanged for n <= 1
+LPK_FN lpkBodyMass lpkSplitMass( lpkBodyMass bm, uint32_t n )
+{
+	lpkBodyMass r = bm;
+	if ( n > 1u )
+	{
+		int32_t c = 32 - lpkClz( n - 1u );
+		int32_t f = (int32_t)n << ( 30 - c );
+		r.invMass = lpkMul( bm.invMass, f, 30 );
+		r.invIw.xx = lpkMul( bm.invIw.xx, f, 30 );
+		r.invIw.xy = lpkMul( bm.invIw.xy, f, 30 );
+		r.invIw.xz = lpkMul( bm.invIw.xz, f, 30 );
+		r.invIw.yy = lpkMul( bm.invIw.yy, f, 30 );
+		r.invIw.yz = lpkMul( bm.invIw.yz, f, 30 );
+		r.invIw.zz = lpkMul( bm.invIw.zz, f, 30 );
+		r.eM = bm.eM - c;
+		r.eI = bm.eI - c;
+	}
+	return r;
+}
 
 #if !defined( __SLANG__ )
 uint32_t lpkPrepareContacts( const lpkSolveArgs* args, uint32_t begin, uint32_t end );

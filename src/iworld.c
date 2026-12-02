@@ -66,6 +66,7 @@ struct lpIWorld
 	int32_t* rowBirth; // 2 a row: the birth separation (Q9.22, <= 0) and the birth tick
 	uint32_t* rowList;
 	int rowCount, rowCapacity;
+	int colourCapacity; // order, colour, hubSide, gathers and jointOrder: the rows and the joints
 	lpkManifold* prev; // last tick's
 	uint64_t* prevKeys;
 	int32_t* prevBirth;
@@ -83,6 +84,19 @@ struct lpIWorld
 	bool ghostsStale;
 
 	int32_t* parent; // union-find
+	lpkV3* center;	 // by body: its centre of mass in its frame, from its origin, at its e_r (the joints' anchors)
+
+	// the joints (step 3b): by index (its key); the tick's in jointList, its rows in the colouring after the manifolds
+	lpkJoint* joints;
+	uint8_t* jointOn;
+	int jointCount, jointCapacity;
+	uint32_t* jointList;
+	int jointRows;
+	uint32_t* jointOrder; // by the colouring's place: a joint's index (order holds its row)
+	int32_t colourJoint[LP_IW_MAX_COLOURS + 2]; // a colour's first joint in order (its manifolds come first)
+	uint64_t* joined; // the joined body pairs (lo << 32 | hi), sorted: they never collide
+	int joinedCount;
+	lpkJointParams jointParams;
 
 	// the colouring (§5), rebuilt each tick: rows by colour (the remainder last), the copied bodies by colour
 	uint32_t* order;
@@ -194,6 +208,10 @@ lpIWorld* lpIw_Create( const lpIwDef* def )
 	p->invMaxLinearSpeed = Q32( 1.0 / 400.0, LPK_S_MS );
 	p->invMaxAngularSpeed = Q32( 1.0 / ( 0.25 * 3.14159265358979323846 * def->hz ), LPK_S_MS );
 	p->gravityDelta = lpkV3Make( 0, Q32( -def->gravity * h, LPK_S_V ), 0 );
+	lpkJointParams* jp = &w->jointParams;
+	jp->invH = p->invH;
+	SoftConstants( fmin( 60.0, 0.25 * def->hz * def->substeps ), 2.0, h, &jp->biasRate, &jp->massScale,
+				   &jp->impulseScale );
 	return w;
 }
 
@@ -205,7 +223,8 @@ void lpIw_Destroy( lpIWorld* w )
 					   w->prev,		w->prevKeys, w->prevBirth, w->parent, w->inner, w->lastContacts, w->lastKeys,
 					   w->order,	w->colour,	 w->hubSide,  w->hubs,	   w->entries,	w->items,	  w->copies,
 					   w->gathers,	w->degree,	 w->best,	  w->used,	   w->hullVertices, w->hullFaces, w->hullEdges,
-					   w->sweepItems, w->patches, w->cposes, w->owner, w->material, w->first };
+					   w->sweepItems, w->patches, w->cposes, w->owner, w->material, w->first, w->center,
+					   w->joints,	w->jointOn,	 w->jointList, w->jointOrder, w->joined };
 	for ( size_t i = 0; i < sizeof( arrays ) / sizeof( arrays[0] ); ++i )
 	{
 		free( arrays[i] );
@@ -513,6 +532,7 @@ static void Compound( lpIWorld* w, int i, const lpIwBodyDef* d, const Child* kid
 								Q32( d->v[2] + turn[2], LPK_S_V ) ); // v is the origin's (Box3D's), the centre's
 	w->poses[i].p = ( lpkPos3 ){ Q( d->p[0] + t[0], LPK_S_P ), Q( d->p[1] + t[1], LPK_S_P ),
 								 Q( d->p[2] + t[2], LPK_S_P ) };
+	w->center[i] = lpkV3Make( Q32( c[0], LPK_S_R - eR ), Q32( c[1], LPK_S_R - eR ), Q32( c[2], LPK_S_R - eR ) );
 	lpkBodyMass* m = w->masses + i;
 	m->eR = eR;
 	if ( d->dynamic )
@@ -586,6 +606,7 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 		GROW( w->island, c );
 		GROW( w->awake, c );
 		GROW( w->parent, c );
+		GROW( w->center, c );
 		GROW( w->copies, c );
 		GROW( w->degree, c );
 		GROW( w->best, c );
@@ -634,6 +655,7 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 	{
 		BoxHull( w, s );
 	}
+	w->center[i] = lpkV3Make( 0, 0, 0 );
 	w->extent[i] = Q32( reach, LPK_S_S );
 	w->inner[i] = Q32( box ? fmin( d->half[0], fmin( d->half[1], d->half[2] ) ) : d->radius, LPK_S_S );
 
@@ -698,6 +720,90 @@ void lpIw_RemoveBody( lpIWorld* w, int body )
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// Joints (step 3b): made in doubles once, as bodies are; the joined pairs never collide (collideConnected false)
+// ---------------------------------------------------------------------------------------------------------------------
+
+lpIwJointDef lpIw_DefaultJointDef( void )
+{
+	lpIwJointDef d;
+	memset( &d, 0, sizeof( d ) );
+	d.type = (int)LPK_JOINT_WELD;
+	d.bodyB = 1;
+	d.qA[3] = d.qB[3] = 1.0;
+	return d;
+}
+
+static int CompareItems( const void* a, const void* b );
+
+static void Joined( lpIWorld* w )
+{
+	GROW( w->joined, w->jointCount > 0 ? w->jointCount : 1 );
+	w->joinedCount = 0;
+	for ( int k = 0; k < w->jointCount; ++k )
+	{
+		uint64_t a = w->joints[k].bodyA, b = w->joints[k].bodyB;
+		w->joined[w->joinedCount] = a < b ? a << 32 | b : b << 32 | a;
+		w->joinedCount += w->jointOn[k];
+	}
+	if ( w->joinedCount > 1 )
+	{
+		qsort( w->joined, (size_t)w->joinedCount, sizeof( uint64_t ), CompareItems );
+	}
+}
+
+static bool IsJoined( const lpIWorld* w, uint32_t a, uint32_t b )
+{
+	uint64_t key = a < b ? (uint64_t)a << 32 | b : (uint64_t)b << 32 | a;
+	return bsearch( &key, w->joined, (size_t)w->joinedCount, sizeof( uint64_t ), CompareItems ) != NULL;
+}
+
+// A frame in a body's frame (from its origin) as the joint's: its rotation, its origin from the centre at e_r
+static void JointFrame( const lpIWorld* w, int body, const double* p, const double* q, lpkQ4* lq, lpkV3* lp )
+{
+	int eR = w->masses[body].eR;
+	*lq = lpkQuatNormalize( lpkQ4Make( Q32( q[0], LPK_S_Q ), Q32( q[1], LPK_S_Q ), Q32( q[2], LPK_S_Q ),
+									   Q32( q[3], LPK_S_Q ) ) );
+	lpkV3 c = w->center[body];
+	*lp = lpkV3Make( Q32( p[0], LPK_S_R - eR ) - c.x, Q32( p[1], LPK_S_R - eR ) - c.y, Q32( p[2], LPK_S_R - eR ) - c.z );
+}
+
+int lpIw_AddJoint( lpIWorld* w, const lpIwJointDef* d )
+{
+	LP_ASSERT( d->bodyA >= 0 && d->bodyA < w->count && d->bodyB >= 0 && d->bodyB < w->count && d->bodyA != d->bodyB );
+	LP_ASSERT( d->type >= (int)LPK_JOINT_WELD && d->type <= (int)LPK_JOINT_ROPE );
+	if ( w->jointCount == w->jointCapacity )
+	{
+		w->jointCapacity = w->jointCapacity ? 2 * w->jointCapacity : 16;
+		GROW( w->joints, w->jointCapacity );
+		GROW( w->jointOn, w->jointCapacity );
+		GROW( w->jointList, w->jointCapacity );
+	}
+	int k = w->jointCount++;
+	lpkJoint* j = w->joints + k;
+	memset( j, 0, sizeof( *j ) );
+	j->type = (uint32_t)d->type;
+	j->bodyA = (uint32_t)d->bodyA;
+	j->bodyB = (uint32_t)d->bodyB;
+	JointFrame( w, d->bodyA, d->pA, d->qA, &j->localQA, &j->localA );
+	JointFrame( w, d->bodyB, d->pB, d->qB, &j->localQB, &j->localB );
+	if ( d->type == (int)LPK_JOINT_WELD && d->hertz > 0.0 )
+	{
+		j->flags |= LPK_JOINT_SPRING;
+		SoftConstants( d->hertz, d->dampingRatio, 1.0 / ( w->def.hz * w->def.substeps ), &j->springBiasRate,
+					   &j->springMassScale, &j->springImpulseScale );
+	}
+	w->jointOn[k] = 1;
+	Joined( w );
+	return k;
+}
+
+void lpIw_RemoveJoint( lpIWorld* w, int joint )
+{
+	w->jointOn[joint] = 0;
+	Joined( w );
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // Kernels over index ranges, each in LP_IW_CHUNKS fixed ranges (on the pool when there is one and the range is long):
 // the body kernels, the narrowphase, a colour's rows and its hubs
 // ---------------------------------------------------------------------------------------------------------------------
@@ -709,6 +815,8 @@ typedef struct lpIwRun
 	const lpkCollideArgs* collideArgs;
 	uint32_t count;
 	uint32_t saturations[LP_IW_CHUNKS];
+	uint32_t ( *joint )( const lpkJointArgs*, uint32_t, uint32_t ); // a joint kernel (solve NULL)
+	const lpkJointArgs* jointArgs;
 } lpIwRun;
 
 static void RunChunk( int c, void* context )
@@ -716,7 +824,9 @@ static void RunChunk( int c, void* context )
 	lpIwRun* r = (lpIwRun*)context;
 	uint32_t begin = (uint32_t)( (uint64_t)r->count * (uint32_t)c / LP_IW_CHUNKS );
 	uint32_t end = (uint32_t)( (uint64_t)r->count * (uint32_t)( c + 1 ) / LP_IW_CHUNKS );
-	r->saturations[c] = r->solve ? r->solve( r->solveArgs, begin, end ) : lpkCollide( r->collideArgs, begin, end );
+	r->saturations[c] = r->solve   ? r->solve( r->solveArgs, begin, end )
+						: r->joint ? r->joint( r->jointArgs, begin, end )
+								   : lpkCollide( r->collideArgs, begin, end );
 }
 
 lpIwLabHook lpIw_labHook = NULL;
@@ -780,22 +890,42 @@ static void AllRows( lpIWorld* w, uint32_t ( *kernel )( const lpkSolveArgs*, uin
 	RunChunks( w, &r );
 }
 
-// The rows colour by colour, the remainder last: a colour's copied bodies copied, its rows, their shares gathered
-static void Rows( lpIWorld* w, uint32_t ( *kernel )( const lpkSolveArgs*, uint32_t, uint32_t ) )
+static lpkJointArgs JointArgs( lpIWorld* w, const uint32_t* list, int count )
+{
+	return ( lpkJointArgs ){ 0,			 (uint32_t)count, &w->jointParams, list,	   w->joints,
+							 w->states, w->masses,		  w->poses,		   w->copies, w->gathers };
+}
+
+// Every joint of the tick at once (prepare: no joint writes a body)
+static void AllJoints( lpIWorld* w, uint32_t ( *kernel )( const lpkJointArgs*, uint32_t, uint32_t ) )
+{
+	lpkJointArgs a = JointArgs( w, w->jointList, w->jointRows );
+	lpIwRun r = { NULL, NULL, NULL, (uint32_t)w->jointRows, { 0 }, kernel, &a };
+	RunChunks( w, &r );
+}
+
+// The rows colour by colour, the remainder last: a colour's copied bodies copied, its manifolds and its joints (none
+// shares a written body, §5), their shares gathered. A stage without a joint kernel (restitution) leaves the joints
+static void Rows( lpIWorld* w, uint32_t ( *kernel )( const lpkSolveArgs*, uint32_t, uint32_t ),
+				  uint32_t ( *joint )( const lpkJointArgs*, uint32_t, uint32_t ) )
 {
 	for ( int c = 0; c <= w->def.colours; ++c )
 	{
-		int hubs = w->hubStart[c + 1] - w->hubStart[c], rows = w->colourStart[c + 1] - w->colourStart[c];
+		int hubs = w->hubStart[c + 1] - w->hubStart[c], rows = w->colourJoint[c] - w->colourStart[c];
+		int joints = joint ? w->colourStart[c + 1] - w->colourJoint[c] : 0;
 		lpkSolveArgs h = SolveArgs( w, &w->params, NULL, hubs );
 		h.start = (uint32_t)w->hubStart[c];
 		lpIwRun copy = { lpkCopyHubs, &h, NULL, (uint32_t)hubs, { 0 } };
 		lpIwRun gather = { lpkGatherHubs, &h, NULL, (uint32_t)hubs, { 0 } };
 		lpkSolveArgs a = SolveArgs( w, &w->params, w->order + w->colourStart[c], rows );
 		lpIwRun run = { kernel, &a, NULL, (uint32_t)rows, { 0 } };
-		if ( rows > 0 )
+		lpkJointArgs ja = JointArgs( w, w->jointOrder + w->colourJoint[c], joints );
+		lpIwRun jrun = { NULL, NULL, NULL, (uint32_t)joints, { 0 }, joint, &ja };
+		if ( rows + joints > 0 )
 		{
 			RunChunks( w, &copy );
 			RunChunks( w, &run );
+			RunChunks( w, &jrun );
 			RunChunks( w, &gather );
 		}
 	}
@@ -945,7 +1075,8 @@ static void FindPairs( lpIWorld* w )
 			int b = e[j].i;
 			const int64_t* bb = w->bounds + 6 * b;
 			if ( !( ( w->flags[w->owner[a]] | w->flags[w->owner[b]] ) & LP_IW_AWAKE ) || w->owner[a] == w->owner[b] ||
-				 ba[1] > bb[4] || bb[1] > ba[4] || ba[2] > bb[5] || bb[2] > ba[5] )
+				 ba[1] > bb[4] || bb[1] > ba[4] || ba[2] > bb[5] || bb[2] > ba[5] ||
+				 ( w->joinedCount > 0 && IsJoined( w, w->owner[a], w->owner[b] ) ) )
 			{
 				continue;
 			}
@@ -1073,10 +1204,6 @@ static void MakeRows( lpIWorld* w )
 			GROW( w->rowKeys, w->rowCapacity );
 			GROW( w->rowBirth, 2 * w->rowCapacity );
 			GROW( w->rowList, w->rowCapacity );
-			GROW( w->order, w->rowCapacity );
-			GROW( w->colour, w->rowCapacity );
-			GROW( w->hubSide, w->rowCapacity );
-			GROW( w->gathers, w->rowCapacity );
 		}
 		int r = w->rowCount++;
 		uint64_t key = w->pairKeys[k];
@@ -1153,6 +1280,39 @@ static void MakeRows( lpIWorld* w )
 	}
 }
 
+// The tick's joints: those with a body awake (a sleeper joined to an awake body wakes when the tick ends, solved as
+// static until then), in index order; the colouring's arrays for the rows and the joints
+static void ListJoints( lpIWorld* w )
+{
+	w->jointRows = 0;
+	for ( int k = 0; k < w->jointCount; ++k )
+	{
+		lpkJoint* j = w->joints + k;
+		uint8_t fa = w->flags[j->bodyA], fb = w->flags[j->bodyB];
+		if ( !w->jointOn[k] || ( ( fa | fb ) & LP_IW_REMOVED ) || !( ( fa | fb ) & LP_IW_AWAKE ) )
+		{
+			continue;
+		}
+		w->flags[j->bodyA] |= ( fb & LP_IW_AWAKE ) && ( fa & LP_IW_DYNAMIC ) && !( fa & LP_IW_AWAKE ) ? LP_IW_WAKE : 0u;
+		w->flags[j->bodyB] |= ( fa & LP_IW_AWAKE ) && ( fb & LP_IW_DYNAMIC ) && !( fb & LP_IW_AWAKE ) ? LP_IW_WAKE : 0u;
+		j->flags = ( j->flags & LPK_JOINT_SPRING ) | ( fa & LP_IW_AWAKE ? LPK_SOLVE_A : 0u ) |
+				   ( fb & LP_IW_AWAKE ? LPK_SOLVE_B : 0u );
+		j->gather = (uint32_t)( w->rowCount + w->jointRows );
+		w->jointList[w->jointRows++] = (uint32_t)k;
+	}
+	w->stats.joints = w->jointRows;
+	int n = w->rowCount + w->jointRows;
+	if ( n > w->colourCapacity )
+	{
+		w->colourCapacity = 2 * n;
+		GROW( w->order, w->colourCapacity );
+		GROW( w->colour, w->colourCapacity );
+		GROW( w->hubSide, w->colourCapacity );
+		GROW( w->gathers, w->colourCapacity );
+		GROW( w->jointOrder, w->colourCapacity );
+	}
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // The colouring (§5): Jones-Plassmann over the rows that share a written body, priority lpMix64( key ) with ties by
 // key, first fit, at most C colours in R rounds; the rest are the remainder (Jacobi with mass splitting). A row is
@@ -1168,33 +1328,56 @@ static bool Heavier( const lpIWorld* w, uint32_t h, uint32_t l )
 	return d > 20 ? true : d < -20 ? false : ( d >= 0 ? a << d >= b : a >= b << -d );
 }
 
-// The bodies a row is coloured on: written and not its deferred hub
-static int Nodes( const lpIWorld* w, int r, uint32_t node[2] )
+// A row of the colouring: a manifold (r below rowCount) or the tick's joint r - rowCount
+typedef struct Row
 {
-	const lpkManifold* m = w->rows + r;
-	int n = 0;
-	if ( ( m->flags & LPK_SOLVE_A ) && w->hubSide[r] != 1 )
+	uint32_t* flags;
+	uint32_t* split;
+	uint32_t a, b;
+} Row;
+
+static Row RowAt( lpIWorld* w, int r )
+{
+	if ( r < w->rowCount )
 	{
-		node[n++] = m->bodyA;
+		lpkManifold* m = w->rows + r;
+		return ( Row ){ &m->flags, &m->split, m->bodyA, m->bodyB };
 	}
-	if ( ( m->flags & LPK_SOLVE_B ) && w->hubSide[r] != 2 )
+	lpkJoint* j = w->joints + w->jointList[r - w->rowCount];
+	return ( Row ){ &j->flags, &j->split, j->bodyA, j->bodyB };
+}
+
+// The bodies a row is coloured on: written and not its deferred hub
+static int Nodes( lpIWorld* w, int r, uint32_t node[2] )
+{
+	Row m = RowAt( w, r );
+	int n = 0;
+	if ( ( *m.flags & LPK_SOLVE_A ) && w->hubSide[r] != 1 )
 	{
-		node[n++] = m->bodyB;
+		node[n++] = m.a;
+	}
+	if ( ( *m.flags & LPK_SOLVE_B ) && w->hubSide[r] != 2 )
+	{
+		node[n++] = m.b;
 	}
 	return n;
 }
 
+// Joints first, then by priority lpMix64( key ), ties by key (a joint's key is its index)
 static bool Before( const lpIWorld* w, int r, int s )
 {
-	uint64_t a = lpMix64( w->rowKeys[r] ), b = lpMix64( w->rowKeys[s] );
-	return a != b ? a > b : w->rowKeys[r] < w->rowKeys[s];
+	bool jr = r >= w->rowCount, js = s >= w->rowCount;
+	uint64_t kr = jr ? w->jointList[r - w->rowCount] : w->rowKeys[r];
+	uint64_t ks = js ? w->jointList[s - w->rowCount] : w->rowKeys[s];
+	uint64_t a = lpMix64( kr ), b = lpMix64( ks );
+	return jr != js ? jr : a != b ? a > b : kr < ks;
 }
 
 static void JonesPlassmann( lpIWorld* w )
 {
-	int C = w->def.colours, open = w->rowCount;
+	int C = w->def.colours, open = w->rowCount + w->jointRows;
 	uint32_t* list = w->order; // the uncoloured rows
-	for ( int r = 0; r < w->rowCount; ++r )
+	for ( int r = 0; r < open; ++r )
 	{
 		list[r] = (uint32_t)r;
 		w->colour[r] = -1;
@@ -1241,8 +1424,8 @@ static void JonesPlassmann( lpIWorld* w )
 			// a row with a static body takes the highest colour free for its body, so a body's static rows are solved
 			// after its dynamic ones as a rule (Box3D's constraint_graph.c:115, §5); never colour 0, none free in
 			// 1..C-1: the remainder (Box3D's overflow)
-			const lpkManifold* sm = w->rows + r;
-			if ( !( w->flags[sm->bodyA] & LP_IW_DYNAMIC ) || !( w->flags[sm->bodyB] & LP_IW_DYNAMIC ) )
+			Row sm = RowAt( w, r );
+			if ( !( w->flags[sm.a] & LP_IW_DYNAMIC ) || !( w->flags[sm.b] & LP_IW_DYNAMIC ) )
 			{
 				c = C - 1;
 				while ( c >= 1 && ( taken >> c & 1u ) )
@@ -1289,20 +1472,20 @@ static void AddItem( lpIWorld* w, int* count, uint64_t c, uint32_t body, int r, 
 static bool Gathers( lpIWorld* w )
 {
 	int C = w->def.colours, count = 0;
-	for ( int r = 0; r < w->rowCount; ++r )
+	for ( int r = 0; r < w->rowCount + w->jointRows; ++r )
 	{
-		lpkManifold* m = w->rows + r;
+		Row m = RowAt( w, r );
 		bool rest = w->colour[r] == C;
-		if ( ( m->flags & LPK_SOLVE_A ) && ( rest || w->hubSide[r] == 1 ) )
+		if ( ( *m.flags & LPK_SOLVE_A ) && ( rest || w->hubSide[r] == 1 ) )
 		{
-			AddItem( w, &count, (uint64_t)w->colour[r], m->bodyA, r, 0 );
+			AddItem( w, &count, (uint64_t)w->colour[r], m.a, r, 0 );
 		}
-		if ( ( m->flags & LPK_SOLVE_B ) && ( rest || w->hubSide[r] == 2 ) )
+		if ( ( *m.flags & LPK_SOLVE_B ) && ( rest || w->hubSide[r] == 2 ) )
 		{
-			AddItem( w, &count, (uint64_t)w->colour[r], m->bodyB, r, 1 );
+			AddItem( w, &count, (uint64_t)w->colour[r], m.b, r, 1 );
 		}
-		m->flags &= ~( LPK_COPY_A | LPK_COPY_B );
-		m->split = 0;
+		*m.flags &= ~( LPK_COPY_A | LPK_COPY_B );
+		*m.split = 0;
 	}
 	if ( count > 0 )
 	{
@@ -1337,12 +1520,12 @@ static bool Gathers( lpIWorld* w )
 		for ( int i = k; i < end; ++i )
 		{
 			uint32_t e = (uint32_t)w->items[i];
-			lpkManifold* m = w->rows + ( e >> 1 );
+			Row m = RowAt( w, (int)( e >> 1 ) );
 			if ( n >= 2 || colour < C )
 			{
 				w->entries[entries++] = e;
-				m->flags |= e & 1u ? LPK_COPY_B : LPK_COPY_A;
-				m->split |= (uint32_t)( n < 65535 ? n : 65535 ) << ( e & 1u ? 16 : 0 );
+				*m.flags |= e & 1u ? LPK_COPY_B : LPK_COPY_A;
+				*m.split |= (uint32_t)( n < 65535 ? n : 65535 ) << ( e & 1u ? 16 : 0 );
 			}
 		}
 		k = end;
@@ -1356,14 +1539,18 @@ static bool Gathers( lpIWorld* w )
 
 static void Colour( lpIWorld* w )
 {
-	int C = w->def.colours;
+	int C = w->def.colours, N = w->rowCount + w->jointRows;
 	memset( w->degree, 0, (size_t)w->count * sizeof( int32_t ) );
 	memset( w->used, 0, (size_t)w->count * sizeof( uint32_t ) );
-	for ( int r = 0; r < w->rowCount; ++r )
+	for ( int r = 0; r < N; ++r )
 	{
-		const lpkManifold* m = w->rows + r;
-		w->degree[m->bodyA] += ( m->flags & LPK_SOLVE_A ) ? 1 : 0;
-		w->degree[m->bodyB] += ( m->flags & LPK_SOLVE_B ) ? 1 : 0;
+		Row m = RowAt( w, r );
+		w->degree[m.a] += ( *m.flags & LPK_SOLVE_A ) ? 1 : 0;
+		w->degree[m.b] += ( *m.flags & LPK_SOLVE_B ) ? 1 : 0;
+	}
+	for ( int r = w->rowCount; r < N; ++r )
+	{
+		w->hubSide[r] = 0; // a joint is never deferred
 	}
 	for ( int r = 0; r < w->rowCount; ++r )
 	{
@@ -1379,9 +1566,9 @@ static void Colour( lpIWorld* w )
 	{
 		w->stats.splitBodies = 0;
 	}
-	// the rows by colour, in key order within one
+	// the rows by colour, in key order within one (a colour's joints after its manifolds)
 	memset( w->colourStart, 0, sizeof( w->colourStart ) );
-	for ( int r = 0; r < w->rowCount; ++r )
+	for ( int r = 0; r < N; ++r )
 	{
 		w->colourStart[w->colour[r] + 1] += 1;
 	}
@@ -1392,9 +1579,18 @@ static void Colour( lpIWorld* w )
 	}
 	int at[LP_IW_MAX_COLOURS + 1];
 	memcpy( at, w->colourStart, sizeof( at ) );
-	for ( int r = 0; r < w->rowCount; ++r )
+	for ( int r = 0; r < N; ++r )
 	{
 		w->order[at[w->colour[r]]++] = (uint32_t)r;
+	}
+	for ( int c = 0; c <= C; ++c )
+	{
+		w->colourJoint[c] = w->colourStart[c + 1];
+		for ( int k = w->colourStart[c + 1] - 1; k >= w->colourStart[c] && (int)w->order[k] >= w->rowCount; --k )
+		{
+			w->colourJoint[c] = k;
+			w->jointOrder[k] = w->jointList[(int)w->order[k] - w->rowCount];
+		}
 	}
 	w->stats.remainder = w->colourStart[C + 1] - w->colourStart[C];
 	for ( int c = 0; c < C; ++c )
@@ -1611,6 +1807,15 @@ static void Finalize( lpIWorld* w )
 	{
 		int a = (int)w->rows[r].bodyA, b = (int)w->rows[r].bodyB;
 		if ( ( w->flags[a] & LP_IW_DYNAMIC ) && ( w->flags[b] & LP_IW_DYNAMIC ) )
+		{
+			int ra = Find( w->parent, a ), rb = Find( w->parent, b );
+			w->parent[ra > rb ? ra : rb] = ra < rb ? ra : rb;
+		}
+	}
+	for ( int k = 0; k < w->jointCount; ++k ) // joints join islands too (through dynamic bodies)
+	{
+		int a = (int)w->joints[k].bodyA, b = (int)w->joints[k].bodyB;
+		if ( w->jointOn[k] && ( w->flags[a] & LP_IW_DYNAMIC ) && ( w->flags[b] & LP_IW_DYNAMIC ) )
 		{
 			int ra = Find( w->parent, a ), rb = Find( w->parent, b );
 			w->parent[ra > rb ? ra : rb] = ra < rb ? ra : rb;
@@ -1895,20 +2100,26 @@ void lpIw_Step( lpIWorld* w )
 	RunChunks( w, &run );
 	Seams( w );
 	MakeRows( w );
+	ListJoints( w );
 	Colour( w );
 
 	AllRows( w, lpkPrepareContacts );
+	AllJoints( w, lpkPrepareJoints );
 	for ( int sub = 0; sub < w->def.substeps; ++sub )
 	{
 		Bodies( w, lpkIntegrateVelocities );
-		Rows( w, lpkWarmStart );
-		Rows( w, lpkPushContacts );
+		Rows( w, lpkWarmStart, lpkWarmStartJoints );
+		Rows( w, lpkPushContacts, NULL );
 		Bodies( w, lpkIntegratePositions );
-		Rows( w, lpkSolveContacts );
+		Rows( w, lpkSolveContacts, NULL );
+	}
+	if ( w->jointRows > 0 ) // the joints' shares stay zero while restitution leaves them (§5's gathers)
+	{
+		memset( w->gathers + w->rowCount, 0, (size_t)w->jointRows * sizeof( lpkGather ) );
 	}
 	for ( int pass = 0; pass < LP_IW_RESTITUTION_PASSES; ++pass )
 	{
-		Rows( w, lpkRestitution );
+		Rows( w, lpkRestitution, NULL );
 	}
 	AllRows( w, lpkStoreImpulses );
 	if ( w->def.sweep )
@@ -2058,6 +2269,17 @@ uint64_t lpIw_Hash( const lpIWorld* w )
 		{
 			h = Fnv( h, &m->points[j].id, sizeof( uint32_t ) );
 			h = Fnv( h, &m->points[j].normalImpulse, sizeof( int32_t ) );
+		}
+	}
+	for ( int k = 0; k < w->jointCount; ++k ) // none without joints: a jointless world's hash keeps its bits
+	{
+		const lpkJoint* j = w->joints + k;
+		if ( w->jointOn[k] )
+		{
+			h = Fnv( h, &k, sizeof( int ) );
+			h = Fnv( h, &j->eP, sizeof( int32_t ) );
+			h = Fnv( h, &j->linearImpulse, sizeof( lpkV3 ) );
+			h = Fnv( h, &j->angularImpulse, sizeof( lpkV3 ) );
 		}
 	}
 	return h;

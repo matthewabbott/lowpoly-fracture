@@ -848,6 +848,58 @@ static int TestIworldGyro( void )
 	return 0;
 }
 
+// The joints' host (3b's first commit, no joint solved yet): two overlapping boxes joined never collide, a joint is a
+// row of the tick, joined bodies share an island (a sleeper wakes with its partner), a body with 20 welds overflows the
+// colours into the remainder (its gathers run)
+static int TestIworldJointHost( void )
+{
+	int rows[2] = { 0 };
+	for ( int joined = 0; joined < 2; ++joined )
+	{
+		lpIwDef d = lpIw_DefaultDef();
+		lpIWorld* w = lpIw_Create( &d );
+		lpIwBodyDef g = lpIcBox( 5, 0.5, 5, 0, -0.5, 0, 0 ), a = lpIcBox( 0.5, 0.5, 0.5, 0, 0.5, 0, 1000 );
+		lpIwBodyDef b = lpIcBox( 0.5, 0.5, 0.5, 0.9, 0.5, 0, 1000 );
+		lpIw_AddBody( w, &g );
+		lpIwJointDef jd = lpIw_DefaultJointDef();
+		jd.bodyA = lpIw_AddBody( w, &a ), jd.bodyB = lpIw_AddBody( w, &b );
+		int k = joined ? lpIw_AddJoint( w, &jd ) : -1;
+		lpIw_Step( w );
+		rows[joined] = lpIw_GetStats( w ).rows;
+		ENSURE( lpIw_GetStats( w ).joints == joined );
+		for ( int tick = 0; joined && tick < 300 && lpIw_IsAwake( w, 1 ); ++tick )
+		{
+			lpIw_Step( w );
+		}
+		ENSURE( !joined || ( !lpIw_IsAwake( w, 1 ) && !lpIw_IsAwake( w, 2 ) ) );
+		const double up[3] = { 0, 0.01, 0 }, none[3] = { 0, 0, 0 };
+		joined ? lpIw_SetVelocity( w, 1, up, none ) : (void)0;
+		lpIw_Step( w );
+		ENSURE( !joined || lpIw_IsAwake( w, 2 ) );
+		joined ? lpIw_RemoveJoint( w, k ) : (void)0;
+		lpIw_Step( w );
+		ENSURE( lpIw_GetStats( w ).joints == 0 && lpIw_GetStats( w ).rows == 3 );
+		lpIw_Destroy( w );
+	}
+	ENSURE( rows[0] == 3 && rows[1] == 2 );
+	lpIwDef d = lpIw_DefaultDef();
+	d.gravity = 0.0;
+	lpIWorld* w = lpIw_Create( &d );
+	lpIwBodyDef hub = lpIcBox( 0.5, 0.5, 0.5, 0, 0, 0, 1000 );
+	lpIwJointDef jd = lpIw_DefaultJointDef();
+	jd.bodyA = lpIw_AddBody( w, &hub );
+	for ( int k = 0; k < 20; ++k )
+	{
+		lpIwBodyDef b = lpIcBox( 0.1, 0.1, 0.1, 2.0 + 0.3 * k, 0, 0, 1000 );
+		jd.bodyB = lpIw_AddBody( w, &b );
+		lpIw_AddJoint( w, &jd );
+	}
+	lpIw_Step( w );
+	ENSURE( lpIw_GetStats( w ).joints == 20 && lpIw_GetStats( w ).remainder > 0 );
+	lpIw_Destroy( w );
+	return 0;
+}
+
 int IworldTest( void )
 {
 	RUN_TEST( TestIworldRangeAnchors, MECHANISM );
@@ -860,5 +912,6 @@ int IworldTest( void )
 	RUN_TEST( TestIworldGhostEdges, MECHANISM );
 	RUN_TEST( TestIworldCompounds, MECHANISM );
 	RUN_TEST( TestIworldGyro, MECHANISM );
+	RUN_TEST( TestIworldJointHost, MECHANISM );
 	return 0;
 }
