@@ -8,6 +8,7 @@
 
 #include "core.h"
 #include "ictwin.h"
+#include "tasks.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -168,10 +169,12 @@ static void CcdMatrix( const double q[4], double r[3][3] )
 }
 
 // pile200 (the toy's): 200 boxes of 0.2 to 0.4 m sides, turned at random, in 8 layers of 5 x 5 from 3 m up into a pit;
-// the deepest overlap against the floor and walls and between boxes, m: over 300 ticks, then settled (ticks 150-299)
-static void CcdPile( bool box3d, int seed, double deepest[4] )
+// the deepest overlap against the floor and walls and between boxes, m: over 300 ticks, then settled (ticks 150-299);
+// the core's hash at the end (on a pool's workers when given)
+static uint64_t CcdPile( bool box3d, int seed, double deepest[4], lpTaskPool* pool )
 {
 	lpIwDef d = lpIw_DefaultDef();
+	d.pool = pool;
 	lpIcTwin* t = lpIcTwin_Create( box3d, &d );
 	enum
 	{
@@ -240,7 +243,9 @@ static void CcdPile( bool box3d, int seed, double deepest[4] )
 			}
 		}
 	}
+	uint64_t hash = box3d ? 0u : lpIw_Hash( lpIcTwin_World( t ) );
 	lpIcTwin_Destroy( t );
+	return hash;
 }
 
 // Box3D's deepest points in pile200 over 300 ticks, cm, by seed (recorded before the core ran)
@@ -249,14 +254,18 @@ static const double ccdBox3dBoxes[8] = { 19.1075, 21.2675, 18.0660, 19.4769, 18.
 
 // §4's sinking bars: (a) settled, every seed's deepest point at most 3 cm, both kinds; (b) over the 300 ticks (the
 // drop's 12 m/s impacts) box on box, the worst of 8 seeds no deeper than Box3D's worst; (c) against the pit likewise,
-// printed only: 2c's gate, with the box sweeps against statics. Box3D: the recorded numbers, within 1%
+// printed only: 2c's gate, with the box sweeps against statics. Box3D: the recorded numbers, within 1%. The core's
+// hash the same at 8 workers on every seed
 static int CcdPiles( bool box3d )
 {
-	double worst[2] = { 0.0, 0.0 };
+	double worst[2] = { 0.0, 0.0 }, d8[4];
+	lpTaskPool* pool = box3d ? NULL : lpTaskPool_Create( 8 );
+	int same = 0;
 	for ( int seed = 1; seed <= 8; ++seed )
 	{
 		double d[4];
-		CcdPile( box3d, seed, d );
+		uint64_t hash = CcdPile( box3d, seed, d, NULL );
+		same += box3d || CcdPile( false, seed, d8, pool ) == hash ? 1 : 0;
 		printf( "  %-5s pile200 seed %d, cm: against the pit %.4f (Box3D %.4f), box on box %.4f (Box3D %.4f); settled "
 				"%.4f, %.4f\n",
 				box3d ? "Box3D" : "core", seed, d[0] * 100, ccdBox3dPit[seed - 1], d[1] * 100, ccdBox3dBoxes[seed - 1],
@@ -270,7 +279,10 @@ static int CcdPiles( bool box3d )
 	printf( "  %-5s pile200 worst of 8, cm: against the pit %.4f (Box3D's 3.0326: 2c's gate), box on box %.4f (bar "
 			"23.3583)\n",
 			box3d ? "Box3D" : "core", worst[0], worst[1] );
-	ENSURE( box3d || worst[1] <= 23.3583 );
+	printf( "  %-5s pile200 at 8 workers: %s\n", box3d ? "Box3D" : "core",
+			box3d ? "not run" : same == 8 ? "the hash the same on every seed" : "a hash differs" );
+	lpTaskPool_Destroy( pool );
+	ENSURE( box3d || ( worst[1] <= 23.3583 && same == 8 ) );
 	return 0;
 }
 
