@@ -31,4 +31,12 @@ for spec in walls:walls:12 town:town:12 pile:pile:12 lumber:lumber:12 tower:towe
 	fi
 	echo "$rung: exit $code in ${secs}s"
 done
+# The integer core's helper battery and contact rows (lpf_bench --battery): a row "battery 1 <helpers> <rows>"
+start=$(date +%s)
+"$@" "$bench" --battery > "$out/battery.txt" 2>&1
+code=$?
+all=$(sed -n 's/^battery all \([0-9a-f]*\).*/\1/p' "$out/battery.txt")
+rows=$(sed -n 's/^battery rows \([0-9a-f]*\).*/\1/p' "$out/battery.txt")
+echo "battery 1 ${all:--} ${rows:--} exit=$code secs=$(( $(date +%s) - start ))" >> "$out/hashes.txt"
+echo "battery: exit $code"
 cat "$out/hashes.txt"

@@ -9,12 +9,15 @@
 //   lpf_bench --replay-fractures build/fractures/barrage.lpfr --repeat 3 [--job 42] [--check-fractures]   (fractures.c)
 //   lpf_bench --growth stone:6,3,3 --lineages 200 --generations 10   (a block broken generation after generation: growth.c)
 //   lpf_bench --scene keep --period 4 --workers 1 --check-welds   (every weld by its true distance: check/wcensus.h)
+//   lpf_bench --battery   (the integer core's helper battery: check/battery.h)
 //
 // Also checks determinism: the final state hash must be the same for every worker count. Exit codes: 2 when worker
 // counts (or a replayed job) differ, 4 when --check-hash fails, 6 when the fracture checks or the weld census differ
 // between worker counts, 5 when they find an exactness violation (a fracture's, or a pair within the weld margin that
 // the exact weld test refused), 1 on bad input.
 
+#include "battery.h"
+#include "icrows.h"
 #include "debris.h"
 #include "dump.h"
 #include "fractures.h"
@@ -430,6 +433,31 @@ int main( int argc, char** argv )
 	const char* growth = NULL; // --growth material:x,y,z [--hit radius,energy] [--lineages n] [--generations n]
 	float growthRadius = 0.6f, growthEnergy = 14000.0f;
 	int growthLineages = 200, growthGenerations = 10;
+
+	// --battery: the integer core's helper battery (check/battery.h), for the determinism legs that run no tests
+	if ( argc == 2 && strcmp( argv[1], "--battery" ) == 0 )
+	{
+		lpBattery b;
+		lpBattery_Run( &b );
+		for ( int h = 0; h < LP_BATTERY_HELPERS; ++h )
+		{
+			printf( "battery %-14s %6d %016llx %u\n", b.name[h], b.vectors[h], (unsigned long long)b.hash[h],
+					b.saturations[h] );
+		}
+		printf( "battery all %016llx inexact %d\n", (unsigned long long)b.all, b.inexact );
+		uint64_t rowsHash = 0;
+		uint32_t rowsSaturations = 0;
+		for ( int wild = 0; wild < 2; ++wild ) // the contact push on check/icrows.h's rows, as lpf_test icore runs them
+		{
+			lpIcRows rows;
+			lpIcRows_Make( &rows, 1, 512, 8, wild == 1 );
+			rowsSaturations += lpIcRows_Push( &rows, 4, 1 );
+			rowsHash = lpMix64( rowsHash ^ lpIcRows_Hash( &rows ) );
+			lpIcRows_Free( &rows );
+		}
+		printf( "battery rows %016llx saturations %u\n", (unsigned long long)rowsHash, rowsSaturations );
+		return b.inexact == 0 ? 0 : 5;
+	}
 
 	for ( int i = 1; i < argc; ++i )
 	{

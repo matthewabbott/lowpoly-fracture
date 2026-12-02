@@ -98,6 +98,32 @@ target_link_libraries(lpf_box3d PRIVATE box3d)
 set_target_properties(lpf_box3d PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
 lpf_warnings(lpf_box3d)
 
-add_library(lpf STATIC $<TARGET_OBJECTS:lpf_core> $<TARGET_OBJECTS:lpf_box3d>)
+# The integer core (milestone 12): kernels in the C/Slang subset (icore/lpk.h), which the compilers check (R8): the
+# conversion warnings are errors on every leg whatever LPF_WARNINGS_AS_ERRORS says, and a C++20 build of every kernel
+# on lpk_check.hpp's classes (compile only, never linked) rejects the operators the subset forbids. slangc builds the
+# same files to SPIR-V on the Spark only (tools/kernels.py).
+set(lpf_icore_kernels icore/contact.c)
+add_library(lpf_icore OBJECT icore/lpk.c icore/lpk.h icore/lpnum.h icore/contact.h ${lpf_icore_kernels})
+set_target_properties(lpf_icore PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
+lpf_warnings(lpf_icore)
+if(MSVC AND NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
+	# conversions that lose data, signed/unsigned mismatches, unary minus on an unsigned value
+	target_compile_options(lpf_icore PRIVATE /we4244 /we4245 /we4267 /we4018 /we4389 /we4146)
+else()
+	target_compile_options(lpf_icore PRIVATE -Wconversion -Wsign-conversion -Werror=conversion -Werror=sign-conversion)
+endif()
+set(lpf_icore_check_sources)
+foreach(kernel ${lpf_icore_kernels})
+	get_filename_component(name ${kernel} NAME_WE)
+	set(check ${CMAKE_CURRENT_BINARY_DIR}/icore_check/${name}.cpp)
+	file(CONFIGURE OUTPUT ${check} CONTENT "#define LPK_CHECK\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/${kernel}\"\n")
+	list(APPEND lpf_icore_check_sources ${check})
+endforeach()
+add_library(lpf_icore_check OBJECT ${lpf_icore_check_sources})
+target_include_directories(lpf_icore_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/icore)
+set_target_properties(lpf_icore_check PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+lpf_warnings(lpf_icore_check)
+
+add_library(lpf STATIC $<TARGET_OBJECTS:lpf_core> $<TARGET_OBJECTS:lpf_box3d> $<TARGET_OBJECTS:lpf_icore>)
 target_include_directories(lpf PUBLIC ${PROJECT_SOURCE_DIR}/include)
 target_link_libraries(lpf PRIVATE box3d PUBLIC Threads::Threads)

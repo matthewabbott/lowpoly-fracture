@@ -17,6 +17,7 @@ int SystemsTest( void );
 int RigTest( void );
 int GeomTest( void );
 int CutTest( void );
+int IcoreTest( void );
 
 const char* lp_testFilter = NULL;
 int lp_testLargeNodes = 0;
@@ -128,7 +129,7 @@ static int Usage( void )
 			"       lpf_test --list | --check-catalogue docs/catalogue.md\n"
 			"       lpf_test --fuzz n geom TestWeldCheck  (n pairs in place of its 250000; n at least that, so every "
 			"case is met)\n"
-			"suites: poly fracture world debris stress links vehicles systems rigs cuts\n" );
+			"suites: poly fracture world debris stress links vehicles systems rigs geom cuts icore\n" );
 	return 2;
 }
 
@@ -196,7 +197,7 @@ int main( int argc, char** argv )
 	} suites[] = {
 		{ "poly", PolyTest },		{ "fracture", FractureTest }, { "world", WorldTest },	  { "debris", DebrisTest },
 		{ "stress", StressTest },	{ "links", LinkTest },		  { "vehicles", VehicleTest }, { "systems", SystemsTest },
-		{ "rigs", RigTest },		{ "geom", GeomTest },		  { "cuts", CutTest },
+		{ "rigs", RigTest },		{ "geom", GeomTest },		  { "cuts", CutTest },		  { "icore", IcoreTest },
 	};
 	for ( int i = 0; i < (int)( sizeof( suites ) / sizeof( suites[0] ) ); ++i )
 	{
