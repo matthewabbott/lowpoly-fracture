@@ -446,6 +446,13 @@ static bool ChildHull( const lpIwShapeDef* b, Child* h )
 // A compound (lpIwBodyDef.shapes), in doubles once: its mass, centre and inertia summed over its children's hulls (the
 // second moments about the definition's origin, then about the centre of mass), each a hull in the body's frame about
 // that centre, the body posed at its centre
+// The inertia's padding m r^2 (lpObjectDef.inertiaRadius as lpPhys_UpdateMass adds it), at both places a body's
+// inertia is finished: a lone box or ball (lpIw_AddBody) and every compound (hulls, rocks, boxes with shapes)
+static double Padding( const lpIwBodyDef* d, double mass )
+{
+	return d->inertiaRadius > 0.0 ? mass * d->inertiaRadius * d->inertiaRadius : 0.0;
+}
+
 static void Compound( lpIWorld* w, int i, const lpIwBodyDef* d, const Child* kids )
 {
 	double mass = 0.0, c[3] = { 0.0, 0.0, 0.0 }, in[3][3] = { { 0.0 } }, reach = 0.0, inner = 1e300, cc = 0.0;
@@ -475,6 +482,7 @@ static void Compound( lpIWorld* w, int i, const lpIwBodyDef* d, const Child* kid
 		{
 			in[x][y] -= mass * ( ( x == y ) * cc - c[x] * c[y] );
 		}
+		in[x][x] += Padding( d, mass );
 	}
 	for ( int k = 0; k < d->shapeCount; ++k )
 	{
@@ -693,7 +701,8 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 		double mass = box ? d->density * 8.0 * x * y * z : d->density * 4.0 / 3.0 * 3.14159265358979323846 * r * r * r;
 		double ix = box ? mass / 3.0 * ( y * y + z * z ) : 0.4 * mass * r * r;
 		double iy = box ? mass / 3.0 * ( x * x + z * z ) : ix;
-		double iz = box ? mass / 3.0 * ( x * x + y * y ) : ix;
+		double iz = box ? mass / 3.0 * ( x * x + y * y ) : ix, pad = Padding( d, mass );
+		ix += pad, iy += pad, iz += pad;
 		double invMass = 1.0 / mass;
 		m->eM = ExpFor( invMass, 31 );
 		if ( Q( invMass, m->eM ) > LPK_MAX32 )

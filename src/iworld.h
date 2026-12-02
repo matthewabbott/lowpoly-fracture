@@ -68,6 +68,7 @@ typedef struct lpIwBodyDef
 	double density;
 	double friction;
 	double restitution;
+	double inertiaRadius;		// m: m r^2 added to the inertia about every axis (lpObjectDef's, lpPhys_UpdateMass)
 	const lpIwShapeDef* shapes; // a compound (half, density, friction and restitution above unused): its centre of mass
 	int shapeCount;				// at p + q c; 0, the one shape above. Refused (-1): a sphere with anything, a child that
 								// is not a solid (§14)

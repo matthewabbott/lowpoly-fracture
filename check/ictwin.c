@@ -299,7 +299,7 @@ int lpIcTwin_Add( lpIcTwin* t, const lpIwBodyDef* d )
 	}
 	if ( d->dynamic )
 	{
-		lpPhys_UpdateMass( t->phys, b, 0.0f );
+		lpPhys_UpdateMass( t->phys, b, (float)d->inertiaRadius );
 		if ( !t->def.sleep )
 		{
 			lpPhys_SetSleepThreshold( t->phys, b, 0.0f );
