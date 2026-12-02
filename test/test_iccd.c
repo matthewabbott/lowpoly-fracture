@@ -8,8 +8,10 @@
 
 #include "core.h"
 #include "ictwin.h"
+#include "phys_extra.h"
 #include "tasks.h"
 
+#include <float.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -272,14 +274,125 @@ static int CcdPiles( bool box3d )
 	return 0;
 }
 
+// pile200 of rocks (lpIcPile200's, body 5 a 42-sided prism): the deepest rock vertex past the pit's floor and walls,
+// and rock on rock by lpPhys_HullSeparation (Box3D's hulls and manifold, both backends), cm: over the 300 ticks and
+// settled (150-299); out[4] the prism's edges, NAN for a hull of a rock that is not that rock; the core's hash at the
+// end (on a pool's workers when given, unmeasured)
+typedef struct CcdRockState
+{
+	lpIwBodyDef defs[205];
+	lpIcHull rock[200];
+	lpVec3 local[205][128], world[205][128], lo[205], hi[205];
+} CcdRockState;
+
+#define CCD_V( v ) ( ( lpVec3 ){ (float)( v )[0], (float)( v )[1], (float)( v )[2] } )
+
+static uint64_t CcdRockPile( bool box3d, int seed, lpTaskPool* pool, double out[5] )
+{
+	CcdRockState* r = (CcdRockState*)calloc( 1, sizeof( CcdRockState ) );
+	lpIwDef d = lpIw_DefaultDef();
+	d.pool = pool;
+	lpIcTwin* t = lpIcTwin_Create( box3d, &d );
+	lpIcPile200( t, (uint64_t)seed, r->defs, r->rock );
+	memset( out, 0, 5 * sizeof( double ) );
+	for ( int f = 0; f < r->defs[5].shapes->faceCount; ++f )
+	{
+		out[4] += r->defs[5].shapes->faceSizes[f] / 2.0;
+	}
+	for ( int tick = -1; tick < 300; ++tick ) // tick -1: each rock's points about its centre, from the start
+	{
+		tick >= 0 ? lpIcTwin_Step( t ) : (void)0;
+		for ( int k = 5; k < 205 && pool == NULL; ++k )
+		{
+			const lpIwShapeDef* s = r->defs[k].shapes;
+			lpIcBodyRead b = lpIcTwin_Read( t, k );
+			lpQuat q = { { (float)b.q[0], (float)b.q[1], (float)b.q[2] }, (float)b.q[3] };
+			lpVec3 c = CCD_V( b.p ), in = lpInvRotateVector( q, lpSub( c, CCD_V( r->defs[k].p ) ) );
+			r->lo[k] = r->hi[k] = c;
+			for ( int v = 0; v < s->pointCount; ++v )
+			{
+				r->local[k][v] = tick < 0 ? lpSub( CCD_V( s->points + 3 * v ), in ) : r->local[k][v];
+				lpVec3 y = r->world[k][v] = lpAdd( c, lpRotateVector( q, r->local[k][v] ) );
+				r->lo[k] = lpMin( r->lo[k], y ), r->hi[k] = lpMax( r->hi[k], y );
+				double depth = y.y > 2.5f ? 0.0 : fmax( -y.y, fmax( fabs( y.x ), fabs( y.z ) ) - 2.0 ) * 100.0;
+				out[0] = fmax( out[0], tick >= 0 ? depth : 0.0 ), out[1] = fmax( out[1], tick >= 150 ? depth : 0.0 );
+			}
+			for ( int j = 5; j < k && tick >= 0; ++j )
+			{
+				lpVec3 gap = lpMax( lpSub( r->lo[j], r->hi[k] ), lpSub( r->lo[k], r->hi[j] ) ); // apart: no overlap
+				int nj = r->defs[j].shapes->pointCount, nk = s->pointCount;
+				bool near = fmaxf( gap.x, fmaxf( gap.y, gap.z ) ) < 0.0f &&
+							lpPhys_HullDistance( r->world[j], nj, r->world[k], nk ) <= 0.0f;
+				float sep = near ? lpPhys_HullSeparation( r->world[j], nj, r->world[k], nk ) : FLT_MAX;
+				out[4] = isnan( sep ) ? NAN : out[4];
+				out[2] = fmax( out[2], -sep * 100.0 ), out[3] = fmax( out[3], tick >= 150 ? -sep * 100.0 : 0.0 );
+			}
+		}
+	}
+	uint64_t hash = box3d ? 0u : lpIw_Hash( lpIcTwin_World( t ) );
+	lpIcTwin_Destroy( t );
+	free( r );
+	return hash;
+}
+
+#if !defined( NDEBUG ) || defined( LP_FORCE_ASSERT ) || defined( LP_INT128_PORTABLE ) // asan, assert, portable
+#define CCD_ROCK_SEEDS 1
+#else
+#define CCD_ROCK_SEEDS 8
+#endif
+
+typedef struct CcdRockRuns
+{
+	double out[8][5];
+	uint64_t hash[8];
+} CcdRockRuns;
+
+static void CcdRockJob( int i, void* context )
+{
+	CcdRockRuns* r = (CcdRockRuns*)context;
+	r->hash[i] = CcdRockPile( false, i + 1, NULL, r->out[i] );
+}
+
+// The rock pile, per commit (2d's 40-seed acceptance gate, §14, reruns graveyard 2026-12-02-m12-2d-rock-pairs): the
+// core's seeds 1-8 under 1.5 x Box3D's worst of its 40 seeds on each depth; Box3D's seed 1 within 1% of its record (the
+// measure and Box3D's patches); the prism's 126 edges (a physics hull holds 128) and Box3D's hull of every rock that
+// rock (no NAN); the core's hash the same at 8 workers on seed 1. A build with asserts or the portable int128 runs
+// seed 1 alone (said in the output)
+static int CcdRocks( bool box3d )
+{
+	static const double bars[4] = { 12.0068, 11.3819, 40.6035, 12.1977 }, box3dSeed1[4] = { 6.5623, 3.6183, 22.6555,
+																							 3.3713 };
+	static CcdRockRuns runs;
+	lpTaskPool* pool = lpTaskPool_Create( 8 );
+	box3d ? (void)CcdRockPile( true, 1, NULL, runs.out[0] )
+		  : lpTaskPool_ParallelFor( pool, CCD_ROCK_SEEDS, CcdRockJob, &runs );
+	fputs( CCD_ROCK_SEEDS == 1 && !box3d ? "  core  rock pile: seed 1 only (asserts or the portable int128)\n" : "",
+		   stdout );
+	for ( int k = 0; k < ( box3d ? 1 : CCD_ROCK_SEEDS ); ++k )
+	{
+		const double* o = runs.out[k];
+		printf( "  %-5s rocks seed %d, cm: against the pit %.4f, settled %.4f; rock on rock %.4f, settled %.4f; prism "
+				"edges %.0f\n", box3d ? "Box3D" : "core", k + 1, o[0], o[1], o[2], o[3], o[4] );
+		for ( int m = 0; m < 4; ++m )
+		{
+			ENSURE( box3d ? fabs( o[m] - box3dSeed1[m] ) <= 0.01 * box3dSeed1[m] : o[m] <= bars[m] );
+		}
+		ENSURE( o[4] == 126.0 );
+	}
+	double out[5];
+	ENSURE( box3d || CcdRockPile( false, 1, pool, out ) == runs.hash[0] );
+	lpTaskPool_Destroy( pool );
+	return 0;
+}
+
 static int TestCcdBox3D( void )
 {
-	return CcdShots( true ) != 0 ? 1 : CcdPiles( true );
+	return CcdShots( true ) != 0 ? 1 : CcdPiles( true ) != 0 ? 1 : CcdRocks( true );
 }
 
 static int TestCcdCore( void )
 {
-	return CcdShots( false ) != 0 ? 1 : CcdPiles( false );
+	return CcdShots( false ) != 0 ? 1 : CcdPiles( false ) != 0 ? 1 : CcdRocks( false );
 }
 
 int CcdTest( void )

@@ -12,6 +12,7 @@
 #include "box3d/collision.h"
 
 #include <float.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -905,6 +906,39 @@ float lpPhys_HullDistance( const lpVec3* a, int countA, const lpVec3* b, int cou
 	input.useRadii = false;
 	b3SimplexCache cache = { 0 };
 	return b3ShapeDistance( &input, &cache, NULL, 0 ).distance;
+}
+
+float lpPhys_HullSeparation( const lpVec3* a, int countA, const lpVec3* b, int countB )
+{
+	LP_ASSERT( countA <= LP_PHYS_MAX_POINTS && countB <= LP_PHYS_MAX_POINTS );
+	b3Vec3 points[2][LP_PHYS_MAX_POINTS];
+	for ( int i = 0; i < countA + countB; ++i )
+	{
+		points[i >= countA][i < countA ? i : i - countA] = lpB3Vec( i < countA ? a[i] : b[i - countA] );
+	}
+	b3HullData* hull[2] = { b3CreateHull( points[0], countA, LP_PHYS_MAX_POINTS ),
+							b3CreateHull( points[1], countB, LP_PHYS_MAX_POINTS ) };
+	bool same = hull[0] && hull[1] && hull[0]->vertexCount == countA && hull[1]->vertexCount == countB;
+	b3LocalManifoldPoint buffer[B3_MAX_MANIFOLD_POINTS];
+	b3LocalManifold manifold = { .points = buffer };
+	b3SATCache cache = { 0 };
+	if ( same )
+	{
+		b3CollideHulls( &manifold, B3_MAX_MANIFOLD_POINTS, hull[0], hull[1], b3Transform_identity, &cache );
+	}
+	float separation = same ? FLT_MAX : NAN;
+	for ( int i = 0; i < manifold.pointCount; ++i )
+	{
+		separation = fminf( separation, buffer[i].separation );
+	}
+	for ( int k = 0; k < 2; ++k )
+	{
+		if ( hull[k] != NULL )
+		{
+			b3DestroyHull( hull[k] );
+		}
+	}
+	return separation;
 }
 
 static b3ShapeDef lpB3ShapeDef( const lpPhysShapeDef* def )

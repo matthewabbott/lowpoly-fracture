@@ -13,6 +13,10 @@
 // GJK distance between two convex point sets (at most LP_PHYS_MAX_POINTS each) in one frame
 float lpPhys_HullDistance( const lpVec3* a, int countA, const lpVec3* b, int countB );
 
+// Box3D's hulls of two point sets in one frame (b3CreateHull) collided by b3CollideHulls: the manifold's least
+// separation (negative: overlap), FLT_MAX with no manifold; NAN when either hull drops a point (not that point set)
+float lpPhys_HullSeparation( const lpVec3* a, int countA, const lpVec3* b, int countB );
+
 // Where the last step's time went inside the engine, ms (wall clock, never read by the simulation), and its sizes
 typedef struct lpPhysProfile
 {

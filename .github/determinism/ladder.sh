@@ -39,11 +39,12 @@ all=$(sed -n 's/^battery all \([0-9a-f]*\).*/\1/p' "$out/battery.txt")
 rows=$(sed -n 's/^battery rows \([0-9a-f]*\).*/\1/p' "$out/battery.txt")
 echo "battery 1 ${all:--} ${rows:--} exit=$code secs=$(( $(date +%s) - start ))" >> "$out/hashes.txt"
 echo "battery: exit $code"
-# The integer core's scenes at 1 worker (lpf_bench --iscene, 0.3 s native): a row "iscene 1 <stack10> <pile200> <seam>"
+# The integer core's scenes at 1 worker (lpf_bench --iscene, 0.7 s native): a row "iscene 1 <stack10> <pile200> <seam>
+# <rocks>"
 start=$(date +%s)
 "$@" "$bench" --iscene > "$out/iscene.txt" 2>&1
 code=$?
-scenes=$(sed -n 's/^iscene \([0-9a-f]*\) \([0-9a-f]*\) \([0-9a-f]*\)$/\1 \2 \3/p' "$out/iscene.txt")
-echo "iscene 1 ${scenes:-- - -} exit=$code secs=$(( $(date +%s) - start ))" >> "$out/hashes.txt"
+scenes=$(sed -n 's/^iscene \([0-9a-f]*\) \([0-9a-f]*\) \([0-9a-f]*\) \([0-9a-f]*\)$/\1 \2 \3 \4/p' "$out/iscene.txt")
+echo "iscene 1 ${scenes:-- - - -} exit=$code secs=$(( $(date +%s) - start ))" >> "$out/hashes.txt"
 echo "iscene: exit $code"
 cat "$out/hashes.txt"

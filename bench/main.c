@@ -55,15 +55,16 @@ static uint64_t IScene( int scene )
 		b.v[2] = k < 2 ? 0.0 : ( j < 2 ? 3.0 : 8.0 );
 		lpIcTwin_Add( t, &b );
 	}
-	if ( scene == 1 )
+	static lpIcHull rocks[200];
+	if ( scene == 1 || scene == 3 ) // pile200, of boxes or of rocks
 	{
-		lpIcPile200( t, 1, NULL, NULL );
+		lpIcPile200( t, 1, NULL, scene == 3 ? rocks : NULL );
 	}
 	else if ( scene == 0 )
 	{
 		lpIcStack10( t );
 	}
-	for ( int k = 0; k < ( scene == 1 ? 300 : ( scene == 2 ? 240 : 120 ) ); ++k )
+	for ( int k = 0; k < ( scene & 1 ? 300 : ( scene == 2 ? 240 : 120 ) ); ++k )
 	{
 		lpIcTwin_Step( t );
 	}
@@ -500,8 +501,9 @@ int main( int argc, char** argv )
 	if ( argc == 2 && strcmp( argv[1], "--iscene" ) == 0 )
 	{
 		uint64_t stack = IScene( 0 ), pile = IScene( 1 );
-		printf( "iscene %016llx %016llx %016llx\n", (unsigned long long)stack, (unsigned long long)pile,
-				(unsigned long long)IScene( 2 ) );
+		uint64_t seam = IScene( 2 );
+		printf( "iscene %016llx %016llx %016llx %016llx\n", (unsigned long long)stack, (unsigned long long)pile,
+				(unsigned long long)seam, (unsigned long long)IScene( 3 ) );
 		return 0;
 	}
 
