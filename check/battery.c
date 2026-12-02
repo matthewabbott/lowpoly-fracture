@@ -363,6 +363,11 @@ void lpBattery_Run( lpBattery* b )
 				{
 					lpkQ4 q = lpkQuatNormalize( Quat( r ) );
 					lpkV3 v = Vec( r, 1 << 29 );
+					if ( i == 0 ) // a unit axis turned by nearly 180 degrees: t + t overflowed before da21d9f
+					{
+						q = lpkQ4Make( -29139, -302197, 1073741782, -27200 ); // as lpkQuatNormalize leaves it
+						v = lpkV3Make( 1 << 30, 0, 0 );
+					}
 					OutV( r, lpkRotate( q, v ) );
 					OutV( r, lpkInvRotate( q, v ) );
 					break;

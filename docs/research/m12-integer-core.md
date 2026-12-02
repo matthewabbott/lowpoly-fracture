@@ -434,10 +434,17 @@ row, then 2a, 2b, 2c, 3).
 - **CBMC** on each helper (`lpMul64` and its rounding, `lpSat*`, `lpAddSat`, `lpDivQ31`, `lpRsqrtQ31`, `isqrt64`, the
   integer atan2, quaternion normalisation): no UB on any input and the stated property; and on one contact row and one
   gather under their input contracts as `__CPROVER_assume`. `tools/kernels.py --prove`, on the Spark, not in CI.
-  Step 1's 13 proofs (`test/icore/prove.c`, about 10 minutes on six threads) state less than this where CBMC cannot
+  The 18 proofs (`test/icore/prove.c`, about 10 minutes on six threads) state less than this where CBMC cannot
   afford a product compared with another product (the stated property needs one; none finished in 6 to 9 minutes):
   `lpkDivQ31` is shown exact only for divisors that are powers of two, `isqrt64` only below 2^30, and `lpkDiscScale`
   and `lpkQuatNormalize` only free of UB (quatNormalize on components below sqrt(2), a box around its contract).
+  Step 1 left the vector and quaternion helpers unproved; UBSan, not CBMC, then found `t + t` overflowing in
+  `lpkRotate` (fixed in da21d9f). Five more proofs close that debt: `lpkQuatMul` on unit quaternions, the vector
+  helpers on components below 2^30, and the small ones (clamps, `lpkMsb`, `lpkShiftOf`, `lpkRecip`, positions, the
+  grid, hashing) on any input are free of UB. Two more are weaker (none finished in 25 minutes): `lpkRotate` and
+  `lpkInvRotate` are free of UB only turning the unit axes (Bound's use, where it overflowed), not any |v| <= 2^30,
+  and `lpkUnit3` and `lpkLen3` are exact only on axes at powers of two, not free of UB on any vector. The
+  battery's rotate takes the near-180-degree turn that overflowed as its first vector.
   The battery covers each gap on every leg: divQ31 and divClamp against C's division on 32,768 vectors, isqrt64
   against its definition on 16,384 (squares and their neighbours among them), discScale's and the quaternions'
   outputs pinned by hash. Under CBMC `lpkMulWide` multiplies in unsigned arithmetic (the same bits; CBMC's check of
@@ -629,7 +636,7 @@ Gates, and what sends the design back:
 
 1. slangc's aarch64 release checked in the first hour (done in the probe; else the source build); the battery
    identical on all 15 legs and equal to the toy's (posDelta excepted at its saturation edge, §8); CBMC clean on
-   every helper (four with weaker properties, §8); the compiler checks in force; and one
+   every helper (six with weaker properties, §8); the compiler checks in force; and one
    real contact row compiled by Slang, run on the 780 Ti (potato-pc) and the twin, bit-equal. *Back:* a helper the
    subset cannot express is rewritten; if the subset needs more than the shim, §1 is reopened. N: the 28 hashes
    unchanged.

@@ -169,3 +169,98 @@ void ProvePosDelta( void )
 	ASSUME( b < ( (int64_t)1 << 61 ) && b > -( (int64_t)1 << 61 ) );
 	ASSERT( lpkPosDeltaAxis( a, b ) == -lpkPosDeltaAxis( b, a ), "a - b is -(b - a)" );
 }
+
+// The helpers below were unproved through step 1 (§8): every one that adds, multiplies or shifts
+
+// A component of a unit quaternion or vector in Q1.30, a little past 1 (rounding)
+static int32_t UnitComponent( void )
+{
+	int32_t c = nondet_int32();
+	ASSUME( c >= -( ( 1 << 30 ) + 1024 ) && c <= ( 1 << 30 ) + 1024 );
+	return c;
+}
+
+static int64_t Square( int32_t c )
+{
+	return (int64_t)c * c;
+}
+
+static lpkQ4 UnitQuat( void ) // |q|^2 within 2^-26 of 1, as lpkQuatNormalize leaves it
+{
+	lpkQ4 q = lpkQ4Make( UnitComponent(), UnitComponent(), UnitComponent(), UnitComponent() );
+	int64_t n = Square( q.x ) + Square( q.y ) + Square( q.z ) + Square( q.s );
+	ASSUME( n >= ( (int64_t)1 << 60 ) - ( (int64_t)1 << 34 ) && n <= ( (int64_t)1 << 60 ) + ( (int64_t)1 << 34 ) );
+	return q;
+}
+
+// lpkRotate and lpkInvRotate: no undefined behaviour turning the unit axes +-2^30 by any unit quaternion (Bound's use,
+// where t + t overflowed before da21d9f). Weaker than its contract, |v| <= 2^30 in any direction: CBMC did not finish
+// that in 25 minutes (a product of two free values compared with another); the battery's rotate covers it (§8)
+void ProveRotate( void )
+{
+	lpkQ4 q = UnitQuat();
+	int32_t k = nondet_int32(), one = nondet_int32();
+	ASSUME( k >= 0 && k <= 2 && ( one == 1 << 30 || one == -( 1 << 30 ) ) );
+	lpkV3 v = lpkV3Make( k == 0 ? one : 0, k == 1 ? one : 0, k == 2 ? one : 0 );
+	(void)lpkRotate( q, v );
+	(void)lpkInvRotate( q, v );
+}
+
+// lpkQuatMul: no undefined behaviour for two unit quaternions
+void ProveQuatMul( void )
+{
+	lpkQ4 a = UnitQuat(), b = UnitQuat();
+	(void)lpkQuatMul( a, b );
+}
+
+// The vector helpers on components below 2^30 (lpkMas's contract: partial sums below 2^62), lpkMulAddSV and
+// lpkMulSubSV with sh >= 30 (s b below 2^30, so a + s b below 2^31)
+void ProveVectors( void )
+{
+	int32_t sh = nondet_int32(), s = nondet_int32();
+	ASSUME( sh >= 30 && sh <= 62 && s > -( 1 << 30 ) && s < 1 << 30 );
+	lpkV3 a = lpkV3Make( nondet_int32(), nondet_int32(), nondet_int32() ), b = a;
+	b = lpkV3Make( nondet_int32(), nondet_int32(), nondet_int32() );
+	ASSUME( a.x > -( 1 << 30 ) && a.x < 1 << 30 && a.y > -( 1 << 30 ) && a.y < 1 << 30 && a.z > -( 1 << 30 ) );
+	ASSUME( a.z < 1 << 30 && b.x > -( 1 << 30 ) && b.x < 1 << 30 && b.y > -( 1 << 30 ) && b.y < 1 << 30 );
+	ASSUME( b.z > -( 1 << 30 ) && b.z < 1 << 30 );
+	lpkSym3 m = { a.x, a.y, a.z, b.x, b.y, b.z };
+	(void)lpkAdd3( a, b );
+	(void)lpkSub3( a, b );
+	(void)lpkMulAddSV( a, s, b, sh );
+	(void)lpkMulSubSV( a, s, b, sh );
+	(void)lpkDot3( a, b, sh );
+	(void)lpkCross3( a, b, sh );
+	(void)lpkMulSym( m, a, sh );
+}
+
+// lpkUnit3 and lpkLen3: an axis at any power of two is its own unit, exactly. Weaker than no undefined behaviour on
+// any vector, which CBMC did not finish in 25 minutes; the battery's unit3/len3 covers it on any int32 components (§8)
+void ProveUnit3( void )
+{
+	int32_t j = nondet_int32(), k = nondet_int32(), g = nondet_int32();
+	ASSUME( j >= 0 && j <= 30 && k >= 0 && k <= 2 && ( g == 1 || g == -1 ) );
+	int32_t x = g * ( 1 << j );
+	lpkV3 a = lpkV3Make( k == 0 ? x : 0, k == 1 ? x : 0, k == 2 ? x : 0 );
+	lpkV3 u = lpkUnit3( a );
+	ASSERT( u.x + u.y + u.z == g * ( 1 << 30 ), "an axis is its own unit" );
+	ASSERT( lpkLen3( a ) == g * x, "and its length" );
+}
+
+// The rest on any input their contracts allow: no undefined behaviour (the 64-bit and hash helpers are unsigned)
+void ProveSmall( void )
+{
+	int32_t a = AnyValue(), b = AnyValue(), k = nondet_int32(), sd = nondet_int32(), sr = nondet_int32();
+	ASSUME( k >= 0 && k <= 63 && sd >= 0 && sd <= 62 && sr >= 0 && sr <= 62 );
+	ASSUME( sr + sd - 30 >= 0 && sr + sd - 30 <= 32 );
+	int64_t p = (int64_t)nondet_uint64(), r = (int64_t)nondet_uint64();
+	(void)lpkMsb( a );
+	(void)lpkShiftOf( a );
+	(void)lpkClamp( a, lpkMin( a, b ), lpkMax( a, b ) );
+	(void)lpkRecip( b, sd, sr );
+	(void)lpkShl64( p, k );
+	(void)lpkPosAdd( ( lpkPos3 ){ p, r, p }, lpkV3Make( a, b, a ) );
+	(void)lpkPosDelta( ( lpkPos3 ){ p, r, p }, ( lpkPos3 ){ r, p, r } );
+	(void)lpkGridSpan( p, a, b );
+	(void)lpkHashEnd( lpkHashWord( lpkHashStart( nondet_uint32(), nondet_uint32() ), nondet_uint32() ) );
+}

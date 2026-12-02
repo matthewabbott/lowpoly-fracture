@@ -16,7 +16,7 @@ static const uint64_t s_batteryHashes[LP_BATTERY_HELPERS] = {
 	0x9b78c426a31dd0aaull, 0xcc59bbaf42d522fbull, 0x89fb5203cca110f4ull, 0x001f06fe5609a5b6ull,
 	0xe4cbcba2332bc0bfull, 0x56234b457d72b88bull, 0x5982f71dc3e68638ull, 0xa6e1e4d3ad3dea6full,
 	0x279cf685307516afull, 0x7655cf322e488fccull, 0x5c50330734532345ull, 0x5fd31562d4be1ae7ull,
-	0xeb0bf759a843ba36ull, 0xadaa6ba9b4d6ce9full, 0xb0cab8f37f362a6eull, 0x12855a0c16936011ull,
+	0xeb0bf759a843ba36ull, 0xadaa6ba9b4d6ce9full, 0xb0cab8f37f362a6eull, 0xc74befd2102fc03aull,
 	0xea8126badab698b5ull, 0x1b91d05316c777a6ull, 0x8065ed894547d51bull, 0xa27a65b78e15912dull,
 };
 
