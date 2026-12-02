@@ -12,32 +12,8 @@
 #define HUB_G 10.0
 #define HUB_HZ 60.0
 
-static lpIwBodyDef HubBox( double hx, double hy, double hz, double x, double y, double z, double mass )
-{
-	lpIwBodyDef b = lpIw_DefaultBodyDef();
-	b.half[0] = hx;
-	b.half[1] = hy;
-	b.half[2] = hz;
-	b.p[0] = x;
-	b.p[1] = y;
-	b.p[2] = z;
-	b.density = mass / ( 8.0 * hx * hy * hz );
-	b.dynamic = mass > 0.0;
-	return b;
-}
-
-static lpIwBodyDef HubBall( double r, double x, double y, double z, double mass )
-{
-	lpIwBodyDef b = lpIw_DefaultBodyDef();
-	b.shape = LPK_SHAPE_SPHERE;
-	b.radius = r;
-	b.p[0] = x;
-	b.p[1] = y;
-	b.p[2] = z;
-	b.density = mass / ( 4.0 / 3.0 * 3.14159265358979 * r * r * r );
-	b.dynamic = true;
-	return b;
-}
+// A box of the given mass (0: static)
+#define HubBox( hx, hy, hz, x, y, z, m ) lpIcBox( hx, hy, hz, x, y, z, ( m ) / ( 8.0 * ( hx ) * ( hy ) * ( hz ) ) )
 
 static uint32_t HubDraw( uint32_t* s )
 {
@@ -73,16 +49,6 @@ typedef struct HubResult
 	uint32_t saturations;
 } HubResult;
 
-static lpIcTwin* HubMake( bool box3d )
-{
-	lpIwDef d = lpIw_DefaultDef();
-	d.sleep = false;
-	lpIcTwin* t = lpIcTwin_Create( box3d, &d );
-	lpIwBodyDef ground = HubBox( 40, 0.5, 40, 0, -0.5, 0, 0 );
-	lpIcTwin_Add( t, &ground );
-	return t;
-}
-
 // The deck's sag and tilt over the run, and its net vertical contact impulse from tick 60 on: gravity is its only
 // other force, so that impulse is m (v_end - v_60) + m g T
 static void HubRun( lpIcTwin* t, int top, int ticks, int watch, HubResult* r )
@@ -113,7 +79,7 @@ static void HubRun( lpIcTwin* t, int top, int ticks, int watch, HubResult* r )
 // the rubble's masses, a 1.7 t box resting on it 10 m off centre, 600 ticks
 static HubResult HubDeck( bool box3d )
 {
-	lpIcTwin* t = HubMake( box3d );
+	lpIcTwin* t = lpIcTwin_Ground( box3d, 40, HUB_G );
 	uint32_t s = 12345u;
 	for ( int i = 0; i < 20; ++i )
 	{
@@ -121,7 +87,8 @@ static HubResult HubDeck( bool box3d )
 		{
 			double x = -4.2 + 0.42 * ( i + 0.5 ), z = -26.0 + 52.0 / 140.0 * ( j + 0.5 ), m = HubRubbleMass( &s );
 			double hx = HubUniform( &s, 0.12, 0.2 ), hz = HubUniform( &s, 0.12, 0.18 ); // one draw a declarator
-			lpIwBodyDef b = ( i + j ) % 4 == 0 ? HubBall( 0.15, x, 0.15, z, m ) : HubBox( hx, 0.15, hz, x, 0.15, z, m );
+			double ball = m / ( 4.0 / 3.0 * 3.14159265358979 * 0.15 * 0.15 * 0.15 ); // its density
+			lpIwBodyDef b = ( i + j ) % 4 == 0 ? lpIcBall( 0.15, x, 0.15, z, ball ) : HubBox( hx, 0.15, hz, x, 0.15, z, m );
 			lpIcTwin_Add( t, &b );
 		}
 	}
@@ -138,7 +105,7 @@ static HubResult HubDeck( bool box3d )
 // The slab: a 1,000 t box (16 by 20 m) on 2,000 stones, boxes 0.3 m high of 0.2 to 0.38 m sides, 600 ticks
 static HubResult HubSlab( bool box3d )
 {
-	lpIcTwin* t = HubMake( box3d );
+	lpIcTwin* t = lpIcTwin_Ground( box3d, 40, HUB_G );
 	uint32_t s = 777u;
 	for ( int i = 0; i < 40; ++i )
 	{
@@ -162,7 +129,7 @@ static HubResult HubSlab( bool box3d )
 // it and on 24 blocks of the piers' rubble as high as the car, 900 ticks
 static HubResult HubWreck( bool box3d )
 {
-	lpIcTwin* t = HubMake( box3d );
+	lpIcTwin* t = lpIcTwin_Ground( box3d, 40, HUB_G );
 	for ( int k = 0; k < 24; ++k )
 	{
 		lpIwBodyDef b = HubBox( 0.5, 0.7, 0.5, k & 1 ? 3.0 : -3.0, 0.7, 4.0 * ( ( k >> 1 ) - 6 + ( k >> 1 >= 6 ) ), 1680 );

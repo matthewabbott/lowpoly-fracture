@@ -23,5 +23,10 @@ lpIcBodyRead lpIcTwin_Read( const lpIcTwin* t, int body );
 double lpIcTwin_Mass( const lpIcTwin* t, int body );
 lpIWorld* lpIcTwin_World( lpIcTwin* t ); // NULL on Box3D
 
+// The tests' bodies: a box (density 0: static) and a ball; and a twin without sleep on a ground half wide, its top at 0
+lpIwBodyDef lpIcBox( double hx, double hy, double hz, double x, double y, double z, double density );
+lpIwBodyDef lpIcBall( double r, double x, double y, double z, double density );
+lpIcTwin* lpIcTwin_Ground( bool box3d, double half, double gravity );
+
 // Kinetic energy of the dynamic bodies, J (translation and rotation, inertia from the body's own mass and shape)
 double lpIcTwin_Energy( const lpIcTwin* t );

@@ -235,7 +235,7 @@ void ProveVectors( void )
 }
 
 // lpkUnit3 and lpkLen3: an axis at any power of two is its own unit, exactly. Weaker than no undefined behaviour on
-// any vector, which CBMC did not finish in 25 minutes; the battery's unit3/len3 covers it on any int32 components (§8)
+// any vector, which CBMC did not finish in 25 minutes; the battery's unit3/len3 covers it, components above -2^31 (§8)
 void ProveUnit3( void )
 {
 	int32_t j = nondet_int32(), k = nondet_int32(), g = nondet_int32();

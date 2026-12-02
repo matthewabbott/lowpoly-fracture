@@ -8,20 +8,6 @@
 
 #include <stdlib.h>
 
-static lpIwBodyDef Box( double hx, double hy, double hz, double x, double y, double z, double density )
-{
-	lpIwBodyDef b = lpIw_DefaultBodyDef();
-	b.half[0] = hx;
-	b.half[1] = hy;
-	b.half[2] = hz;
-	b.p[0] = x;
-	b.p[1] = y;
-	b.p[2] = z;
-	b.density = density;
-	b.dynamic = density > 0.0;
-	return b;
-}
-
 // A launch: horizontal and upward speed, and downward speed beyond a free fall from y0
 static double Launch( const lpIcTwin* t, int body, double y0 )
 {
@@ -61,28 +47,18 @@ static void Tick( lpIcTwin* t, Watch* w )
 	w->ke = ke;
 }
 
-static lpIcTwin* Make( bool box3d )
-{
-	lpIwDef d = lpIw_DefaultDef();
-	d.sleep = false;
-	lpIcTwin* t = lpIcTwin_Create( box3d, &d );
-	lpIwBodyDef ground = Box( 20, 0.5, 20, 0, -0.5, 0, 0 );
-	lpIcTwin_Add( t, &ground );
-	return t;
-}
-
 // C6b: a 69 kg block under a 29 t section on two pillars lies on a 360 kg piece that splits, the halves grown 10 cm up
 // into the block (the keeper merge's overlap)
 static void SplitUnderSection( double out[3] )
 {
-	lpIcTwin* t = Make( false );
+	lpIcTwin* t = lpIcTwin_Ground( false, 20, 10.0 );
 	for ( int s = -1; s <= 1; s += 2 )
 	{
-		lpIwBodyDef pillar = Box( 0.2, 0.25, 0.5, 1.0 * s, 0.25, 0, 0 );
+		lpIwBodyDef pillar = lpIcBox( 0.2, 0.25, 0.5, 1.0 * s, 0.25, 0, 0 );
 		lpIcTwin_Add( t, &pillar );
 	}
-	lpIwBodyDef p = Box( 0.4, 0.1, 0.3, 0, 0.1, 0, 2500 ), b = Box( 0.15, 0.15, 0.15, 0, 0.35, 0, 69.0 / 0.027 );
-	lpIwBodyDef h = Box( 1.2, 1.0, 1.2, 0, 1.5, 0, 29000.0 / 11.52 );
+	lpIwBodyDef p = lpIcBox( 0.4, 0.1, 0.3, 0, 0.1, 0, 2500 ), b = lpIcBox( 0.15, 0.15, 0.15, 0, 0.35, 0, 69.0 / 0.027 );
+	lpIwBodyDef h = lpIcBox( 1.2, 1.0, 1.2, 0, 1.5, 0, 29000.0 / 11.52 );
 	int piece = lpIcTwin_Add( t, &p ), block = lpIcTwin_Add( t, &b ), heavy = lpIcTwin_Add( t, &h );
 	for ( int k = 0; k < 60; ++k )
 	{
@@ -95,7 +71,7 @@ static void SplitUnderSection( double out[3] )
 	Track( t, &w, block );
 	for ( int s = -1; s <= 1; s += 2 )
 	{
-		lpIwBodyDef half = Box( 0.21, 0.15, 0.3, pr.p[0] + 0.2 * s, pr.p[1] + 0.05, pr.p[2], 2500 );
+		lpIwBodyDef half = lpIcBox( 0.21, 0.15, 0.3, pr.p[0] + 0.2 * s, pr.p[1] + 0.05, pr.p[2], 2500 );
 		Track( t, &w, lpIcTwin_Add( t, &half ) );
 	}
 	double y0 = lpIcTwin_Read( t, block ).p[1], approach = fabs( lpIcTwin_Read( t, heavy ).v[1] );
@@ -113,14 +89,14 @@ static void SplitUnderSection( double out[3] )
 // A 0.78 kg ball under a 941 kg box sliding at 4.4 m/s on frictionless rails, pinched by 2 cm
 static void PinchedBall( double out[3] )
 {
-	lpIcTwin* t = Make( false );
+	lpIcTwin* t = lpIcTwin_Ground( false, 20, 10.0 );
 	for ( int s = -1; s <= 1; s += 2 )
 	{
-		lpIwBodyDef rail = Box( 6, 0.09, 0.1, 0, 0.09, 0.6 * s, 0 );
+		lpIwBodyDef rail = lpIcBox( 6, 0.09, 0.1, 0, 0.09, 0.6 * s, 0 );
 		rail.friction = 0.0;
 		lpIcTwin_Add( t, &rail );
 	}
-	lpIwBodyDef box = Box( 1.0, 0.25, 0.8, -3.0, 0.43, 0, 941.0 / 1.6 );
+	lpIwBodyDef box = lpIcBox( 1.0, 0.25, 0.8, -3.0, 0.43, 0, 941.0 / 1.6 );
 	box.v[0] = 4.4;
 	box.friction = 0.0;
 	lpIwBodyDef ball = lpIw_DefaultBodyDef();
@@ -147,8 +123,8 @@ static void PinchedBall( double out[3] )
 // Four 125 kg chips born 5, 7, 9 and 11 cm into a resting 2.5 t block
 static void WedgedChips( double out[3] )
 {
-	lpIcTwin* t = Make( false );
-	lpIwBodyDef blk = Box( 0.5, 0.5, 0.5, 0, 0.5, 0, 2500 );
+	lpIcTwin* t = lpIcTwin_Ground( false, 20, 10.0 );
+	lpIwBodyDef blk = lpIcBox( 0.5, 0.5, 0.5, 0, 0.5, 0, 2500 );
 	int block = lpIcTwin_Add( t, &blk );
 	for ( int k = 0; k < 30; ++k )
 	{
@@ -160,7 +136,7 @@ static void WedgedChips( double out[3] )
 	for ( int c = 0; c < 4; ++c )
 	{
 		double off = 0.685 - ( 0.05 + 0.02 * c ), sx = c < 2 ? 1 - 2 * c : 0, sz = c < 2 ? 0 : 5 - 2 * c;
-		lpIwBodyDef chip = Box( 0.185, 0.185, 0.185, sx * off, 0.185, sz * off, 2500 );
+		lpIwBodyDef chip = lpIcBox( 0.185, 0.185, 0.185, sx * off, 0.185, sz * off, 2500 );
 		chips[c] = lpIcTwin_Add( t, &chip );
 		Track( t, &w, chips[c] );
 	}
@@ -196,15 +172,15 @@ static int TestIworldSqueezes( void )
 // C7b: a 250 kg block born on the ground 5 cm into an 11 t slab falling at 2, 3 and 5 m/s; out: launch, its bar, rise
 static void BornUnderSlab( bool box3d, double speed, double out[3] )
 {
-	lpIcTwin* t = Make( box3d );
-	lpIwBodyDef s = Box( 1.5, 0.25, 1.5, 0, 0.75, 0, 11000.0 / 4.5 );
+	lpIcTwin* t = lpIcTwin_Ground( box3d, 20, 10.0 );
+	lpIwBodyDef s = lpIcBox( 1.5, 0.25, 1.5, 0, 0.75, 0, 11000.0 / 4.5 );
 	s.v[1] = -speed;
 	int slab = lpIcTwin_Add( t, &s );
 	for ( int k = 0; lpIcTwin_Read( t, slab ).p[1] - 0.25 > 0.41 && k < 60; ++k )
 	{
 		lpIcTwin_Step( t );
 	}
-	lpIwBodyDef b = Box( 0.23, 0.23, 0.23, 0.3, 0.23, 0.2, 2500 );
+	lpIwBodyDef b = lpIcBox( 0.23, 0.23, 0.23, 0.3, 0.23, 0.2, 2500 );
 	out[1] = -lpIcTwin_Read( t, slab ).v[1] + 1.0;
 	int block = lpIcTwin_Add( t, &b );
 	Watch w = { 0 };
@@ -242,17 +218,17 @@ static int TestIworldBornUnderSlab( void )
 // with a box and a ball resting on each far corner: no saturation in 600 ticks, and everything where Box3D has it
 static void Plate( bool box3d, double out[5], uint32_t* saturations )
 {
-	lpIcTwin* t = Make( box3d );
+	lpIcTwin* t = lpIcTwin_Ground( box3d, 20, 10.0 );
 	for ( int k = 0; k < 4; ++k )
 	{
-		lpIwBodyDef pillar = Box( 2, 1, 2, k & 1 ? 240 : -240, 1, k & 2 ? 240 : -240, 0 );
+		lpIwBodyDef pillar = lpIcBox( 2, 1, 2, k & 1 ? 240 : -240, 1, k & 2 ? 240 : -240, 0 );
 		lpIcTwin_Add( t, &pillar );
 	}
-	lpIwBodyDef plate = Box( 256, 0.5, 256, 0, 2.5, 0, 10 );
+	lpIwBodyDef plate = lpIcBox( 256, 0.5, 256, 0, 2.5, 0, 10 );
 	int bodies[5] = { lpIcTwin_Add( t, &plate ) };
 	for ( int k = 0; k < 4; ++k )
 	{
-		lpIwBodyDef b = Box( 0.1, 0.1, 0.1, k & 1 ? 255.5 : -255.5, 3.1, k & 2 ? 255.5 : -255.5, 1000 );
+		lpIwBodyDef b = lpIcBox( 0.1, 0.1, 0.1, k & 1 ? 255.5 : -255.5, 3.1, k & 2 ? 255.5 : -255.5, 1000 );
 		b.shape = k < 2 ? LPK_SHAPE_BOX : LPK_SHAPE_SPHERE;
 		b.radius = 0.1;
 		bodies[k + 1] = lpIcTwin_Add( t, &b );
@@ -294,7 +270,7 @@ static int TestIworldRangeAnchors( void )
 // rad/s; the change saturates at 2,048 rad/s a component and is counted, and the ball goes on, never through the ground
 static int TestIworldRangeSpin( void )
 {
-	lpIcTwin* t = Make( false );
+	lpIcTwin* t = lpIcTwin_Ground( false, 20, 10.0 );
 	lpIwBodyDef ball = lpIw_DefaultBodyDef();
 	ball.shape = LPK_SHAPE_SPHERE;
 	ball.radius = 0.02;

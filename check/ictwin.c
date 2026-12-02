@@ -51,6 +51,39 @@ void lpIcTwin_Destroy( lpIcTwin* t )
 	free( t );
 }
 
+lpIwBodyDef lpIcBox( double hx, double hy, double hz, double x, double y, double z, double density )
+{
+	lpIwBodyDef b = lpIw_DefaultBodyDef();
+	b.half[0] = hx;
+	b.half[1] = hy;
+	b.half[2] = hz;
+	b.p[0] = x;
+	b.p[1] = y;
+	b.p[2] = z;
+	b.density = density;
+	b.dynamic = density > 0.0;
+	return b;
+}
+
+lpIwBodyDef lpIcBall( double r, double x, double y, double z, double density )
+{
+	lpIwBodyDef b = lpIcBox( 0.5, 0.5, 0.5, x, y, z, density ); // the default halves, unused
+	b.shape = LPK_SHAPE_SPHERE;
+	b.radius = r;
+	return b;
+}
+
+lpIcTwin* lpIcTwin_Ground( bool box3d, double half, double gravity )
+{
+	lpIwDef d = lpIw_DefaultDef();
+	d.sleep = false;
+	d.gravity = gravity;
+	lpIcTwin* t = lpIcTwin_Create( box3d, &d );
+	lpIwBodyDef ground = lpIcBox( half, 0.5, half, 0, -0.5, 0, 0 );
+	lpIcTwin_Add( t, &ground );
+	return t;
+}
+
 static lpVec3 V( const double v[3] )
 {
 	return ( lpVec3 ){ (float)v[0], (float)v[1], (float)v[2] };

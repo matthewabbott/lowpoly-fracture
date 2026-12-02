@@ -569,7 +569,7 @@ LPK_FN lpkQ4 lpkQuatNormalize( lpkQ4 q )
 
 // a / |a| in Q1.30 for a vector in any format (the format cancels); zero for a zero vector. The largest component is
 // shifted into [2^28, 2^29) (exactly; rounded when it has 30 or 31 bits), so |a'|^2 / 2^30 lies in [1/16, 3/4] and its
-// rsqrt in [1.15, 4] (Q3.28): 30 bits at any length.
+// rsqrt in [1.15, 4] (Q3.28): 30 bits at any length. Components above -2^31 (lpkAbs), as every value in the subset.
 LPK_FN lpkV3 lpkUnit3( lpkV3 a )
 {
 	int32_t m = lpkMax( lpkMax( lpkAbs( a.x ), lpkAbs( a.y ) ), lpkAbs( a.z ) );

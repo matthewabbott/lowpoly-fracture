@@ -24,38 +24,19 @@ enum
 
 static const char* ccdTargets[CCD_TARGETS] = { "piece", "wall", "edge", "ground", "graze" };
 
-static lpIwBodyDef CcdBox( double hx, double hy, double hz, double x, double y, double z, double density )
-{
-	lpIwBodyDef b = lpIw_DefaultBodyDef();
-	b.half[0] = hx;
-	b.half[1] = hy;
-	b.half[2] = hz;
-	b.p[0] = x;
-	b.p[1] = y;
-	b.p[2] = z;
-	b.density = density;
-	b.dynamic = density > 0.0;
-	return b;
-}
-
 // One shot: tunnelled (the projectile got past its target untouched) and hit (the target stopped or took it)
 static void CcdShot( bool box3d, bool chip, double speed, int target, int phase, bool* tunnelled, bool* hit )
 {
-	lpIwDef d = lpIw_DefaultDef();
-	d.sleep = false;
-	d.gravity = 0.0; // straight shots: at 10 m/s a ball would fall 20 cm over its 2 m
-	lpIcTwin* t = lpIcTwin_Create( box3d, &d );
-	lpIwBodyDef ground = CcdBox( 20, 0.5, 20, 0, -0.5, 0, 0 );
-	lpIcTwin_Add( t, &ground );
+	lpIcTwin* t = lpIcTwin_Ground( box3d, 20, 0.0 ); // no gravity, straight shots: at 10 m/s a ball would fall 20 cm
 	int piece = -1;
 	if ( target == CCD_PIECE )
 	{
-		lpIwBodyDef p = CcdBox( 0.025, 0.025, 0.025, 0, 0.025, 0, 2500 );
+		lpIwBodyDef p = lpIcBox( 0.025, 0.025, 0.025, 0, 0.025, 0, 2500 );
 		piece = lpIcTwin_Add( t, &p );
 	}
 	else if ( target == CCD_WALL || target == CCD_EDGE )
 	{
-		lpIwBodyDef wall = CcdBox( 0.1, 1.0, 1.0, 0, 1.0, 0, 0 );
+		lpIwBodyDef wall = lpIcBox( 0.1, 1.0, 1.0, 0, 1.0, 0, 0 );
 		lpIcTwin_Add( t, &wall );
 	}
 	// the projectile starts 2 m and a phase of a tick's travel short of its target
@@ -66,7 +47,7 @@ static void CcdShot( bool box3d, bool chip, double speed, int target, int phase,
 	double y = target == CCD_WALL ? 1.0 : 2.0125; // the edge: 12.5 mm over the top
 	y = target == CCD_PIECE ? ( chip ? 0.05 : 0.03 ) : y;
 	y = target >= CCD_GROUND ? 0.025 + lead * s : y;
-	lpIwBodyDef b = CcdBox( 0.025, 0.025, 0.025, -0.125 - lead * c, y, 0, 2500 );
+	lpIwBodyDef b = lpIcBox( 0.025, 0.025, 0.025, -0.125 - lead * c, y, 0, 2500 );
 	b.p[0] = target >= CCD_GROUND ? -lead * c : target == CCD_PIECE ? -0.05 - lead : b.p[0];
 	if ( chip )
 	{
@@ -217,14 +198,14 @@ static void CcdPile( bool box3d, int seed, double deepest[4] )
 		N = STATICS + 200
 	};
 	static double half[N][3], pos[N][3], rot[N][3][3];
-	lpIwBodyDef pit[STATICS] = { CcdBox( 6, 0.5, 6, 0, -0.5, 0, 0 ), CcdBox( 0.25, 1.25, 2.5, 2.25, 1.25, 0, 0 ),
-								 CcdBox( 0.25, 1.25, 2.5, -2.25, 1.25, 0, 0 ), CcdBox( 2.5, 1.25, 0.25, 0, 1.25, 2.25, 0 ),
-								 CcdBox( 2.5, 1.25, 0.25, 0, 1.25, -2.25, 0 ) };
+	lpIwBodyDef pit[STATICS] = { lpIcBox( 6, 0.5, 6, 0, -0.5, 0, 0 ), lpIcBox( 0.25, 1.25, 2.5, 2.25, 1.25, 0, 0 ),
+								 lpIcBox( 0.25, 1.25, 2.5, -2.25, 1.25, 0, 0 ), lpIcBox( 2.5, 1.25, 0.25, 0, 1.25, 2.25, 0 ),
+								 lpIcBox( 2.5, 1.25, 0.25, 0, 1.25, -2.25, 0 ) };
 	lpRandom r;
 	lpRandom_Seed( &r, (uint64_t)seed, 1 );
 	for ( int k = 0; k < N; ++k )
 	{
-		lpIwBodyDef b = k < STATICS ? pit[k] : CcdBox( 0, 0, 0, 0, 0, 0, 1000 );
+		lpIwBodyDef b = k < STATICS ? pit[k] : lpIcBox( 0, 0, 0, 0, 0, 0, 1000 );
 		if ( k >= STATICS )
 		{
 			int layer = ( k - STATICS ) / 25, cell = ( k - STATICS ) % 25;

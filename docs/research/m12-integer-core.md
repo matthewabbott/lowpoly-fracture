@@ -444,7 +444,16 @@ row, then 2a, 2b, 2c, 3).
   grid, hashing) on any input are free of UB. Two more are weaker (none finished in 25 minutes): `lpkRotate` and
   `lpkInvRotate` are free of UB only turning the unit axes (Bound's use, where it overflowed), not any |v| <= 2^30,
   and `lpkUnit3` and `lpkLen3` are exact only on axes at powers of two, not free of UB on any vector. The
-  battery's rotate takes the near-180-degree turn that overflowed as its first vector.
+  battery's rotate takes the near-180-degree turn that overflowed as its first vector. The weak rotate proof covers
+  only Bound's call (iworld.c, the unit axes); the others rest on the battery under UBSan. Normals (contact.c's
+  prepare, relax and restitution; narrow.c's frame normal) and anchors (narrow.c, within a reach at e_p) lie within
+  2^30 and the contract. The pair's centre offsets (narrow.c's `dw` and the sphere's `dball`, iworld.c's sweep) do
+  not always: the broadphase bounds them per axis by the two reaches (under 32 m x 2^e_r each, 2^29 at e_p), the
+  speculative margin and both bodies' travel in the tick. That keeps |dw| within 2^30 while each axis stays under
+  148 m x 2^e_r, but neither the reach nor the travel is capped: a shape of 512 m reach or more (e_r stops at 4),
+  or a large body spinning fast (|w| r / hz past about 80 m x 2^e_r, near 150 rad/s at the class's 32 m reach),
+  exceeds it. The code since da21d9f has no UB while |v| stays under 2^31 (every intermediate is no longer than
+  v); past that a component saturates and the next plain add can overflow. No test comes near either.
   The battery covers each gap on every leg: divQ31 and divClamp against C's division on 32,768 vectors, isqrt64
   against its definition on 16,384 (squares and their neighbours among them), discScale's and the quaternions'
   outputs pinned by hash. Under CBMC `lpkMulWide` multiplies in unsigned arithmetic (the same bits; CBMC's check of
