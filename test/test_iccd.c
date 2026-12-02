@@ -102,8 +102,7 @@ static const double ccdSpeeds[3] = { 10.0, 30.0, 68.0 };
 static const int ccdBox3dPiece[2][3] = { { 10, 14, 15 }, { 10, 14, 14 } };
 
 // Every shot on a backend, printed; tunnelled and missed equal a cell's expected count: Box3D's recorded, the core's 0
-// (§4's bar). The core's chip at 68 m/s into the wall is printed only: 2c's gate (0 of 16 with the hull sweep); in 2a
-// the grown row at its leading corner spins it through (3 of 16)
+// (§4's bar), the chip at 68 m/s into the wall included since the edge's slack stopped growing past 2 cm (narrow.c)
 static int CcdShots( bool box3d )
 {
 	for ( int chip = 0; chip < 2; ++chip )
@@ -124,9 +123,8 @@ static int CcdShots( bool box3d )
 					missed += hit ? 0 : 1;
 				}
 				int expected = box3d && target == CCD_PIECE ? ccdBox3dPiece[chip][v] : 0;
-				bool gate2c = !box3d && chip && v == 2 && target == CCD_WALL;
-				bad += gate2c || ( tunnelled == expected && missed == expected ) ? 0 : 1;
-				printf( " %s %d/%d%s", ccdTargets[target], tunnelled, missed, gate2c ? " (2c's gate)" : "" );
+				bad += tunnelled == expected && missed == expected ? 0 : 1;
+				printf( " %s %d/%d", ccdTargets[target], tunnelled, missed );
 			}
 			printf( "\n" );
 			ENSURE( bad == 0 );

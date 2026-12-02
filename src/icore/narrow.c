@@ -8,7 +8,8 @@
 #define LPK_EDGE_RELATIVE 966367642 // 0.9: an edge contact replaces the face's when edge > 0.9 face + tolerance
 #define LPK_PARALLEL_SQ 26844		// 0.005^2: edges closer to parallel give no axis (B3_PARALLEL_EDGE_TOL)
 #define LPK_RECYCLE 209715			// Box3D's recycle distance, 10 linear slop (5 cm), Q9.22
-#define LPK_RECYCLE_APART 83886		// a pair without points: at most the speculative distance (2 cm)
+#define LPK_SPECULATIVE 83886		// Box3D's speculative distance, 4 linear slop (2 cm), Q9.22
+#define LPK_RECYCLE_APART LPK_SPECULATIVE // a pair without points recycles within it
 #define LPK_RECYCLE_ANGULAR 1065585552 // cos^2 of 5 degrees, Q1.30 (B3_CONTACT_RECYCLE_ANGULAR_DISTANCE)
 
 // Three columns: a rotation's matrix, or one body's axes in another's frame
@@ -369,7 +370,11 @@ LPK_FN lpkContactOut lpkBoxBox( lpkV3 a, lpkV3 b, lpkV3 t, lpkM3 m, int32_t marg
 	}
 	bool useB = faceB > lpkAddSat( faceA, tol );
 	int32_t face = useB ? faceB : faceA;
-	if ( edgeI >= 0 && edgeSep > lpkAddSat( lpkMul( LPK_EDGE_RELATIVE, face, LPK_S_Q ), tol ) )
+	// Box3D tuned the edge's relative slack (0.1 face) for faces within its speculative distance; a grown margin lets
+	// a face lie farther, so past that distance the slack stays at its value there and an edge must truly be nearer
+	int32_t within = lpkMin( face, lpkRescale( LPK_SPECULATIVE, ep - 2 ) );
+	int32_t prefer = lpkAddSat( lpkMul( LPK_EDGE_RELATIVE, within, LPK_S_Q ), lpkSubSat( face, within ) );
+	if ( edgeI >= 0 && edgeSep > lpkAddSat( prefer, tol ) )
 	{
 		// the edge pair: A's edge along i and B's along j at their supports, the middle of their closest points
 		lpkV3 pa = lpkV3Make( 0, 0, 0 );
