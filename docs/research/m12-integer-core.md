@@ -1263,7 +1263,9 @@ is split into three sub-steps, each closing on its own report to the lead.
 - *Caps.* Core: 1,800 hard over the step. 3a reports at 205, stop at 240; 3b at 1,130, stop at 1,300; 3c at 250,
   stop at 290. Tests: 750 hard (3a 165, 3b 495, 3c 110: 3a's stop moved from 150 to 154 for the creep gate and to
   165 for the J proof, both taken from 3b's 510). Lab: report at 700, stop at 720. Past a stop the work stops, with
-  no trimming to fit.
+  no trimming to fit. 3c's tests are what 3b leaves (the lead's ruling): 750 - 165 - 3b's final count, 90 if 3b
+  lands on 495. In repo each gate's outcome is checked against recorded constants; the per-tick and per-0.25 s
+  range tables are the off-repo harness's rows, rerun at each sub-step close and on every hash move.
 - *The harness.* Every Box3D gate of the step shares one table-driven harness of 19 runs, in the gauge's pattern: a
   scene builder per row, one measured quantity, one compare against a widened range. The 19 runs are Box3D's base
   and 18 jitters, each 1e-5 along one axis one way: a turn in rad, w in rad/s or a move in m.
@@ -1382,12 +1384,27 @@ the weld's, no twist limit, no prismatic, motor or wheel joint. Row 4 deviates f
      angle each 0.25 s to 2 s within the 19's range +-0.02 rad. *Limited* to +-0.5 rad, started at 0.45 rad with
      3 rad/s toward -0.5: from its first touch of a limit on, the overshoot past it at most 0.01 rad (absolute);
      the anchors' gap at most 1 mm (absolute) every tick.
-  4. *Hinge servo, absolute (the toy's bars, DESIGN.md:98):* the same arm, limited to +-1.4 rad, with an lpMotorDef
-     of maxTorque 150 N m, maxSpeed 4 rad/s, gain 4 /s (the hexapod's speed and gain), targets 0.4, -0.3 and 0 rad,
-     1.5 s each: at most 1 mrad from the target at rest, the gap at most 1 mm, limit overshoot at most 0.01 rad;
-     after settling the error within 1 mrad for 1 s (no limit cycle). *Stall:* a 50 kg load at the arm's end and the
-     target 1.2 rad (the load's torque there 233 N m, 1.55 times the cap): the arm stops where the load's torque meets
-     the cap (near 0.64 rad), the motor torque within 1% of the cap.
+  4. *Hinge servo:* the same arm, limited to +-1.4 rad, with an lpMotorDef of maxTorque 150 N m, maxSpeed 4 rad/s,
+     gain 4 /s (the hexapod's speed and gain), targets 0.4, -0.3 and 0 rad, 3 s each: the angle each 0.25 s within
+     the 19's range +-0.02 rad (row 3's form); over each target's last 1 s the error at most 1 mrad every tick (no
+     limit cycle); the gap at most 1 mm and limit overshoot at most 0.01 rad every tick. *Stall:* a 50 kg cube
+     welded at the arm's end (52 kg hung, the arm's 2 kg included) and the target 1.2 rad, 3 s: the motor torque at
+     most the cap + 1% (1.5 N m) every tick from tick 1, and within 1% of the cap from the first peak above the
+     balance point on; the swing's centre (the mean of each max and min, from that peak) within 0.02 rad of the
+     balance asin( cap / the load's torque at 90 degrees ), from the scene's masses (0.6289; the lead's 0.6435 left
+     out the arm); every peak at most the first + 0.005 rad; each extreme's angle within the 19's range +-0.02 rad
+     and each turning tick within the 19's ticks +-3 (row 2's form); the gap at most max( 1 mm, the 19's worst +
+     0.25 mm ) every tick (4.77 mm in both engines, the 26:1 mass ratio). Before the first peak the motor brakes on
+     the upswing in both engines (to -24 N m in Box3D, -25 in the core), the arm outrunning the servo's speed; the
+     torque there is judged against the 19 per tick +-1.5 N m by the harness's per-tick arm (below). The lead's
+     rulings after the hinge's probe replaced the first bars (1.5 s a target, the arm stopping at the stall), which
+     Box3D failed too: gain 4 /s takes about 1.64 s to bring 0.7 rad within 1 mrad (Box3D's speed set once a tick:
+     1.41 mrad off at 1.5 s), and a velocity motor held at its cap is a constant torque, so the stalled arm swings
+     undamped (0.32 to 0.96 rad in both engines) about its balance point. The per-tick arm: a graveyard patch sets
+     the core's servo speed once a tick from the step's starting angle, as Box3D's path does, and the harness judges
+     the stall's torque before its first peak against the 19 +-1.5 N m (worst 0.0016 N m; the core as built differs
+     by up to 25.5 N m there, the scheme's difference); it runs at each sub-step close and on every hash move, a
+     failure a stop.
   5. *Ball chain:* five links of 0.4 x 0.05 x 0.05 m, 1 kg, joined by balls with a 0.5 rad cone, hung from a static
      and released level, 4 s: the cone overshoot at most 0.01 rad and every anchor gap at most 1 mm every tick
      (absolute); the last link's centre within the 19's range +-1 mm to 0.5 s (later it is chaotic).
@@ -1510,6 +1527,9 @@ Gates, and what sends the design back:
 
 ### 14. Risks not priced
 
+- *The servo's scheme (3b):* the core's servo makes its speed each substep and Box3D's path once a tick, so on an
+  overloaded upswing the motors brake up to about 25 N m apart (row 4's stall); the harness's per-tick arm keeps the
+  joint solve itself checked against Box3D.
 - *Energy from carried impulses (open):* a block born under a falling slab gains kinetic energy beyond gravity's work
   on every configuration that stands a stack, Box3D's included (3,294-13,005 J on the core, 5,043-24,965 on Box3D,
   §4); the bar that no step adds energy is not met, and the gate is Box3D's own rise. A fix would be a third
