@@ -117,7 +117,14 @@ a hub: below 2^59.
   near one end and the lopsided compound (a heavy block and a light one 250 m apart) need bodies of several shapes,
   which come with 2c's hull descriptors: their tests moved there (`TestIworldCompounds`: a 60 m beam with a heavy
   block at one end, its centre 28 m off, rests within 0.001 mm of Box3D's with no saturation); 2a's plate puts
-  anchors at the same 256 m on an axis.
+  anchors at the same 256 m on an axis. The lopsided compound (10 t and 10 kg blocks 250 m apart, e_r 3) found the
+  last term: a lever mass at the light block is 1,000 inverse masses, past e_K's 8 bits, so its row's `kNormal`
+  saturated 10 times a tick. A compound now carries lever bits e_L (`lpkBodyMass.eL`, iworld.c), its rows' e_K that
+  much lower: the lever mass is at most, over the body's vertices v, the trace of the rank-2 [v]x^T invI [v]x (twice
+  its largest eigenvalue at most), and e_L is the least that keeps it within 2^(7 + e_L) inverse masses. A box's
+  bound is 9 inverse masses and a ball's 5, so a one-shape body keeps e_L 0, bit-identical. The lopsided compound
+  (e_L 4) rests within 0.001 mm of Box3D's (0.004 mm along z) with no saturation over its 600 ticks
+  (`TestIworldCompounds`; §8's `ProveLeverMass`).
   The plate found the angular terms at the metric scale, as the toy had them: a lever mass saturated past a 2 m lever
   whatever e_r, and an angular impulse r x P overflowed 2^e_r times sooner than at e_r = 0. They now follow the rule
   above: angular impulses at e_P - e_r, and `invI r` shifted by 29 (below 2^30 for any anchor), its dot at
@@ -512,7 +519,7 @@ are reproductions built by one scene function for both backends, Box3D running t
 - *the slab:* a 1,000 t box on about 2,000 stones (boxes), 600 ticks;
 - *the pinched ball:* a 0.78 kg ball between the road and a 941 kg box arriving at 4.4 m/s;
 - *the wreck:* a 1.2 t box pinned between the deck box and boxes on the road, 900 ticks.
-The real versions are later gate items: the deck and the slab on hull rubble in 2c, the pinched ball and the wreck on
+The real versions are later gate items: the deck and the slab on hull rubble in 2d, the pinched ball and the wreck on
 wheels in step 3.
 
 **The bars are written into the test file from Box3D's runs before the core runs them**, and no tolerance is ever set
@@ -820,6 +827,14 @@ row, then 2a, 2b, 2c, 3).
   `ProveGhost` (no UB on any patch, any point below 2^30, either frame; no point added; order kept). The patches are
   built in doubles from the integers when the statics change (iworld.c's `Ghosts`), as a body's mass is: on every
   machine the same, IEEE operations and `sqrt` only.
+- **Lever masses (2c step 3, contact.c's `lpkLeverMass`).** `ProveLeverMass` (12 s): for a lever below 2^29 units
+  (512 m at e_r 4) and u below 2^30, the dot, at any shift, is below 2^30 and unsaturated whenever its exact value is
+  below 2^(sh + 30) less half a unit. Argued, not proved: with a row of the inverse inertia summing below 2^30
+  (iworld.c takes e_I from the largest row sum), u = invI r >> 29 is below 2^30, unsaturated: at most
+  (2^30 - 1)(2^29 - 1), rounded, is 2^30 - 3 (Kissat on it: graveyard `research/2026-12-02-m12-2c-lever-row`). The
+  host keeps the dot's bound: e_L puts the lever mass under 2^(7 + e_L) inverse masses and the inverse mass under
+  2^(23 - e_L) at e_K, so a lever mass stays below 2^30 at e_K with a factor 2 to spare for anchors past the vertices
+  (the margin). The bound on the doubles' side (§2) is argued.
 - **Eva, not used:** CBMC on the helpers and rows, UBSan on real runs and saturating narrows cover it more cheaply.
   Reopened if UBSan finds an overflow in a kernel twice.
 - **Against the toy, once:** the helpers on its battery and the narrowphase on its 10,000-pair corpus, read from the
@@ -1163,7 +1178,8 @@ Lines: core + tests (callers where marked). Days: agent-days, re-estimated after
 | N | the seam's neutral half on Box3D: keys, cast skip lists, the class table (beside 1-2) | 600 | 5 |
 | 2a | spheres and boxes on static ground; serial solve, push, CCD, sleep, hash; experiments | 2,600 + 1,200 | 14 |
 | 2b | Jones-Plassmann, deferral, remainder; the recount; the hub tests again | 900 + 500 | 7 |
-| 2c | hulls to 128 edges: SAT cache, cull, recycling, clipping, ghost edges, sweeps; compounds | 2,000 + 600 [a] | 10 |
+| 2c | SAT cache, cull, recycling, clipping, ghost edges, sweeps, compounds; closed on boxes [a] | 2,000 + 600 | 10 |
+| 2d | hull bodies: hulls from given faces, polyhedron mass; 2c's hull gates on real hulls [c] | 300 + 250 | 6 |
 | 3 | joints (weld, hinge with servo, ball, rope), joint loads, the wheel row, gyroscopic [b] | 1,800 + 500 | 9 |
 | 4 | queries: ray, rounded shape cast, overlap | 700 + 300 | 5 |
 | 5 | the dispatch table; commands, reads after writes, overlay, lag setting, hash, switches | 1,000 + 1,500 | 14 |
@@ -1172,11 +1188,19 @@ Lines: core + tests (callers where marked). Days: agent-days, re-estimated after
 | 8 | performance: profile, layouts, manifold copies (5.9%), intrinsics if needed; siege at 1, 4 workers | 300-700 | 8 |
 | 9 | close: docs, perf-log, the simplicity review | docs | 4 |
 
-[a] 1,800 until 2c step 3; 2,000 by the lead's ruling, ghost edges having come 40% past their estimate.
+[a] 1,800 until 2c step 3; 2,000 by the lead's ruling, ghost edges having come 40% past their estimate. 2c closed
+at the lever bits (1,928 + 590) on boxes and compounds of boxes; what needs a body that is not a box moved to 2d.
 [b] Box3D's `b3IntegrateVelocities` (solver.c:104-140: one Newton iteration, `B3_GYROSCOPIC_ITERATIONS`), which the
 core lacks (§14), within step 3's cap; its line estimate comes before step 3 starts. Gate: a free-tumbling L and a slab
 spun near its intermediate axis against Box3D, the bar taken from Box3D's own float jitter (19 runs, as the gauge's
 tie bar).
+[c] 2d (the lead's split at 2c's close; report at 250 core lines, a hard stop at 300): hull bodies from given faces
+(`lpPhys_CreateHullFromFaces`'s contract, Box3D's numbering), polyhedron mass and inertia, compounds of hulls, the
+twin's Box3D hulls. Its gates, 2c's met on box stand-ins and re-run on real hulls, none dropped: the chips at 10, 30
+and 68 m/s as fracture hulls (0 of 16 through, the hit reported); pile200 with hulls at the sinking bound; the range
+gauge's drops as hulls; S15's seam on hull pieces and a partly covered face; a hull of 128 edges in a world; the deck
+and the slab on hull rubble at §5's bars; the overpass recount on the core's own contacts, its deferral measured in
+place of §11's estimate, and `Ghosts`' rebuild on it (§14).
 
 Box recycling moved from 2c to 2a (the toy's stack bars were reached with it, so 2a's boxes cannot be judged without
 it), within 2a's cap. Step 1 came to 2,557 lines (3e468ae; core about 1,190, harness about 1,370: battery, row
@@ -1203,9 +1227,10 @@ Gates, and what sends the design back:
      priced; the recount. *Back:* no fallback holds the deck.
    - 2c: the narrowphase on the toy's corpus once (axis, ids, points outside ties); ghost-edge tests; hull chips at
      68 m/s, the box chip into the wall included (0 of 16 through, the hit reported, as in 2a); pile200 against the
-     pit no deeper than Box3D's worst (§4's (c)); pile200 with hulls at the sinking bound; the deck and the slab on
-     hull rubble at §5's bars; the overpass recount rerun on the core's own contacts, its deferral measured in place
-     of §11's estimate.
+     pit no deeper than Box3D's worst (§4's (c)). Met on boxes; the rest, and the chips and the seam again on real
+     hulls, are 2d's.
+   - 2d: pile200 with hulls at the sinking bound; the deck and the slab on hull rubble at §5's bars; the overpass
+     recount rerun on the core's own contacts, its deferral measured in place of §11's estimate; the rest of [c].
 3. The links, vehicles and rigs suites pass on the core through a test-only switch (servo and tyre in the step); the
    pinched ball and the wreck on wheels at §5's bars.
    *Back:* a joint block that saturates on the mech's limbs gets row scaling, then a rethink.
@@ -1262,7 +1287,7 @@ Gates, and what sends the design back:
   and 47.1 in every phase; unchanged by the sweep, since the grown row stops and turns the chip before it runs (a risk,
   not a 2c gate: 0 of 16 through and the hit reported are R1's).
 - *Ghost patches at scale (step 8):* `Ghosts` (iworld.c) pairs every static hull with every other near it, faces
-  by faces, and rebuilds all of them whenever any static changes; compounds multiply its inputs. 2c step 4 measures
+  by faces, and rebuilds all of them whenever any static changes; compounds multiply its inputs. 2d measures
   it on the overpass (static shapes, patches, a rebuild's ms at one worker) for step 8.
 - *No gyroscopic term (to plan row 3):* Box3D always runs one Newton iteration of `I (w2 - w1) + h w2 x I w2 = 0`
   (solver.c:104-140); the core integrates w unchanged. Every body with unequal principal inertias turning off its axes

@@ -712,8 +712,9 @@ static int TestIworldGhostEdges( void )
 
 // Compounds (2c): a T of three boxes (one turned, one denser) dropped from seven tilts onto the ground comes to rest
 // on the face Box3D's does, at its height (no spin: the core has no gyroscopic term yet, §14). A body of two halves of
-// friction 0.1 and 1 slides to a stop between the bodies of either alone, near Box3D's; and the centre near one end: a
-// 60 m beam with a heavy block at one end, 30 m from its centre, rests within 1 mm of Box3D's with no saturation
+// friction 0.1 and 1 slides to a stop between the bodies of either alone, near Box3D's; and §2's ranges, within 1 mm
+// of Box3D's with no saturation: the centre near one end (a 60 m beam with a heavy block at one end, 28 m off its
+// middle) and the lopsided compound (blocks of 10 t and 10 kg 250 m apart, its lever masses 1,000 inverse masses)
 static void CompoundRun( bool box3d, const lpIwBodyDef* b, double half, int ticks, double* out )
 {
 	lpIcTwin* t = lpIcTwin_Ground( box3d, half, 10.0 );
@@ -770,14 +771,20 @@ static int TestIworldCompounds( void )
 		ENSURE( fabs( stop[k][0] - stop[k][1] ) < 0.05 * stop[k][1] );
 		ENSURE( stop[k][0] < 0.8 * stop[2][0] && stop[k][0] > 1.2 * stop[3][0] );
 	}
-	lpIwShapeDef E[2] = { Part( 30, 0.2, 0.2, 0, 0, 0, 100, 0.6 ), Part( 0.5, 0.5, 0.5, -29.5, 0.3, 0, 20000, 0.6 ) };
-	lpIwBodyDef b = lpIcBox( 0, 0, 0, 0, 1.0, 0, 1000 );
-	b.shapes = E, b.shapeCount = 2, b.q[2] = 0.01, b.q[3] = 0.99995;
-	CompoundRun( false, &b, 100, 600, core );
-	CompoundRun( true, &b, 100, 600, box3d );
-	printf( "  the centre near one end: %+.3f mm against Box3D, %.0f saturations\n", ( core[0] - box3d[0] ) * 1e3,
-			core[4] );
-	ENSURE( fabs( core[0] - box3d[0] ) < 1e-3 && fabs( core[1] - box3d[1] ) < 1e-3 && core[4] == 0.0 );
+	lpIwShapeDef E[2][2] = { { Part( 30, 0.2, 0.2, 0, 0, 0, 100, 0.6 ), Part( 0.5, 0.5, 0.5, -29.5, 0.3, 0, 2e4, 0.6 ) },
+							 { Part( 0.5, 0.5, 0.5, -125, 0, 0, 1e4, 0.6 ), Part( 0.5, 0.5, 0.5, 125, 0, 0, 10, 0.6 ) } };
+	for ( int k = 0; k < 2; ++k )
+	{
+		lpIwBodyDef b = lpIcBox( 0, 0, 0, 0, 1.0, 0, 1000 );
+		b.shapes = E[k], b.shapeCount = 2, b.q[2] = k ? 0.002 : 0.01, b.q[3] = k ? 0.999998 : 0.99995;
+		CompoundRun( false, &b, k ? 300 : 100, 600, core );
+		CompoundRun( true, &b, k ? 300 : 100, 600, box3d );
+		printf( "  %s: %+.3f mm against Box3D (%+.3f along z), %.0f saturations\n",
+				k ? "the lopsided compound" : "the centre near one end", ( core[0] - box3d[0] ) * 1e3,
+				( core[2] - box3d[2] ) * 1e3, core[4] );
+		ENSURE( fabs( core[0] - box3d[0] ) < 1e-3 && fabs( core[2] - box3d[2] ) < 1e-3 && core[4] == 0.0 );
+		ENSURE( fabs( core[1] - box3d[1] ) < 1e-3 );
+	}
 	return 0;
 }
 

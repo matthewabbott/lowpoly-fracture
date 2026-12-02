@@ -397,6 +397,22 @@ static void Compound( lpIWorld* w, int i, const lpIwBodyDef* d )
 		m->eI = ExpFor( most, 30 );
 		m->invIl = ( lpkSym3 ){ Q32( inv[0], m->eI ), Q32( inv[1], m->eI ), Q32( inv[2], m->eI ),
 								Q32( inv[3], m->eI ), Q32( inv[4], m->eI ), Q32( inv[5], m->eI ) };
+		// the lever bits (§2): a lever mass r x n . invI r x n is at most, over its vertices v, the trace of the rank-2
+		// [v]x^T invI [v]x, |v|^2 tr invI - v . invI v (a box's 9 inverse masses; a ball's 5); past 2^7 eK goes down
+		double lever = 0.0;
+		const lpkHullVertex* hv = w->hullVertices + w->shapes[w->first[i]].vertexStart;
+		for ( int v = 0; v < 8 * d->shapeCount; ++v )
+		{
+			double x[3] = { ldexp( hv[v].p.x, eR - LPK_S_R ), ldexp( hv[v].p.y, eR - LPK_S_R ),
+							ldexp( hv[v].p.z, eR - LPK_S_R ) };
+			double vv = inv[0] * x[0] * x[0] + inv[3] * x[1] * x[1] + inv[5] * x[2] * x[2] +
+						2.0 * ( inv[1] * x[0] * x[1] + inv[2] * x[0] * x[2] + inv[4] * x[1] * x[2] );
+			lever = fmax( lever, ( x[0] * x[0] + x[1] * x[1] + x[2] * x[2] ) * ( inv[0] + inv[3] + inv[5] ) - vv );
+		}
+		while ( lever * mass > ldexp( 128.0, m->eL ) )
+		{
+			m->eL += 1;
+		}
 	}
 }
 

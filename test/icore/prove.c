@@ -270,6 +270,26 @@ void ProveVectors( void )
 	(void)lpkMulSym( m, a, sh );
 }
 
+// lpkLeverMass (§2), its dot: for a lever below 2^29 units (any e_r to 4: 512 m) and u = invI r >> 29 below 2^30
+// (argued, §8), at any shift, the lever mass is below 2^30 and nothing saturates whenever the exact dot is below
+// 2^(sh + 30) less half a unit: the bound a body's lever bits keep at eK (iworld.c's eL: the lever mass at most
+// 2^(7 + eL) inverse masses, the inverse mass below 2^(23 - eL) at eK)
+void ProveLeverMass( void )
+{
+	lpkV3 r = lpkV3Make( nondet_int32(), nondet_int32(), nondet_int32() );
+	ASSUME( r.x > -( 1 << 29 ) && r.x < 1 << 29 && r.y > -( 1 << 29 ) && r.y < 1 << 29 && r.z > -( 1 << 29 ) );
+	ASSUME( r.z < 1 << 29 );
+	lpkV3 u = lpkV3Make( AnyValue(), AnyValue(), AnyValue() );
+	ASSUME( lpkAbs( u.x ) < 1 << 30 && lpkAbs( u.y ) < 1 << 30 && lpkAbs( u.z ) < 1 << 30 );
+	int32_t sh = nondet_int32();
+	ASSUME( sh >= 1 && sh <= 62 );
+	int64_t x = (int64_t)r.x * u.x + (int64_t)r.y * u.y + (int64_t)r.z * u.z;
+	ASSUME( sh >= 31 || ( x < 0 ? -x : x ) < ( (int64_t)1 << ( sh + 30 ) ) - ( (int64_t)1 << ( sh - 1 ) ) );
+	lpk_saturations = 0u;
+	int32_t k = lpkDot3( r, u, sh );
+	ASSERT( lpk_saturations == 0u && k > -( 1 << 30 ) && k < 1 << 30, "the lever mass below 2^30, unsaturated" );
+}
+
 // lpkUnit3 and lpkLen3: an axis at any power of two is its own unit, exactly. Weaker than no undefined behaviour on
 // any vector, which CBMC did not finish in 25 minutes; the battery's unit3/len3 covers it, components above -2^31 (§8)
 void ProveUnit3( void )

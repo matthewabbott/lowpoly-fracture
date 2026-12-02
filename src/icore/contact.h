@@ -45,6 +45,7 @@ LPK_STRUCT( lpkBodyMass )
 	int32_t eM;
 	int32_t eI;
 	int32_t eR; // the anchors' exponent
+	int32_t eL; // a compound's lever bits: its rows' eK that much lower (§2; 0 for one shape)
 };
 
 LPK_STRUCT( lpkContactPoint )

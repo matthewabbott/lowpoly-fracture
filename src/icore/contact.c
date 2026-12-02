@@ -433,9 +433,10 @@ LPK_KERNEL( lpkPrepareContacts, lpkSolveArgs )
 	m.invIB = dynB ? mb.invIw : zero;
 
 	// the impulses' e_P from the lighter solved body (the smaller eM), the effective-mass sums in eK, 8 bits under the
-	// larger inverse mass (headroom for the angular terms)
+	// larger inverse mass (headroom for the angular terms) and a compound's lever bits under that (§2)
 	int32_t eP = 51 - ( dynA ? ( dynB ? lpkMin( trueA.eM, trueB.eM ) : trueA.eM ) : trueB.eM );
-	int32_t eK = ( dynA ? ( dynB ? lpkMin( ma.eM, mb.eM ) : ma.eM ) : mb.eM ) - 8;
+	int32_t kA = ma.eM - ma.eL, kB = mb.eM - mb.eL;
+	int32_t eK = ( dynA ? ( dynB ? lpkMin( kA, kB ) : kA ) : kB ) - 8;
 	int32_t ePold = m.eP;
 	m.eP = eP;
 	m.shMA = dynA ? lpkShiftOf( ma.eM + eP - LPK_S_V ) : 0;
