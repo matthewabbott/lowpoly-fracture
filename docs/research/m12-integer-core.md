@@ -1426,8 +1426,15 @@ the weld's, no twist limit, no prismatic, motor or wheel joint. Row 4 deviates f
      servo swing of each hinge: 0 saturations, the servo's bars of row 4. *Stance:* the leg standing on its foot on
      a static, carrying a third of the mech's mass as in a tripod stance (lpAddHexapod's torso with legs 0, 2 and 4,
      the other three legs' mass added to the torso), the servos holding the stance pose for 2 s (the femur and knee
-     near 15 kN m, scenes.c:1351): 0 saturations, every hinge's gap at most 1 mm. Any saturation goes to the lead
-     with a row-scaling estimate, before any of the 60 held lines is written.
+     near 15 kN m, scenes.c:1351): 0 saturations, every hinge's gap at most max( 1 mm, the 19's worst + 0.25 mm )
+     (rows 4 and 5's form: the 1 mm alone Box3D failed too, about 10 mm in both, the lead's ruling). Any saturation
+     goes to the lead with a row-scaling estimate, before any of the 60 held lines is written. A target the leg's own
+     bodies block (the knee's lower swing, the tibia on its hip block, both engines about 11 mrad short) is kept;
+     where Box3D's 19 rest with the leg's own bodies touching, its rest bar is: the core's rest angle within the
+     19's range +-1 mrad, the same pair touching in the core at rest, no limit cycle (every other target's 1 mrad,
+     and row 4's approach bars, unchanged); a target blocked in one engine only is a stop. The legs' inertia padding
+     (lpObjectDef.inertiaRadius, m r^2 on the diagonal) is ported as lpPhys_UpdateMass adds it (lpIwBodyDef); split's
+     copy of it is step 4's.
   10. *Determinism:* every scene above 1 and 8 workers the same; a body with 20 welds; gcc and clang.
 - *Hashes.* No hash may move: the 28 bench hashes, iscene's four, the battery 1c219bde96e50001, the rows
   07ae858aeabc54fd and the saturations 187,310 (no scene among them has a joint, and a jointless world takes no joint
@@ -1539,6 +1546,12 @@ Gates, and what sends the design back:
   the chain of row 5 as built is 1.33 mm off Box3D's index order at tick 30, and Box3D itself moves 1.34 mm between
   the two orders (to 0.5 s). Row 5 is judged in the matched order (within 3e-6 m); index order in the core was
   refused (a Jones-Plassmann round a link).
+- *The mass-ratio gap (3b):* a heavy body on light jointed ones opens the joints' anchors in both engines alike: row
+  4's stall 4.77 mm (26:1), row 9's stance about 10 mm (the torso of 2247 kg on legs of 47-58 kg segments); judged
+  against Box3D's 19 + 0.25 mm.
+- *The rotation's diagonal (3b):* lpkPrepareBodies' 1 - 2 (a^2 + b^2), 1 less a rounded lpkSum2, reaches 2^31 in
+  Q30 when |q|^2 rounds just above 1 or q lies on an axis (2 y^2 = 2.0), clamped by 1 LSB and counted (every pile,
+  row 8's chain, row 9's stance). Not lpkShare's clamp: the lead's ruling, fixed, 0 saturations kept as a gate.
 - *Energy from carried impulses (open):* a block born under a falling slab gains kinetic energy beyond gravity's work
   on every configuration that stands a stack, Box3D's included (3,294-13,005 J on the core, 5,043-24,965 on Box3D,
   §4); the bar that no step adds energy is not met, and the gate is Box3D's own rise. A fix would be a third
