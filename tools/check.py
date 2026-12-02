@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The check: one command for the inner loop and for the gate before a commit (Linux; stdlib only).
 
-  python3 tools/check.py                       # fast, about 12 s: gcc-release's tests and its fourteen rungs
+  python3 tools/check.py                       # fast, about 14 s (the siege rung): gcc-release's tests, 14 rungs
   python3 tools/check.py --full                # the gate before a commit, about 45 s
   python3 tools/check.py --full --commit REV   # REV in the kept worktree build/check/wt: the main tree stays editable
   python3 tools/check.py --full --potato       # and tools/remote.py test potato-pc at the same commit, alongside
@@ -10,9 +10,10 @@
                                                # town (built binaries; --rungs, --growth CASES, --out DIR, --preset)
   python3 tools/check.py --fractures --all --strict          # 11a's exit check: every rung, S5's script, --growth
 
-fast: gcc-release built; every test ctest knows run as jobs of the pool; the ladder's fourteen rungs (tools/bench.py) at
-workers 1 and 8 with --check-fractures --strict (the fracture check), and their 28 state and solver hashes
-against bench/hashes.json from those same runs (the fracture hook cannot change the simulation).
+fast: gcc-release built; every test ctest knows run as jobs of the pool (an lpf_test suite's tests one job each); the
+ladder's fourteen rungs (tools/bench.py) at workers 1 and 8 with --check-fractures --strict (the fracture check), and
+their 28 state and solver hashes against bench/hashes.json from those same runs (the fracture hook cannot change the
+simulation).
 --full adds clang-release, gcc-portable, gcc-asan and gcc-assert, every test on each; the fracture check on gcc and
 clang (the rungs, S5's script and the twelve --growth cases, each worker count a process of its own, their digests
 compared here); clang's 28 hashes; gcc's recorded fracture jobs replayed on clang and on the portable int128 (the same
@@ -173,11 +174,20 @@ class Check:
                 return
             if not tests:
                 self.add(Job(f'test {preset} (list)', f'test {preset}', fn=lambda: 'ctest lists no tests'))
+            lists = {}
             for t in tests:
                 props = {p['name']: p['value'] for p in t.get('properties', [])}
                 cwd = props.get('WORKING_DIRECTORY', os.path.join(ROOT, 'build', preset))
-                self.add(Job(f'test {preset} {t["name"]}', f'test {preset}', t['command'], cwd=cwd,
-                             log=self.path(preset, f'test-{t["name"]}.log')))
+                cmd = t['command']
+                if os.path.basename(cmd[0]).startswith('lpf_test') and cmd[0] not in lists:
+                    lists[cmd[0]] = test_list(cmd[0])
+                # a suite's tests each a job of its own, so its longest no longer sets the check's time
+                for name in lists.get(cmd[0], {}).get(cmd[1], []) if len(cmd) == 2 else []:
+                    self.add(Job(f'test {preset} {t["name"]} {name}', f'test {preset}', cmd + [name], cwd=cwd,
+                                 log=self.path(preset, f'test-{t["name"]}-{name}.log')))
+                if len(cmd) != 2 or cmd[1] not in lists.get(cmd[0], {}):
+                    self.add(Job(f'test {preset} {t["name"]}', f'test {preset}', cmd, cwd=cwd,
+                                 log=self.path(preset, f'test-{t["name"]}.log')))
         return add
 
     def add_fractures(self, preset, out, rungs, growth, workers, strict, record, deps):
@@ -334,6 +344,16 @@ def read_text(path):
             return f.read()
     except OSError:
         return None
+
+
+def test_list(exe):
+    """lpf_test --list: suite -> its tests in order; empty when it cannot list (each suite then runs whole)."""
+    suites = {}
+    with contextlib.suppress(OSError, subprocess.CalledProcessError):
+        out = subprocess.run([exe, '--list'], capture_output=True, text=True, check=True).stdout
+        for line in out.splitlines():
+            suites.setdefault(line.split()[0], []).append(line.split()[1])
+    return suites
 
 
 def make_dir(path):
