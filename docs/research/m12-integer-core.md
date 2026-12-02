@@ -245,6 +245,22 @@ islands never couple through one (§6).
    §5) and S15's seam as one static compound of two slabs (`TestIworldGhostEdges`: 192 slides, along 3.9 mm, aside
    24.9 mm, hop 0.087 m/s against one slab, two patches). A one-shape body is bit-identical: iscene's three values,
    the battery and rows unchanged.
+   *Hulls (2d, 2157d7f):* a child is a hull of points and faces under `lpPhys_CreateHullFromFaces`'s contract
+   (`lpIwShapeDef`), its half-edges numbered as `b3CreateHullFromFaces` numbers them, its mass, centre and second
+   moment summed by tetrahedra in doubles; boxes keep their own path, bit-identical. The twin gives Box3D the same
+   hull; `lpIcRock` makes rocks as the engine makes a piece's hull (the exact hull, then `lpShape_CreateHull`).
+   The rock pile (pile200 with every box a rock, body 5 a 42-sided prism of 126 edges; 1e88db3) is iscene's fourth
+   value. Its gate is the 40-seed one (graveyard `research/2026-12-02-m12-2d-rock-pairs`, 0445df2): Mann-Whitney
+   against Box3D at p 0.05 and every seed within 1.5 times Box3D's worst of 40. Box3D's own rocks go 8.00 cm into the
+   pit, past the 3 cm sinking bar that boxes meet, so rocks are judged against Box3D, not against 3 cm.
+   *Hull seams (2d, unmet: carried to 2e):* a hull crate over hull slabs hops 0.2648 m/s against one slab, over the
+   core's own 0.2 (2c's bar; S15's catalogue bar, test_fracture.c:2161, is 0.5 m/s apart, so the contract holds).
+   The cause is the shared edge counted twice: its points are in both statics' manifolds (probe N, graveyard
+   `research/2026-12-02-m12-2d-probe-n`). How much depends on the crate's numbering, where each face's loop starts
+   (relabelling the corners changes nothing): over 14 numberings one slab hops 0.0002-0.1150 m/s and the seam
+   0.0654-0.2648 more (`research/2026-12-02-m12-2e-estimate`). 2c's box seam passes in the box's own numbering only,
+   a weakness of that test. Fix B (the shared edge's points kept in the lower static's manifold) passed hop and
+   failed aside, 0.0518 against 0.05 (`research/2026-12-02-m12-2d-fix-b`); fix A is 2e's (§13 [d]).
 6. **Islands** (union-find over rows and joints through non-static bodies), **colouring** (§5), **prepare**.
 7. **Substeps** (n), Box3D's soft step: integrate velocities; per colour, warm start and the biased rows (speculative
    where apart, the soft overlap bias where touching), then the hubs' gathers; the remainder; integrate positions
@@ -634,6 +650,17 @@ friction 0.1 and 1 slides from 6 m/s 3.570 and 3.483 m (the halves swapped) agai
 0.1 alone (7.34) and 1 alone (2.31); the bar is 5%. Swapping the halves swaps which stops sooner, on both: the order
 of a body's two static rows, Jones-Plassmann's priority on the core and the contacts' creation order in Box3D
 (colours 22 then 21), decides which row takes the landing's load first (equal halves agree to 0.03 mm).
+
+**On hulls (2d).** 2c's gates rerun on real hulls, off-repo (the graveyard's `research/2026-12-02-m12-2d-*`, each with
+its command and bars; rerun at every later step's close and on any change to the rock pile's hash, §14):
+- *the gauge's drops as hulls* (`gauge-hulls`): 267 rows, 12 swept, no tie row, none rescued, no tick differing
+  untied; the catch's mean difference -0.00014 rad/s. With the hull's numbering both engines take the same reference
+  on every tick; the same harness on boxes gives the in-repo 63 tie rows and one rescued.
+- *the T as rocks* (`rock-t-rows`): mass, centre and inverse inertia within 0.764 FLT_EPSILON of Box3D's; at each of
+  the seven tilts the base and 18 jitters on both engines, all 19 core runs on Box3D's face at its height. At tilt
+  -0.5 that holds with the grown margin off, the one knob that flips it alone (§14).
+- *the deck and the slab on rocks* (`hubs-hulls`): sag 1.15 mm (bar 2.0) and 2.47 mm (bar 3.39), tilt under 0.0002
+  degrees, the impulse within 0.0001%, no saturation, the same hash at 8 workers.
 
 **The recount (2b)** counts the graph the core colours, not Box3D's contacts: joints, wheel rows, class eligibility,
 speculative and grown rows; the remainder as one disjoint set at the cutoff (the probe's worst-tick column summed two
@@ -1077,7 +1104,10 @@ judged at step 8. Each cost is on §10's step-8 list.
 - Each rung runs 600 ticks at 1 worker under `tools/timed.py`, with the colouring timed every tick. The probe runs every
   round to the end, but the core stops at 24, so the time is an upper bound.
 - **Deferral is priced, not measured:** 0.84 us a deferred row, the deck's (12.1% of its 19.5 ms tick for 2,801
-  rows). The overpass's own deferral waits for the core's hulls (2c).
+  rows). It stays priced, and 2b's recount on Box3D's rows stays the planning figure, until step 5's close measures
+  the overpass on the core's own contacts (§13 [e]): the fallen deck is one body of 408 pieces whose pairs Box3D
+  filters, neither of which the core has before step 5. 2d's bridged run is void
+  (`research/2026-12-02-m12-2d-overpass`).
 
 | rung | rows p50 / max | colours | rounds p50 (24 cap) / to finish max | remainder p50 / max |
 |---|---|---|---|---|
@@ -1180,9 +1210,10 @@ Lines: core + tests (callers where marked). Days: agent-days, re-estimated after
 | 2b | Jones-Plassmann, deferral, remainder; the recount; the hub tests again | 900 + 500 | 7 |
 | 2c | SAT cache, cull, recycling, clipping, ghost edges, sweeps, compounds; closed on boxes [a] | 2,000 + 600 | 10 |
 | 2d | hull bodies: hulls from given faces, polyhedron mass; 2c's hull gates on real hulls [c] | 300 + 250 | 6 |
+| 2e | seams on hull pieces: a seam's coplanar statics' manifolds merged, reduced to four [d] | 115 + 10 | 2 |
 | 3 | joints (weld, hinge with servo, ball, rope), joint loads, the wheel row, gyroscopic [b] | 1,800 + 500 | 9 |
 | 4 | queries: ray, rounded shape cast, overlap | 700 + 300 | 5 |
-| 5 | the dispatch table; commands, reads after writes, overlay, lag setting, hash, switches | 1,000 + 1,500 | 14 |
+| 5 | the dispatch table; commands, reads after writes, overlay, lag setting, hash, switches [e] | 1,000 + 1,500 | 14 |
 | 6 | islands and units, sets with held boundaries, images, per-unit rates and catch-up | 800 + 500 | 8 |
 | 7 | the catalogue at lag 0, the lag-1 list, S15, `moon` 2^14 timed and in CI, the integer ladder | 500 + tuning | 14 |
 | 8 | performance: profile, layouts, manifold copies (5.9%), intrinsics if needed; siege at 1, 4 workers | 300-700 | 8 |
@@ -1200,7 +1231,28 @@ twin's Box3D hulls. Its gates, 2c's met on box stand-ins and re-run on real hull
 and 68 m/s as fracture hulls (0 of 16 through, the hit reported); pile200 with hulls at the sinking bound; the range
 gauge's drops as hulls; S15's seam on hull pieces and a partly covered face; a hull of 128 edges in a world; the deck
 and the slab on hull rubble at §5's bars; the overpass recount on the core's own contacts, its deferral measured in
-place of §11's estimate, and `Ghosts`' rebuild on it (§14).
+place of §11's estimate, and `Ghosts`' rebuild on it (§14). At its close (2157d7f, 1e88db3; core 224, tests 283) met:
+the chips as rocks (0 of 16 through), the rock pile per commit and by the 40-seed gate, the prism of 126 edges, the
+gauge, the T, the deck and the slab on rocks (§4, §5). Unmet, carried to 2e: the seam. Moved to step 5 [e]: the
+overpass recount and `Ghosts`' fixes (`Ghosts` measured, §14).
+[d] 2e (the lead's GO after 2d's docs; core: a report at 150 lines, a stop at 180; tests a stop at 20). A1 merges two
+statics' reduced manifolds and reduces once more; A2, merging the clipped polygons before one reduction, is allowed
+only if A1's only failures are a dropped corner shown by a point trace, and replaces A1's code. It passes only if:
+(a) every seamhulls row (four crate and slab kinds by seam, turned 30 degrees, step and the 20 m wide seam) is within
+along 0.02 m, aside 0.05 m and hop 0.2 m/s; (b) the hull crate passes in 8 numberings: HullOf's, the box's own on
+HullOf's grid corners (0.399994 m), and each face's loop turned by an offset drawn per face by PCG32 seeds 1-6, stream
+0, the built vertices, mass and inertia bit-equal across all 8 (else void); (c) `TestIworldGhostEdges` passes at its
+bars; (d) one-slab runs are bit-identical; (e) only iscene's third value moves; (f) the box and rock piles, the chips
+and the 40-seed gate pass. Any failure is a stop, with no tuning and no third arm.
+[e] Step 5 also takes three items from 2d, their lines and bars set at its GO from estimates:
+- *compounds past 64 shapes* (`LP_IW_MAX_SHAPES`, iworld.h): the engine makes physics bodies of up to 3,123 pieces on
+  the 28 rungs (siege's structure; the overpass 1,920 as structure and 1,921 moving) and up to 2,411 (structure) and
+  1,921 (moving) in the catalogue's tests (`lpf_test --contract`; all tests 2,733 and 1,921), counted each step by a
+  local build (2d, not kept); a cap below what the engine makes goes to the lead then.
+- *the overpass recount* on the core's own contacts, its deferral measured in place of §11's price: a gate of step
+  5's close, ahead of step 7's overpass guard.
+- *`Ghosts` at scale* (§14): pairs by the shapes' bounds and work in proportion to the statics that changed; the
+  lead's starting bar, the worst tick at 1 worker within 10% of Box3D's step on that tick.
 
 Box recycling moved from 2c to 2a (the toy's stack bars were reached with it, so 2a's boxes cannot be judged without
 it), within 2a's cap. Step 1 came to 2,557 lines (3e468ae; core about 1,190, harness about 1,370: battery, row
@@ -1231,12 +1283,14 @@ Gates, and what sends the design back:
      hulls, are 2d's.
    - 2d: pile200 with hulls at the sinking bound; the deck and the slab on hull rubble at §5's bars; the overpass
      recount rerun on the core's own contacts, its deferral measured in place of §11's estimate; the rest of [c].
+     The recount moved to step 5 [e].
+   - 2e: S15's seam on hull pieces by [d]'s rules. Unmet, it blocks M12's close and the default switch.
 3. The links, vehicles and rigs suites pass on the core through a test-only switch (servo and tyre in the step); the
    pinched ball and the wreck on wheels at §5's bars.
    *Back:* a joint block that saturates on the mech's limbs gets row scaling, then a rethink.
 4. 10,000 casts against Box3D: the same piece outside ties, fractions within 1 mm of travel.
 5. Box3D's hashes unchanged; every suite runs on the integer backend at lag 0; the lag-1 list runs and its failures
-   are listed; the reads-after-writes tests (§3) pass.
+   are listed; the reads-after-writes tests (§3) pass; the overpass recount and `Ghosts` at their bars [e].
 6. `TestIntIslandAlone` and `TestIntHeldBoundary` (§6); an image restored into shuffled slots and re-stepped equals;
    unit growth against units.c's reported on the ladder. *Back:* nothing proceeds until a leaking list or sum is found.
 7. Every outcome and determinism test passes at lag 0 (re-judged by the catalogue's rules); the squeeze seeds re-run
@@ -1286,9 +1340,33 @@ Gates, and what sends the design back:
   over 16 phases, is 12.6 / 25.0, 7.7 / 30.9 and 60.6 / 703.7 rad/s at 10, 30 and 68 m/s, against Box3D's 18.0, 12.3
   and 47.1 in every phase; unchanged by the sweep, since the grown row stops and turns the chip before it runs (a risk,
   not a 2c gate: 0 of 16 through and the hit reported are R1's).
-- *Ghost patches at scale (step 8):* `Ghosts` (iworld.c) pairs every static hull with every other near it, faces
-  by faces, and rebuilds all of them whenever any static changes; compounds multiply its inputs. 2d measures
-  it on the overpass (static shapes, patches, a rebuild's ms at one worker) for step 8.
+- *Ghost patches at scale (to step 5, [e]):* one rebuild at one worker on the overpass (2d, graveyard
+  `research/2026-12-02-m12-2d-overpass`) takes 951 ms at tick 1 (227 static shapes, 927 patches) and 123-179 ms at
+  ticks 40, 64 and 90 (45-53 shapes), against Box3D's whole step of 13-25 ms there. Two causes, both algorithmic:
+  the reach is the sum of the bodies' extents, so every shape of a 224-piece static body pairs with every other
+  (51,302 pairs at tick 1, 36 face pairs each), and every static is rebuilt when any one changes. Step 8 keeps only
+  constant factors.
+- *The hull seam (unmet, 2e):* §4. One slab's hop depends on the crate's numbering (0.0002-0.1150 m/s over 14):
+  where a face's loop starts orders the clipped points that Box3D's reduction, with its pecking order, takes from.
+  Box3D's own dependence on loop starts is not measured. Neither M12's close nor the default switch may happen with
+  2e unmet.
+- *The rock pile's settled rock on rock:* the worst of 40 seeds is 11.44 cm against its bar of 12.1977 (94%), the
+  tightest of 2d's margins; a later step that goes past it stops.
+- *Asserting builds run one rock seed:* asan, assert and portable run the rock pile's seed 1 only (said in the test's
+  output); every CI leg is Release and runs seeds 1-8, so the one-seed path runs only in a local `--full`.
+- *Reruns owed:* at every later step's close and on any commit that moves the rock pile's hash, the 40-seed gate
+  (0445df2) and 2d's off-repo runs (gauge-hulls, rock-t-rows, hubs-hulls, seam-hulls), cited in the commit or the
+  close list; a fail is a stop, with no tuning.
+- *A grown margin decides a chaotic tumble:* the rock T at tilt -0.5 rests on its stem on the core and on its side
+  on Box3D, 19 of 19 each; with the grown margin off, alone, the core matches 19 of 19 (graveyard 053291e).
+- *Kernel families on the 780 Ti:* only the contact push has a GPU runner (lab/gpu/icore/rows.c). At 1e88db3 it is
+  bit-equal to the twin on potato-pc's 780 Ti (tame rows fb6d6da14d341afa, 0 saturations, 98.0 ms a substep; wild
+  8116dcbdc50e6d7a, 6,298,983 saturations, 100.6 ms), as on the Spark's GB10 (3.3 ms) and llvmpipe. The other
+  families since step 1 (2a's bodies, integration, prepare, warm start, solve, restitution and store; 2b's gathers,
+  hub copies and split push; 2c's collide and sweep) build to SPIR-V and pass the audit, but no GPU has run them:
+  §7's comparison of each new family once is owed.
+- *A hull pivots on its manifold:* in the rock pile a rock rocking on a pit corner sinks a vertex outside its
+  manifold, 7.03 cm on the core and 4.65 cm on Box3D (diagnosis D), inside the 40-seed gate.
 - *No gyroscopic term (to plan row 3):* Box3D always runs one Newton iteration of `I (w2 - w1) + h w2 x I w2 = 0`
   (solver.c:104-140); the core integrates w unchanged. Every body with unequal principal inertias turning off its axes
   drifts from Box3D's (slabs, chips, every fracture hull in free flight, compounds): a free L spun at (3, 1, 5) rad/s
