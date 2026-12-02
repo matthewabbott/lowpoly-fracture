@@ -1147,6 +1147,32 @@ static int TestIworldRope( void )
 	return 0;
 }
 
+// Row 7 (3b): a 5 kg box (0.2 m) hanging still for 1 s below a static on each type, from its top's centre (the rope
+// 0.3 m): the joint's force on it within 1% of its weight and of Box3D's 19 (49.99999-50 N, the graveyard harness)
+static int TestIworldLoads( void )
+{
+	for ( int type = 0; type < 4; ++type )
+	{
+		lpIcTwin* t = lpIcTwin_Ground( false, 10, 10 );
+		lpIwBodyDef a = lpIcBox( 0.05, 0.05, 0.05, 0, 2, 0, 0 );
+		lpIwBodyDef b = lpIcBox( 0.1, 0.1, 0.1, 0, type == LPK_JOINT_ROPE ? 1.6 : 1.9, 0, 625 );
+		lpIwJointDef d = lpIw_DefaultJointDef();
+		d.type = type, d.bodyA = lpIcTwin_Add( t, &a ), d.bodyB = lpIcTwin_Add( t, &b ), d.pB[1] = 0.1, d.length = 0.3;
+		lpIcTwin_AddJoint( t, &d );
+		double f[3], m[3];
+		for ( int k = 0; k < 60; ++k )
+		{
+			lpIcTwin_Step( t );
+		}
+		lpIcTwin_JointLoad( t, 0, f, m );
+		double load = sqrt( f[0] * f[0] + f[1] * f[1] + f[2] * f[2] );
+		printf( "  type %d: %.5f N\n", type, load );
+		ENSURE( fabs( load - 50 ) <= 0.5 && lpIw_GetStats( lpIcTwin_World( t ) ).saturationsTotal == 0 );
+		lpIcTwin_Destroy( t );
+	}
+	return 0;
+}
+
 int IworldTest( void )
 {
 	RUN_TEST( TestIworldRangeAnchors, MECHANISM );
@@ -1165,5 +1191,6 @@ int IworldTest( void )
 	RUN_TEST( TestIworldServo, MECHANISM );
 	RUN_TEST( TestIworldBall, MECHANISM );
 	RUN_TEST( TestIworldRope, MECHANISM );
+	RUN_TEST( TestIworldLoads, MECHANISM );
 	return 0;
 }
