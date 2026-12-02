@@ -1406,8 +1406,13 @@ the weld's, no twist limit, no prismatic, motor or wheel joint. Row 4 deviates f
      by up to 25.5 N m there, the scheme's difference); it runs at each sub-step close and on every hash move, a
      failure a stop.
   5. *Ball chain:* five links of 0.4 x 0.05 x 0.05 m, 1 kg, joined by balls with a 0.5 rad cone, hung from a static
-     and released level, 4 s: the cone overshoot at most 0.01 rad and every anchor gap at most 1 mm every tick
-     (absolute); the last link's centre within the 19's range +-1 mm to 0.5 s (later it is chaotic).
+     and released level, 4 s: every tick the cone overshoot at most max( 0.01 rad, the 19's worst + 0.02 rad ) and
+     every anchor gap at most max( 1 mm, the 19's worst + 0.25 mm ) (one-sided, the stall gap's form: the absolute
+     0.01 rad and 1 mm, which Box3D failed too at 0.146-0.213 rad and 9.6-9.7 mm, replaced by the lead's ruling);
+     the last link's centre within the 19's range +-1 mm to 0.5 s (later it is chaotic). The 19 are Box3D's with
+     the chain's joints made in the core's priority order (§5's keys: Box3D colours greedily in creation order, the
+     core's Jones-Plassmann is the greedy colouring in its priority order, so the two colour alike, both printed);
+     the cone and gap must also hold against Box3D's 19 made in index order.
   6. *Rope:* a 1 kg ball on a 2 m rope from a static, dropped 1 m from beside the anchor: the catch tick within the
      19's ticks +-3; the largest stretch past 2 m at most the 19's largest + 1 mm; two bodies on a slack rope pushed
      together: the rope's impulse exactly 0 every tick.
@@ -1530,6 +1535,10 @@ Gates, and what sends the design back:
 - *The servo's scheme (3b):* the core's servo makes its speed each substep and Box3D's path once a tick, so on an
   overloaded upswing the motors brake up to about 25 N m apart (row 4's stall); the harness's per-tick arm keeps the
   joint solve itself checked against Box3D.
+- *The joints' order (3b):* the core solves joints in its keys' priority order (§5), Box3D in their creation order;
+  the chain of row 5 as built is 1.33 mm off Box3D's index order at tick 30, and Box3D itself moves 1.34 mm between
+  the two orders (to 0.5 s). Row 5 is judged in the matched order (within 3e-6 m); index order in the core was
+  refused (a Jones-Plassmann round a link).
 - *Energy from carried impulses (open):* a block born under a falling slab gains kinetic energy beyond gravity's work
   on every configuration that stands a stack, Box3D's included (3,294-13,005 J on the core, 5,043-24,965 on Box3D,
   §4); the bar that no step adds energy is not met, and the gate is Box3D's own rise. A fix would be a third
