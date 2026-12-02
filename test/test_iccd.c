@@ -28,17 +28,10 @@ static const char* ccdTargets[CCD_TARGETS] = { "piece", "wall", "edge", "ground"
 static void CcdShot( bool box3d, bool chip, double speed, int target, int phase, bool* tunnelled, bool* hit )
 {
 	lpIcTwin* t = lpIcTwin_Ground( box3d, 20, 0.0 ); // no gravity, straight shots: at 10 m/s a ball would fall 20 cm
-	int piece = -1;
-	if ( target == CCD_PIECE )
-	{
-		lpIwBodyDef p = lpIcBox( 0.025, 0.025, 0.025, 0, 0.025, 0, 2500 );
-		piece = lpIcTwin_Add( t, &p );
-	}
-	else if ( target == CCD_WALL || target == CCD_EDGE )
-	{
-		lpIwBodyDef wall = lpIcBox( 0.1, 1.0, 1.0, 0, 1.0, 0, 0 );
-		lpIcTwin_Add( t, &wall );
-	}
+	lpIwBodyDef p = target == CCD_PIECE ? lpIcBox( 0.025, 0.025, 0.025, 0, 0.025, 0, 2500 ) // the piece, or the wall
+										: lpIcBox( 0.1, 1.0, 1.0, 0, 1.0, 0, 0 );
+	int piece = target <= CCD_EDGE ? lpIcTwin_Add( t, &p ) : -1;
+	piece = target == CCD_PIECE ? piece : -1;
 	// the projectile starts 2 m and a phase of a tick's travel short of its target
 	double lead = 2.0 + speed / 60.0 * phase / 16.0;
 	// the direction's cosine and sine: 45 degrees into the ground, 5 grazing it, else level (literals: no libm in inputs)
@@ -49,19 +42,13 @@ static void CcdShot( bool box3d, bool chip, double speed, int target, int phase,
 	y = target >= CCD_GROUND ? 0.025 + lead * s : y;
 	lpIwBodyDef b = lpIcBox( 0.025, 0.025, 0.025, -0.125 - lead * c, y, 0, 2500 );
 	b.p[0] = target >= CCD_GROUND ? -lead * c : target == CCD_PIECE ? -0.05 - lead : b.p[0];
-	if ( chip )
+	double q[4] = { 0.2, 0.3, 0.1, 0.93 }, l = sqrt( 0.04 + 0.09 + 0.01 + 0.93 * 0.93 );
+	for ( int k = 0; chip && k < 4; ++k )
 	{
-		double q[4] = { 0.2, 0.3, 0.1, 0.93 }, l = sqrt( 0.04 + 0.09 + 0.01 + 0.93 * 0.93 );
-		for ( int k = 0; k < 4; ++k )
-		{
-			b.q[k] = q[k] / l;
-		}
+		b.q[k] = q[k] / l;
 	}
-	else
-	{
-		b.shape = LPK_SHAPE_SPHERE;
-		b.radius = 0.025;
-	}
+	b.shape = chip ? b.shape : LPK_SHAPE_SPHERE;
+	b.radius = chip ? b.radius : 0.025;
 	b.v[0] = speed * c;
 	b.v[1] = -speed * s;
 	int shot = lpIcTwin_Add( t, &b );
