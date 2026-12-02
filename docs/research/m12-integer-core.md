@@ -501,11 +501,10 @@ row, then 2a, 2b, 2c, 3).
   `lpkInvRotate` are free of UB only turning the unit axes (Bound's use, where it overflowed), not any |v| <= 2^30,
   and `lpkUnit3` and `lpkLen3` are exact only on axes at powers of two, not free of UB on any vector. The
   battery's rotate takes the near-180-degree turn that overflowed as its first vector. The weak rotate proof covers
-  only Bound's call (iworld.c, the unit axes); the others rest on the battery under UBSan. Normals (contact.c's
-  prepare, relax and restitution; narrow.c's frame normal) and anchors (narrow.c, within a reach at e_p) lie within
-  2^30 and the contract. The pair's centre offsets (narrow.c's `dw` and the sphere's `dball`, iworld.c's sweep) do
-  not always: the broadphase bounds them per axis by the two reaches (under 32 m x 2^e_r each, 2^29 at e_p), the
-  speculative margin and both bodies' travel in the tick. That keeps |dw| within 2^30 while each axis stays under
+  only Bound's call (iworld.c, the unit axes); 2a's slow proofs below cover the rest but a margin. The pair's offsets
+  (narrow.c's `dw` and the sphere's `dball`, iworld.c's sweep) are not always within 2^29: the broadphase bounds
+  them per axis by the two reaches (under 32 m x 2^e_r each, 2^29 at e_p), the speculative margin and both bodies'
+  travel in the tick. That keeps |dw| within 2^30 while each axis stays under
   148 m x 2^e_r, but neither the reach nor the travel is capped: a shape of 512 m reach or more (e_r stops at 4),
   or a large body spinning fast (|w| r / hz past about 80 m x 2^e_r, near 150 rad/s at the class's 32 m reach),
   exceeds it. So a pair 2^29 P units apart on an axis (128 m x 2^e_r, 4 times the class's reach) has no contact and
@@ -517,6 +516,53 @@ row, then 2a, 2b, 2c, 3).
   outputs pinned by hash. Under CBMC `lpkMulWide` multiplies in unsigned arithmetic (the same bits; CBMC's check of
   the signed product needs a 128-bit multiplier, minutes a product), so that a product of two int32 stays in int64
   is shown by UBSan and the battery, not by CBMC. The row and gather proofs come with 2a and 2b.
+- **Slow proofs (2a), with Kissat:** `tools/kernels.py --prove --slow --sat kissat` fetches Kissat rel-4.0.4 (its
+  source, pinned by sha256) and builds it into `tools/bin`; without it, MiniSat proves, said so. The proofs marked
+  slow run only by name or with `--slow`, and the 18 above are unchanged. Each one's precondition:
+  - `ProveRotate60`, proved: no UB in `lpkRotate` and `lpkInvRotate` for a unit quaternion (each component within
+    2^30 + 1024, |q|^2 within 2^-26 of 1, as `lpkQuatNormalize` leaves it) and any v with |v|^2 <= 2^60 (in any
+    format). Kissat 3,461 s, CaDiCaL 2.1.3 4,653 s (on spark2, the second Spark, one proof a core).
+  - `ProveRotate61`, unproved: the same at |v|^2 <= 2^61. Kissat and CaDiCaL each ran out of 2 hours with no
+    answer (no counterexample either).
+  - `ProveRotateOut`, unproved: under the same quaternion, |v|^2 <= 2^60 + 2^36 turns to |r|^2 <= 2^61, both ways.
+    Kissat ran out of 2 hours with no answer. Sampled instead: 20 million random unit vectors from `lpkUnit3`
+    turned by normalised quaternions reach 2^60 + 2^35 at most.
+  - `ProveUnit3Free`: no UB in `lpkUnit3` on any vector (components above -2^31). Kissat: 7 s, against more than
+    25 minutes with MiniSat.
+  - `test/icore/unit3bound.c` (run by `--slow`, 12 s; `unsigned __int128`, so gcc or clang, which is all `--prove`
+    runs on): |lpkUnit3( a )|^2 < 2^60 + 2^36 for every a, exhaustive over D, not sampled. Unit3 rounds the dot of
+    the shifted vector to D in [2^26, 3 2^28] and its rsqrt depends on D alone, so every D is tried (worst
+    2^60 + 2^33.6). It replaces a CBMC proof of the output
+    range: Kissat ran out of its 2 hours without an answer on spark2.
+  Every call site, with its bound. Those within 2^60 rest on ProveRotate60; the normals, up to 2^60 + 2^33.6 (proved,
+  unit3bound) and 2^60 + 2^35 once turned (sampled), lie just past it. **Open limit:** that margin above 2^60 is
+  shown by sampling, by the battery's rotate under UBSan on every leg, and by the CI's runs, not proved. The
+  arithmetic has room (the components stay near 2^30, the int32 limit is 2^31), but CBMC did not finish the form
+  that would prove it:
+  - `iworld.c:351-353` (Bound): `lpkRotate` of the unit axes, exactly 2^60.
+  - `narrow.c:569, 591` (`dw`), `614` (`dball`, `dw` or its negation), and `iworld.c:648` (the sweep's centre
+    offset): each component below 2^29 by the guard before them (`LPK_SATURATED` and no contact; the sweep skips
+    the pair), so |v|^2 < 3 x 2^58.
+  - `iworld.c:649` (the sweep's travel): `st->dp` is an int32 in Q5.26, and the rescale shifts it right by
+    2 + e_p >= 4. That rests on e_r >= 0: a shape's e_r is set only by `lpIw_AddBody`'s loop (iworld.c), which starts
+    at 0 and only grows (to 4), so e_p = max e_r + 2 >= 2. Each component is then below 2^27 whatever dp is
+    (lpkRescale saturates only when it shifts left), so |v|^2 < 3 x 2^54. With the speed cap (400 m/s,
+    `lpkCapSpeed`) it is smaller still, but the bound does not need it. The `lpkLen3( d )` after it is `lpkUnit3`
+    (ProveUnit3Free) and a dot of components below 2^27 with a unit's.
+  - `narrow.c:632` (anchors in F's frame, at e_p, where 2^29 P units are 128 m x 2^e_r): a face point is one of the
+    incident face's points clipped within the reference face, kept only within the margin and moved half its
+    separation. An edge point is the middle of a point on A's edge and one on B's edge, B's within its reach of
+    `t`, whose components are below 2^29 by the guard. A sphere point is the box's closest point plus half the
+    separation, and a sphere pair's is ra plus half the separation along the normal. Reaches are below
+    32 m x 2^e_r (2^27) and the margin is far below 2^27 (the speculative distance plus a tick at 400 m/s), so
+    every anchor is below 2^29.2 in length: |v|^2 < 2^58.4.
+  - `narrow.c:625` (`r.normal`): `lpkRotate` of the frame's normal. That normal is an exact axis (a face, a sphere
+    inside a box, the sphere pair's default; exactly 2^60, ProveRotate60) or `lpkUnit3`'s output (the edge axis, the
+    sphere's), below 2^60 + 2^33.6 by unit3bound: in the open margin.
+  - `contact.c:406, 407, 452, 453, 533, 534`: `lpkInvRotate` of the manifold's world normal by a body's delta
+    rotation, a unit quaternion (`lpkQuatNormalize`, contact.c's integration). That normal is narrow.c:625's,
+    kept as it is by a recycled contact: within 2^60 + 2^35 (sampled; ProveRotateOut unproved), in the open
+    margin.
 - **Eva, not used:** CBMC on the helpers and rows, UBSan on real runs and saturating narrows cover it more cheaply.
   Reopened if UBSan finds an overflow in a kernel twice.
 - **Against the toy, once:** the helpers on its battery and the narrowphase on its 10,000-pair corpus, read from the

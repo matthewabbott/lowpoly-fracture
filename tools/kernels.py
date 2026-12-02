@@ -7,12 +7,16 @@
                                         out, statics, goto, system headers), then every LPK_KERNEL through slangc to
                                         build/kernels/<entry>.spv, spirv-val (Vulkan 1.2), and the audit: capabilities
                                         Shader and Int64 only, no float instruction
-  python3 tools/kernels.py --prove [P]  CBMC's proofs (test/icore/prove.c): every Prove* function, or those named
+  python3 tools/kernels.py --prove [P]  CBMC's proofs (test/icore/prove.c): every Prove* function, or those named;
+                                        those marked "// slow" (an hour each) only by name or with --slow, which
+                                        also runs test/icore/unit3bound.c (exhaustive, ~15 s); --sat kissat solves
+                                        with Kissat (fetched and built; without it, MiniSat, said so)
   python3 tools/kernels.py --check      CI, any machine, no slangc: src/icore/'s sources against kernels.lock, which
                                         the default run rewrites when every kernel passes (commit it with the change)
 
-slangc (Slang's release) and CBMC with MiniSat (Ubuntu's arm64 packages, unpacked) are fetched into tools/bin/
-(gitignored) on first use, each checked by its SHA-256; spirv-val and spirv-dis are the system's (spirv-tools).
+slangc (Slang's release), CBMC with MiniSat (Ubuntu's arm64 packages, unpacked) and Kissat (its source, built) are
+fetched into tools/bin/ (gitignored) on first use, each checked by its SHA-256; spirv-val and spirv-dis are the
+system's (spirv-tools).
 """
 
 import concurrent.futures
@@ -30,6 +34,7 @@ ICORE = os.path.join(REPO, 'src', 'icore')
 LOCK = os.path.join(ICORE, 'kernels.lock')
 SLANGC = os.path.join(BIN, 'slang-2026.23', 'bin', 'slangc')
 CBMC = os.path.join(BIN, 'cbmc-6.4.1')
+KISSAT = os.path.join(BIN, 'kissat')
 PORTS = 'http://ports.ubuntu.com/pool/universe/'
 FETCH = {  # destination: [(url, sha256)]
     os.path.dirname(os.path.dirname(SLANGC)): [(
@@ -39,6 +44,8 @@ FETCH = {  # destination: [(url, sha256)]
             '2c32195c8110ff506e3042a99c89eb3c370244985f6566a5d9e9960be16d9a8a'),
            (PORTS + 'm/minisat2/minisat_2.2.1-8build2_arm64.deb',
             'c0b0d5c13d5b58d5f759608d7306a3a3fbf2291a4857a1e8172341c0422ed306')],
+    KISSAT: [('https://github.com/arminbiere/kissat/archive/refs/tags/rel-4.0.4.tar.gz',
+              'bfe93eaa6323b48011e4b1fcf74b3f2e20f9de544767e728009e5b2018296193')],
 }
 FORBIDDEN = [  # in src/icore/ outside lpk.h and lpk_check.hpp, comments stripped
     (r'\b(float|double|half)\b', 'a float type'),
@@ -135,20 +142,45 @@ def check():
     return not stale
 
 
-def prove(names):
+def kissat():
+    """Kissat's binary, fetched and built on first use; None (said so) when that fails: the default solver proves"""
+    path = os.path.join(KISSAT, 'kissat-rel-4.0.4', 'build', 'kissat')
+    try:
+        if not os.path.exists(path):
+            fetch(KISSAT)
+            subprocess.run(['sh', '-c', './configure && make -j8'], cwd=os.path.dirname(os.path.dirname(path)),
+                           check=True, capture_output=True)
+        return path
+    except (OSError, subprocess.CalledProcessError, SystemExit) as e:
+        print(f'kernels.py: no Kissat ({e}); proving with MiniSat')
+        return None
+
+
+def prove(names, sat=None, slow=False):
     if not os.path.exists(CBMC):
         fetch(CBMC)
     source = os.path.join(REPO, 'test', 'icore', 'prove.c')
-    proofs = [p for p in re.findall(r'^void (Prove\w+)\( void \)', read(source), re.M) if not names or p in names]
+    found = re.findall(r'^void (Prove\w+)\( void \)( // slow)?', read(source), re.M)
+    proofs = [p for p, s in found if p in names or (not names and (slow or not s))]
     env = dict(os.environ, LD_LIBRARY_PATH=os.path.join(CBMC, 'usr', 'lib'))
     args = [os.path.join(CBMC, 'usr', 'bin', 'cbmc'), source, '-I', os.path.join(REPO, 'src'), '-I', ICORE,
             '--signed-overflow-check', '--undefined-shift-check', '--bounds-check', '--unwinding-assertions']
+    solver = kissat() if sat == 'kissat' else None
+    args += ['--external-sat-solver', solver] if solver else []
 
     def one(p):
         r = subprocess.run(args + ['--function', p], capture_output=True, text=True, env=env)
         return p, 'VERIFICATION SUCCESSFUL' in r.stdout, [s.strip() for s in r.stdout.split('\n') if 'FAILURE' in s]
 
     ok = True
+    if slow:  # lpkUnit3's norm, every rounded dot (§8)
+        exe = os.path.join(REPO, 'build', 'kernels', 'unit3bound')
+        os.makedirs(os.path.dirname(exe), exist_ok=True)
+        run(['cc', '-O2', '-std=c17', '-ffp-contract=off', '-I', os.path.join(REPO, 'src'), '-I', ICORE, '-o', exe,
+             os.path.join(REPO, 'test', 'icore', 'unit3bound.c')])
+        out = subprocess.run([exe], capture_output=True, text=True)
+        ok = out.returncode == 0
+        print(out.stdout.strip())
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
         for p, proved, failures in pool.map(one, proofs):
             ok = ok and proved
@@ -158,7 +190,10 @@ def prove(names):
 
 if __name__ == '__main__':
     if len(sys.argv) > 1 and sys.argv[1] == '--prove':
-        sys.exit(0 if prove(sys.argv[2:]) else 1)
+        rest = sys.argv[2:]
+        sat = rest[rest.index('--sat') + 1] if '--sat' in rest[:-1] else None
+        names = [a for a in rest if a.startswith('Prove')]
+        sys.exit(0 if prove(names, sat, '--slow' in rest) else 1)
     if len(sys.argv) > 1 and sys.argv[1] == '--check':
         sys.exit(0 if check() else 1)
     sys.exit(0 if scan_and_build() else 1)

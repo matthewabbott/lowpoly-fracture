@@ -206,6 +206,41 @@ void ProveRotate( void )
 	(void)lpkInvRotate( q, v );
 }
 
+// The general rotation, slow (Kissat: kernels.py --prove --slow --sat kissat; times in §8): no undefined behaviour for
+// a unit quaternion and |v|^2 <= 2^60 (proved: every exact axis and point; not lpkUnit3's units, up to 2^60 + 2^33.6)
+void ProveRotate60( void ) // slow
+{
+	lpkQ4 q = UnitQuat();
+	lpkV3 v = lpkV3Make( UnitComponent(), UnitComponent(), UnitComponent() );
+	ASSUME( Square( v.x ) + Square( v.y ) + Square( v.z ) <= (int64_t)1 << 60 );
+	(void)lpkRotate( q, v );
+	(void)lpkInvRotate( q, v );
+}
+
+// The same at |v|^2 <= 2^61, which would cover every call site (§8). UNPROVED: Kissat's 2 hours ran out (§8)
+void ProveRotate61( void ) // slow
+{
+	lpkQ4 q = UnitQuat();
+	int32_t l = 1518500249; // floor( 2^30.5 )
+	lpkV3 v = lpkV3Make( nondet_int32(), nondet_int32(), nondet_int32() );
+	ASSUME( v.x >= -l && v.x <= l && v.y >= -l && v.y <= l && v.z >= -l && v.z <= l );
+	ASSUME( Square( v.x ) + Square( v.y ) + Square( v.z ) <= (int64_t)1 << 61 );
+	(void)lpkRotate( q, v );
+	(void)lpkInvRotate( q, v );
+}
+
+// A unit turned stays one: |v|^2 <= 2^60 + 2^36 (lpkUnit3's, test/icore/unit3bound.c) gives |r|^2 <= 2^61, so a
+// normal turned to the world can be turned again (contact.c's delta frames). UNPROVED: Kissat's 2 hours ran out (§8)
+void ProveRotateOut( void ) // slow
+{
+	lpkQ4 q = UnitQuat();
+	lpkV3 v = lpkV3Make( UnitComponent(), UnitComponent(), UnitComponent() );
+	ASSUME( Square( v.x ) + Square( v.y ) + Square( v.z ) <= ( (int64_t)1 << 60 ) + ( (int64_t)1 << 36 ) );
+	lpkV3 r = lpkRotate( q, v ), s = lpkInvRotate( q, v );
+	ASSERT( (uint64_t)Square( r.x ) + (uint64_t)Square( r.y ) + (uint64_t)Square( r.z ) <= 1ull << 61, "|r|^2 <= 2^61" );
+	ASSERT( (uint64_t)Square( s.x ) + (uint64_t)Square( s.y ) + (uint64_t)Square( s.z ) <= 1ull << 61, "|s|^2 <= 2^61" );
+}
+
 // lpkQuatMul: no undefined behaviour for two unit quaternions
 void ProveQuatMul( void )
 {
@@ -245,6 +280,13 @@ void ProveUnit3( void )
 	lpkV3 u = lpkUnit3( a );
 	ASSERT( u.x + u.y + u.z == g * ( 1 << 30 ), "an axis is its own unit" );
 	ASSERT( lpkLen3( a ) == g * x, "and its length" );
+}
+
+// lpkUnit3 on any vector: no undefined behaviour, slow (Kissat: seconds; MiniSat did not finish in 25 minutes)
+void ProveUnit3Free( void ) // slow
+{
+	lpkV3 a = lpkV3Make( AnyValue(), AnyValue(), AnyValue() );
+	(void)lpkUnit3( a );
 }
 
 // The rest on any input their contracts allow: no undefined behaviour (the 64-bit and hash helpers are unsigned)
