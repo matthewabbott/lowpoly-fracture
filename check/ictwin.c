@@ -356,6 +356,18 @@ double lpIcTwin_MotorTorque( const lpIcTwin* t, int joint )
 	return t->world ? lpIw_GetMotorTorque( t->world, joint ) : lpPhys_GetHingeMotorTorque( t->phys, t->joints[joint] );
 }
 
+void lpIcTwin_JointLoad( const lpIcTwin* t, int joint, double force[3], double torque[3] )
+{
+	if ( t->world )
+	{
+		lpIw_GetJointLoad( t->world, joint, force, torque );
+		return;
+	}
+	lpVec3 f, m;
+	lpPhys_GetJointLoad( t->phys, t->joints[joint], &f, &m );
+	force[0] = f.x, force[1] = f.y, force[2] = f.z, torque[0] = m.x, torque[1] = m.y, torque[2] = m.z;
+}
+
 void lpIcTwin_SetBallMotor( lpIcTwin* t, int joint, const double omega[3], double torque )
 {
 	if ( t->world )
@@ -396,7 +408,7 @@ int lpIcTwin_AddJoint( lpIcTwin* t, const lpIwJointDef* d )
 	jd.frameA = Frame( d->pA, d->qA ), jd.frameB = Frame( d->pB, d->qB );
 	jd.hertz = (float)d->hertz, jd.dampingRatio = (float)d->dampingRatio;
 	jd.lowerAngle = (float)d->lower, jd.upperAngle = (float)d->upper, jd.enableMotor = d->motor;
-	jd.coneAngle = (float)d->cone;
+	jd.coneAngle = (float)d->cone, jd.length = (float)d->length;
 	t->joints = (lpPhysJoint*)realloc( t->joints, (size_t)( t->jointCount + 1 ) * sizeof( lpPhysJoint ) );
 	t->servos = (double( * )[5])realloc( t->servos, (size_t)( t->jointCount + 1 ) * sizeof( t->servos[0] ) );
 	t->servos[t->jointCount][3] = -1;

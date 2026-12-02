@@ -86,6 +86,7 @@ typedef struct lpIwJointDef
 	double hertz, dampingRatio; // a weld's stiffness (0: rigid)
 	double lower, upper;		// a hinge's limits, rad: limited when lower < upper
 	double cone;				// a ball's cone, rad: limited when > 0
+	double length;				// a rope's, m: the most it stretches to; slack below
 	bool motor;					// a hinge's servo (lpIw_SetServo; it holds still until set), a ball's motor
 } lpIwJointDef;
 
@@ -101,6 +102,9 @@ void lpIw_RemoveJoint( lpIWorld* w, int joint );
 // torque at most maxTorque; top 0 holds it still
 void lpIw_SetServo( lpIWorld* w, int joint, double target, double gain, double feed, double top, double maxTorque );
 double lpIw_GetMotorTorque( const lpIWorld* w, int joint ); // a hinge's, N m, at the last substep (Box3D's read)
+// The force and torque the joint put on B at the last substep (world frame, N and N m; Box3D's constraint force and
+// torque: a rope's along its line, a ball's torque its motor's less its cone's)
+void lpIw_GetJointLoad( const lpIWorld* w, int joint, double force[3], double torque[3] );
 void lpIw_SetBallMotor( lpIWorld* w, int joint, const double omega[3], double maxTorque ); // B's spin on A's, rad/s
 void lpIw_Step( lpIWorld* w );
 

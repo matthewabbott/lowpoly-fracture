@@ -1112,6 +1112,41 @@ static int TestIworldBall( void )
 	return 0;
 }
 
+// Row 6 (3b): a 1 kg cube 1 m beside a static anchor on a 2 m rope, dropped: the first tick of a force (Box3D's 35)
+// +-3, the stretch past 2 m at most Box3D's 0.3107 mm + 1 mm, the force before exactly 0; two cubes on a slack 2 m
+// rope sliding together on the ground: the rope's force exactly 0 every tick
+static int TestIworldRope( void )
+{
+	for ( int pushed = 0; pushed < 2; ++pushed )
+	{
+		lpIcTwin* t = lpIcTwin_Ground( false, 10, 10 );
+		lpIwBodyDef a = lpIcBox( 0.05, 0.05, 0.05, pushed ? -0.5 : 0, pushed ? 0.05 : 5, 0, pushed ? 1000 : 0 );
+		lpIwBodyDef b = lpIcBox( 0.05, 0.05, 0.05, pushed ? 0.5 : 1, pushed ? 0.05 : 5, 0, 1000 );
+		a.v[0] = pushed ? 1 : 0, b.v[0] = pushed ? -1 : 0;
+		lpIwJointDef d = lpIw_DefaultJointDef();
+		d.type = LPK_JOINT_ROPE, d.bodyA = lpIcTwin_Add( t, &a ), d.bodyB = lpIcTwin_Add( t, &b ), d.length = 2;
+		lpIcTwin_AddJoint( t, &d );
+		int caught = 0, pushes = 0;
+		double stretch = 0, force[3], torque[3];
+		for ( int k = 1; k <= 180; ++k )
+		{
+			lpIcTwin_Step( t );
+			lpIcBodyRead r = lpIcTwin_Read( t, d.bodyB );
+			lpIcTwin_JointLoad( t, 0, force, torque );
+			bool any = force[0] != 0 || force[1] != 0 || force[2] != 0;
+			caught = caught == 0 && any ? k : caught, pushes += pushed && any;
+			double dy = r.p[1] - 5;
+			stretch = pushed ? 0 : fmax( stretch, sqrt( r.p[0] * r.p[0] + dy * dy + r.p[2] * r.p[2] ) - 2 );
+		}
+		printf( "  %s: caught at %d, stretch %.6f m, %d ticks pushing\n", pushed ? "pushed" : "dropped", caught, stretch,
+				pushes );
+		ENSURE( pushed ? caught == 0 : abs( caught - 35 ) <= 3 && stretch <= 0.0003107 + 0.001 );
+		ENSURE( lpIw_GetStats( lpIcTwin_World( t ) ).saturationsTotal == 0 );
+		lpIcTwin_Destroy( t );
+	}
+	return 0;
+}
+
 int IworldTest( void )
 {
 	RUN_TEST( TestIworldRangeAnchors, MECHANISM );
@@ -1129,5 +1164,6 @@ int IworldTest( void )
 	RUN_TEST( TestIworldHinge, MECHANISM );
 	RUN_TEST( TestIworldServo, MECHANISM );
 	RUN_TEST( TestIworldBall, MECHANISM );
+	RUN_TEST( TestIworldRope, MECHANISM );
 	return 0;
 }

@@ -280,6 +280,14 @@ LPK_FN lpkBodyMass lpkSplitMass( lpkBodyMass bm, uint32_t n )
 	return r;
 }
 
+// A body's share of an effective mass: r . (invI r) for the lever r (below 2^29 units at e_r), in format ek (invI's
+// mantissa in eI, row sums below 2^30): u = invI r >> 29 stays below 2^30 at format eI - 5 - e_r, whatever the lever
+LPK_FN int32_t lpkLeverMass( lpkSym3 invI, lpkV3 r, int32_t eR, int32_t eI, int32_t ek )
+{
+	lpkV3 u = lpkMulSym( invI, r, 29 );
+	return lpkDot3( r, u, lpkShiftOf( 2 * LPK_S_R - 29 - 2 * eR + eI - ek ) );
+}
+
 #if !defined( __SLANG__ )
 uint32_t lpkPrepareContacts( const lpkSolveArgs* args, uint32_t begin, uint32_t end );
 uint32_t lpkWarmStart( const lpkSolveArgs* args, uint32_t begin, uint32_t end );

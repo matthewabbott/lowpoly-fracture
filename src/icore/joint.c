@@ -211,8 +211,18 @@ LPK_KERNEL( lpkPrepareJoints, lpkJointArgs )
 	j.perpAxisY = lpkPerpAxis( j.frameQA, rel, true );
 	lpkV3 u = ball ? j.perpAxisX : j.axisZ;
 	lpkMantissa am = lpkRecipE( lpkDot3( u, lpkMulSym( j.invISum, u, LPK_S_Q ), LPK_S_Q ), j.eT );
+	int32_t shAm = LPK_S_W;
+	if ( j.type == LPK_JOINT_ROPE )
+	{
+		lpkV3 sep = lpkSubSat3( lpkRescale3( j.frameB, -j.eRB ), lpkRescale3( j.frameA, -j.eRA ) );
+		lpkV3 n = lpkUnit3( lpkAddSat3( sep, j.deltaCenter ) );
+		int32_t ka = dynA ? lpkLeverMass( j.invIA, lpkCross3( j.frameA, n, LPK_S_Q ), j.eRA, j.eIA, j.eK ) : 0;
+		int32_t kb = dynB ? lpkLeverMass( j.invIB, lpkCross3( j.frameB, n, LPK_S_Q ), j.eRB, j.eIB, j.eK ) : 0;
+		am = lpkRecipE( lpkAddSat( lpkAddSat( j.massK, ka ), kb ), j.eK );
+		shAm = LPK_S_V;
+	}
 	j.axialMass = am.m;
-	j.shAx = j.type == LPK_JOINT_WELD || am.m == 0 ? 1 : lpkShiftOf( am.e + LPK_S_W - eP );
+	j.shAx = j.type == LPK_JOINT_WELD || am.m == 0 ? 1 : lpkShiftOf( am.e + shAm - eP );
 	int32_t shT = ( j.flags & LPK_JOINT_MOTOR ) != 0u ? lpkShiftOf( j.torqueE + LPK_S_H - eP ) : 1;
 	j.maxImpulse = lpkMul( j.torque, LPK_BUF( params )[0u].h, shT );
 	LPK_BUF( joints )[k] = j;
@@ -472,6 +482,26 @@ LPK_FN lpkJointRun lpkSolveBall( lpkJointParams p, lpkJointRun r, bool useBias )
 	return lpkSolvePoint( r, lpkSoftOf( p, j, useBias ), useBias );
 }
 
+// b3SolveDistanceJoint as phys_box3d.c makes the rope (hertz 0, limits [0, length]): only the upper limit, on the
+// substep's line between the anchors, so a slack rope pushes nothing (the lower limit at 0 is not solved)
+LPK_FN lpkJointRun lpkSolveRope( lpkJointParams p, lpkJointRun r, bool useBias )
+{
+	lpkJoint j = r.j;
+	lpkJointPair s = r.s;
+	lpkV3 rA = lpkRotate( s.a.dq, j.frameA );
+	lpkV3 rB = lpkRotate( s.b.dq, j.frameB );
+	lpkV3 sep = lpkAnchorGap( s, j, rA, rB );
+	lpkV3 n = lpkUnit3( sep );
+	int32_t old = j.upperImpulse;
+	int32_t cdot = -lpkDot3( lpkAnchorVelocity( s, j, rA, rB ), n, LPK_S_Q );
+	j.upperImpulse = lpkLimit( p, j, useBias, lpkSubSat( j.upper, lpkDot3( sep, n, LPK_S_Q ) ), LPK_S_R, cdot, LPK_S_V,
+							   old );
+	r.s = lpkJointApply( s, j, rA, rB, lpkMulSV( lpkSubSat( old, j.upperImpulse ), n, LPK_S_Q ), lpkV3Make( 0, 0, 0 ) );
+	j.perpAxisY = n; // the line, for the host's read of the load
+	r.j = j;
+	return r;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // lpkWarmStartJoints (b3WarmStartJoint): the carried impulses applied at the substep's anchors
 // ---------------------------------------------------------------------------------------------------------------------
@@ -499,6 +529,10 @@ LPK_KERNEL( lpkWarmStartJoints, lpkJointArgs )
 	{
 		l = lpkSubSat3( l, lpkMulSV( j.upperImpulse, j.perpAxisX, LPK_S_Q ) );
 	}
+	if ( j.type == LPK_JOINT_ROPE ) // along the substep's line
+	{
+		p = lpkMulSV( -j.upperImpulse, lpkUnit3( lpkAnchorGap( s, j, rA, rB ) ), LPK_S_Q );
+	}
 	s = lpkJointApply( s, j, rA, rB, p, l );
 	lpkJointFinish( LPK_ARGS_PASS j, s );
 }
@@ -521,7 +555,10 @@ LPK_FN void lpkSolveJoint( LPK_ARGS_PARAM( lpkJointArgs ) uint32_t k, bool useBi
 	{
 		r = lpkSolveBall( p, r, useBias );
 	}
-
+	if ( r.j.type == LPK_JOINT_ROPE )
+	{
+		r = lpkSolveRope( p, r, useBias );
+	}
 	LPK_BUF( joints )[k] = r.j;
 	lpkJointFinish( LPK_ARGS_PASS r.j, r.s );
 }

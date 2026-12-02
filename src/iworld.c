@@ -807,7 +807,8 @@ int lpIw_AddJoint( lpIWorld* w, const lpIwJointDef* d )
 	j->flags |= ( hinge && d->lower < d->upper ) || ( ball && d->cone > 0 ) ? LPK_JOINT_LIMIT : 0u;
 	j->flags |= ( hinge || ball ) && d->motor ? LPK_JOINT_MOTOR : 0u;
 	j->lower = Q32( d->lower, LPK_S_A );
-	j->upper = Q32( ball ? d->cone : d->upper, LPK_S_A );
+	j->upper = ball ? Q32( d->cone, LPK_S_A ) : Q32( d->type == (int)LPK_JOINT_ROPE ? d->length : d->upper,
+														 d->type == (int)LPK_JOINT_ROPE ? LPK_S_R : LPK_S_A );
 	w->jointOn[k] = 1;
 	Joined( w );
 	return k;
@@ -830,6 +831,25 @@ void lpIw_SetBallMotor( lpIWorld* w, int joint, const double omega[3], double ma
 	j->motorW = lpkV3Make( Q32( omega[0], LPK_S_W ), Q32( omega[1], LPK_S_W ), Q32( omega[2], LPK_S_W ) );
 	j->torqueE = ExpFor( maxTorque, 30 );
 	j->torque = Q32( maxTorque, j->torqueE );
+}
+
+void lpIw_GetJointLoad( const lpIWorld* w, int joint, double force[3], double torque[3] )
+{
+	const lpkJoint* j = w->joints + joint;
+	double s = ldexp( w->def.hz * w->def.substeps, -j->eP ), q = ldexp( 1.0, -LPK_S_Q );
+	double axial = j->motorImpulse + j->lowerImpulse - j->upperImpulse;
+	bool hinge = j->type == LPK_JOINT_HINGE, ball = j->type == LPK_JOINT_BALL, rope = j->type == LPK_JOINT_ROPE;
+	const int32_t* l = &j->linearImpulse.x;
+	const int32_t* a = &j->angularImpulse.x;
+	for ( int k = 0; k < 3; ++k )
+	{
+		const int32_t *x = &j->perpAxisX.x, *y = &j->perpAxisY.x, *z = &j->axisZ.x;
+		double up = j->upperImpulse;
+		force[k] = s * ( rope ? -up * y[k] * q : l[k] );
+		double t = ( (double)j->perpX * x[k] + (double)j->perpY * y[k] + axial * z[k] ) * q;
+		torque[k] = s * ( hinge ? t : rope ? 0 : a[k] );
+		torque[k] -= ball ? s * up * x[k] * q : 0.0;
+	}
 }
 
 double lpIw_GetMotorTorque( const lpIWorld* w, int joint )

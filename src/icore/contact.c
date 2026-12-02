@@ -271,14 +271,6 @@ LPK_FN lpkV3 lpkPerp( lpkV3 n )
 	return lpkUnit3( big ? lpkV3Make( n.y, -n.x, 0 ) : lpkV3Make( 0, n.z, -n.y ) );
 }
 
-// A body's share of an effective mass: r . (invI r) for the lever r (below 2^29 units at e_r), in format ek (invI's
-// mantissa in eI, row sums below 2^30): u = invI r >> 29 stays below 2^30 at format eI - 5 - e_r, whatever the lever
-LPK_FN int32_t lpkLeverMass( lpkSym3 invI, lpkV3 r, int32_t eR, int32_t eI, int32_t ek )
-{
-	lpkV3 u = lpkMulSym( invI, r, 29 );
-	return lpkDot3( r, u, lpkShiftOf( 2 * LPK_S_R - 29 - 2 * eR + eI - ek ) );
-}
-
 // ---------------------------------------------------------------------------------------------------------------------
 // lpkPrepareContacts (b3PrepareContacts_Convex): the row from this tick's manifold (anchors, separations, normal and
 // the impulses carried by feature id at last tick's e_P, set by the caller), its exponents and shifts; a split body's

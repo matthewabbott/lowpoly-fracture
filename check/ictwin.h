@@ -24,6 +24,7 @@ int lpIcTwin_AddJoint( lpIcTwin* t, const lpIwJointDef* def ); // Box3D's throug
 // A hinge's servo (lpIw_SetServo); Box3D's motor speed set so from its angle before each step, as link.c does
 void lpIcTwin_SetServo( lpIcTwin* t, int joint, double target, double gain, double feed, double top, double torque );
 double lpIcTwin_MotorTorque( const lpIcTwin* t, int joint ); // a hinge's, N m
+void lpIcTwin_JointLoad( const lpIcTwin* t, int joint, double force[3], double torque[3] ); // on B, world
 void lpIcTwin_SetBallMotor( lpIcTwin* t, int joint, const double omega[3], double torque );
 lpIcBodyRead lpIcTwin_Read( const lpIcTwin* t, int body );
 double lpIcTwin_Mass( const lpIcTwin* t, int body );
