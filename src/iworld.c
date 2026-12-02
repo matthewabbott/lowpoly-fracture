@@ -535,6 +535,9 @@ static void Compound( lpIWorld* w, int i, const lpIwBodyDef* d, const Child* kid
 		m->eI = ExpFor( most, 30 );
 		m->invIl = ( lpkSym3 ){ Q32( inv[0], m->eI ), Q32( inv[1], m->eI ), Q32( inv[2], m->eI ),
 								Q32( inv[3], m->eI ), Q32( inv[4], m->eI ), Q32( inv[5], m->eI ) };
+		double n = fmax( a, fmax( f, k ) ); // the gyroscopic term's inertia: its largest diagonal entry 1
+		m->inertia = ( lpkSym3 ){ Q32( a / n, LPK_S_Q ), Q32( b / n, LPK_S_Q ), Q32( e / n, LPK_S_Q ),
+								  Q32( f / n, LPK_S_Q ), Q32( g / n, LPK_S_Q ), Q32( k / n, LPK_S_Q ) };
 		// the lever bits (§2): a lever mass r x n . invI r x n is at most, over its vertices v, the trace of the rank-2
 		// [v]x^T invI [v]x, |v|^2 tr invI - v . invI v (a box's 9 inverse masses; a ball's 5); past 2^7 eK goes down
 		double lever = 0.0;
@@ -671,6 +674,9 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 		m->invIl.xx = Q32( 1.0 / ix, m->eI );
 		m->invIl.yy = Q32( 1.0 / iy, m->eI );
 		m->invIl.zz = Q32( 1.0 / iz, m->eI );
+		double n = fmax( ix, fmax( iy, iz ) ); // the gyroscopic term's inertia (lpkBodyMass)
+		m->inertia.xx = Q32( ix / n, LPK_S_Q ), m->inertia.yy = Q32( iy / n, LPK_S_Q );
+		m->inertia.zz = Q32( iz / n, LPK_S_Q );
 	}
 	if ( d->shapeCount > 0 )
 	{

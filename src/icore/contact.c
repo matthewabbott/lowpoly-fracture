@@ -853,7 +853,10 @@ LPK_KERNEL( lpkPrepareBodies, lpkSolveArgs )
 	LPK_BUF( masses )[i] = bm;
 }
 
-// b3IntegrateVelocitiesTask: gravity only
+// b3IntegrateVelocitiesTask: gravity, and the gyroscopic term's one Newton step on I (w2 - w1) + h w2 x I w2 = 0 in
+// the body's frame (w1 its w, I its normalised inertia): w2 = w1 - J^-1 b, b = h w1 x I w1 (exact, then narrowed: 0 on
+// an isotropic body), J = I + skew(h w1) I - skew(h I w1) in Q2.29 (Box3D's), J^-1 b turned to the world and taken
+// from w (Box3D turns w to the body and back; the delta keeps w's bits when b or det J is 0)
 LPK_KERNEL( lpkIntegrateVelocities, lpkSolveArgs )
 {
 	if ( LPK_INDEX >= LPK_COUNT )
@@ -863,7 +866,23 @@ LPK_KERNEL( lpkIntegrateVelocities, lpkSolveArgs )
 	lpkSolveParams sp = LPK_BUF( params )[0u];
 	uint32_t i = LPK_BUF( list )[LPK_START + LPK_INDEX];
 	lpkBodyState s = LPK_BUF( bodies )[i];
+	lpkSym3 n = LPK_BUF( masses )[i].inertia;
 	s.v = lpkAddSat3( sp.gravityDelta, s.v );
+	lpkQ4 q = lpkQuatMul( s.dq, LPK_BUF( rotations )[i] );
+	lpkV3 w = lpkInvRotate( q, s.w );
+	lpkV3 iw = lpkMulSym( n, w, LPK_S_Q );
+	int32_t ec = lpkMax( lpkCrossMsb( w, iw ) - 28, 0 ); // w x I w, Q22.40 2^-ec; b in 2^(ec - 46)
+	lpkV3 b = lpkMulSV( sp.h, lpkCrossNarrow( w, iw, ec ), 26 );
+	lpkV3 u = lpkMulSV( sp.h, w, LPK_S_H + LPK_S_W - LPK_S_A ); // h w, Q2.29
+	lpkV3 iu = lpkMulSym( n, u, LPK_S_Q );
+	lpkV3 j0 = lpkAdd3( lpkRescale3( lpkV3Make( n.xx, n.xy, n.xz ), 1 ), lpkV3Make( 0, -iu.z, iu.y ) );
+	lpkV3 j1 = lpkAdd3( lpkRescale3( lpkV3Make( n.xy, n.yy, n.yz ), 1 ), lpkV3Make( iu.z, 0, -iu.x ) );
+	lpkV3 j2 = lpkAdd3( lpkRescale3( lpkV3Make( n.xz, n.yz, n.zz ), 1 ), lpkV3Make( -iu.y, iu.x, 0 ) );
+	j0 = lpkAdd3( j0, lpkCross3( u, lpkV3Make( n.xx, n.xy, n.xz ), LPK_S_Q ) );
+	j1 = lpkAdd3( j1, lpkCross3( u, lpkV3Make( n.xy, n.yy, n.yz ), LPK_S_Q ) );
+	j2 = lpkAdd3( j2, lpkCross3( u, lpkV3Make( n.xz, n.yz, n.zz ), LPK_S_Q ) );
+	lpkV3 d = lpkSolve3( j0, j1, j2, b, ec + LPK_S_A + LPK_S_W - 46 ); // J^-1 b, Q11.20
+	s.w = lpkSubSat3( s.w, lpkRotate( q, d ) );
 	LPK_BUF( bodies )[i] = s;
 }
 

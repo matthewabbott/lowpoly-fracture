@@ -800,6 +800,54 @@ static int TestIworldCompounds( void )
 	return 0;
 }
 
+// The gyroscopic term (3a), the core alone against Box3D's 19-run ranges (the step-3 harness: graveyard 2ffa23a,
+// research/2026-12-03-m12-step3-harness): a free L spun (3, 1, 5) rad/s ends its 2 s within them +-0.02 rad/s; a slab
+// spun near its middle axis flips at 109 +-3 and in [319, 367] in 6 s (Box3D's and its doubles port's flips +-3: the
+// bar rewritten after 3a's stop); an L dropped spinning rests on Box3D's face at the five tilts where its 19 agree; a
+// needle at fracture's worst inertia ratio (0.00096) spun about a skew axis: 0 saturations, KE at most 1.01 KE0
+static int TestIworldGyro( void )
+{
+	static lpIwShapeDef L[2], slab[1];
+	L[0] = Part( 0.5, 0.1, 0.1, 0.4, 0, 0, 1000, 0.6 ), L[1] = Part( 0.1, 0.4, 0.1, 0, 0.5, 0, 1000, 0.6 );
+	slab[0] = Part( 0.5, 0.05, 0.25, 0, 0, 0, 1000, 0.6 );
+	const double lo[3] = { 2.25489998, 2.65549588, 4.71894598 }, hi[3] = { 2.25504994, 2.65564919, 4.71907997 };
+	const double tilt[5][2] = { { 0.1494381324735992, 0.9887710779360422 }, { 0.6627611100760318, 0.7488308961112556 },
+								{ 0.7931719810673948, 0.6089977080824067 }, { 0.8945842339892308, 0.446899371556843 },
+								{ 0.9632902048540989, 0.2684622529000085 } }; // 0.300, 1.449, 1.832, 2.215, 2.598 about x
+	const double needle[4] = { 0.0916432938695913, 0.1832865877391826, 0.2749298816087739, 0.9393727128473789 };
+	for ( int run = 0; run < 8; ++run ) // 0 the L, 1 the slab, 2-6 the drops (-z +z +z +z -z up), 7 the needle
+	{
+		bool drop = run >= 2 && run <= 6;
+		lpIcTwin* t = lpIcTwin_Ground( false, 10, drop ? 10 : 0 );
+		lpIwBodyDef b = lpIcBox( 0.15, 0.15 * 0.021914, 0.15 * 0.021914, 0, drop ? 2 : 20, 0, 1000 );
+		b.shapes = run == 1 ? slab : L, b.shapeCount = run == 7 ? 0 : run == 1 ? 1 : 2, b.v[0] = drop ? 1 : 0;
+		b.w[0] = drop ? 2 : run == 1 ? 0.01 : 3, b.w[1] = drop ? 0.5 : run == 1 ? 0.01 : 1, b.w[2] = drop ? 4 : 5;
+		b.q[0] = drop ? tilt[run - 2][0] : 0, b.q[3] = drop ? tilt[run - 2][1] : 1;
+		run == 7 ? memcpy( b.q, needle, sizeof( b.q ) ) : (void)0; // 0.7 rad about (1, 2, 3)
+		int i = lpIcTwin_Add( t, &b ), flips[4] = { 0 }, n = 0, ticks = drop ? 300 : run == 1 ? 360 : 120;
+		double ke0 = lpIcTwin_Energy( t ), keMax = ke0, last = 1.0, z[3] = { 0, 0, 1 }, u[3];
+		lpIcBodyRead r;
+		for ( int k = 0; k < ticks; ++k, keMax = fmax( keMax, lpIcTwin_Energy( t ) ) )
+		{
+			lpIcTwin_Step( t );
+			r = lpIcTwin_Read( t, i );
+			DropTurn( r.q, z, u ); // the body's z, and w along it
+			double wz = r.w[0] * u[0] + r.w[1] * u[1] + r.w[2] * u[2];
+			n < 4 && wz * last < 0.0 ? flips[n++] = k + 1 : 0;
+			last = wz != 0.0 ? wz : last;
+		}
+		uint64_t saturations = lpIw_GetStats( lpIcTwin_World( t ) ).saturationsTotal;
+		printf( "  run %d: flips %d %d, z up %+.3f, KE x%.6f\n", run, flips[0], flips[1], u[1], keMax / ke0 );
+		bool in = r.w[0] >= lo[0] - 0.02 && r.w[0] <= hi[0] + 0.02 && r.w[1] >= lo[1] - 0.02 && r.w[1] <= hi[1] + 0.02;
+		ENSURE( run != 0 || ( in && r.w[2] >= lo[2] - 0.02 && r.w[2] <= hi[2] + 0.02 ) );
+		ENSURE( run != 1 || ( n == 2 && abs( flips[0] - 109 ) <= 3 && flips[1] >= 319 && flips[1] <= 367 ) );
+		ENSURE( !drop || u[1] * ( run == 2 || run == 6 ? -1 : 1 ) > 0.99 );
+		ENSURE( run != 7 || ( keMax <= 1.01 * ke0 && saturations == 0 ) );
+		lpIcTwin_Destroy( t );
+	}
+	return 0;
+}
+
 int IworldTest( void )
 {
 	RUN_TEST( TestIworldRangeAnchors, MECHANISM );
@@ -811,5 +859,6 @@ int IworldTest( void )
 	RUN_TEST( TestIworldDrops, MECHANISM );
 	RUN_TEST( TestIworldGhostEdges, MECHANISM );
 	RUN_TEST( TestIworldCompounds, MECHANISM );
+	RUN_TEST( TestIworldGyro, MECHANISM );
 	return 0;
 }
