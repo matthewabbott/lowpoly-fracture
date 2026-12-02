@@ -1,5 +1,5 @@
 add_executable(lpf_test main.c test_macros.h test_sim.h test_poly.c test_fracture.c test_world.c test_debris.c test_stress.c test_links.c test_vehicles.c test_systems.c test_rigs.c test_geom.c test_xpoly.c test_xhull.c test_cuts.c
-	test_icore.c test_iworld.c)
+	test_icore.c test_iworld.c test_ihub.c)
 target_link_libraries(lpf_test PRIVATE lpf lpf_check lpf_scenes lpf_net)
 target_include_directories(lpf_test PRIVATE ${PROJECT_SOURCE_DIR}/src) # tests reach into the core's internals
 # scripts/ for tests that replay them: the repository, or "." for a binary run elsewhere from a directory that holds
