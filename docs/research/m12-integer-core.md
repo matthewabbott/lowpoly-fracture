@@ -357,6 +357,55 @@ The wreck's largest vertical speed after tick 300: 1.16e-4 m/s on the core, 1.55
 box over it sags 6.6145 mm against Box3D's 6.6142. (The deck as first committed drew two halves inside one call's
 arguments, so its rubble differed by compiler; re-recorded with one draw a declarator.) Timed in §11.
 
+**The range gauge (2a, `lpf_test icore TestIworldDrops`).** The toy's bounce (one 0.5 m box from 2 m) was judged at one
+height, and one height mostly measures the recycling's phase: Box3D's own spin on a flat catch goes from 0.02 to 0.78
+rad/s centimetre by centimetre. So the gauge drops a cube (half extents 0.25 m), a slab (0.5 x 0.1 x 0.5) and a column
+(0.1 x 0.5 x 0.1, on end) flat from 3 to 30 cm by 1 cm and from 0.4, 0.8 and 1.75 m, at restitution 0, 0.1 and 0.5:
+|w| on the catch tick (the first whose fall slows), the largest |w| from release to the later of the two engines'
+catch ticks plus one (the same ticks in both), and the first apex. Rows Box3D sweeps (motion a tick above half the
+inner radius, solver.c:778: the slab and column from 0.8 m, 12 rows) are recorded, not gated: 2c's, with the chip and
+the pit. It has two parts:
+- *Equivalence, gated (267 rows):* like with like, recycling off in both engines (`lpPhys_SetContactCaches`,
+  phys_extra.h) and the core's push at Box3D's 3 m/s (its 1 m/s cap is its own departure, measured above). |w| at
+  the catch within 0.02 rad/s both ways (a fifth of the spin bars' 0.1 floor; mean difference core - Box3D -0.00012),
+  the largest |w| no more than Box3D's + 0.02, and the apex within 1e-3 m at restitution 0.5 only. Below 0.5 the
+  "apex" of a near-zero hop ends on vy's sign at about 1e-6 m/s (the cube from 1.75 m at e 0.1: 0.2476 against
+  0.2499 m with positions within 0.07 mm on every tick), so it is printed, not gated. The window ends at the catch
+  plus one because after a near-zero hop the box lands again on the tick's phase (the cube from 15 cm at e 0.1 settles
+  at 0.103 rad/s against 0.055 a tick after the apex, the bounce itself equal to 1e-5).
+- *One excepted row* (the cube from 9 cm at e 0.1), its largest |w| only: through tick 8 the core is Box3D's state
+  turned 90 degrees about y (its face points start a corner later); at tick 9 Box3D's manifold changes its point
+  order and the carried impulses are solved in another order (0.110 against 0.011 rad/s). With warm start and carry
+  off in both it is identical (0.1272), and that is its gate (`build/hub/row4.c`). The box clip is the core's own;
+  2c's hull path ports Box3D's (b3BuildPolygon, b3ClipPolygon) and the gauge reruns there with no exception.
+- *As shipped, unjudged (the owner's A, B or C is open):* recycling on, the rows where either engine's |w| moves by
+  more than 1e-3 when its own recycling is turned off are phase rows, the drops from 4 to 9 cm in every cell (the
+  slab at 5 cm, e 0.1: 0.197 rad/s on the core against Box3D's 0.012); the slab's 3, 10 and 12 cm rows are not phase
+  rows (they differ by 0.003-0.012 rad/s with recycling off too). Median / max |w| (rad/s), rows Box3D does not
+  sweep, the core before the two Box3D fidelity changes (8d96456) and after (two restitution passes, margins grown
+  only for fast pairs), against Box3D:
+
+| shape, e | 8d96456 | after | Box3D |
+|---|---|---|---|
+| cube, 0 | 0.547 / 1.803 | 0.311 / 0.776 | 0.289 / 0.896 |
+| cube, 0.1 | 0.081 / 1.075 | 0.006 / 0.276 | 0.006 / 0.276 |
+| cube, 0.5 | 0.551 / 1.699 | 0.057 / 0.276 | 0.054 / 0.276 |
+| slab, 0 | 0.522 / 1.508 | 0.173 / 0.813 | 0.137 / 0.779 |
+| slab, 0.1 | 0.229 / 1.392 | 0.028 / 0.197 | 0.025 / 0.150 |
+| slab, 0.5 | 0.832 / 1.998 | 0.124 / 0.197 | 0.114 / 0.179 |
+| column, 0 | 0.459 / 0.733 | 0.316 / 0.639 | 0.305 / 0.639 |
+| column, 0.1 | 0.529 / 1.656 | 0.308 / 0.709 | 0.302 / 0.709 |
+| column, 0.5 | 1.278 / 2.991 | 0.651 / 1.452 | 0.651 / 1.452 |
+
+The apex error's median over the rows from 20 cm at e 0.5: cube 4.57% before, 2.12% after (Box3D 2.12%), slab 23.62%
+and 7.55% (7.55%), column 1.81% and 2.15% (2.15%). Without the phase rows every cell's median and max are within 1e-4
+rad/s of Box3D's or below them, but the slab's median at e 0 (0.143 against 0.142). The full sweep is
+`build/hub/gauge.c` (not in the repo).
+
+**Carry stands the stack** (`TestIworldScenes`): without last tick's impulses stack10's top drifts 4.2 m (5.25 mm
+with them, Box3D 5.22) and the stack sleeps at tick 176 (41, Box3D 41); the toy's other scenes, the ramp and the
+chip, meet accept.py's bars against Box3D's run of the same scene, and stack10 hashes the same at 1 and 8 workers.
+
 If the deck does not stand on the serial solve, the formats or the push are wrong (2a's stop); if it stands serially
 but not with deferral, the fallback is chosen by measurement among: (a) serial hub rows: after the colours, one worker
 solves a hub's deferred rows one at a time in key order on the twin (exact Gauss-Seidel for the hub; milestone 13
@@ -691,15 +740,22 @@ Gates, and what sends the design back:
   §4); the bar that no step adds energy is not met, and the gate is Box3D's own rise. A fix would be a third
   mechanism in the warm start, not funded now.
 - *Launches faster than Box3D's:* the block born under the slab leaves at 1.10, 1.29 and 2.22 m/s against Box3D's
-  0.28, 0.44 and 1.15 (§4's three speeds), inside the bar (the approach plus 1 m/s); the chip, bounce and ramp
-  scenes report their launches against Box3D's.
+  0.28, 0.44 and 1.15 (§4's three speeds), inside the bar (the approach plus 1 m/s); the chip and ramp scenes report
+  their launches against Box3D's.
 - *Sinking at the floor:* in pile200 the soft step's deepest corners in the floor reach 2.4-4.9 cm (2.2-5.2 over 8
   seeds with the core's arm) against Box3D's 1.3-3.0 cm; the sinking bar (§4, 3 cm) is measured later in 2a, floor and
   box on box apart, Box3D beside them.
 - *The remainder's convergence:* up to 16% of rows (an upper bound) in Jacobi on the tower's worst tick. Measured in
   2b; if it bites, R rises or the remainder takes two passes.
 - *Grown margins:* false speculative contacts at speed (bumps sliding past corners), more rows and wider islands for
-  fast bodies. Measured in 2a and reported.
+  fast bodies; grown now only for a pair fast by Box3D's test (§4).
+- *Pairs born later than Box3D's:* Box3D's enlarged boxes (the hull's extent around each shape) make a contact ticks
+  before the core's tight bounds do, so recycling's full collides fall on other ticks: a flat drop that Box3D catches
+  from a recycled empty manifold (no points, then 2 mm in and pushed out softly) the core catches a tick early on four
+  speculative points, and the other way round. Phase only, no bias found (§5's gauge, recycling off: equal); the
+  phase rows are the drops from 4 to 9 cm (the slab at 5 cm: 0.197 rad/s against Box3D's 0.012). Matching would take
+  Box3D's broadphase margins, not funded. 2c's gate: the gauge reruns on hull boxes, every row gated, no exception, the
+  swept rows included once the hull sweep is in.
 - *A fast box arrives spinning:* a turned 5 cm chip's grown row, a tick ahead of the wall, turns it: its largest
   angular speed up to the wall is 32 and 93 rad/s at 10 and 30 m/s on the core against Box3D's 16 and 12 (at 68 m/s
   the face's points now stop it at the wall, 1,324 rad/s on that tick against Box3D's 47 over the shot). 2c's hull

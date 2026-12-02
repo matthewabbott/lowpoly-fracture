@@ -5,6 +5,7 @@
 #include "test_macros.h"
 
 #include "ictwin.h"
+#include "tasks.h"
 
 #include <stdlib.h>
 
@@ -268,11 +269,213 @@ static int TestIworldRangeSpin( void )
 	return 0;
 }
 
+// The toy's scenes on one runner (lab/gpu/toy/scene.c and accept.py's bars, §13): stack10 (ten 0.5 m cubes), ramp
+// (25 degrees, boxes of friction 0.6 and 0.2), chip (10 x 2 x 10 cm at 10 m/s, spinning at 40 rad/s) and a drop (a
+// given box on the ground, §5's range gauge). Each scene's measures in m[], the fastest rise of a dynamic body (its
+// launch), the first tick every dynamic body is asleep and the tick from which they stay so (-1: awake at the end), and
+// the core's hash
+enum
+{
+	SC_STACK,
+	SC_RAMP,
+	SC_CHIP,
+	SC_DROP
+};
+
+typedef struct SceneRun
+{
+	double m[4], rise;
+	int first, asleep, caught; // caught: a drop's catch tick
+	uint64_t hash;
+	double w[240]; // a drop's |w| a tick
+} SceneRun;
+
+static const double scDown[3] = { -0.9063077870366499, -0.42261826174069944, 0.0 }; // down the ramp (literals: no libm)
+
+static void SceneBuild( lpIcTwin* t, int scene, const lpIwBodyDef* drop )
+{
+	lpIwBodyDef b = lpIcBox( 10, 0.5, 10, 0, -0.5, 0, 0 );
+	lpIcTwin_Add( t, &b );
+	for ( int i = 0; i < ( scene == SC_STACK ? 10 : scene == SC_RAMP ? 3 : 1 ); ++i )
+	{
+		b = scene == SC_DROP ? *drop : lpIcBox( 0.25, 0.25, 0.25, 0, 0.25 + 0.5 * i, 0, 1000 );
+		if ( scene == SC_RAMP ) // the ramp (body 1), then boxes 0.501 m above its face, 2.5 m up it, at z -0.8 and 0.8
+		{
+			double off = i == 0 ? 0.0 : 0.501, up = i == 0 ? 0.0 : 2.5, z = i == 0 ? 0.0 : i == 1 ? -0.8 : 0.8;
+			b = lpIcBox( i == 0 ? 4.0 : 0.25, 0.25, i == 0 ? 2.0 : 0.25, -scDown[0] * up + scDown[1] * off,
+						 2.0 - scDown[1] * up - scDown[0] * off, z, i == 0 ? 0.0 : 1000.0 );
+			b.q[2] = 0.21643961393810288; // sin and cos of 12.5 degrees: 25 degrees about z
+			b.q[3] = 0.9762960071199334;
+			b.friction = i == 2 ? 0.2 : 0.6;
+		}
+		else if ( scene == SC_CHIP )
+		{
+			b = lpIcBox( 0.05, 0.01, 0.05, -3.0, 0.3, 0, 0.05 / ( 0.1 * 0.02 * 0.1 ) );
+			b.v[0] = 6.0;
+			b.v[1] = -8.0;
+			b.w[2] = 40.0;
+		}
+		lpIcTwin_Add( t, &b );
+	}
+}
+
+static double SceneAlong( lpIcBodyRead r, lpIcBodyRead r0 )
+{
+	return ( r.p[0] - r0.p[0] ) * scDown[0] + ( r.p[1] - r0.p[1] ) * scDown[1];
+}
+
+static SceneRun SceneRunOne( bool box3d, int scene, int ticks, lpIwDef d, const lpIwBodyDef* drop )
+{
+	lpIcTwin* t = lpIcTwin_Create( box3d, &d );
+	SceneBuild( t, scene, drop );
+	int top = scene == SC_STACK ? 10 : scene == SC_RAMP ? 2 : 1, bodies = top + ( scene == SC_RAMP );
+	lpIcBodyRead r0 = lpIcTwin_Read( t, top ), r1 = lpIcTwin_Read( t, bodies ), r60 = r0, r600 = r0, r = r0;
+	SceneRun o = { { scene == SC_CHIP ? 1e9 : 0.0, scene == SC_DROP ? -1.0 : 0.0, 0.0, 0.0 }, 0.0, -1, -1, 0, 0u };
+	double low = 1e9, inner = drop ? fmin( drop->half[0], fmin( drop->half[1], drop->half[2] ) ) : 0.0;
+	for ( int k = 1; k <= ticks; ++k )
+	{
+		lpIcTwin_Step( t );
+		bool asleep = true;
+		for ( int i = 1 + ( scene == SC_RAMP ); i <= bodies; ++i )
+		{
+			lpIcBodyRead b = lpIcTwin_Read( t, i );
+			asleep = asleep && !b.awake;
+			o.rise = fmax( o.rise, b.v[1] );
+		}
+		o.first = asleep && o.first < 0 ? k : o.first;
+		o.asleep = asleep ? ( o.asleep < 0 ? k : o.asleep ) : -1;
+		double vy = r.v[1];
+		r = lpIcTwin_Read( t, top );
+		r60 = k == 60 ? r : r60;
+		r600 = k == 600 ? r : r600;
+		double speed = sqrt( r.v[0] * r.v[0] + r.v[1] * r.v[1] + r.v[2] * r.v[2] );
+		o.m[3] += scene == SC_STACK && k > ticks - 600 ? speed / 600.0 : 0.0; // stack10: the top's mean speed, last 10 s
+		if ( scene == SC_DROP ) // the first apex (highest centre while first rising); |w| at the catch (the first tick
+		{						// the fall slows) and every tick; swept: Box3D's isFast before the catch
+			low = r.v[1] > 0.0 && low > 1.0 ? 1.0 : ( r.v[1] <= 0.0 && low == 1.0 ? 0.0 : low );
+			o.m[0] = low == 1.0 ? fmax( o.m[0], r.p[1] ) : o.m[0];
+			double wn = sqrt( r.w[0] * r.w[0] + r.w[1] * r.w[1] + r.w[2] * r.w[2] );
+			o.caught = o.m[1] < 0.0 && k > 1 && r.v[1] > vy + 1e-3 ? k : o.caught;
+			o.m[1] = o.caught == k ? wn : o.m[1];
+			o.w[k - 1] = wn;
+			o.m[3] = o.m[1] < 0.0 && fabs( r.v[1] ) / d.hz > 0.5 * inner ? 1.0 : o.m[3];
+		}
+		o.m[2] = scene == SC_RAMP && k == 180 ? SceneAlong( lpIcTwin_Read( t, 3 ), r1 ) : o.m[2]; // the slider at 180
+		o.m[0] = scene == SC_CHIP ? fmin( o.m[0], r.p[1] ) : o.m[0];							   // the chip's lowest
+	}
+	if ( scene == SC_STACK ) // the top's drift from tick 60 and from 600, and its yaw
+	{
+		o.m[0] = hypot( r.p[0] - r60.p[0], r.p[2] - r60.p[2] );
+		o.m[1] = hypot( r.p[0] - r600.p[0], r.p[2] - r600.p[2] );
+		o.m[2] = 2.0 * atan2( r.q[1], r.q[3] ) * 57.29577951308232; // output only
+	}
+	o.m[0] = scene == SC_RAMP ? SceneAlong( r, r0 ) : o.m[0]; // the holding box's travel, and its creep after tick 60
+	o.m[1] = scene == SC_RAMP ? SceneAlong( r, r60 ) : o.m[1];
+	o.m[1] = scene == SC_CHIP ? r.p[1] : o.m[1]; // the chip's last centre
+	o.hash = box3d ? 0u : lpIw_Hash( lpIcTwin_World( t ) );
+	lpIcTwin_Destroy( t );
+	return o;
+}
+
+// accept.py's bars on the core against Box3D's run of the same scene: stack10 without sleep (the top's drift from
+// tick 60 and from 600 at most max(2 x Box3D's, 2 mm), yaw at most 0.5 degrees, mean speed at most max(3 x Box3D's,
+// 1 mm/s)) and with it (asleep by 1.5 x Box3D's tick and staying), the same hash at 1 and 8 workers; the ramp's 0.6
+// box holds (travel 10 mm, creep 1 mm), its 0.2 box within 2% of Box3D's slide; the chip above the ground, asleep and
+// staying. Settling without carry, printed: stack10's sleep tick and drifts
+static int TestIworldScenes( void )
+{
+	static const char* names[4] = { "stack10, sleep off", "stack10", "ramp", "chip" };
+	static const int scenes[4] = { SC_STACK, SC_STACK, SC_RAMP, SC_CHIP }, ticks[4] = { 3600, 3600, 600, 600 };
+	SceneRun o[2][4];
+	for ( int k = 0; k < 8; ++k )
+	{
+		lpIwDef d = lpIw_DefaultDef();
+		d.sleep = k % 4 != 0;
+		SceneRun* r = &o[k / 4][k % 4];
+		*r = SceneRunOne( k < 4, scenes[k % 4], ticks[k % 4], d, NULL );
+		printf( "  %-5s %-18s %.6g %.6g %.6g %.6g, rise %.4f m/s, asleep from %d (first %d)\n", k < 4 ? "Box3D" : "core",
+				names[k % 4], r->m[0], r->m[1], r->m[2], r->m[3], r->rise, r->asleep, r->first );
+	}
+	SceneRun *x = o[0], *c = o[1];
+	ENSURE( c[0].m[0] <= fmax( 2.0 * x[0].m[0], 2e-3 ) && c[0].m[1] <= fmax( 2.0 * x[0].m[1], 2e-3 ) );
+	ENSURE( fabs( c[0].m[2] ) <= 0.5 && c[0].m[3] <= fmax( 3.0 * x[0].m[3], 1e-3 ) );
+	ENSURE( c[1].asleep > 0 && c[1].asleep == c[1].first && c[1].asleep <= 1.5 * x[1].asleep );
+	ENSURE( fabs( c[2].m[0] ) <= 0.01 && fabs( c[2].m[1] ) <= 1e-3 && fabs( c[2].m[2] - x[2].m[2] ) <= 0.02 * x[2].m[2] );
+	ENSURE( c[3].m[0] > 0.0 && c[3].m[1] > 0.005 && c[3].asleep > 0 && c[3].asleep == c[3].first );
+	lpIwDef d = lpIw_DefaultDef();
+	d.pool = lpTaskPool_Create( 8 );
+	SceneRun w8 = SceneRunOne( false, SC_STACK, 3600, d, NULL );
+	lpTaskPool_Destroy( d.pool );
+	d.pool = NULL;
+	d.carry = false;
+	SceneRun on = SceneRunOne( false, SC_STACK, 3600, d, NULL );
+	d.sleep = false;
+	SceneRun off = SceneRunOne( false, SC_STACK, 3600, d, NULL );
+	printf( "  core  stack10 at 8 workers: hash %s; without carry: asleep from %d, drift %.6g / %.6g\n",
+			w8.hash == c[1].hash ? "the same" : "DIFFERS", on.asleep, off.m[0], off.m[1] );
+	ENSURE( w8.hash == c[1].hash );
+	return 0;
+}
+
+// §5's range gauge, its gated part: a cube, slab and column (half extents 0.25, 0.5 x 0.1 x 0.5, 0.1 x 0.5 x 0.1)
+// dropped flat from 3 to 30 cm by 1 cm and from 0.4, 0.8 and 1.75 m at restitution 0, 0.1 and 0.5, like with like:
+// recycling off in both engines (pairs are born on other ticks than Box3D's enlarged boxes make them, which shifts
+// recycling's phase: §14) and the core's push at Box3D's contact speed, 3 m/s (its 1 m/s cap is its own departure,
+// measured in §4). On every row Box3D does not sweep (2c's): |w| at the catch within 0.02 rad/s (a fifth of the spin
+// bars' 0.1 floor), and the largest |w| from release to the later catch's next tick, the same ticks in both, no more
+// than Box3D's + 0.02 (after a near-zero hop the box lands again, on the tick's phase); the first apex within 1e-3 m
+// at restitution 0.5 (below it the "apex" ends on vy's sign at 1e-6 m/s: printed, not gated). One row is excepted from
+// the largest |w| (§5: cube, 9 cm, e 0.1, where carried impulses meet Box3D's changed point order): it runs again last
+// with warm start and carry off in both, its largest |w| within 0.02 rad/s
+static int TestIworldDrops( void )
+{
+	static const double half[3][3] = { { 0.25, 0.25, 0.25 }, { 0.5, 0.1, 0.5 }, { 0.1, 0.5, 0.1 } };
+	lpIwDef d = lpIw_DefaultDef();
+	d.recycle = false;
+	d.pushSpeed = 3.0;
+	int rows = 0, apart[4] = { 0, 0, 0, 0 };
+	double bias = 0.0;
+	for ( int k = 0; k < 280; ++k )
+	{
+		int j = k < 279 ? k : 37, s = j / 93, h = j % 31, e = j / 31 % 3;
+		d.carry = k < 279;
+		lpIwBodyDef b = lpIcBox( half[s][0], half[s][1], half[s][2], 0, half[s][1], 0, 1000 );
+		b.p[1] += h < 28 ? ( h + 3 ) / 100.0 : h == 28 ? 0.4 : h == 29 ? 0.8 : 1.75;
+		b.restitution = e == 2 ? 0.5 : e == 1 ? 0.1 : 0.0;
+		SceneRun x = SceneRunOne( true, SC_DROP, 240, d, &b );
+		SceneRun c = SceneRunOne( false, SC_DROP, 240, d, &b );
+		double wx = 0.0, wc = 0.0;
+		for ( int t = 0; t <= ( x.caught > c.caught ? x.caught : c.caught ) && t < 240; ++t )
+		{
+			wx = fmax( wx, x.w[t] );
+			wc = fmax( wc, c.w[t] );
+		}
+		bool gated = x.m[3] == 0.0;
+		rows += gated ? 1 : 0;
+		if ( j == 37 )
+		{
+			printf( "  the excepted row%s: largest |w| %.4f, Box3D %.4f\n", k < 279 ? "" : ", carry off", wc,
+					wx );
+		}
+		bias += gated ? c.m[1] - x.m[1] : 0.0;
+		apart[e == 2 ? 0 : 3] += gated && fabs( c.m[0] - x.m[0] ) > 1e-3 ? 1 : 0;
+		apart[1] += gated && fabs( c.m[1] - x.m[1] ) > 0.02 ? 1 : 0;
+		apart[2] += gated && ( k == 279 ? fabs( wc - wx ) > 0.02 : k != 37 && wc > wx + 0.02 ) ? 1 : 0;
+	}
+	printf( "  drops, recycling off, push 3 m/s: %d rows, one twice (%d swept: 2c's); off by more: apex at e 0.5 %d "
+			"(below it %d, not gated), catch %d, largest |w| to the catch %d; catch's mean difference %+.5f rad/s\n",
+			rows, 280 - rows, apart[0], apart[3], apart[1], apart[2], bias / rows );
+	ENSURE( rows == 268 && apart[0] == 0 && apart[1] == 0 && apart[2] == 0 );
+	return 0;
+}
+
 int IworldTest( void )
 {
 	RUN_TEST( TestIworldRangeAnchors, MECHANISM );
 	RUN_TEST( TestIworldRangeSpin, MECHANISM );
 	RUN_TEST( TestIworldSqueezes, MECHANISM );
 	RUN_TEST( TestIworldBornUnderSlab, MECHANISM );
+	RUN_TEST( TestIworldScenes, MECHANISM );
+	RUN_TEST( TestIworldDrops, MECHANISM );
 	return 0;
 }

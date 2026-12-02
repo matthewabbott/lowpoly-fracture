@@ -193,6 +193,7 @@ lpIcBodyRead lpIcTwin_Read( const lpIcTwin* t, int body )
 		lpIw_GetPosition( t->world, body, r.p );
 		lpIw_GetRotation( t->world, body, r.q );
 		lpIw_GetVelocity( t->world, body, r.v, r.w );
+		r.awake = lpIw_IsAwake( t->world, body );
 		return r;
 	}
 	lpWorldTransform x;
@@ -206,6 +207,7 @@ lpIcBodyRead lpIcTwin_Read( const lpIcTwin* t, int body )
 		out[k / 3][k % 3] = f[k / 3][k % 3];
 	}
 	r.q[3] = x.q.s;
+	r.awake = lpPhys_IsAwake( t->phys, t->bodies[body] );
 	return r;
 }
 

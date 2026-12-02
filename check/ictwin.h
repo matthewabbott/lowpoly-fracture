@@ -11,6 +11,7 @@ typedef struct lpIcTwin lpIcTwin;
 typedef struct lpIcBodyRead
 {
 	double p[3], q[4], v[3], w[3];
+	bool awake;
 } lpIcBodyRead;
 
 lpIcTwin* lpIcTwin_Create( bool box3d, const lpIwDef* def ); // Box3D takes the def's hz, substeps, gravity and sleep
