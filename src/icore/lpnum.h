@@ -542,7 +542,7 @@ LPK_FN lpkV3 lpkRotate( lpkQ4 q, lpkV3 v )
 {
 	lpkV3 qv = lpkV3Make( q.x, q.y, q.z );
 	lpkV3 t = lpkCross3( qv, lpkMulAddSV( lpkCross3( qv, v, LPK_S_Q ), q.s, v, LPK_S_Q ), LPK_S_Q );
-	return lpkAdd3( v, lpkAdd3( t, t ) );
+	return lpkAdd3( lpkAdd3( v, t ), t ); // v + t = (v + r) / 2 for the result r: no int32 overflow where t + t had one
 }
 
 // b3InvRotateVector: v + 2 cross(q.v, cross(q.v, v) - q.s v)
@@ -550,7 +550,7 @@ LPK_FN lpkV3 lpkInvRotate( lpkQ4 q, lpkV3 v )
 {
 	lpkV3 qv = lpkV3Make( q.x, q.y, q.z );
 	lpkV3 t = lpkCross3( qv, lpkMulSubSV( lpkCross3( qv, v, LPK_S_Q ), q.s, v, LPK_S_Q ), LPK_S_Q );
-	return lpkAdd3( v, lpkAdd3( t, t ) );
+	return lpkAdd3( lpkAdd3( v, t ), t ); // as lpkRotate: the same bits as v + 2t, mod 2^32
 }
 
 // b3NormalizeQuat with the integer rsqrt (|q|^2 below 2); a zero quaternion gives the identity
