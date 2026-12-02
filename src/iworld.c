@@ -32,7 +32,12 @@ struct lpIWorld
 	lpIwDef def;
 	int tick;
 	int count, capacity;
-	lpkShape* shapes;
+	lpkShape* shapes;  // by collider: a body's shapes (a compound's boxes baked into its frame: posed as their body)
+	lpkPose* cposes;   // by collider: its body's pose
+	uint32_t* owner;   // by collider: its body
+	int32_t* material; // 2 a collider: friction and restitution, Q1.30
+	int32_t* first;	   // by body: its first collider (a body's colliders follow one another)
+	int colliders, colliderCapacity;
 	lpkPose* poses;
 	lpkBodyState* states;
 	lpkBodyMass* masses;
@@ -43,7 +48,7 @@ struct lpIWorld
 	int32_t* extent; // the farthest point from the centre, Q9.22 (the sleep test's lever)
 	int32_t* inner;	 // the smallest half extent, Q9.22 (isFast)
 	int32_t* island; // a sleeper's island (its root when it fell asleep)
-	int64_t* bounds; // 6 a body: min x y z, max x y z, Q32.32
+	int64_t* bounds; // 6 a collider: min x y z, max x y z, Q32.32
 	uint32_t* awake; // the awake dynamic bodies, by index
 	int awakeCount;
 
@@ -200,7 +205,7 @@ void lpIw_Destroy( lpIWorld* w )
 					   w->prev,		w->prevKeys, w->prevBirth, w->parent, w->inner, w->lastContacts, w->lastKeys,
 					   w->order,	w->colour,	 w->hubSide,  w->hubs,	   w->entries,	w->items,	  w->copies,
 					   w->gathers,	w->degree,	 w->best,	  w->used,	   w->hullVertices, w->hullFaces, w->hullEdges,
-					   w->sweepItems, w->patches };
+					   w->sweepItems, w->patches, w->cposes, w->owner, w->material, w->first };
 	for ( size_t i = 0; i < sizeof( arrays ) / sizeof( arrays[0] ); ++i )
 	{
 		free( arrays[i] );
@@ -220,7 +225,7 @@ static const uint32_t boxEdges[24] = {
 static const uint32_t boxVertexEdges[8] = { 20, 21, 19, 18, 23, 22, 16, 17 };
 static const uint32_t boxFaceEdges[6] = { 0, 8, 13, 20, 23, 15 };
 
-static void BoxHull( lpIWorld* w, lpkShape* s )
+static void BoxEdges( lpIWorld* w )
 {
 	if ( w->hullEdgeCount == 0 )
 	{
@@ -228,6 +233,11 @@ static void BoxHull( lpIWorld* w, lpkShape* s )
 		memcpy( w->hullEdges, boxEdges, sizeof( boxEdges ) );
 		w->hullEdgeCount = 24;
 	}
+}
+
+static void BoxHull( lpIWorld* w, lpkShape* s )
+{
+	BoxEdges( w );
 	s->radius = lpkMin( s->ext.x, lpkMin( s->ext.y, s->ext.z ) ); // the inner radius
 	s->vertexStart = (uint32_t)w->hullVertexCount;
 	s->vertexCount = 8u;
@@ -251,12 +261,151 @@ static void BoxHull( lpIWorld* w, lpkShape* s )
 	}
 }
 
+// v turned by the unit quaternion q (x, y, z, s), in doubles
+static void Turn3( const double* q, const double* v, double* out )
+{
+	double t[3] = { 2.0 * ( q[1] * v[2] - q[2] * v[1] ), 2.0 * ( q[2] * v[0] - q[0] * v[2] ),
+					2.0 * ( q[0] * v[1] - q[1] * v[0] ) }; // v + s t + q x t, t = 2 q x v
+	for ( int k = 0; k < 3; ++k )
+	{
+		out[k] = v[k] + q[3] * t[k] + ( q[( k + 1 ) % 3] * t[( k + 2 ) % 3] - q[( k + 2 ) % 3] * t[( k + 1 ) % 3] );
+	}
+}
+
+// A compound (lpIwBodyDef.shapes), in doubles once: its mass, centre and inertia summed over its boxes (each box's
+// about its centre turned into the body's frame, moved to the centre of mass), each box a hull in the body's frame
+// about that centre (BoxHull's numbering, its corners and faces turned and moved), the body posed at its centre
+static void Compound( lpIWorld* w, int i, const lpIwBodyDef* d )
+{
+	double mass = 0.0, c[3] = { 0.0, 0.0, 0.0 }, in[3][3] = { { 0.0 } }, reach = 0.0, inner = 1e300;
+	double q[LP_IW_MAX_SHAPES][4];
+	for ( int k = 0; k < d->shapeCount; ++k )
+	{
+		const lpIwShapeDef* b = d->shapes + k;
+		double len = sqrt( b->q[0] * b->q[0] + b->q[1] * b->q[1] + b->q[2] * b->q[2] + b->q[3] * b->q[3] );
+		double m = b->density * 8.0 * b->half[0] * b->half[1] * b->half[2];
+		for ( int j = 0; j < 4; ++j )
+		{
+			q[k][j] = b->q[j] / len;
+		}
+		mass += m;
+		c[0] += m * b->p[0], c[1] += m * b->p[1], c[2] += m * b->p[2];
+	}
+	for ( int j = 0; j < 3 && mass > 0.0; ++j )
+	{
+		c[j] /= mass;
+	}
+	for ( int k = 0; k < d->shapeCount; ++k )
+	{
+		const lpIwShapeDef* b = d->shapes + k;
+		const double* h = b->half;
+		double m = b->density * 8.0 * h[0] * h[1] * h[2], r[3] = { b->p[0] - c[0], b->p[1] - c[1], b->p[2] - c[2] };
+		double own[3] = { m / 3.0 * ( h[1] * h[1] + h[2] * h[2] ), m / 3.0 * ( h[0] * h[0] + h[2] * h[2] ),
+						  m / 3.0 * ( h[0] * h[0] + h[1] * h[1] ) };
+		double rr = r[0] * r[0] + r[1] * r[1] + r[2] * r[2];
+		for ( int a = 0; a < 3; ++a ) // sum over its axes u of own u u^T, and the parallel axes' m ( |r|^2 1 - r r^T )
+		{
+			double e[3] = { a == 0, a == 1, a == 2 }, u[3];
+			Turn3( q[k], e, u );
+			for ( int x = 0; x < 3; ++x )
+			{
+				for ( int y = 0; y < 3; ++y )
+				{
+					in[x][y] += own[a] * u[x] * u[y] + ( a == 0 ? m * ( ( x == y ) * rr - r[x] * r[y] ) : 0.0 );
+				}
+			}
+		}
+		reach = fmax( reach, sqrt( rr ) + sqrt( h[0] * h[0] + h[1] * h[1] + h[2] * h[2] ) );
+		inner = fmin( inner, fmin( h[0], fmin( h[1], h[2] ) ) );
+	}
+	int eR = 0;
+	while ( reach >= ldexp( 32.0, eR ) && eR < 4 )
+	{
+		eR += 1;
+	}
+	BoxEdges( w );
+	for ( int k = 0; k < d->shapeCount; ++k )
+	{
+		const double* h = d->shapes[k].half;
+		double r[3] = { d->shapes[k].p[0] - c[0], d->shapes[k].p[1] - c[1], d->shapes[k].p[2] - c[2] };
+		lpkShape* s = w->shapes + w->first[i] + k;
+		memset( s, 0, sizeof( *s ) );
+		s->type = LPK_SHAPE_HULL;
+		s->eR = eR;
+		s->fixed = d->dynamic ? 0 : 1;
+		s->center = lpkV3Make( Q32( r[0], LPK_S_R - eR ), Q32( r[1], LPK_S_R - eR ), Q32( r[2], LPK_S_R - eR ) );
+		s->radius = Q32( fmin( h[0], fmin( h[1], h[2] ) ), LPK_S_R - eR ); // the inner radius
+		s->vertexStart = (uint32_t)w->hullVertexCount, s->vertexCount = 8u;
+		s->faceStart = (uint32_t)w->hullFaceCount, s->faceCount = 6u;
+		s->edgeCount = 24u;
+		int32_t lo[3] = { LPK_MAX32, LPK_MAX32, LPK_MAX32 }, hi[3] = { -LPK_MAX32, -LPK_MAX32, -LPK_MAX32 };
+		for ( int v = 0; v < 8; ++v )
+		{
+			double x[3] = { v & 1 ? h[0] : -h[0], v & 2 ? h[1] : -h[1], v & 4 ? h[2] : -h[2] }, y[3];
+			Turn3( q[k], x, y );
+			int32_t z[3];
+			for ( int j = 0; j < 3; ++j )
+			{
+				z[j] = Q32( y[j] + r[j], LPK_S_R - eR );
+				lo[j] = z[j] < lo[j] ? z[j] : lo[j], hi[j] = z[j] > hi[j] ? z[j] : hi[j];
+			}
+			w->hullVertices[w->hullVertexCount].p = lpkV3Make( z[0], z[1], z[2] );
+			w->hullVertices[w->hullVertexCount++].edge = boxVertexEdges[v];
+		}
+		for ( int f = 0; f < 6; ++f )
+		{
+			double e[3] = { 0.0, 0.0, 0.0 }, n[3];
+			e[f / 2] = f & 1 ? -1.0 : 1.0;
+			Turn3( q[k], e, n );
+			lpkHullFace* hf = w->hullFaces + w->hullFaceCount++;
+			hf->normal = lpkV3Make( Q32( n[0], LPK_S_Q ), Q32( n[1], LPK_S_Q ), Q32( n[2], LPK_S_Q ) );
+			hf->offset = Q32( n[0] * r[0] + n[1] * r[1] + n[2] * r[2] + h[f / 2], LPK_S_R - eR );
+			hf->edge = boxFaceEdges[f];
+		}
+		s->mid = lpkV3Make( lo[0] + ( hi[0] - lo[0] ) / 2, lo[1] + ( hi[1] - lo[1] ) / 2, lo[2] + ( hi[2] - lo[2] ) / 2 );
+		s->ext = lpkV3Make( ( hi[0] - lo[0] ) / 2 + 1, ( hi[1] - lo[1] ) / 2 + 1, ( hi[2] - lo[2] ) / 2 + 1 );
+	}
+	w->extent[i] = Q32( reach, LPK_S_S );
+	w->inner[i] = Q32( inner, LPK_S_S );
+	double len = sqrt( d->q[0] * d->q[0] + d->q[1] * d->q[1] + d->q[2] * d->q[2] + d->q[3] * d->q[3] ), t[3];
+	double qb[4] = { d->q[0] / len, d->q[1] / len, d->q[2] / len, d->q[3] / len };
+	Turn3( qb, c, t );
+	double turn[3] = { d->w[1] * t[2] - d->w[2] * t[1], d->w[2] * t[0] - d->w[0] * t[2], d->w[0] * t[1] - d->w[1] * t[0] };
+	w->states[i].v = lpkV3Make( Q32( d->v[0] + turn[0], LPK_S_V ), Q32( d->v[1] + turn[1], LPK_S_V ),
+								Q32( d->v[2] + turn[2], LPK_S_V ) ); // v is the origin's (Box3D's), the centre's
+	w->poses[i].p = ( lpkPos3 ){ Q( d->p[0] + t[0], LPK_S_P ), Q( d->p[1] + t[1], LPK_S_P ),
+								 Q( d->p[2] + t[2], LPK_S_P ) };
+	lpkBodyMass* m = w->masses + i;
+	m->eR = eR;
+	if ( d->dynamic )
+	{
+		double a = in[0][0], b = in[0][1], e = in[0][2], f = in[1][1], g = in[1][2], k = in[2][2];
+		double inv[6] = { f * k - g * g, e * g - b * k, b * g - e * f, a * k - e * e, b * e - a * g, a * f - b * b };
+		double det = a * inv[0] + b * inv[1] + e * inv[2], most = 0.0, invMass = 1.0 / mass; // inv: xx xy xz yy yz zz
+		for ( int j = 0; j < 6; ++j )
+		{
+			inv[j] /= det;
+		}
+		for ( int j = 0; j < 3; ++j ) // eI from the largest row sum (lpkLeverMass's contract; a diagonal's entry)
+		{
+			const int row[3][3] = { { 0, 1, 2 }, { 1, 3, 4 }, { 2, 4, 5 } };
+			most = fmax( most, fabs( inv[row[j][0]] ) + fabs( inv[row[j][1]] ) + fabs( inv[row[j][2]] ) );
+		}
+		m->eM = ExpFor( invMass, 31 );
+		m->eM -= Q( invMass, m->eM ) > LPK_MAX32 ? 1 : 0;
+		m->invMass = Q32( invMass, m->eM );
+		m->eI = ExpFor( most, 30 );
+		m->invIl = ( lpkSym3 ){ Q32( inv[0], m->eI ), Q32( inv[1], m->eI ), Q32( inv[2], m->eI ),
+								Q32( inv[3], m->eI ), Q32( inv[4], m->eI ), Q32( inv[5], m->eI ) };
+	}
+}
+
 int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 {
 	if ( w->count == w->capacity )
 	{
 		int c = w->capacity = w->capacity ? 2 * w->capacity : 64;
-		GROW( w->shapes, c );
+		GROW( w->first, c );
 		GROW( w->poses, c );
 		GROW( w->states, c );
 		GROW( w->masses, c );
@@ -267,7 +416,6 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 		GROW( w->extent, c );
 		GROW( w->inner, c );
 		GROW( w->island, c );
-		GROW( w->bounds, 6 * c );
 		GROW( w->awake, c );
 		GROW( w->parent, c );
 		GROW( w->copies, c );
@@ -275,12 +423,31 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 		GROW( w->best, c );
 		GROW( w->used, c );
 	}
-	int i = w->count++;
+	int i = w->count++, n = d->shapeCount > 0 ? d->shapeCount : 1;
 	bool box = d->shape == LPK_SHAPE_BOX;
+	LP_ASSERT( d->shapeCount == 0 || ( box && d->shapeCount <= LP_IW_MAX_SHAPES ) ); // a sphere with anything: refused
+	if ( w->colliders + n > w->colliderCapacity )
+	{
+		int c = w->colliderCapacity = 2 * ( w->colliders + n ) > 64 ? 2 * ( w->colliders + n ) : 64;
+		GROW( w->shapes, c );
+		GROW( w->cposes, c );
+		GROW( w->owner, c );
+		GROW( w->material, 2 * c );
+		GROW( w->bounds, 6 * c );
+	}
+	w->first[i] = w->colliders;
+	for ( int k = 0; k < n; ++k )
+	{
+		const lpIwShapeDef* c = d->shapeCount > 0 ? d->shapes + k : NULL;
+		w->owner[w->colliders + k] = (uint32_t)i;
+		w->material[2 * ( w->colliders + k )] = Q32( c ? c->friction : d->friction, LPK_S_MS );
+		w->material[2 * ( w->colliders + k ) + 1] = Q32( c ? c->restitution : d->restitution, LPK_S_MS );
+	}
+	w->colliders += n;
 	if ( box )
 	{
-		GROW( w->hullVertices, w->hullVertexCount + 8 );
-		GROW( w->hullFaces, w->hullFaceCount + 6 );
+		GROW( w->hullVertices, w->hullVertexCount + 8 * n );
+		GROW( w->hullFaces, w->hullFaceCount + 6 * n );
 	}
 	double reach = box ? sqrt( d->half[0] * d->half[0] + d->half[1] * d->half[1] + d->half[2] * d->half[2] ) : d->radius;
 	int eR = 0;
@@ -288,7 +455,7 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 	{
 		eR += 1; // anchors below 32 m x 2^e_r: room for the margin and the pair's sums
 	}
-	lpkShape* s = w->shapes + i;
+	lpkShape* s = w->shapes + w->first[i];
 	memset( s, 0, sizeof( *s ) );
 	s->type = box ? LPK_SHAPE_HULL : LPK_SHAPE_SPHERE;
 	s->eR = eR;
@@ -296,7 +463,7 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 						Q32( d->half[2], LPK_S_R - eR ) );
 	s->radius = Q32( d->radius, LPK_S_R - eR );
 	s->fixed = d->dynamic ? 0 : 1;
-	if ( box )
+	if ( box && d->shapeCount == 0 )
 	{
 		BoxHull( w, s );
 	}
@@ -340,6 +507,10 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 		m->invIl.xx = Q32( 1.0 / ix, m->eI );
 		m->invIl.yy = Q32( 1.0 / iy, m->eI );
 		m->invIl.zz = Q32( 1.0 / iz, m->eI );
+	}
+	if ( d->shapeCount > 0 )
+	{
+		Compound( w, i, d );
 	}
 	w->flags[i] = d->dynamic ? LP_IW_DYNAMIC | LP_IW_AWAKE : 0u;
 	w->ghostsStale = w->ghostsStale || !d->dynamic;
@@ -464,12 +635,14 @@ static int64_t Abs64( int64_t x )
 	return x < 0 ? -x : x;
 }
 
-// A body's bounds grown by the speculative distance and, moving, by a tick's travel (linear and turning)
-static void Bound( lpIWorld* w, int i )
+// A collider's bounds grown by the speculative distance and, moving, by a tick's travel (linear and turning)
+static void Bound( lpIWorld* w, int c )
 {
-	const lpkShape* s = w->shapes + i;
+	const lpkShape* s = w->shapes + c;
+	int i = (int)w->owner[c];
 	lpkV3 e = lpkV3Make( s->radius, s->radius, s->radius ); // at e_r
-	if ( s->type == LPK_SHAPE_HULL ) // its bounding box (a box: mid is 0)
+	lpkV3 mid = lpkRotate( w->poses[i].q, s->mid );			// a box's and a sphere's: 0
+	if ( s->type == LPK_SHAPE_HULL ) // its bounding box
 	{
 		lpkQ4 q = w->poses[i].q;
 		lpkV3 ax = lpkRotate( q, lpkV3Make( 1 << LPK_S_Q, 0, 0 ) );
@@ -492,13 +665,15 @@ static void Bound( lpIWorld* w, int i )
 			travel[k] = ( ( Abs64( v[k] ) + turn ) << ( LPK_S_P - LPK_S_V ) ) / w->def.hz;
 		}
 	}
-	const int64_t p[3] = { w->poses[i].p.x, w->poses[i].p.y, w->poses[i].p.z };
+	int64_t unit = (int64_t)1 << sh;
+	const int64_t p[3] = { w->poses[i].p.x + mid.x * unit, w->poses[i].p.y + mid.y * unit,
+						   w->poses[i].p.z + mid.z * unit };
 	const int32_t ext[3] = { e.x, e.y, e.z };
 	for ( int k = 0; k < 3; ++k )
 	{
 		int64_t r = ( (int64_t)ext[k] << sh ) + grow + travel[k];
-		w->bounds[6 * i + k] = p[k] - r;
-		w->bounds[6 * i + 3 + k] = p[k] + r;
+		w->bounds[6 * c + k] = p[k] - r;
+		w->bounds[6 * c + 3 + k] = p[k] + r;
 	}
 }
 
@@ -547,15 +722,15 @@ static int CompareEntry( const void* a, const void* b )
 	return x->x < y->x ? -1 : ( x->x > y->x ? 1 : ( x->i < y->i ? -1 : ( x->i > y->i ? 1 : 0 ) ) );
 }
 
-// Sort and sweep on x over every body in play; a pair needs an awake dynamic body
+// Sort and sweep on x over every collider in play; a pair needs an awake dynamic body, and two bodies
 static void FindPairs( lpIWorld* w )
 {
-	uint64_t* order = (uint64_t*)malloc( (size_t)( w->count > 0 ? w->count : 1 ) * sizeof( uint64_t ) );
-	int64_t* minx = (int64_t*)malloc( (size_t)( w->count > 0 ? w->count : 1 ) * sizeof( int64_t ) );
+	uint64_t* order = (uint64_t*)malloc( (size_t)( w->colliders > 0 ? w->colliders : 1 ) * sizeof( uint64_t ) );
+	int64_t* minx = (int64_t*)malloc( (size_t)( w->colliders > 0 ? w->colliders : 1 ) * sizeof( int64_t ) );
 	int n = 0;
-	for ( int i = 0; i < w->count; ++i )
+	for ( int i = 0; i < w->colliders; ++i )
 	{
-		if ( !( w->flags[i] & LP_IW_REMOVED ) )
+		if ( !( w->flags[w->owner[i]] & LP_IW_REMOVED ) )
 		{
 			Bound( w, i );
 			minx[n] = w->bounds[6 * i];
@@ -578,8 +753,8 @@ static void FindPairs( lpIWorld* w )
 		{
 			int b = e[j].i;
 			const int64_t* bb = w->bounds + 6 * b;
-			if ( !( ( w->flags[a] | w->flags[b] ) & LP_IW_AWAKE ) || ba[1] > bb[4] || bb[1] > ba[4] || ba[2] > bb[5] ||
-				 bb[2] > ba[5] )
+			if ( !( ( w->flags[w->owner[a]] | w->flags[w->owner[b]] ) & LP_IW_AWAKE ) || w->owner[a] == w->owner[b] ||
+				 ba[1] > bb[4] || bb[1] > ba[4] || ba[2] > bb[5] || bb[2] > ba[5] )
 			{
 				continue;
 			}
@@ -605,7 +780,7 @@ static void FindPairs( lpIWorld* w )
 		lpkPairIn* p = w->pairs + k;
 		p->bodyA = (uint32_t)( w->pairKeys[k] >> 32 );
 		p->bodyB = (uint32_t)w->pairKeys[k];
-		p->margin = Margin( w, (int)p->bodyA, (int)p->bodyB );
+		p->margin = Margin( w, (int)w->owner[p->bodyA], (int)w->owner[p->bodyB] );
 		p->prev = 0u;
 		p->recycle = 0u;
 		w->pairList[k] = (uint32_t)k;
@@ -613,7 +788,7 @@ static void FindPairs( lpIWorld* w )
 		{
 			last += 1;
 		}
-		bool fast = ( ( w->flags[p->bodyA] | w->flags[p->bodyB] ) & LP_IW_FAST ) != 0;
+		bool fast = ( ( w->flags[w->owner[p->bodyA]] | w->flags[w->owner[p->bodyB]] ) & LP_IW_FAST ) != 0;
 		if ( last < w->lastCount && w->lastKeys[last] == w->pairKeys[k] )
 		{
 			p->prev = (uint32_t)last + 1u;
@@ -657,9 +832,12 @@ static void MakeRows( lpIWorld* w )
 		uint64_t key = w->pairKeys[k];
 		lpkManifold* m = w->rows + r;
 		memset( m, 0, sizeof( *m ) );
-		uint32_t a = w->pairs[k].bodyA, b = w->pairs[k].bodyB;
+		uint32_t ca = w->pairs[k].bodyA, cb = w->pairs[k].bodyB, a = w->owner[ca], b = w->owner[cb];
 		m->bodyA = a;
 		m->bodyB = b;
+		// the colliders' materials, Box3D's default mixing (friction sqrt( fA fB ), restitution the larger)
+		m->friction = lpkSqrt( lpkMul( w->material[2 * ca], w->material[2 * cb], LPK_S_MS ), LPK_S_MS );
+		m->restitution = lpkMax( w->material[2 * ca + 1], w->material[2 * cb + 1] );
 		m->normal = c->normal;
 		m->pointCount = c->pointCount;
 		m->flags = ( w->flags[a] & LP_IW_AWAKE ? LPK_SOLVE_A : 0u ) | ( w->flags[b] & LP_IW_AWAKE ? LPK_SOLVE_B : 0u );
@@ -1014,7 +1192,7 @@ static int32_t Gap( const lpkShape* s, lpkV3 c, int32_t radius, int ep )
 
 static void Sweep( lpIWorld* w, int i )
 {
-	const lpkShape* s = w->shapes + i;
+	const lpkShape* s = w->shapes + w->first[i]; // a sphere: its body's one collider
 	lpkBodyState* st = w->states + i;
 	int32_t moved = lpkLen3( st->dp ); // Q5.26
 	if ( s->type != LPK_SHAPE_SPHERE || moved <= lpkRescale( s->radius, LPK_S_R - s->eR - LPK_S_DP + 1 ) )
@@ -1025,16 +1203,16 @@ static void Sweep( lpIWorld* w, int i )
 	int64_t best = (int64_t)1 << 30; // the earliest time of impact, Q0.30
 	for ( int k = 0; k < w->pairCount; ++k )
 	{
-		int a = (int)w->pairs[k].bodyA, b = (int)w->pairs[k].bodyB;
-		int o = a == i ? b : ( b == i ? a : -1 );
-		if ( o < 0 || ( w->flags[o] & LP_IW_DYNAMIC ) )
+		int a = (int)w->pairs[k].bodyA, b = (int)w->pairs[k].bodyB, c = w->first[i];
+		int o = a == c ? b : ( b == c ? a : -1 );
+		if ( o < 0 || ( w->flags[w->owner[o]] & LP_IW_DYNAMIC ) )
 		{
 			continue;
 		}
 		const lpkShape* so = w->shapes + o;
 		int ep = ( s->eR > so->eR ? s->eR : so->eR ) + 2;
 		int sh = LPK_S_P - LPK_S_R + ep;
-		lpkPose po = w->poses[o];
+		lpkPose po = w->cposes[o];
 		int64_t dw[3] = { w->poses[i].p.x - po.p.x, w->poses[i].p.y - po.p.y, w->poses[i].p.z - po.p.z };
 		int64_t lim = (int64_t)1 << ( 29 + sh ); // as narrow.c: past it the pair has no contact
 		if ( Abs64( dw[0] ) >= lim || Abs64( dw[1] ) >= lim || Abs64( dw[2] ) >= lim )
@@ -1086,15 +1264,16 @@ static void SweepHulls( lpIWorld* w )
 		int64_t turn = (int64_t)lpkLen3( lpkV3Make( st->dq.x, st->dq.y, st->dq.z ) ) * w->extent[i] >> ( LPK_S_Q - 1 );
 		int64_t moved = ( lpkLen3( st->dp ) >> ( LPK_S_DP - LPK_S_S ) ) + turn; // Q9.22
 		int64_t speed = ( lpkLen3( st->v ) + ( (int64_t)lpkLen3( st->w ) * w->extent[i] >> LPK_S_W ) ) / w->def.hz;
-		if ( w->shapes[i].type != LPK_SHAPE_HULL || ( moved > speed ? moved : speed ) <= w->inner[i] / 2 )
+		if ( w->shapes[w->first[i]].type != LPK_SHAPE_HULL || ( moved > speed ? moved : speed ) <= w->inner[i] / 2 )
 		{
 			continue;
 		}
 		w->stats.sweeps += 1;
-		for ( int p = 0; p < w->pairCount; ++p )
+		for ( int p = 0; p < w->pairCount; ++p ) // each of its colliders against each static hull it has a pair with
 		{
-			int a = (int)w->pairs[p].bodyA, b = (int)w->pairs[p].bodyB, o = a == i ? b : ( b == i ? a : -1 );
-			if ( o >= 0 && !( w->flags[o] & LP_IW_DYNAMIC ) && w->shapes[o].type == LPK_SHAPE_HULL )
+			int a = (int)w->pairs[p].bodyA, b = (int)w->pairs[p].bodyB;
+			int f = (int)w->owner[a] == i ? a : ( (int)w->owner[b] == i ? b : -1 ), o = f == a ? b : a;
+			if ( f >= 0 && !( w->flags[w->owner[o]] & LP_IW_DYNAMIC ) && w->shapes[o].type == LPK_SHAPE_HULL )
 			{
 				if ( n == w->sweepCapacity )
 				{
@@ -1103,20 +1282,20 @@ static void SweepHulls( lpIWorld* w )
 				}
 				lpkSweepItem* it = w->sweepItems + n++;
 				memset( it, 0, sizeof( *it ) );
-				it->fast = (uint32_t)i;
+				it->fast = (uint32_t)f;
 				it->other = (uint32_t)o;
 				it->dp = st->dp;
 				it->q1 = lpkQuatNormalize( lpkQuatMul( st->dq, w->poses[i].q ) ); // as Finalize
 			}
 		}
 	}
-	lpkCollideArgs ca = { 0, (uint32_t)n, w->shapes, w->poses, NULL, NULL, NULL, NULL, w->hullVertices, w->hullFaces,
+	lpkCollideArgs ca = { 0, (uint32_t)n, w->shapes, w->cposes, NULL, NULL, NULL, NULL, w->hullVertices, w->hullFaces,
 						  w->hullEdges, w->sweepItems };
 	w->stats.saturations += lpkSweep( &ca, 0, (uint32_t)n );
 	for ( int k = 0; k < n; )
 	{
-		int end = k, best = k, i = (int)w->sweepItems[k].fast;
-		for ( ; end < n && (int)w->sweepItems[end].fast == i; ++end )
+		int end = k, best = k, i = (int)w->owner[w->sweepItems[k].fast];
+		for ( ; end < n && (int)w->owner[w->sweepItems[end].fast] == i; ++end )
 		{
 			const lpkSweepItem* it = w->sweepItems + end;
 			best = it->fraction < w->sweepItems[best].fraction ? end : best;
@@ -1243,7 +1422,7 @@ static double Dot( const double* a, const double* b )
 // v (metres) turned by body i's rotation (back to its frame when back is set; else its centre added when at is set)
 static void ToWorld( const lpIWorld* w, int i, const double* v, bool at, bool back, double* out )
 {
-	const lpkPose* o = w->poses + i;
+	const lpkPose* o = w->cposes + i;
 	double sign = back ? -1.0 : 1.0, s = ldexp( o->q.s, -LPK_S_Q );
 	double q[3] = { sign * ldexp( o->q.x, -LPK_S_Q ), sign * ldexp( o->q.y, -LPK_S_Q ), sign * ldexp( o->q.z, -LPK_S_Q ) };
 	double t[3] = { 2.0 * ( q[1] * v[2] - q[2] * v[1] ), 2.0 * ( q[2] * v[0] - q[0] * v[2] ),
@@ -1391,15 +1570,17 @@ static void Ghosts( lpIWorld* w )
 {
 	w->ghostsStale = false;
 	w->patchCount = w->ghostPatches = 0;
-	for ( int i = 0; i < w->count; ++i )
+	for ( int i = 0; i < w->colliders; ++i ) // a static body's own colliders among them (one structure's seams)
 	{
 		lpkShape* s = w->shapes + i;
 		s->patchStart = (uint32_t)w->patchCount;
-		for ( int j = 0; j < w->count && s->type == LPK_SHAPE_HULL && !( w->flags[i] & ( LP_IW_DYNAMIC | LP_IW_REMOVED ) );
+		for ( int j = 0; j < w->colliders && s->type == LPK_SHAPE_HULL &&
+						 !( w->flags[w->owner[i]] & ( LP_IW_DYNAMIC | LP_IW_REMOVED ) );
 			  ++j )
 		{
 			const lpkShape* t = w->shapes + j;
-			double reach = ldexp( (double)w->extent[i] + w->extent[j], -LPK_S_S ) + LP_IW_GHOST_TOL, d[3], ci[3], cj[3];
+			double reach = ldexp( (double)w->extent[w->owner[i]] + w->extent[w->owner[j]], -LPK_S_S ) + LP_IW_GHOST_TOL;
+			double d[3], ci[3], cj[3];
 			double zero[3] = { 0.0, 0.0, 0.0 };
 			ToWorld( w, i, zero, true, false, ci );
 			ToWorld( w, j, zero, true, false, cj );
@@ -1407,7 +1588,7 @@ static void Ghosts( lpIWorld* w )
 			{
 				d[k] = ci[k] - cj[k];
 			}
-			if ( j == i || t->type != LPK_SHAPE_HULL || ( w->flags[j] & ( LP_IW_DYNAMIC | LP_IW_REMOVED ) ) ||
+			if ( j == i || t->type != LPK_SHAPE_HULL || ( w->flags[w->owner[j]] & ( LP_IW_DYNAMIC | LP_IW_REMOVED ) ) ||
 				 Dot( d, d ) > reach * reach || !w->def.ghosts )
 			{
 				continue;
@@ -1438,6 +1619,10 @@ void lpIw_Step( lpIWorld* w )
 			w->rotations[i] = w->poses[i].q;
 		}
 	}
+	for ( int c = 0; c < w->colliders; ++c )
+	{
+		w->cposes[c] = w->poses[w->owner[c]];
+	}
 	if ( w->ghostsStale )
 	{
 		Ghosts( w );
@@ -1445,7 +1630,7 @@ void lpIw_Step( lpIWorld* w )
 	w->stats.ghostPatches = w->ghostPatches;
 	Bodies( w, lpkPrepareBodies );
 	FindPairs( w );
-	lpkCollideArgs ca = { 0,			  (uint32_t)w->pairCount, w->shapes,	  w->poses,		w->pairs,
+	lpkCollideArgs ca = { 0,			  (uint32_t)w->pairCount, w->shapes,	  w->cposes,	w->pairs,
 						  w->pairList,	  w->contacts,			  w->lastContacts, w->hullVertices, w->hullFaces,
 						  w->hullEdges, NULL,					  w->patches };
 	lpIwRun run = { NULL, NULL, &ca, (uint32_t)w->pairCount, { 0 } };

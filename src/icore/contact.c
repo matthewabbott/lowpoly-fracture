@@ -419,9 +419,7 @@ LPK_KERNEL( lpkPrepareContacts, lpkSolveArgs )
 	m.shRA = LPK_S_R - ma.eR;
 	m.shRB = LPK_S_R - mb.eR;
 
-	// the material: Box3D's default mixing (friction sqrt( fA fB ), restitution the larger)
-	m.friction = lpkSqrt( lpkMul( ma.friction, mb.friction, LPK_S_MS ), LPK_S_MS );
-	m.restitution = lpkMax( ma.restitution, mb.restitution );
+	// the material (m.friction, m.restitution) is the host's: its colliders' (Box3D's mixing, iworld.c's MakeRows)
 	m.invMassA = dynA ? ma.invMass : 0;
 	m.invMassB = dynB ? mb.invMass : 0;
 	lpkSym3 zero;

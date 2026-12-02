@@ -147,6 +147,39 @@ static lpVec3 V( const double v[3] )
 	return ( lpVec3 ){ (float)v[0], (float)v[1], (float)v[2] };
 }
 
+// A box of half extents h on body b, at p turned by q in the body's frame (a compound's; NULL: at its origin)
+static void AddBox( lpIcTwin* t, lpPhysBody b, const lpPhysShapeDef* sd, const double* h, const double* p,
+					const double* q )
+{
+	lpTransform x = lpTransform_identity;
+	if ( p )
+	{
+		x.p = V( p );
+		x.q = lpNormalizeQuat( ( lpQuat ){ { (float)q[0], (float)q[1], (float)q[2] }, (float)q[3] } );
+	}
+	// corner k has +x for bit 0, +y for bit 1, +z for bit 2; each face's loop counter-clockwise from outside
+	lpVec3 points[8];
+	for ( int k = 0; k < 8; ++k )
+	{
+		points[k] = lpTransformPoint( x, ( lpVec3 ){ (float)( k & 1 ? h[0] : -h[0] ), (float)( k & 2 ? h[1] : -h[1] ),
+													 (float)( k & 4 ? h[2] : -h[2] ) } );
+	}
+	static const uint8_t loops[24] = { 1, 3, 7, 5, 0, 4, 6, 2, 2, 6, 7, 3, 0, 1, 5, 4, 4, 5, 7, 6, 0, 2, 3, 1 };
+	static const uint8_t sizes[6] = { 4, 4, 4, 4, 4, 4 };
+	lpPlane planes[6];
+	for ( int f = 0; f < 6; ++f )
+	{
+		lpVec3 n = { 0.0f, 0.0f, 0.0f };
+		( &n.x )[f / 2] = f & 1 ? -1.0f : 1.0f;
+		n = lpRotateVector( x.q, n );
+		planes[f] = ( lpPlane ){ n, (float)h[f / 2] + lpDot( n, x.p ) };
+	}
+	lpPhysHull* hull = lpPhys_CreateHullFromFaces( points, 8, planes, sizes, 6, loops );
+	LP_ASSERT( hull != NULL );
+	lpPhys_CreateHullShape( t->phys, b, sd, hull );
+	lpPhys_DestroyHull( hull );
+}
+
 int lpIcTwin_Add( lpIcTwin* t, const lpIwBodyDef* d )
 {
 	if ( t->count == t->capacity )
@@ -169,34 +202,20 @@ int lpIcTwin_Add( lpIcTwin* t, const lpIwBodyDef* d )
 	bd.angularVelocity = V( d->w );
 	bd.body = i;
 	lpPhysBody b = t->bodies[i] = lpPhys_CreateBody( t->phys, &bd );
-	lpPhysShapeDef sd = { (float)d->density, (float)d->friction, (float)d->restitution, 0, i, lp_physQueryAll, false,
-						  false, 0.0f };
-	if ( d->shape == LPK_SHAPE_SPHERE )
+	int n = d->shapeCount > 0 ? d->shapeCount : 1;
+	for ( int k = 0; k < n; ++k )
 	{
-		lpPhys_CreateSphereShape( t->phys, b, &sd, lpVec3_zero, (float)d->radius );
-	}
-	else
-	{
-		// corner k has +x for bit 0, +y for bit 1, +z for bit 2; each face's loop counter-clockwise from outside
-		lpVec3 points[8];
-		for ( int k = 0; k < 8; ++k )
+		const lpIwShapeDef* c = d->shapeCount > 0 ? d->shapes + k : NULL;
+		lpPhysShapeDef sd = { (float)( c ? c->density : d->density ), (float)( c ? c->friction : d->friction ),
+							  (float)( c ? c->restitution : d->restitution ), 0, i, lp_physQueryAll, false, false, 0.0f };
+		if ( d->shape == LPK_SHAPE_SPHERE )
 		{
-			points[k] = ( lpVec3 ){ (float)( k & 1 ? d->half[0] : -d->half[0] ), (float)( k & 2 ? d->half[1] : -d->half[1] ),
-									(float)( k & 4 ? d->half[2] : -d->half[2] ) };
+			lpPhys_CreateSphereShape( t->phys, b, &sd, lpVec3_zero, (float)d->radius );
 		}
-		static const uint8_t loops[24] = { 1, 3, 7, 5, 0, 4, 6, 2, 2, 6, 7, 3, 0, 1, 5, 4, 4, 5, 7, 6, 0, 2, 3, 1 };
-		static const uint8_t sizes[6] = { 4, 4, 4, 4, 4, 4 };
-		lpPlane planes[6];
-		for ( int f = 0; f < 6; ++f )
+		else
 		{
-			lpVec3 n = { 0.0f, 0.0f, 0.0f };
-			( &n.x )[f / 2] = f & 1 ? -1.0f : 1.0f;
-			planes[f] = ( lpPlane ){ n, (float)d->half[f / 2] };
+			AddBox( t, b, &sd, c ? c->half : d->half, c ? c->p : NULL, c ? c->q : NULL );
 		}
-		lpPhysHull* hull = lpPhys_CreateHullFromFaces( points, 8, planes, sizes, 6, loops );
-		LP_ASSERT( hull != NULL );
-		lpPhys_CreateHullShape( t->phys, b, &sd, hull );
-		lpPhys_DestroyHull( hull );
 	}
 	if ( d->dynamic )
 	{

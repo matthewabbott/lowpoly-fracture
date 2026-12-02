@@ -84,8 +84,11 @@ feeds state (m11-gpu-lab.md, "Rounding bias"), floored for alignments; every nar
 | inverse mass, inertia | int32 mantissa x 2^e per body | 0.0069 kg to 1.265e6 kg seen |
 | mantissa shift | clamped to [1, 62], counted | the toy's proof (num.slang:500-509); m7's 63 is not used |
 | impulse | int32 at e_P = e_n + 10 per manifold, accumulators saturated | m7 §2 |
-| hub gather (§5) | int64 at the hub's velocity scale x 2^16 | a row's term clamped to ±(2^47 - 1), counted (a body's e_M and a row's e_P are independent, so the formats do not bound it); at most 4,096 rows: below 2^59 |
+| hub gather (§5) | int64 at the hub's velocity scale x 2^16 | a row's term clamped to ±(2^47 - 1), counted [g] |
 | time step | h = 2^32 / ( hz n ) as Q0.32, `inv_h` = hz n | from the step's arguments, below |
+
+[g] Counted because a body's e_M and a row's e_P are independent, so the formats do not bound it; at most 4,096 rows
+a hub: below 2^59.
 
 - **Points and anchors.** A body's points are stored relative to its centre of mass. An object spans ±128 m
   (geom.h:43), and the centre may sit near one end, so a point may lie up to 256 m from it on an axis and 443 m away in
@@ -112,7 +115,9 @@ feeds state (m11-gpu-lab.md, "Rounding bias"), floored for alignments; every nar
   within 1 mm of Box3D's, 0.00 mm seen (`TestIworldRangeAnchors`); a 2 cm ball skidding in at 300 m/s, its change of
   angular velocity saturated at 2,048 rad/s and counted, never through the ground (`TestIworldRangeSpin`). The centre
   near one end and the lopsided compound (a heavy block and a light one 250 m apart) need bodies of several shapes,
-  which come with 2c's hull descriptors: their tests move there; 2a's plate puts anchors at the same 256 m on an axis.
+  which come with 2c's hull descriptors: their tests moved there (`TestIworldCompounds`: a 60 m beam with a heavy
+  block at one end, its centre 28 m off, rests within 0.001 mm of Box3D's with no saturation); 2a's plate puts
+  anchors at the same 256 m on an axis.
   The plate found the angular terms at the metric scale, as the toy had them: a lever mass saturated past a 2 m lever
   whatever e_r, and an angular impulse r x P overflowed 2^e_r times sooner than at e_r = 0. They now follow the rule
   above: angular impulses at e_P - e_r, and `invI r` shifted by 29 (below 2^30 for any anchor), its dot at
@@ -221,6 +226,18 @@ islands never couple through one (§6).
    the patches (built in doubles) through iscene's third value: the seam's two slabs and five of S15's crates (flat,
    pitched, yawed, both, at 3 and 8 m/s) after 240 ticks, the state's hash mixed with `lpIw_HashGhosts`.
    pile200's pit has 8 patches (its walls on its floor), out of the crates' reach: its hash did not move.
+   *Compounds (2c step 3):* a body is one or more colliders (`lpIwBodyDef.shapes`: boxes, each with its own pose in
+   the body, density, friction and restitution, as the engine gives each piece its own shape on one body). The boxes
+   are baked into the body's frame about its centre of mass, as phys.h's hulls are (world.c:754: a hull has no local
+   transform), so a collider's pose is its body's; mass, centre and the full inertia tensor are summed once in doubles.
+   Pairs, their keys, the SAT cache, recycling and warm starts are by collider (children of one body never pair);
+   bounds, the hull sweep (each child against each static hull) and ghost patches are per collider, so two children
+   of one static body get patches too; a row's friction and restitution mix its two colliders' (Box3D's mixing,
+   moved from `lpkPrepareContacts` to the host). Islands, colours and sleep stay by body. A sphere is a body's only
+   shape (asserted: the engine's only sphere is a ball body's, world.c:729-740). Tests: `TestIworldCompounds` (below,
+   §5) and S15's seam as one static compound of two slabs (`TestIworldGhostEdges`: 192 slides, along 3.9 mm, aside
+   24.9 mm, hop 0.087 m/s against one slab, two patches). A one-shape body is bit-identical: iscene's three values,
+   the battery and rows unchanged.
 6. **Islands** (union-find over rows and joints through non-static bodies), **colouring** (§5), **prepare**.
 7. **Substeps** (n), Box3D's soft step: integrate velocities; per colour, warm start and the biased rows (speculative
    where apart, the soft overlap bias where touching), then the hubs' gathers; the remainder; integrate positions
@@ -600,6 +617,16 @@ solves a hub's deferred rows one at a time in key order on the twin (exact Gauss
 prices it on the GPU, one thread per hub); (b) hub-local extra Jacobi passes, two to four; (c) more substeps for the
 hub's island (a per-island tick input). If none holds the deck, the plan comes back to the lead. Raising R_c is not a
 fallback: 2,837 rows cannot return to 16 colours.
+
+**Compounds against Box3D (2c step 3).** Until the core has Box3D's gyroscopic term (§14; plan row 3), a body turning
+off its principal axes drifts from Box3D's, so compounds are compared without spin: `TestIworldCompounds` drops a T
+of three boxes (one turned 23 degrees, one twice as dense) from 1.5 m at seven tilts (0.3 to 2.6 rad); it topples and
+rests on Box3D's face at its height (0.00 mm, the up axis within 1e-4), the masses equal. An L of two boxes is not in
+the test: from 3 of 7 tilts it balances on a narrow edge and either side falls (Box3D's too). A body of two halves of
+friction 0.1 and 1 slides from 6 m/s 3.570 and 3.483 m (the halves swapped) against Box3D's 3.465 and 3.605, between
+0.1 alone (7.34) and 1 alone (2.31); the bar is 5%. Swapping the halves swaps which stops sooner, on both: the order
+of a body's two static rows, Jones-Plassmann's priority on the core and the contacts' creation order in Box3D
+(colours 22 then 21), decides which row takes the landing's load first (equal halves agree to 0.03 mm).
 
 **The recount (2b)** counts the graph the core colours, not Box3D's contacts: joints, wheel rows, class eligibility,
 speculative and grown rows; the remainder as one disjoint set at the cutoff (the probe's worst-tick column summed two
@@ -1037,11 +1064,17 @@ judged at step 8. Each cost is on §10's step-8 list.
 - **Deferral is priced, not measured:** 0.84 us a deferred row, the deck's (12.1% of its 19.5 ms tick for 2,801
   rows). The overpass's own deferral waits for the core's hulls (2c).
 
-| rung | rows p50 / max | colours | rounds p50 (24 cap) / to finish max | hubs max | deferred max | per hub a colour max | remainder p50 / max | colouring ms p50 / max | deferral ms max (priced) |
-|---|---|---|---|---|---|---|---|---|---|
-| town | 1,738 / 2,966 | 16 | 23 / 47 | 6 | 71 | 23 | 4 / 100 | 0.108 / 0.168 | 0.06 |
-| siege | 3,258 / 4,080 | 16 | 24 / 48 | 1 | 4 | 2 | 10 / 83 | 0.224 / 0.328 | 0.003 |
-| overpass | 865 / 5,247 | 16 | 16 / 38 | 5 | 2,837 | 517 | 0 / 111 | 0.063 / 0.596 | 2.38 |
+| rung | rows p50 / max | colours | rounds p50 (24 cap) / to finish max | remainder p50 / max |
+|---|---|---|---|---|
+| town | 1,738 / 2,966 | 16 | 23 / 47 | 4 / 100 |
+| siege | 3,258 / 4,080 | 16 | 24 / 48 | 10 / 83 |
+| overpass | 865 / 5,247 | 16 | 16 / 38 | 0 / 111 |
+
+| rung | hubs max | deferred max | per hub a colour max | colouring ms p50 / max | deferral ms max (priced) |
+|---|---|---|---|---|---|
+| town | 6 | 71 | 23 | 0.108 / 0.168 | 0.06 |
+| siege | 1 | 4 | 2 | 0.224 / 0.328 | 0.003 |
+| overpass | 5 | 2,837 | 517 | 0.063 / 0.596 | 2.38 |
 
 **Worst ticks.** Town's worst tick costs 0.20 ms (colouring and deferral together), siege's 0.33 ms.
 
@@ -1130,14 +1163,20 @@ Lines: core + tests (callers where marked). Days: agent-days, re-estimated after
 | N | the seam's neutral half on Box3D: keys, cast skip lists, the class table (beside 1-2) | 600 | 5 |
 | 2a | spheres and boxes on static ground; serial solve, push, CCD, sleep, hash; experiments | 2,600 + 1,200 | 14 |
 | 2b | Jones-Plassmann, deferral, remainder; the recount; the hub tests again | 900 + 500 | 7 |
-| 2c | hulls to 128 edges: SAT cache, cull, recycling, clipping, ghost edges, sweeps; compounds | 2,000 + 600 (1,800 to step 3; the lead's ruling: ghost edges 40% past their estimate) | 10 |
-| 3 | joints (weld, hinge with servo, ball, rope), joint loads, the wheel row | 1,800 + 500 | 9 |
+| 2c | hulls to 128 edges: SAT cache, cull, recycling, clipping, ghost edges, sweeps; compounds | 2,000 + 600 [a] | 10 |
+| 3 | joints (weld, hinge with servo, ball, rope), joint loads, the wheel row, gyroscopic [b] | 1,800 + 500 | 9 |
 | 4 | queries: ray, rounded shape cast, overlap | 700 + 300 | 5 |
 | 5 | the dispatch table; commands, reads after writes, overlay, lag setting, hash, switches | 1,000 + 1,500 | 14 |
 | 6 | islands and units, sets with held boundaries, images, per-unit rates and catch-up | 800 + 500 | 8 |
 | 7 | the catalogue at lag 0, the lag-1 list, S15, `moon` 2^14 timed and in CI, the integer ladder | 500 + tuning | 14 |
 | 8 | performance: profile, layouts, manifold copies (5.9%), intrinsics if needed; siege at 1, 4 workers | 300-700 | 8 |
 | 9 | close: docs, perf-log, the simplicity review | docs | 4 |
+
+[a] 1,800 until 2c step 3; 2,000 by the lead's ruling, ghost edges having come 40% past their estimate.
+[b] Box3D's `b3IntegrateVelocities` (solver.c:104-140: one Newton iteration, `B3_GYROSCOPIC_ITERATIONS`), which the
+core lacks (§14), within step 3's cap; its line estimate comes before step 3 starts. Gate: a free-tumbling L and a slab
+spun near its intermediate axis against Box3D, the bar taken from Box3D's own float jitter (19 runs, as the gauge's
+tie bar).
 
 Box recycling moved from 2c to 2a (the toy's stack bars were reached with it, so 2a's boxes cannot be judged without
 it), within 2a's cap. Step 1 came to 2,557 lines (3e468ae; core about 1,190, harness about 1,370: battery, row
@@ -1225,6 +1264,14 @@ Gates, and what sends the design back:
 - *Ghost patches at scale (step 8):* `Ghosts` (iworld.c) pairs every static hull with every other near it, faces
   by faces, and rebuilds all of them whenever any static changes; compounds multiply its inputs. 2c step 4 measures
   it on the overpass (static shapes, patches, a rebuild's ms at one worker) for step 8.
+- *No gyroscopic term (to plan row 3):* Box3D always runs one Newton iteration of `I (w2 - w1) + h w2 x I w2 = 0`
+  (solver.c:104-140); the core integrates w unchanged. Every body with unequal principal inertias turning off its axes
+  drifts from Box3D's (slabs, chips, every fracture hull in free flight, compounds): a free L spun at (3, 1, 5) rad/s
+  keeps it on the core, Box3D's turns to (2.26, 2.66, 4.72) in 2 s. Its centre moves as Box3D's.
+- *A sphere in a compound* is refused by an assertion in `lpIw_AddBody` (with anything, or a second sphere): the
+  engine never makes one (world.c:729-740).
+- *Reports by collider:* the core has no hit events, filters or piece indices yet; when the backend gives them (step
+  5), they hang on the collider, which already keys pair state and carries its own material.
 - *Manifold copies:* each row kernel copies its manifold in and out (the subset has no pointers), 5.9% of the deck's
   time (§11); step 8 prices it.
 - *Hull size:* a physics hull may have 128 edges (phys.h:180), the toy's at most 24; the edge query is quadratic.

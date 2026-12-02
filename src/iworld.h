@@ -38,6 +38,15 @@ typedef struct lpIwDef
 
 lpIwDef lpIw_DefaultDef( void );
 
+// A compound's box: in the body definition's frame (p, q), with its own material (the engine's per-piece shape)
+typedef struct lpIwShapeDef
+{
+	double half[3], p[3], q[4]; // q: x, y, z, s
+	double density, friction, restitution;
+} lpIwShapeDef;
+
+#define LP_IW_MAX_SHAPES 64 // a compound's
+
 typedef struct lpIwBodyDef
 {
 	int shape; // LPK_SHAPE_BOX or LPK_SHAPE_SPHERE
@@ -51,6 +60,8 @@ typedef struct lpIwBodyDef
 	double density;
 	double friction;
 	double restitution;
+	const lpIwShapeDef* shapes; // a compound of boxes (half, density, friction and restitution above unused): its centre
+	int shapeCount;				// of mass at p + q c; 0, the one shape above. A sphere with anything is refused (§14)
 } lpIwBodyDef;
 
 lpIwBodyDef lpIw_DefaultBodyDef( void ); // a static unit box at the origin, density 1000, friction 0.6

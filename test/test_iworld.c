@@ -585,6 +585,12 @@ static int TestIworldTieFlag( void )
 // the seam at z = 0) goes as over one slab: S15's slides (3 and 8 m/s, flat, pitched 3 degrees, yawed 20; 24 starts
 // from 0.7 m short of the seam). Again with the scene turned 30 degrees about y. Without the patches the seam catches
 // crates (the control). A step (the far slab 10 cm higher) covers only part of its face: the crate stops at its wall
+static lpIwShapeDef Part( double hx, double hy, double hz, double x, double y, double z, double density, double f )
+{
+	lpIwShapeDef s = { { hx, hy, hz }, { x, y, z }, { 0, 0, 0, 1 }, density, f, 0.0 };
+	return s;
+}
+
 typedef struct GhostSlide
 {
 	double along, aside, hop, y;
@@ -603,14 +609,16 @@ static GhostSlide GhostSlideRun( int layout, bool ghosts, bool turned, double sp
 	d.ghosts = ghosts;
 	lpIWorld* w = lpIw_Create( &d );
 	const double qt[4] = { 0.0, turned ? 0.25881904510252 : 0.0, 0.0, turned ? 0.96592582628907 : 1.0 };
-	for ( int k = 0; k < ( layout == 1 ? 1 : 2 ); ++k ) // 0: the seam, 1: one slab, 2: the step
-	{
+	lpIwShapeDef slabs[2] = { Part( 30, 0.5, 30, 0, 0, -30, 0, 0.6 ), Part( 30, 0.5, 30, 0, 0, 30, 0, 0.6 ) };
+	for ( int k = 0; k < ( layout == 1 || layout == 3 ? 1 : 2 ); ++k ) // 0: the seam, 1: one slab, 2: the step, 3:
+	{																	// the seam in one compound
 		lpIwBodyDef g = lpIw_DefaultBodyDef();
 		double half[3] = { 30.0, 0.5, layout == 1 ? 60.0 : 30.0 };
-		double p[3] = { 0.0, layout == 2 && k == 0 ? -0.6 : -0.5, layout == 1 ? 0.0 : ( k == 0 ? -30.0 : 30.0 ) };
+		double p[3] = { 0.0, layout == 2 && k == 0 ? -0.6 : -0.5, layout % 2 ? 0.0 : ( k == 0 ? -30.0 : 30.0 ) };
 		memcpy( g.half, half, sizeof( half ) );
 		Turn( turned, 1.0, p, g.p );
 		memcpy( g.q, qt, sizeof( qt ) );
+		g.shapes = layout == 3 ? slabs : NULL, g.shapeCount = layout == 3 ? 2 : 0;
 		lpIw_AddBody( w, &g );
 	}
 	lpIwBodyDef c = lpIw_DefaultBodyDef();
@@ -652,7 +660,8 @@ static int TestIworldGhostEdges( void )
 								 { 8, 0, 1, 0.17364817766693, 0.98480775301221 },
 								 { 8, 0.02617694830787, 0.99965732497556, 0.17364817766693, 0.98480775301221 } };
 	double along = 0.0, aside = 0.0, hop = 0.0, turnedAlong = 0.0, turnedAside = 0.0, turnedHop = 0.0;
-	int caught = 0, patches = 0, turnedPatches = 0;
+	int caught = 0, patches = 0, turnedPatches = 0, compoundPatches = 0;
+	double compound[3] = { 0.0, 0.0, 0.0 };
 	for ( int i = 0; i < 8; ++i )
 	{
 		const double* k = kinds[i];
@@ -664,6 +673,11 @@ static int TestIworldGhostEdges( void )
 			GhostSlide one = GhostSlideRun( 1, true, false, k[0], q, lead );
 			GhostSlide two = GhostSlideRun( 0, true, false, k[0], q, lead );
 			GhostSlide off = GhostSlideRun( 0, false, false, k[0], q, lead );
+			GhostSlide one3 = GhostSlideRun( 3, true, r % 4 == 1, k[0], q, lead ); // the compound, a quarter turned
+			GhostSlide ref3 = r % 4 == 1 ? GhostSlideRun( 1, true, true, k[0], q, lead ) : one;
+			compound[0] = fmax( compound[0], fabs( one3.along - ref3.along ) ), compoundPatches = one3.patches;
+			compound[1] = fmax( compound[1], fabs( one3.aside - ref3.aside ) );
+			compound[2] = fmax( compound[2], fabs( one3.hop - ref3.hop ) );
 			along = fmax( along, fabs( two.along - one.along ) ), aside = fmax( aside, fabs( two.aside - one.aside ) );
 			hop = fmax( hop, fabs( two.hop - one.hop ) ), patches = two.patches;
 			caught += fabs( off.along - one.along ) > 0.25 || off.hop - one.hop > 0.25;
@@ -684,11 +698,86 @@ static int TestIworldGhostEdges( void )
 			along, aside, hop, patches, caught );
 	printf( "  turned 30 degrees, 48 slides: along %.4f m, aside %.4f m, hop %.4f m/s (%d patches)\n", turnedAlong,
 			turnedAside, turnedHop, turnedPatches );
+	printf( "  the seam in one compound (its two children), 192 slides: along %.4f m, aside %.4f m, hop %.4f m/s (%d "
+			"patches)\n",
+			compound[0], compound[1], compound[2], compoundPatches );
 	printf( "  the step: the crate's front at z %+.4f m, its centre at y %.4f (%d patches)\n", step.along - 0.7 + 0.6,
 			step.y, step.patches );
-	ENSURE( patches == 2 && turnedPatches == 2 && step.patches == 2 && caught > 0 );
+	ENSURE( patches == 2 && turnedPatches == 2 && step.patches == 2 && caught > 0 && compoundPatches == 2 );
+	ENSURE( compound[0] < 0.02 && compound[1] < 0.05 && compound[2] < 0.2 );
 	ENSURE( along < 0.02 && aside < 0.05 && hop < 0.2 && turnedAlong < 0.02 && turnedAside < 0.05 && turnedHop < 0.2 );
 	ENSURE( step.along - 0.7 + 0.6 < 0.005 && step.along - 0.7 + 0.6 > -0.05 && fabs( step.y - 0.2 ) < 0.01 );
+	return 0;
+}
+
+// Compounds (2c): a T of three boxes (one turned, one denser) dropped from seven tilts onto the ground comes to rest
+// on the face Box3D's does, at its height (no spin: the core has no gyroscopic term yet, §14). A body of two halves of
+// friction 0.1 and 1 slides to a stop between the bodies of either alone, near Box3D's; and the centre near one end: a
+// 60 m beam with a heavy block at one end, 30 m from its centre, rests within 1 mm of Box3D's with no saturation
+static void CompoundRun( bool box3d, const lpIwBodyDef* b, double half, int ticks, double* out )
+{
+	lpIcTwin* t = lpIcTwin_Ground( box3d, half, 10.0 );
+	int i = lpIcTwin_Add( t, b );
+	uint32_t saturations = 0;
+	for ( int k = 0; k < ticks; ++k )
+	{
+		lpIcTwin_Step( t );
+		saturations += box3d ? 0u : lpIw_GetStats( lpIcTwin_World( t ) ).saturations;
+	}
+	lpIcBodyRead r = lpIcTwin_Read( t, i );
+	const double* q = r.q;
+	double up = 1.0 - 2.0 * ( q[0] * q[0] + q[2] * q[2] ); // the body's y axis, its world y
+	double out5[5] = { r.p[1], up, r.p[2], lpIcTwin_Mass( t, i ), (double)saturations };
+	memcpy( out, out5, sizeof( out5 ) );
+	lpIcTwin_Destroy( t );
+}
+
+static int TestIworldCompounds( void )
+{
+	lpIwShapeDef T[3] = { Part( 0.5, 0.1, 0.1, 0.4, 0, 0, 1000, 0.6 ), Part( 0.1, 0.4, 0.1, 0, 0.5, 0, 1000, 0.6 ),
+						  Part( 0.1, 0.1, 0.3, 0, 0, 0.4, 2000, 0.6 ) };
+	const double tilts[7][2] = { { 0.14943813, 0.98877108 }, { 0.38941834, 0.92106099 }, { 0.56464247, 0.82533561 },
+								 { 0.84147098, 0.54030231 }, { -0.24740396, 0.96891242 }, { -0.47942554, 0.87758256 },
+								 { 0.96355819, 0.26749883 } }; // sin and cos of half of 0.3, 0.8, 1.2, 2, -0.5, -1, 2.6
+	double height = 0.0, up = 0.0, core[5], box3d[5];
+	for ( int k = 0; k < 7; ++k )
+	{
+		lpIwBodyDef b = lpIcBox( 0, 0, 0, 0, 1.5, 0, 1000 );
+		b.shapes = T, b.shapeCount = 3, b.q[2] = tilts[k][0], b.q[3] = tilts[k][1];
+		CompoundRun( false, &b, 10, 360, core );
+		CompoundRun( true, &b, 10, 360, box3d );
+		height = fmax( height, fabs( core[0] - box3d[0] ) ), up = fmax( up, fabs( core[1] - box3d[1] ) );
+		ENSURE( fabs( core[3] - box3d[3] ) < 1e-9 * box3d[3] && core[4] == 0.0 );
+	}
+	printf( "  the T from 7 tilts against Box3D: height %.2f mm, up %.4f\n", height * 1e3, up );
+	ENSURE( height < 1e-3 && up < 0.02 );
+	const double f[4][2] = { { 0.1, 1.0 }, { 1.0, 0.1 }, { 0.1, 0.1 }, { 1.0, 1.0 } };
+	double stop[4][2];
+	for ( int k = 0; k < 4; ++k )
+	{
+		lpIwShapeDef M[2] = { Part( 0.3, 0.2, 0.5, -0.3, 0, 0, 1000, f[k][0] ),
+							  Part( 0.3, 0.2, 0.5, 0.3, 0, 0, 1000, f[k][1] ) };
+		lpIwBodyDef b = lpIcBox( 0, 0, 0, 0, 0.2005, -5, 1000 );
+		b.shapes = M, b.shapeCount = 2, b.v[2] = 6.0;
+		CompoundRun( false, &b, 20, 150, core );
+		CompoundRun( true, &b, 20, 150, box3d );
+		stop[k][0] = core[2] + 5.0, stop[k][1] = box3d[2] + 5.0;
+	}
+	printf( "  two materials slide %.3f and %.3f m (Box3D %.3f and %.3f), 0.1 alone %.3f, 1 alone %.3f\n", stop[0][0],
+			stop[1][0], stop[0][1], stop[1][1], stop[2][0], stop[3][0] );
+	for ( int k = 0; k < 2; ++k )
+	{
+		ENSURE( fabs( stop[k][0] - stop[k][1] ) < 0.05 * stop[k][1] );
+		ENSURE( stop[k][0] < 0.8 * stop[2][0] && stop[k][0] > 1.2 * stop[3][0] );
+	}
+	lpIwShapeDef E[2] = { Part( 30, 0.2, 0.2, 0, 0, 0, 100, 0.6 ), Part( 0.5, 0.5, 0.5, -29.5, 0.3, 0, 20000, 0.6 ) };
+	lpIwBodyDef b = lpIcBox( 0, 0, 0, 0, 1.0, 0, 1000 );
+	b.shapes = E, b.shapeCount = 2, b.q[2] = 0.01, b.q[3] = 0.99995;
+	CompoundRun( false, &b, 100, 600, core );
+	CompoundRun( true, &b, 100, 600, box3d );
+	printf( "  the centre near one end: %+.3f mm against Box3D, %.0f saturations\n", ( core[0] - box3d[0] ) * 1e3,
+			core[4] );
+	ENSURE( fabs( core[0] - box3d[0] ) < 1e-3 && fabs( core[1] - box3d[1] ) < 1e-3 && core[4] == 0.0 );
 	return 0;
 }
 
@@ -702,5 +791,6 @@ int IworldTest( void )
 	RUN_TEST( TestIworldScenes, MECHANISM );
 	RUN_TEST( TestIworldDrops, MECHANISM );
 	RUN_TEST( TestIworldGhostEdges, MECHANISM );
+	RUN_TEST( TestIworldCompounds, MECHANISM );
 	return 0;
 }
