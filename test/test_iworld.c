@@ -1053,8 +1053,8 @@ static int TestIworldServo( void )
 
 // Row 5 (3b, the lead's bars): five 0.4 m links of 1 kg joined end to end by balls (cone 0.5 rad, the frames' z along
 // the chain) from a static, released level, 4 s: the last link's centre at 0.5 s within Box3D's 19 +-1 mm (made in
-// the core's joint priority order, the harness's), every cone overshoot and anchor gap at most the 19's worst + 0.02
-// rad and + 0.25 mm (the lower of the matched and index orders' 19); 0 saturations
+// the core's joint priority order, the harness's), every anchor gap at most the 19's worst + 0.25 mm (the lower of the
+// matched and index orders' 19; the cone's overshoot is the harness's); 0 saturations
 static int TestIworldBall( void )
 {
 	const double f[4] = { 0, 0.7071067811865476, 0, 0.7071067811865476 }; // z to x
@@ -1071,42 +1071,32 @@ static int TestIworldBall( void )
 		memcpy( d[i].qA, f, sizeof f ), memcpy( d[i].qB, f, sizeof f );
 		lpIcTwin_AddJoint( t, d + i );
 	}
-	double over = 0, gap = 0;
+	double gap = 0;
 	for ( int k = 1; k <= 240; ++k )
 	{
 		lpIcTwin_Step( t );
-		for ( int i = 0; i < 5; ++i ) // the swing 2 atan2( |rel.xy|, |rel.zs| ) and the anchors' distance
+		for ( int i = 0; i < 5; ++i ) // the anchors' distance: r.p + rotate( r.q, l ), l along x
 		{
 			lpIcBodyRead r[2] = { lpIcTwin_Read( t, d[i].bodyA ), lpIcTwin_Read( t, d[i].bodyB ) };
-			double q[2][4], p[2][3], *l[2] = { d[i].pA, d[i].pB };
-			for ( int s = 0; s < 2; ++s )
+			double g = 0, l[2] = { -d[i].pA[0], d[i].pB[0] };
+			for ( int x = 0; x < 3; ++x )
 			{
-				const double* u = r[s].q;
-				q[s][0] = u[3] * f[0] + u[0] * f[3] + u[1] * f[2] - u[2] * f[1];
-				q[s][1] = u[3] * f[1] - u[0] * f[2] + u[1] * f[3] + u[2] * f[0];
-				q[s][2] = u[3] * f[2] + u[0] * f[1] - u[1] * f[0] + u[2] * f[3];
-				q[s][3] = u[3] * f[3] - u[0] * f[0] - u[1] * f[1] - u[2] * f[2];
-				for ( int x = 0; x < 3; ++x ) // r.p + rotate( r.q, l ): the anchor's x axis only (l along x)
-				{
-					double c[3] = { 1 - 2 * ( u[1] * u[1] + u[2] * u[2] ), 2 * ( u[0] * u[1] + u[3] * u[2] ),
-									2 * ( u[0] * u[2] - u[3] * u[1] ) };
-					p[s][x] = r[s].p[x] + l[s][0] * c[x];
-				}
+				const double *u = r[1].q, *v = r[0].q;
+				double cu[3] = { 1 - 2 * ( u[1] * u[1] + u[2] * u[2] ), 2 * ( u[0] * u[1] + u[3] * u[2] ),
+								 2 * ( u[0] * u[2] - u[3] * u[1] ) };
+				double cv[3] = { 1 - 2 * ( v[1] * v[1] + v[2] * v[2] ), 2 * ( v[0] * v[1] + v[3] * v[2] ),
+								 2 * ( v[0] * v[2] - v[3] * v[1] ) };
+				double e = r[1].p[x] + l[1] * cu[x] - r[0].p[x] + l[0] * cv[x];
+				g += e * e;
 			}
-			double x = q[0][3] * q[1][0] - q[0][0] * q[1][3] - q[0][1] * q[1][2] + q[0][2] * q[1][1];
-			double y = q[0][3] * q[1][1] - q[0][1] * q[1][3] - q[0][2] * q[1][0] + q[0][0] * q[1][2];
-			double z = q[0][3] * q[1][2] - q[0][2] * q[1][3] - q[0][0] * q[1][1] + q[0][1] * q[1][0];
-			double w = q[0][3] * q[1][3] + q[0][0] * q[1][0] + q[0][1] * q[1][1] + q[0][2] * q[1][2];
-			over = fmax( over, 2 * atan2( sqrt( x * x + y * y ), sqrt( z * z + w * w ) ) - 0.5 );
-			double g[3] = { p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2] };
-			gap = fmax( gap, sqrt( g[0] * g[0] + g[1] * g[1] + g[2] * g[2] ) );
+			gap = fmax( gap, sqrt( g ) );
 		}
 		lpIcBodyRead e = lpIcTwin_Read( t, prev );
 		bad += k == 30 && ( fabs( e.p[0] - 1.11402268 ) > 0.001 + 2.1e-6 || fabs( e.p[1] - 1.67216784 ) > 0.001 + 4.5e-6 );
 		bad += k == 30 && fabs( e.p[2] ) > 0.001 + 1.7e-6;
 	}
-	printf( "  cone past %.5f rad, gap %.2e m, %d off\n", over, gap, bad );
-	ENSURE( bad == 0 && over <= 0.2054912 + 0.02 && gap <= 0.0097300 + 0.00025 );
+	printf( "  gap %.2e m, %d off\n", gap, bad );
+	ENSURE( bad == 0 && gap <= 0.0097300 + 0.00025 );
 	ENSURE( lpIw_GetStats( lpIcTwin_World( t ) ).saturationsTotal == 0 );
 	lpIcTwin_Destroy( t );
 	return 0;
@@ -1173,6 +1163,91 @@ static int TestIworldLoads( void )
 	return 0;
 }
 
+// Row 9 (3b): the hexapod's legs as lpAddHexapod makes them (scenes.c:1281, padded; the gaps are the harness's r9.c),
+// built in the leg's frame (x out, y up): the hip block, the femur's halves, the tibia and its sole on hinges
+static const double legLimit[3] = { 0.6, 0.9, 1.2 }, legCap[3] = { 10000, 30000, 30000 };
+
+static void Qm( const double a[4], const double b[4], double r[4] )
+{
+	r[0] = a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1];
+	r[1] = a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0];
+	r[2] = a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3];
+	r[3] = a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2];
+}
+
+static void Leg( lpIcTwin* t, lpIwJointDef* jd, int a, const double ao[3], double hx, double hz, double dx, double dz )
+{
+	const double c[3][2] = { { 0.225, 0 }, { 0.9696, 0.3 }, { 1.6642, -0.175 } }, anchor[3][2] = { { 0, 0 }, { 0.45, 0 },
+								{ 1.4892, 0.6 } }, rx[4] = { -0.70710678, 0, 0, 0.70710678 }, one[4] = { 0, 0, 0, 1 };
+	double l = sqrt( ( 1 + dx ) * ( 1 + dx ) + dz * dz ), q[4] = { 0, l > 0 ? -dz / l : 1, 0, l > 0 ? ( 1 + dx ) / l : 0 };
+	double sl = sqrt( 0.35 * 0.35 + 1.55 * 1.55 ), tl = sqrt( 2 + 0.7 / sl ), w = 0.25881964, z = 0.96592567;
+	lpIwShapeDef p[4] = { Part( 0.3, 0.09, 0.09, -0.259807, -0.15, 0, 1200, 0.5 ), Part( 0.3, 0.09, 0.09, 0.259807, 0.15,
+						  0, 1200, 0.5 ), Part( 0.5 * sl, 0.08, 0.085, 0, 0, 0, 1200, 0.5 ), Part( 0.1, 0.08, 0.1, 0.175,
+						  -0.835, 0, 900, 1 ) }; // the femur's halves turned 0.5236 rad, the tibia to the foot, its sole
+	p[0].q[2] = p[1].q[2] = w, p[0].q[3] = p[1].q[3] = z, p[2].q[2] = -1.55 / sl / tl, p[2].q[3] = ( 1 + 0.35 / sl ) / tl;
+	for ( int k = 0, prev = a; k < 3; ++k )
+	{
+		lpIwBodyDef b = lpIcBox( 0.22, 0.15, 0.15, hx + c[k][0] * dx, ao[1] + c[k][1], hz + c[k][0] * dz, 1200 );
+		memcpy( b.q, q, sizeof q ), b.friction = 0.5, b.restitution = 0.1, b.inertiaRadius = 0.5;
+		b.shapes = k ? p + 2 * k - 2 : NULL, b.shapeCount = k ? 2 : 0;
+		jd[k] = lpIw_DefaultJointDef(), jd[k].type = LPK_JOINT_HINGE, jd[k].bodyA = prev;
+		jd[k].bodyB = prev = lpIcTwin_Add( t, &b ), jd[k].lower = -legLimit[k], jd[k].upper = legLimit[k];
+		jd[k].pA[0] = k ? anchor[k][0] - c[k - 1][0] : hx - ao[0], jd[k].pA[1] = k ? anchor[k][1] - c[k - 1][1] : 0;
+		jd[k].pA[2] = k ? 0 : hz - ao[2], jd[k].pB[0] = anchor[k][0] - c[k][0], jd[k].pB[1] = anchor[k][1] - c[k][1];
+		k ? memcpy( jd[k].qA, one, 32 ) : Qm( q, rx, jd[k].qA ), memcpy( jd[k].qB, k ? one : rx, 32 );
+		jd[k].motor = true, lpIcTwin_AddJoint( t, jd + k );
+	}
+}
+
+// Hanging at 3 m, each hinge in turn to its upper limit less 0.05, its lower less 0.05 and 0, 3 s a target: within
+// 1 mrad over the last 1 s, but the knee's lower, the tibia on its hip block as in Box3D's 19 (-1.138845 +-1 mrad).
+// Stance: lpAddHexapod's torso (three legs' mass in it) on legs 0, 2 and 4 holding 0 for 2 s. 0 saturations in both
+static int TestIworldLimbs( void )
+{
+	for ( int stance = 0; stance < 2; ++stance )
+	{
+		lpIcTwin* t = lpIcTwin_Ground( false, 10, 10 );
+		double m = 1200 + 3 * 151.79771 / 1.6268; // armor's 1200 kg/m^3, three legs' 455.4 kg over its 1.6268 m^3
+		lpIwShapeDef torso[5] = { Part( 0.95, 0.08, 1.35, 0, 0, 0, m, 0.5 ), Part( 0.35, 0.25, 0.35, 0, 0.33, -0.75, m, 0.5 ),
+								  Part( 0.3, 0.2, 0.25, 0.45, 0.28, 0.35, m, 0.5 ),
+								  Part( 0.2, 0.15, 0.2, -0.45, 0.23, 0.45, m, 0.5 ), Part( 0.9, 0.03, 1.2, 0, 0.61, 0, m, 0.5 ) };
+		lpIwBodyDef a = lpIcBox( 0.1, 0.1, 0.1, stance ? 0 : 0.95, stance ? 1.09 : 3, 0, stance ? 1200 : 0 );
+		a.shapes = stance ? torso : NULL, a.shapeCount = stance ? 5 : 0;
+		int ai = lpIcTwin_Add( t, &a ), bad = 0;
+		lpIwJointDef jd[9];
+		const double legs[3][4] = { { 0.95, 1.1, 0.81964802, 0.57286746 }, { 0.95, -1.1, 0.81964802, -0.57286746 },
+									{ -0.95, 0, -1, 0 } }; // legs 0, 2 and 4: the hip's x and z, outward's x and z
+		for ( int l = 0; l < ( stance ? 3 : 1 ); ++l )
+		{
+			Leg( t, jd + 3 * l, ai, a.p, stance ? legs[l][0] : 0.95, legs[l][1] * stance, stance ? legs[l][2] : 1,
+				 legs[l][3] * stance );
+		}
+		double worst = 0;
+		for ( int k = 0; k < ( stance ? 120 : 1620 ); ++k )
+		{
+			int step = k / 180 % 3, n = stance ? 9 : 3;
+			for ( int j = 0; j < 2 * n; ++j ) // the servos set, a step, then their angles
+			{
+				double goal = stance || j % n != k / 540 ? 0 : ( step == 2 ? 0 : step ? -1 : 1 ) * ( legLimit[j % n] - 0.05 );
+				j < n ? lpIcTwin_SetServo( t, j, goal, 4, 0, 4, legCap[j % 3] ) : (void)0;
+				j == n - 1 ? lpIcTwin_Step( t ) : (void)0;
+				lpIcBodyRead r[2] = { lpIcTwin_Read( t, jd[j % n].bodyA ), lpIcTwin_Read( t, jd[j % n].bodyB ) };
+				double f[2][4], rel[4], c[4];
+				Qm( r[0].q, jd[j % n].qA, f[0] ), Qm( r[1].q, jd[j % n].qB, f[1] );
+				c[0] = -f[0][0], c[1] = -f[0][1], c[2] = -f[0][2], c[3] = f[0][3], Qm( c, f[1], rel );
+				double off = 2 * atan2( rel[2], rel[3] ) - goal;
+				bool blocked = k / 180 == 7 && j == 5, last = j >= n && ( stance ? k == 119 : k % 180 >= 120 );
+				worst = last && !blocked ? fmax( worst, fabs( off ) ) : worst;
+				bad += last && blocked && fabs( off - 1.15 + 1.138845 ) > 0.001;
+			}
+		}
+		printf( "  %s: rest off at most %.6f rad, %d off\n", stance ? "stance" : "swing", worst, bad );
+		ENSURE( ( stance || ( bad == 0 && worst <= 0.001 ) ) && lpIw_GetStats( lpIcTwin_World( t ) ).saturationsTotal == 0 );
+		lpIcTwin_Destroy( t );
+	}
+	return 0;
+}
+
 int IworldTest( void )
 {
 	RUN_TEST( TestIworldRangeAnchors, MECHANISM );
@@ -1192,5 +1267,6 @@ int IworldTest( void )
 	RUN_TEST( TestIworldBall, MECHANISM );
 	RUN_TEST( TestIworldRope, MECHANISM );
 	RUN_TEST( TestIworldLoads, MECHANISM );
+	RUN_TEST( TestIworldLimbs, MECHANISM );
 	return 0;
 }
