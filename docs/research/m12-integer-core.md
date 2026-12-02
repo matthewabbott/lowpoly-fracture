@@ -1345,23 +1345,79 @@ with the same integrator.
   0.566 of half a diagonal). The contract: `lpIw_Create` asserts hz times substeps at least 240; a lower step rate
   needs J scaled by h, and B40 rerun.
 
-*3b, the joints.* The gates are the twin reproductions, on the harness above, against Box3D's 19-run ranges widened
-by the gauge's slack (0.02 rad/s, 1 mm):
-- the weld: a welded cantilever's sag, and a soft weld's swing;
-- the ball: a five-link chain, cone overshoot at most 0.01 rad and the anchors' gap at most 1 mm;
-- the rope: catch and stretch (its bar from Box3D's runs), no push when slack;
-- the loads: a hanging mass's load within 1% of its weight.
-- *The hinge's servo bars are absolute* (the toy's, lab/gpu/toy/DESIGN.md:98), not a match of Box3D's trajectory:
-  - at most 1 mrad at rest, the gap at most 1 mm, limit overshoot at most 0.01 rad;
-  - a stall at the torque cap;
-  - the error held within 1 mrad for 1 s after settling (no limit cycle).
-- *Hashes at every joint commit.* The 28 bench hashes, iscene's four, the battery, the rows and the saturations are
-  unchanged; scenes without joints are bit-identical; 1 and 8 workers agree, a body with 20 welds included.
-- *The mech's limbs.* Gate 3's back clause is pulled forward. The hexapod's heaviest limb chain (masses, inertias and
-  frames from `lpAddHexapod`) is reproduced in the twin, hanging and through a full servo swing, with its
-  saturations counted. 0 is required; any saturation goes to the lead with a row-scaling estimate.
-- *The lab.* One real scene holds all four joint types (the limb chain may be it). The three new families (prepare,
-  warm start and solve joints) are bit-equal on the three GPUs before 3b closes, and an empty family stops it.
+*3b, the joints* (the estimate and the bars, fixed before any 3b code or number; the lead's GO at 3a's close).
+Box3D's weld, revolute, spherical and distance joints (weld_joint.c, revolute_joint.c, spherical_joint.c,
+distance_joint.c; joint.c's prepare, softness and dispatch), only what phys.h:230-272 and link.c use: no springs but
+the weld's, no twist limit, no prismatic, motor or wheel joint. Row 4 deviates from Box3D only where named.
+- *Core, itemised (report at 1,130, stop at 1,300):*
+
+  | item | lines |
+  |---|---|
+  | records and buffers: the def as data, carried impulses, keys, the softness (hertz to a quarter of 1/h) | 70 |
+  | shared prepare: frames and anchors to the world, the null body (static, asleep), impulses rescaled | 120 |
+  | weld: the point block (lpkSolve3) and the angular block (lpkInvSym3), rigid or soft (hertz, damping) | 130 |
+  | hinge: the point block, the 2x2 axis block, the angle (lpkTwist), speculative soft limits, motor with a cap | 220 |
+  | the servo in the substep: target, gain, feed-forward, top speed, jam, as link.c's lpDriveMotors | 40 |
+  | ball: the point block, the cone limit (speculative), the 3D motor capped by length (lpkClampLen3) | 160 |
+  | rope: the upper length limit (speculative), slack pushes nothing (Box3D's distance with hertz 0) | 70 |
+  | loads and reads: force and torque on B, motor torques, the hinge angle, the impulses for the hash | 40 |
+  | host: create, destroy, wake, setters; joints in islands, sleep and the colouring (joints first); the three | 220 |
+  | families dispatched per substep; the hash category (absent when no joint, so jointless hashes keep their bits) | |
+  | the limb chain's row scaling, only if it saturates (the lead hears first) | 0 (60) |
+  | total | 1,070 (1,130) |
+
+- *Tests, itemised (495; step 3 750 hard with 165 used, core 1,800 hard with 166 used):* the twin's Box3D joints
+  (check/ictwin.c) 80; weld 50; hinge and servo 70; ball 45; rope 40; loads 25; the limb chain 60; determinism (1 and
+  8 workers, a body with 20 welds, a jointless scene bit-identical) 30; CBMC on the new helpers (the servo's speed,
+  the cone, the limits' speculative distance) 40; total 440, 55 spare. No battery row: the battery may not move.
+- *Gates.* Each in-repo row judges the core alone against Box3D's recorded range (constants citing their graveyard
+  commit); the 19 runs live in the step 3 harness (`h3.c`), Box3D's base and 18 jitters of 1e-5 as in 3a. Widened
+  by the gauge's slack: 0.02 rad, 0.02 rad/s, 1 mm. Every scene 60 Hz, 4 substeps, gravity 10, sleep off, no
+  contact between the joined bodies (collideConnected false), 0 saturations required in each.
+  1. *Weld, rigid:* a 1 x 0.1 x 0.1 m beam of 1,000 kg/m^3 welded at one end to a static, 2 s: the free end's sag
+     and its tilt at 2 s within the 19's range +-1 mm and +-0.02 rad.
+  2. *Weld, soft:* the same beam at hertz 2, damping 0.1, released 0.2 rad down: its angle at 0.5, 1, 1.5 and 2 s
+     within the 19's range +-0.02 rad, and each zero crossing within the 19's ticks +-3 (3a's slack).
+  3. *Hinge, free:* a 0.5 m arm of 2 kg on a hinge to a static, released at 1 rad: its angle each 0.25 s to 2 s
+     within the 19's range +-0.02 rad; limited to +-0.5 rad, the overshoot past a limit at most 0.01 rad (absolute)
+     and the anchors' gap at most 1 mm (absolute) every tick.
+  4. *Hinge servo, absolute (the toy's bars, DESIGN.md:98):* the same arm under hexapod gains (gain 4, top speed 4
+     rad/s), targets 0.4, -0.3 and 0 rad, 1.5 s each: at most 1 mrad from the target at rest, the gap at most 1 mm,
+     limit overshoot at most 0.01 rad; a 50 kg load past the cap: the motor torque within 1% of the cap; after
+     settling the error within 1 mrad for 1 s (no limit cycle).
+  5. *Ball chain:* five links of 0.4 x 0.05 x 0.05 m, 1 kg, joined by balls with a 0.5 rad cone, hung from a static
+     and released level, 4 s: the cone overshoot at most 0.01 rad and every anchor gap at most 1 mm every tick
+     (absolute); the last link's centre within the 19's range +-1 mm to 0.5 s (later it is chaotic).
+  6. *Rope:* a 1 kg ball on a 2 m rope from a static, dropped 1 m from beside the anchor: the catch tick within the
+     19's ticks +-3; the largest stretch past 2 m at most the 19's largest + 1 mm; two bodies on a slack rope pushed
+     together: the rope's impulse exactly 0 every tick.
+  7. *Loads:* a 5 kg box hanging still for 1 s on each type (weld, hinge, ball, rope): the load on B within 1% of
+     its weight (50 N) and within the 19's range +-1%.
+  8. *The chaotic one, 40 seeds (the rocks' rule):* the ball chain of 5 dropped from 3 m onto pile200's rubble,
+     seeds 1-40, both engines: per measure (the worst anchor gap, the worst cone overshoot) one-sided Mann-Whitney
+     U below 971 (core worse) and the core's worst at most 1.5 times Box3D's; off repo, rerun with the set.
+  9. *The mech's limbs (gate 3's back clause):* the hexapod's heaviest leg (block, femur, tibia; masses, inertias,
+     frames, limits, caps and gains from `lpAddHexapod`, scenes.c:1281) hanging from a static, then through a full
+     servo swing of each hinge: 0 saturations, the servo's bars of row 4; any saturation goes to the lead with a
+     row-scaling estimate.
+  10. *Determinism:* every scene above 1 and 8 workers the same; a body with 20 welds; gcc and clang.
+- *Hashes.* No hash may move: the 28 bench hashes, iscene's four, the battery 1c219bde96e50001, the rows
+  07ae858aeabc54fd and the saturations 187,310 (no scene among them has a joint, and a jointless world takes no joint
+  category). A jointed scene's hash (row 10's) joins the determinism legs only by the lead's ruling at 3b's close.
+- *The lab (700, stop 720; 617 used).* Three families (prepare, warm start, solve joints) in families.c, about 60
+  lines; one real scene with all four types (row 9's leg plus a weld, a ball and a rope); bit-equal on the 780 Ti, the
+  GB10 and llvmpipe, and an empty family stops it.
+- *Commits.* Hash-neutral commits: the records and host first (no joint solved), then weld, hinge with the servo,
+  ball, rope, loads; the harness's rows rerun at each, the off-repo set at 3b's close.
+- *Risks.*
+  - The point block on the leg's mass ratios (a steel block on a hull) may saturate: row 9 decides, 60 lines held.
+  - Box3D recomputes the blocks' masses from the current anchors in every solve; the toy computed them once a step.
+    The core follows Box3D (more work per solve); a gate missed by the toy's way is not a reason to switch.
+  - The servo is in the substep (§3), Box3D's per tick: rows 1-3 and 5-8 run without a servo, so only row 4's
+    absolute bars and row 9 judge it.
+  - Joints coloured first change a jointed scene's colouring against contacts only: no jointless hash moves.
+  - The hinge angle near +-pi (lpkTwist's doubled atan2) and the cone at 0 (an axis of zero length): proved by CBMC.
+  - Lines: the hinge with the servo (260) is the largest item and the least certain; past 1,130 the lead hears first.
 
 *3c, the wheel row:* a joint type (no families of its own). Before any of its code the lead gets its bars: how the
 core's row is compared with wheel.c's path on Box3D (rest compression, and launch and braking on flat ground at
