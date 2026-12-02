@@ -1051,6 +1051,67 @@ static int TestIworldServo( void )
 	return 0;
 }
 
+// Row 5 (3b, the lead's bars): five 0.4 m links of 1 kg joined end to end by balls (cone 0.5 rad, the frames' z along
+// the chain) from a static, released level, 4 s: the last link's centre at 0.5 s within Box3D's 19 +-1 mm (made in
+// the core's joint priority order, the harness's), every cone overshoot and anchor gap at most the 19's worst + 0.02
+// rad and + 0.25 mm (the lower of the matched and index orders' 19); 0 saturations
+static int TestIworldBall( void )
+{
+	const double f[4] = { 0, 0.7071067811865476, 0, 0.7071067811865476 }; // z to x
+	lpIcTwin* t = lpIcTwin_Ground( false, 10, 10 );
+	lpIwBodyDef a = lpIcBox( 0.05, 0.05, 0.05, 0, 3, 0, 0 );
+	lpIwJointDef d[5];
+	int prev = lpIcTwin_Add( t, &a ), bad = 0;
+	for ( int i = 0; i < 5; ++i )
+	{
+		lpIwBodyDef b = lpIcBox( 0.2, 0.025, 0.025, 0.2 + 0.4 * i, 3, 0, 1000 );
+		d[i] = lpIw_DefaultJointDef();
+		d[i].type = LPK_JOINT_BALL, d[i].bodyA = prev, d[i].bodyB = prev = lpIcTwin_Add( t, &b ), d[i].cone = 0.5;
+		d[i].pA[0] = i ? 0.2 : 0, d[i].pB[0] = -0.2;
+		memcpy( d[i].qA, f, sizeof f ), memcpy( d[i].qB, f, sizeof f );
+		lpIcTwin_AddJoint( t, d + i );
+	}
+	double over = 0, gap = 0;
+	for ( int k = 1; k <= 240; ++k )
+	{
+		lpIcTwin_Step( t );
+		for ( int i = 0; i < 5; ++i ) // the swing 2 atan2( |rel.xy|, |rel.zs| ) and the anchors' distance
+		{
+			lpIcBodyRead r[2] = { lpIcTwin_Read( t, d[i].bodyA ), lpIcTwin_Read( t, d[i].bodyB ) };
+			double q[2][4], p[2][3], *l[2] = { d[i].pA, d[i].pB };
+			for ( int s = 0; s < 2; ++s )
+			{
+				const double* u = r[s].q;
+				q[s][0] = u[3] * f[0] + u[0] * f[3] + u[1] * f[2] - u[2] * f[1];
+				q[s][1] = u[3] * f[1] - u[0] * f[2] + u[1] * f[3] + u[2] * f[0];
+				q[s][2] = u[3] * f[2] + u[0] * f[1] - u[1] * f[0] + u[2] * f[3];
+				q[s][3] = u[3] * f[3] - u[0] * f[0] - u[1] * f[1] - u[2] * f[2];
+				for ( int x = 0; x < 3; ++x ) // r.p + rotate( r.q, l ): the anchor's x axis only (l along x)
+				{
+					double c[3] = { 1 - 2 * ( u[1] * u[1] + u[2] * u[2] ), 2 * ( u[0] * u[1] + u[3] * u[2] ),
+									2 * ( u[0] * u[2] - u[3] * u[1] ) };
+					p[s][x] = r[s].p[x] + l[s][0] * c[x];
+				}
+			}
+			double x = q[0][3] * q[1][0] - q[0][0] * q[1][3] - q[0][1] * q[1][2] + q[0][2] * q[1][1];
+			double y = q[0][3] * q[1][1] - q[0][1] * q[1][3] - q[0][2] * q[1][0] + q[0][0] * q[1][2];
+			double z = q[0][3] * q[1][2] - q[0][2] * q[1][3] - q[0][0] * q[1][1] + q[0][1] * q[1][0];
+			double w = q[0][3] * q[1][3] + q[0][0] * q[1][0] + q[0][1] * q[1][1] + q[0][2] * q[1][2];
+			over = fmax( over, 2 * atan2( sqrt( x * x + y * y ), sqrt( z * z + w * w ) ) - 0.5 );
+			double g[3] = { p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2] };
+			gap = fmax( gap, sqrt( g[0] * g[0] + g[1] * g[1] + g[2] * g[2] ) );
+		}
+		lpIcBodyRead e = lpIcTwin_Read( t, prev );
+		bad += k == 30 && ( fabs( e.p[0] - 1.11402268 ) > 0.001 + 2.1e-6 || fabs( e.p[1] - 1.67216784 ) > 0.001 + 4.5e-6 );
+		bad += k == 30 && fabs( e.p[2] ) > 0.001 + 1.7e-6;
+	}
+	printf( "  cone past %.5f rad, gap %.2e m, %d off\n", over, gap, bad );
+	ENSURE( bad == 0 && over <= 0.2054912 + 0.02 && gap <= 0.0097300 + 0.00025 );
+	ENSURE( lpIw_GetStats( lpIcTwin_World( t ) ).saturationsTotal == 0 );
+	lpIcTwin_Destroy( t );
+	return 0;
+}
+
 int IworldTest( void )
 {
 	RUN_TEST( TestIworldRangeAnchors, MECHANISM );
@@ -1067,5 +1128,6 @@ int IworldTest( void )
 	RUN_TEST( TestIworldWeld, MECHANISM );
 	RUN_TEST( TestIworldHinge, MECHANISM );
 	RUN_TEST( TestIworldServo, MECHANISM );
+	RUN_TEST( TestIworldBall, MECHANISM );
 	return 0;
 }

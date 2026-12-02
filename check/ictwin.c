@@ -356,6 +356,17 @@ double lpIcTwin_MotorTorque( const lpIcTwin* t, int joint )
 	return t->world ? lpIw_GetMotorTorque( t->world, joint ) : lpPhys_GetHingeMotorTorque( t->phys, t->joints[joint] );
 }
 
+void lpIcTwin_SetBallMotor( lpIcTwin* t, int joint, const double omega[3], double torque )
+{
+	if ( t->world )
+	{
+		lpIw_SetBallMotor( t->world, joint, omega, torque );
+		return;
+	}
+	lpPhys_SetBallMotor( t->phys, t->joints[joint], V( omega ) );
+	lpPhys_SetMotorMaxTorque( t->phys, t->joints[joint], (float)torque );
+}
+
 void lpIcTwin_SetServo( lpIcTwin* t, int joint, double target, double gain, double feed, double top, double torque )
 {
 	if ( t->world )
@@ -385,6 +396,7 @@ int lpIcTwin_AddJoint( lpIcTwin* t, const lpIwJointDef* d )
 	jd.frameA = Frame( d->pA, d->qA ), jd.frameB = Frame( d->pB, d->qB );
 	jd.hertz = (float)d->hertz, jd.dampingRatio = (float)d->dampingRatio;
 	jd.lowerAngle = (float)d->lower, jd.upperAngle = (float)d->upper, jd.enableMotor = d->motor;
+	jd.coneAngle = (float)d->cone;
 	t->joints = (lpPhysJoint*)realloc( t->joints, (size_t)( t->jointCount + 1 ) * sizeof( lpPhysJoint ) );
 	t->servos = (double( * )[5])realloc( t->servos, (size_t)( t->jointCount + 1 ) * sizeof( t->servos[0] ) );
 	t->servos[t->jointCount][3] = -1;

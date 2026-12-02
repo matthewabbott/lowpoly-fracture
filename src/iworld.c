@@ -803,10 +803,11 @@ int lpIw_AddJoint( lpIWorld* w, const lpIwJointDef* d )
 		SoftConstants( d->hertz, d->dampingRatio, h, &j->springBiasRate, &j->springMassScale, &j->springImpulseScale );
 		j->springBiasRate = JointBias( d->hertz, d->dampingRatio, h );
 	}
-	j->flags |= d->type == (int)LPK_JOINT_HINGE && d->lower < d->upper ? LPK_JOINT_LIMIT : 0u;
-	j->flags |= d->type == (int)LPK_JOINT_HINGE && d->motor ? LPK_JOINT_MOTOR : 0u;
+	bool hinge = d->type == (int)LPK_JOINT_HINGE, ball = d->type == (int)LPK_JOINT_BALL;
+	j->flags |= ( hinge && d->lower < d->upper ) || ( ball && d->cone > 0 ) ? LPK_JOINT_LIMIT : 0u;
+	j->flags |= ( hinge || ball ) && d->motor ? LPK_JOINT_MOTOR : 0u;
 	j->lower = Q32( d->lower, LPK_S_A );
-	j->upper = Q32( d->upper, LPK_S_A );
+	j->upper = Q32( ball ? d->cone : d->upper, LPK_S_A );
 	w->jointOn[k] = 1;
 	Joined( w );
 	return k;
@@ -819,6 +820,14 @@ void lpIw_SetServo( lpIWorld* w, int joint, double target, double gain, double f
 	j->gain = Q32( gain, LPK_S_BR );
 	j->feed = Q32( feed, LPK_S_W );
 	j->top = Q32( top, LPK_S_W );
+	j->torqueE = ExpFor( maxTorque, 30 );
+	j->torque = Q32( maxTorque, j->torqueE );
+}
+
+void lpIw_SetBallMotor( lpIWorld* w, int joint, const double omega[3], double maxTorque )
+{
+	lpkJoint* j = w->joints + joint;
+	j->motorW = lpkV3Make( Q32( omega[0], LPK_S_W ), Q32( omega[1], LPK_S_W ), Q32( omega[2], LPK_S_W ) );
 	j->torqueE = ExpFor( maxTorque, 30 );
 	j->torque = Q32( maxTorque, j->torqueE );
 }
@@ -2312,6 +2321,7 @@ uint64_t lpIw_Hash( const lpIWorld* w )
 			h = Fnv( h, &j->eP, sizeof( int32_t ) );
 			h = Fnv( h, &j->linearImpulse, sizeof( lpkV3 ) );
 			h = Fnv( h, &j->angularImpulse, sizeof( lpkV3 ) );
+			h = Fnv( h, &j->perpX, 5 * sizeof( int32_t ) ); // perpX, perpY, motor, lower and upper impulses
 		}
 	}
 	return h;
