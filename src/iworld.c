@@ -713,12 +713,15 @@ static void RunChunk( int c, void* context )
 	r->saturations[c] = r->solve ? r->solve( r->solveArgs, begin, end ) : lpkCollide( r->collideArgs, begin, end );
 }
 
+lpIwLabHook lpIw_labHook = NULL;
+
 static void RunChunks( lpIWorld* w, lpIwRun* r )
 {
 	if ( r->count == 0 )
 	{
 		return;
 	}
+	lpIw_labHook ? lpIw_labHook( w, r, NULL, false ) : (void)0;
 	if ( w->def.pool && r->count >= LP_IW_POOLED )
 	{
 		lpTaskPool_ParallelFor( w->def.pool, LP_IW_CHUNKS, RunChunk, r );
@@ -734,6 +737,7 @@ static void RunChunks( lpIWorld* w, lpIwRun* r )
 	{
 		w->stats.saturations += r->saturations[c];
 	}
+	lpIw_labHook ? lpIw_labHook( w, r, NULL, true ) : (void)0;
 }
 
 static lpkSolveArgs SolveArgs( lpIWorld* w, const lpkSolveParams* params, const uint32_t* list, int count )
@@ -1537,7 +1541,9 @@ static void SweepHulls( lpIWorld* w )
 	}
 	lpkCollideArgs ca = { 0, (uint32_t)n, w->shapes, w->cposes, NULL, NULL, NULL, NULL, w->hullVertices, w->hullFaces,
 						  w->hullEdges, w->sweepItems };
+	lpIw_labHook ? lpIw_labHook( w, NULL, &ca, false ) : (void)0;
 	w->stats.saturations += lpkSweep( &ca, 0, (uint32_t)n );
+	lpIw_labHook ? lpIw_labHook( w, NULL, &ca, true ) : (void)0;
 	for ( int k = 0; k < n; )
 	{
 		int end = k, best = k, i = (int)w->owner[w->sweepItems[k].fast];

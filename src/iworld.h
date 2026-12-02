@@ -108,6 +108,11 @@ typedef struct lpIwStats
 
 lpIwStats lpIw_GetStats( const lpIWorld* w );
 
+// Lab only, measurement only (lab/gpu/icore/families.c): when set, called before and after each kernel dispatch with
+// the dispatch (iworld.c's lpIwRun, or the sweep's args); it reads and may never write simulation state. NULL here
+typedef void ( *lpIwLabHook )( const lpIWorld* w, const void* run, const lpkCollideArgs* sweep, bool after );
+extern lpIwLabHook lpIw_labHook;
+
 // The state's hash: every body's pose, velocities and sleep state, every manifold's points and impulses by pair key
 uint64_t lpIw_Hash( const lpIWorld* w );
 uint64_t lpIw_HashGhosts( const lpIWorld* w ); // the ghost patches' words (built in doubles: the legs compare them)
