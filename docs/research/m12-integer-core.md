@@ -665,7 +665,7 @@ its command and bars; rerun at every later step's close and on any change to the
   on every tick; the same harness on boxes gives the in-repo 63 tie rows and one rescued.
 - *the T as rocks* (`rock-t-rows`): mass, centre and inverse inertia within 0.764 FLT_EPSILON of Box3D's; at each of
   the seven tilts the base and 18 jitters on both engines, all 19 core runs on Box3D's face at its height. At tilt
-  -0.5 that holds with the grown margin off, the one knob that flips it alone (§14).
+  -0.5 that held with the grown margin off, the one knob that flipped it alone, until 3a's gyro (§14).
 - *the deck and the slab on rocks* (`hubs-hulls`): sag 1.15 mm (bar 2.0) and 2.47 mm (bar 3.39), tilt under 0.0002
   degrees, the impulse within 0.0001%, no saturation, the same hash at 8 workers.
 - *a seam merged (2e):* a body on two statics that meet flat has one row there, the earlier static's, of up to four
@@ -1503,8 +1503,15 @@ Gates, and what sends the design back:
 - *Reruns owed:* at every later step's close and on any commit that moves the rock pile's hash, the 40-seed gate
   (0445df2) and 2d's off-repo runs (gauge-hulls, rock-t-rows, hubs-hulls, seam-hulls), cited in the commit or the
   close list; a fail is a stop, with no tuning.
-- *A grown margin decides a chaotic tumble:* the rock T at tilt -0.5 rests on its stem on the core and on its side
-  on Box3D, 19 of 19 each; with the grown margin off, alone, the core matches 19 of 19 (graveyard 053291e).
+- *The rock T at tilt -0.5 parts from Box3D at its second impact:* the core rests on its stem, Box3D on its side,
+  19 of 19 each. Before 3a's gyro the grown margin turned off alone made the core match (graveyard 053291e); with
+  the gyro it does not (eff7acb). The core follows Box3D to 4 digits through the first impact and the flight after
+  it (to tick 34). At tick 35 its rock-ground contact pushes a tick early (height 0.26935 m and speed 3.3580 m/s
+  against Box3D's 0.26849 and 3.3606, w the same), so the second impact differs: w (-0.97, -0.09, 1.96) after it
+  against Box3D's (-2.28, -0.03, 2.50). Box3D's side does not depend on its gyroscopic term (19 of 19 at 0
+  iterations). Its row is 7 (rock-t-rows records it only); the row's first item, at tick 35 on both engines: each
+  manifold point's separation, the speculative threshold, the normal speed and the impulse, and the exact
+  separation in doubles, to tell a defect (fixed in row 7) from rounding at a threshold (recorded).
 - *Kernel families on the 780 Ti, paid (d01845e, 0f25f4b; §7):* the families are compared on the GPUs. Every
   family is bit-equal to the twin on potato-pc's 780 Ti, the Spark's GB10 and llvmpipe, on real dispatches of the
   rock pile and the deck on rubble and on in-contract wild draws. The digests agree on all three:
