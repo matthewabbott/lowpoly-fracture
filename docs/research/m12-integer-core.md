@@ -367,19 +367,32 @@ row, then 2a, 2b, 2c, 3).
 
 - **Compilers** (§1): conversion warnings as errors and the C++ check build, on every leg; slangc with spirv-val and
   the SPIR-V audit on the Spark only, by `tools/kernels.py` (slangc fetched into `tools/bin`, pinned by sha256). CI
-  legs build only the C twin. Proposed, the lead's to take: `tools/kernels.py --check` in CI, which compares each
-  kernel file's sha256 with `src/icore/kernels.lock`, written by the Spark's last slangc pass, so a kernel edited
-  without a fresh SPIR-V check fails, as `shaders.py --check` does for shaders: about 40 lines, under a second a leg,
-  and one more file to commit with each kernel change.
+  legs build only the C twin. Decided (2a's first commit): `tools/kernels.py --check` in CI compares each kernel
+  file's sha256 with `src/icore/kernels.lock`, written by the Spark's last slangc pass, so a kernel edited without a
+  fresh SPIR-V check fails, as `shaders.py --check` does for shaders: about 40 lines, under a second a leg, and one
+  more file to commit with each kernel change.
 - **UBSan** (`undefined`, `shift`, `signed-integer-overflow`) on the asan presets, where UB fails the test; the core
   runs under it in `lpf_test` and on four rungs.
 - **CBMC** on each helper (`lpMul64` and its rounding, `lpSat*`, `lpAddSat`, `lpDivQ31`, `lpRsqrtQ31`, `isqrt64`, the
   integer atan2, quaternion normalisation): no UB on any input and the stated property; and on one contact row and one
   gather under their input contracts as `__CPROVER_assume`. `tools/kernels.py --prove`, on the Spark, not in CI.
+  Step 1's 13 proofs (`test/icore/prove.c`, about 10 minutes on six threads) state less than this where CBMC cannot
+  afford a product compared with another product (the stated property needs one; none finished in 6 to 9 minutes):
+  `lpkDivQ31` is shown exact only for divisors that are powers of two, `isqrt64` only below 2^30, and `lpkDiscScale`
+  and `lpkQuatNormalize` only free of UB (quatNormalize on components below sqrt(2), a box around its contract).
+  The battery covers each gap on every leg: divQ31 and divClamp against C's division on 32,768 vectors, isqrt64
+  against its definition on 16,384 (squares and their neighbours among them), discScale's and the quaternions'
+  outputs pinned by hash. Under CBMC `lpkMulWide` multiplies in unsigned arithmetic (the same bits; CBMC's check of
+  the signed product needs a 128-bit multiplier, minutes a product), so that a product of two int32 stays in int64
+  is shown by UBSan and the battery, not by CBMC. The row and gather proofs come with 2a and 2b.
 - **Eva, not used:** CBMC on the helpers and rows, UBSan on real runs and saturating narrows cover it more cheaply.
   Reopened if UBSan finds an overflow in a kernel twice.
 - **Against the toy, once:** the helpers on its battery and the narrowphase on its 10,000-pair corpus, read from the
-  toy's own files in a one-off check; no corpus enters the repo.
+  toy's own files in a one-off check; no corpus enters the repo. Step 1 (rerun at 3e468ae): the 21 helpers in the
+  core other than posDelta equal the toy's on its battery word for word and saturation for saturation (186,472
+  vectors). posDelta differs on 7 of its 4,096, all at the +-128 m saturation edge: CBMC found the toy's form not
+  antisymmetric there (a difference just inside -128 m saturated while its negation did not), and the core now
+  saturates the rounded value (lpkSat32), 8 saturations to the toy's 15.
 
 ### 9. The catalogue and the ladder on the integer core
 
@@ -539,13 +552,18 @@ Lines: core + tests (callers where marked). Days: agent-days, re-estimated after
 | 8 | performance: profile, layouts, intrinsics only if needed; siege at 1 and 4 workers | 300-700 | 8 |
 | 9 | close: docs, perf-log, the simplicity review | docs | 4 |
 
+Step 1 came to 2,557 lines (3e468ae; core about 1,190, harness about 1,370: battery, row generator, proofs, the GPU
+runner, `tools/kernels.py`), over its 1,600 with the lead's waiver: all 22 helpers kept under gate 1. The later caps
+stand.
+
 About 12,200 lines of core and seam, 1,500 of callers and 4,100 of tests; 104 agent-days, about 94 on the critical
 path (N beside 1 and 2a; 3 and 4 beside each other after 2c).
 
 Gates, and what sends the design back:
 
 1. slangc's aarch64 release checked in the first hour (done in the probe; else the source build); the battery
-   identical on all 15 legs and equal to the toy's; CBMC clean on every helper; the compiler checks in force; and one
+   identical on all 15 legs and equal to the toy's (posDelta excepted at its saturation edge, §8); CBMC clean on
+   every helper (four with weaker properties, §8); the compiler checks in force; and one
    real contact row compiled by Slang, run on the 780 Ti (potato-pc) and the twin, bit-equal. *Back:* a helper the
    subset cannot express is rewritten; if the subset needs more than the shim, §1 is reopened. N: the 28 hashes
    unchanged.
