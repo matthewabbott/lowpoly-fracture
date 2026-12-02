@@ -6,6 +6,9 @@
 #include "core.h"
 #include "phys.h"
 #include "phys_extra.h"
+#include "whull.h"
+#include "xhull.h"
+#include "xpoly.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -103,7 +106,7 @@ void lpIcStack10( lpIcTwin* t )
 	}
 }
 
-void lpIcPile200( lpIcTwin* t, uint64_t seed, lpIwBodyDef* defs )
+void lpIcPile200( lpIcTwin* t, uint64_t seed, lpIwBodyDef* defs, lpIcHull* rocks )
 {
 	lpIwBodyDef pit[5] = { lpIcBox( 6, 0.5, 6, 0, -0.5, 0, 0 ), lpIcBox( 0.25, 1.25, 2.5, 2.25, 1.25, 0, 0 ),
 						   lpIcBox( 0.25, 1.25, 2.5, -2.25, 1.25, 0, 0 ), lpIcBox( 2.5, 1.25, 0.25, 0, 1.25, 2.25, 0 ),
@@ -134,6 +137,7 @@ void lpIcPile200( lpIcTwin* t, uint64_t seed, lpIwBodyDef* defs )
 				b.q[i] /= sqrt( l );
 			}
 		}
+		b = rocks && k >= 5 ? lpIcRock( b, rocks + k - 5, k == 5 ? 42 : 0 ) : b; // the first a 42-sided prism
 		if ( defs )
 		{
 			defs[k] = b;
@@ -147,37 +151,104 @@ static lpVec3 V( const double v[3] )
 	return ( lpVec3 ){ (float)v[0], (float)v[1], (float)v[2] };
 }
 
-// A box of half extents h on body b, at p turned by q in the body's frame (a compound's; NULL: at its origin)
-static void AddBox( lpIcTwin* t, lpPhysBody b, const lpPhysShapeDef* sd, const double* h, const double* p,
-					const double* q )
+// A box of half extents h on body b, or a compound's child (c: a box or a hull), at its pose in the body's frame
+static void AddBox( lpIcTwin* t, lpPhysBody b, const lpPhysShapeDef* sd, const double* h, const lpIwShapeDef* c )
 {
 	lpTransform x = lpTransform_identity;
-	if ( p )
+	bool hull = c && c->pointCount > 0;
+	if ( c )
 	{
-		x.p = V( p );
-		x.q = lpNormalizeQuat( ( lpQuat ){ { (float)q[0], (float)q[1], (float)q[2] }, (float)q[3] } );
+		x.p = V( c->p );
+		x.q = lpNormalizeQuat( ( lpQuat ){ { (float)c->q[0], (float)c->q[1], (float)c->q[2] }, (float)c->q[3] } );
 	}
-	// corner k has +x for bit 0, +y for bit 1, +z for bit 2; each face's loop counter-clockwise from outside
-	lpVec3 points[8];
-	for ( int k = 0; k < 8; ++k )
-	{
-		points[k] = lpTransformPoint( x, ( lpVec3 ){ (float)( k & 1 ? h[0] : -h[0] ), (float)( k & 2 ? h[1] : -h[1] ),
-													 (float)( k & 4 ? h[2] : -h[2] ) } );
-	}
+	// a box's corner k has +x for bit 0, +y for bit 1, +z for bit 2; each face's loop counter-clockwise from outside
 	static const uint8_t loops[24] = { 1, 3, 7, 5, 0, 4, 6, 2, 2, 6, 7, 3, 0, 1, 5, 4, 4, 5, 7, 6, 0, 2, 3, 1 };
 	static const uint8_t sizes[6] = { 4, 4, 4, 4, 4, 4 };
-	lpPlane planes[6];
-	for ( int f = 0; f < 6; ++f )
+	int n = hull ? c->pointCount : 8, faces = hull ? c->faceCount : 6;
+	lpVec3 points[LP_PHYS_MAX_POINTS];
+	lpPlane planes[LP_PHYS_MAX_HULL_FACES];
+	for ( int k = 0; k < n; ++k )
 	{
-		lpVec3 n = { 0.0f, 0.0f, 0.0f };
-		( &n.x )[f / 2] = f & 1 ? -1.0f : 1.0f;
-		n = lpRotateVector( x.q, n );
-		planes[f] = ( lpPlane ){ n, (float)h[f / 2] + lpDot( n, x.p ) };
+		lpVec3 corner = { (float)( k & 1 ? h[0] : -h[0] ), (float)( k & 2 ? h[1] : -h[1] ), (float)( k & 4 ? h[2] : -h[2] ) };
+		points[k] = lpTransformPoint( x, hull ? V( c->points + 3 * k ) : corner );
 	}
-	lpPhysHull* hull = lpPhys_CreateHullFromFaces( points, 8, planes, sizes, 6, loops );
-	LP_ASSERT( hull != NULL );
-	lpPhys_CreateHullShape( t->phys, b, sd, hull );
+	for ( int f = 0; f < faces; ++f )
+	{
+		lpVec3 e = { 0.0f, 0.0f, 0.0f };
+		( &e.x )[f / 2 % 3] = f & 1 ? -1.0f : 1.0f;
+		lpVec3 m = lpRotateVector( x.q, hull ? V( c->planes + 4 * f ) : e );
+		planes[f] = ( lpPlane ){ m, (float)( hull ? c->planes[4 * f + 3] : h[f / 2 % 3] ) + lpDot( m, x.p ) };
+	}
+	lpPhysHull* made = lpPhys_CreateHullFromFaces( points, n, planes, hull ? c->faceSizes : sizes, faces,
+												   hull ? c->indices : loops );
+	LP_ASSERT( made != NULL );
+	lpPhys_CreateHullShape( t->phys, b, sd, made );
+	lpPhys_DestroyHull( made );
+}
+
+// A hull of points as the engine makes a piece's (their exact hull, as an authored part's, then lpShape_CreateHull)
+static bool HullOf( lpIcHull* h, const double* points, int count, double density )
+{
+	lpVec3 p[LP_PHYS_MAX_POINTS];
+	for ( int k = 0; k < count && k < LP_PHYS_MAX_POINTS; ++k )
+	{
+		p[k] = V( points + 3 * k );
+	}
+	lpXPoly* exact = malloc( sizeof( lpXPoly ) + sizeof( lpXWork ) );
+	lpShape* shape = count <= LP_PHYS_MAX_POINTS &&
+							 lpXPoly_FromPoints( p, count, 0, exact, (lpXWork*)( exact + 1 ) ) == lp_xBuilt
+						 ? lpShape_CreateExact( exact )
+						 : NULL;
+	lpPhysHull* hull = shape ? lpShape_CreateHull( shape, NULL, NULL ) : NULL;
+	free( exact );
+	lpShape_Destroy( shape );
+	if ( hull == NULL )
+	{
+		return false;
+	}
+	memset( h, 0, sizeof( *h ) );
+	h->def.q[3] = 1.0, h->def.density = density, h->def.friction = 0.6;
+	h->def.pointCount = lpPhys_GetHullVertexCount( hull ), h->def.faceCount = lpPhys_GetHullFaceCount( hull );
+	for ( int k = 0; k < h->def.pointCount; ++k )
+	{
+		lpVec3 v = lpPhys_GetHullPoint( hull, k );
+		h->points[3 * k] = v.x, h->points[3 * k + 1] = v.y, h->points[3 * k + 2] = v.z;
+	}
+	for ( int f = 0, at = 0; f < h->def.faceCount; ++f )
+	{
+		lpPlane plane = lpPhys_GetHullPlane( hull, f );
+		double e[4] = { plane.normal.x, plane.normal.y, plane.normal.z, plane.offset };
+		memcpy( h->planes + 4 * f, e, sizeof( e ) );
+		h->sizes[f] = (uint8_t)lpPhys_GetHullFace( hull, f, h->indices + at, (int)sizeof( h->indices ) - at );
+		at += h->sizes[f];
+	}
 	lpPhys_DestroyHull( hull );
+	h->def.points = h->points, h->def.planes = h->planes, h->def.faceSizes = h->sizes, h->def.indices = h->indices;
+	return true;
+}
+
+lpIwBodyDef lpIcRock( lpIwBodyDef box, lpIcHull* h, int sides )
+{
+	double p[3 * 128];
+	for ( int k = 0; k < 24 && sides == 0; ++k ) // corner k / 3 moved in along axis k % 3 by 15 to 75% of the half
+	{
+		for ( int a = 0; a < 3; ++a ) // extent
+		{
+			double in = a == k % 3 ? 0.15 + 0.1 * ( ( 5 * k + 3 ) % 7 ) : 0.0;
+			p[3 * k + a] = ( k / 3 >> a & 1 ? 1.0 : -1.0 ) * box.half[a] * ( 1.0 - in );
+		}
+	}
+	for ( int k = 0; k < 2 * sides; ++k ) // the prism's
+	{
+		lpCosSin cs = lpComputeCosSin( 2.0f * LP_PI * (float)( k / 2 ) / (float)sides );
+		double v[3] = { box.half[0] * cs.cosine, k & 1 ? box.half[1] : -box.half[1], box.half[0] * cs.sine };
+		memcpy( p + 3 * k, v, sizeof( v ) );
+	}
+	bool made = HullOf( h, p, sides ? 2 * sides : 24, box.density );
+	LP_ASSERT( made );
+	h->def.friction = box.friction, h->def.restitution = box.restitution;
+	box.shapes = &h->def, box.shapeCount = made ? 1 : 0;
+	return box;
 }
 
 int lpIcTwin_Add( lpIcTwin* t, const lpIwBodyDef* d )
@@ -214,7 +285,7 @@ int lpIcTwin_Add( lpIcTwin* t, const lpIwBodyDef* d )
 		}
 		else
 		{
-			AddBox( t, b, &sd, c ? c->half : d->half, c ? c->p : NULL, c ? c->q : NULL );
+			AddBox( t, b, &sd, c ? c->half : d->half, c );
 		}
 	}
 	if ( d->dynamic )

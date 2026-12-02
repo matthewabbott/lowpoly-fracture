@@ -272,95 +272,233 @@ static void Turn3( const double* q, const double* v, double* out )
 	}
 }
 
-// A compound (lpIwBodyDef.shapes), in doubles once: its mass, centre and inertia summed over its boxes (each box's
-// about its centre turned into the body's frame, moved to the centre of mass), each box a hull in the body's frame
-// about that centre (BoxHull's numbering, its corners and faces turned and moved), the body posed at its centre
-static void Compound( lpIWorld* w, int i, const lpIwBodyDef* d )
+// A compound's child (lpIwShapeDef) as a hull in the definition's frame, its pose applied: a box's corners and faces
+// as the twin gives Box3D them, or its own points and faces; Box3D's half-edges for its loops (b3CreateHullFromFaces:
+// slots in loop order, each one's twin the one slot running back along its edge, numbered in twin pairs in slot order,
+// a point's edge the last half-edge leaving it), its volume, centroid, second moment about the origin and inner radius
+typedef struct Child
 {
-	double mass = 0.0, c[3] = { 0.0, 0.0, 0.0 }, in[3][3] = { { 0.0 } }, reach = 0.0, inner = 1e300;
-	double q[LP_IW_MAX_SHAPES][4];
-	for ( int k = 0; k < d->shapeCount; ++k )
+	double p[3 * LPK_HULL_VERTICES], n[4 * LPK_HULL_FACES], volume, centroid[3], second[3][3], inner;
+	uint32_t edges[LPK_HULL_EDGES], vertexEdge[LPK_HULL_VERTICES], faceEdge[LPK_HULL_FACES];
+	int points, faces, edgeCount;
+} Child;
+
+static const uint8_t boxLoops[24] = { 1, 3, 7, 5, 0, 4, 6, 2, 2, 6, 7, 3, 0, 1, 5, 4, 4, 5, 7, 6, 0, 2, 3, 1 };
+static const uint8_t boxSizes[6] = { 4, 4, 4, 4, 4, 4 };
+
+// false when the faces do not close up round a solid as lpPhys_CreateHullFromFaces's contract asks (a size or an
+// index out of range, open, an edge used twice the same way, Euler's formula, a point on no face or two cones meeting
+// at it, no volume, the centroid not behind every face)
+static bool ChildHull( const lpIwShapeDef* b, Child* h )
+{
+	bool box = b->pointCount == 0;
+	const uint8_t* sizes = box ? boxSizes : b->faceSizes;
+	const uint8_t* loops = box ? boxLoops : b->indices;
+	double len = sqrt( b->q[0] * b->q[0] + b->q[1] * b->q[1] + b->q[2] * b->q[2] + b->q[3] * b->q[3] );
+	double q[4] = { b->q[0] / len, b->q[1] / len, b->q[2] / len, b->q[3] / len };
+	h->points = box ? 8 : b->pointCount, h->faces = box ? 6 : b->faceCount;
+	if ( h->points < 4 || h->points > LPK_HULL_VERTICES || h->faces < 4 || h->faces > LPK_HULL_FACES )
 	{
-		const lpIwShapeDef* b = d->shapes + k;
-		double len = sqrt( b->q[0] * b->q[0] + b->q[1] * b->q[1] + b->q[2] * b->q[2] + b->q[3] * b->q[3] );
-		double m = b->density * 8.0 * b->half[0] * b->half[1] * b->half[2];
-		for ( int j = 0; j < 4; ++j )
+		return false;
+	}
+	for ( int v = 0; v < h->points; ++v )
+	{
+		const double* hb = b->half;
+		double x[3] = { v & 1 ? hb[0] : -hb[0], v & 2 ? hb[1] : -hb[1], v & 4 ? hb[2] : -hb[2] }, *y = h->p + 3 * v;
+		Turn3( q, box ? x : b->points + 3 * v, y );
+		y[0] += b->p[0], y[1] += b->p[1], y[2] += b->p[2];
+	}
+	int slots = 0, first[LPK_HULL_FACES], next[LPK_HULL_EDGES], face[LPK_HULL_EDGES], twin[LPK_HULL_EDGES];
+	int number[LPK_HULL_EDGES], degree[LPK_HULL_VERTICES] = { 0 };
+	for ( int f = 0; f < h->faces; ++f )
+	{
+		double e[3] = { 0.0, 0.0, 0.0 }, *m = h->n + 4 * f;
+		e[f / 2 % 3] = f & 1 ? -1.0 : 1.0;
+		Turn3( q, box ? e : b->planes + 4 * f, m );
+		m[3] = ( box ? b->half[f / 2 % 3] : b->planes[4 * f + 3] ) + m[0] * b->p[0] + m[1] * b->p[1] + m[2] * b->p[2];
+		if ( sizes[f] < 3 || slots + sizes[f] > LPK_HULL_EDGES )
 		{
-			q[k][j] = b->q[j] / len;
+			return false;
 		}
-		mass += m;
-		c[0] += m * b->p[0], c[1] += m * b->p[1], c[2] += m * b->p[2];
-	}
-	for ( int j = 0; j < 3 && mass > 0.0; ++j )
-	{
-		c[j] /= mass;
-	}
-	for ( int k = 0; k < d->shapeCount; ++k )
-	{
-		const lpIwShapeDef* b = d->shapes + k;
-		const double* h = b->half;
-		double m = b->density * 8.0 * h[0] * h[1] * h[2], r[3] = { b->p[0] - c[0], b->p[1] - c[1], b->p[2] - c[2] };
-		double own[3] = { m / 3.0 * ( h[1] * h[1] + h[2] * h[2] ), m / 3.0 * ( h[0] * h[0] + h[2] * h[2] ),
-						  m / 3.0 * ( h[0] * h[0] + h[1] * h[1] ) };
-		double rr = r[0] * r[0] + r[1] * r[1] + r[2] * r[2];
-		for ( int a = 0; a < 3; ++a ) // sum over its axes u of own u u^T, and the parallel axes' m ( |r|^2 1 - r r^T )
+		first[f] = slots;
+		for ( int k = 0; k < sizes[f]; ++k, ++slots )
 		{
-			double e[3] = { a == 0, a == 1, a == 2 }, u[3];
-			Turn3( q[k], e, u );
+			next[slots] = k + 1 < sizes[f] ? slots + 1 : first[f], face[slots] = f;
+			if ( loops[slots] >= h->points )
+			{
+				return false;
+			}
+			degree[loops[slots]] += 1;
+		}
+	}
+	h->edgeCount = slots;
+	if ( slots % 2 != 0 || h->points - slots / 2 + h->faces != 2 )
+	{
+		return false;
+	}
+	for ( int k = 0; k < slots; ++k )
+	{
+		int matches = 0;
+		for ( int j = 0; j < slots; ++j )
+		{
+			bool back = loops[j] == loops[next[k]] && loops[next[j]] == loops[k];
+			twin[k] = back ? j : twin[k], matches += back ? 1 : 0;
+		}
+		if ( matches != 1 || face[twin[k]] == face[k] || loops[k] == loops[next[k]] )
+		{
+			return false;
+		}
+		number[k] = -1;
+	}
+	for ( int k = 0, e = 0; k < slots; ++k )
+	{
+		e += number[k] < 0 ? 2 : 0;
+		number[twin[k]] = number[k] < 0 ? e - 1 : number[twin[k]];
+		number[k] = number[k] < 0 ? e - 2 : number[k];
+	}
+	for ( int k = 0; k < slots; ++k )
+	{
+		h->edges[number[k]] = (uint32_t)( number[next[k]] | number[twin[k]] << 8 | loops[k] << 16 | face[k] << 24 );
+	}
+	memset( h->vertexEdge, 0, sizeof( h->vertexEdge ) );
+	for ( int k = 0; k < slots; ++k ) // the last half-edge leaving each point, then its fan
+	{
+		h->vertexEdge[loops[k]] = (uint32_t)lpkMax( (int32_t)h->vertexEdge[loops[k]], number[k] );
+	}
+	for ( int v = 0; v < h->points; ++v )
+	{
+		uint32_t e = h->vertexEdge[v];
+		int count = 0;
+		do
+		{
+			e = h->edges[h->edges[e] >> 8 & 255u] & 255u, count += 1;
+		} while ( e != h->vertexEdge[v] && count < degree[v] );
+		if ( degree[v] == 0 || e != h->vertexEdge[v] || count != degree[v] )
+		{
+			return false;
+		}
+	}
+	// volume, centroid and second moment: tetrahedra from the origin over each face's fan (V / 20 ( sum v v^T + s s^T ))
+	memset( h->centroid, 0, sizeof( h->centroid ) ), memset( h->second, 0, sizeof( h->second ) ), h->volume = 0.0;
+	for ( int f = 0; f < h->faces; ++f )
+	{
+		h->faceEdge[f] = (uint32_t)number[first[f]];
+		for ( int k = first[f] + 1; k + 1 < first[f] + sizes[f]; ++k )
+		{
+			const double *a = h->p + 3 * loops[first[f]], *b1 = h->p + 3 * loops[k], *c = h->p + 3 * loops[k + 1];
+			double v = ( a[0] * ( b1[1] * c[2] - b1[2] * c[1] ) + a[1] * ( b1[2] * c[0] - b1[0] * c[2] ) +
+						 a[2] * ( b1[0] * c[1] - b1[1] * c[0] ) ) / 6.0;
+			h->volume += v;
 			for ( int x = 0; x < 3; ++x )
 			{
+				double sx = a[x] + b1[x] + c[x];
+				h->centroid[x] += v * sx / 4.0;
 				for ( int y = 0; y < 3; ++y )
 				{
-					in[x][y] += own[a] * u[x] * u[y] + ( a == 0 ? m * ( ( x == y ) * rr - r[x] * r[y] ) : 0.0 );
+					h->second[x][y] += v / 20.0 * ( a[x] * a[y] + b1[x] * b1[y] + c[x] * c[y] + sx * ( a[y] + b1[y] + c[y] ) );
 				}
 			}
 		}
-		reach = fmax( reach, sqrt( rr ) + sqrt( h[0] * h[0] + h[1] * h[1] + h[2] * h[2] ) );
-		inner = fmin( inner, fmin( h[0], fmin( h[1], h[2] ) ) );
+	}
+	h->inner = h->volume > 0.0 ? 1e300 : -1.0;
+	for ( int f = 0; f < h->faces && h->volume > 0.0; ++f )
+	{
+		const double* m = h->n + 4 * f;
+		h->inner = fmin( h->inner, m[3] - ( m[0] * h->centroid[0] + m[1] * h->centroid[1] + m[2] * h->centroid[2] ) /
+											  h->volume );
+	}
+	for ( int x = 0; x < 3; ++x )
+	{
+		h->centroid[x] /= h->volume;
+	}
+	return h->inner > 0.0;
+}
+
+// A compound (lpIwBodyDef.shapes), in doubles once: its mass, centre and inertia summed over its children's hulls (the
+// second moments about the definition's origin, then about the centre of mass), each a hull in the body's frame about
+// that centre, the body posed at its centre
+static void Compound( lpIWorld* w, int i, const lpIwBodyDef* d, const Child* kids )
+{
+	double mass = 0.0, c[3] = { 0.0, 0.0, 0.0 }, in[3][3] = { { 0.0 } }, reach = 0.0, inner = 1e300, cc = 0.0;
+	for ( int k = 0; k < d->shapeCount; ++k )
+	{
+		double m = d->shapes[k].density * kids[k].volume, tr = 0.0;
+		mass += m;
+		for ( int x = 0; x < 3; ++x )
+		{
+			c[x] += m * kids[k].centroid[x], tr += kids[k].second[x][x];
+		}
+		for ( int x = 0; x < 3; ++x )
+		{
+			for ( int y = 0; y < 3; ++y )
+			{
+				in[x][y] += d->shapes[k].density * ( ( x == y ) * tr - kids[k].second[x][y] );
+			}
+		}
+	}
+	for ( int x = 0; x < 3 && mass > 0.0; ++x )
+	{
+		c[x] /= mass, cc += c[x] * c[x];
+	}
+	for ( int x = 0; x < 3; ++x ) // the parallel axes back to the centre: less m ( |c|^2 1 - c c^T )
+	{
+		for ( int y = 0; y < 3; ++y )
+		{
+			in[x][y] -= mass * ( ( x == y ) * cc - c[x] * c[y] );
+		}
+	}
+	for ( int k = 0; k < d->shapeCount; ++k )
+	{
+		for ( int v = 0; v < kids[k].points; ++v )
+		{
+			const double* y = kids[k].p + 3 * v;
+			double r[3] = { y[0] - c[0], y[1] - c[1], y[2] - c[2] };
+			reach = fmax( reach, sqrt( r[0] * r[0] + r[1] * r[1] + r[2] * r[2] ) );
+		}
+		inner = fmin( inner, kids[k].inner );
 	}
 	int eR = 0;
 	while ( reach >= ldexp( 32.0, eR ) && eR < 4 )
 	{
 		eR += 1;
 	}
-	BoxEdges( w );
+	BoxEdges( w ); // a single box's half-edges stay the first 24
 	for ( int k = 0; k < d->shapeCount; ++k )
 	{
-		const double* h = d->shapes[k].half;
-		double r[3] = { d->shapes[k].p[0] - c[0], d->shapes[k].p[1] - c[1], d->shapes[k].p[2] - c[2] };
+		const Child* h = kids + k;
 		lpkShape* s = w->shapes + w->first[i] + k;
 		memset( s, 0, sizeof( *s ) );
 		s->type = LPK_SHAPE_HULL;
 		s->eR = eR;
 		s->fixed = d->dynamic ? 0 : 1;
-		s->center = lpkV3Make( Q32( r[0], LPK_S_R - eR ), Q32( r[1], LPK_S_R - eR ), Q32( r[2], LPK_S_R - eR ) );
-		s->radius = Q32( fmin( h[0], fmin( h[1], h[2] ) ), LPK_S_R - eR ); // the inner radius
-		s->vertexStart = (uint32_t)w->hullVertexCount, s->vertexCount = 8u;
-		s->faceStart = (uint32_t)w->hullFaceCount, s->faceCount = 6u;
-		s->edgeCount = 24u;
+		s->center = lpkV3Make( Q32( h->centroid[0] - c[0], LPK_S_R - eR ), Q32( h->centroid[1] - c[1], LPK_S_R - eR ),
+							   Q32( h->centroid[2] - c[2], LPK_S_R - eR ) );
+		s->radius = Q32( h->inner, LPK_S_R - eR );
+		s->vertexStart = (uint32_t)w->hullVertexCount, s->vertexCount = (uint32_t)h->points;
+		s->faceStart = (uint32_t)w->hullFaceCount, s->faceCount = (uint32_t)h->faces;
+		s->edgeStart = (uint32_t)w->hullEdgeCount, s->edgeCount = (uint32_t)h->edgeCount;
+		GROW( w->hullEdges, w->hullEdgeCount + h->edgeCount );
+		memcpy( w->hullEdges + w->hullEdgeCount, h->edges, (size_t)h->edgeCount * sizeof( uint32_t ) );
+		w->hullEdgeCount += h->edgeCount;
 		int32_t lo[3] = { LPK_MAX32, LPK_MAX32, LPK_MAX32 }, hi[3] = { -LPK_MAX32, -LPK_MAX32, -LPK_MAX32 };
-		for ( int v = 0; v < 8; ++v )
+		for ( int v = 0; v < h->points; ++v )
 		{
-			double x[3] = { v & 1 ? h[0] : -h[0], v & 2 ? h[1] : -h[1], v & 4 ? h[2] : -h[2] }, y[3];
-			Turn3( q[k], x, y );
 			int32_t z[3];
 			for ( int j = 0; j < 3; ++j )
 			{
-				z[j] = Q32( y[j] + r[j], LPK_S_R - eR );
+				z[j] = Q32( h->p[3 * v + j] - c[j], LPK_S_R - eR );
 				lo[j] = z[j] < lo[j] ? z[j] : lo[j], hi[j] = z[j] > hi[j] ? z[j] : hi[j];
 			}
 			w->hullVertices[w->hullVertexCount].p = lpkV3Make( z[0], z[1], z[2] );
-			w->hullVertices[w->hullVertexCount++].edge = boxVertexEdges[v];
+			w->hullVertices[w->hullVertexCount++].edge = h->vertexEdge[v];
 		}
-		for ( int f = 0; f < 6; ++f )
+		for ( int f = 0; f < h->faces; ++f )
 		{
-			double e[3] = { 0.0, 0.0, 0.0 }, n[3];
-			e[f / 2] = f & 1 ? -1.0 : 1.0;
-			Turn3( q[k], e, n );
+			const double* n = h->n + 4 * f;
 			lpkHullFace* hf = w->hullFaces + w->hullFaceCount++;
 			hf->normal = lpkV3Make( Q32( n[0], LPK_S_Q ), Q32( n[1], LPK_S_Q ), Q32( n[2], LPK_S_Q ) );
-			hf->offset = Q32( n[0] * r[0] + n[1] * r[1] + n[2] * r[2] + h[f / 2], LPK_S_R - eR );
-			hf->edge = boxFaceEdges[f];
+			hf->offset = Q32( n[3] - ( n[0] * c[0] + n[1] * c[1] + n[2] * c[2] ), LPK_S_R - eR );
+			hf->edge = h->faceEdge[f];
 		}
 		s->mid = lpkV3Make( lo[0] + ( hi[0] - lo[0] ) / 2, lo[1] + ( hi[1] - lo[1] ) / 2, lo[2] + ( hi[2] - lo[2] ) / 2 );
 		s->ext = lpkV3Make( ( hi[0] - lo[0] ) / 2 + 1, ( hi[1] - lo[1] ) / 2 + 1, ( hi[2] - lo[2] ) / 2 + 1 );
@@ -401,7 +539,7 @@ static void Compound( lpIWorld* w, int i, const lpIwBodyDef* d )
 		// [v]x^T invI [v]x, |v|^2 tr invI - v . invI v (a box's 9 inverse masses; a ball's 5); past 2^7 eK goes down
 		double lever = 0.0;
 		const lpkHullVertex* hv = w->hullVertices + w->shapes[w->first[i]].vertexStart;
-		for ( int v = 0; v < 8 * d->shapeCount; ++v )
+		for ( int v = 0; v < w->hullVertexCount - (int)w->shapes[w->first[i]].vertexStart; ++v )
 		{
 			double x[3] = { ldexp( hv[v].p.x, eR - LPK_S_R ), ldexp( hv[v].p.y, eR - LPK_S_R ),
 							ldexp( hv[v].p.z, eR - LPK_S_R ) };
@@ -418,6 +556,17 @@ static void Compound( lpIWorld* w, int i, const lpIwBodyDef* d )
 
 int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 {
+	Child* kids = d->shapeCount > 0 ? (Child*)malloc( (size_t)d->shapeCount * sizeof( Child ) ) : NULL;
+	int points = 0, faces = 0;
+	for ( int k = 0; k < d->shapeCount; ++k )
+	{
+		if ( d->shape != LPK_SHAPE_BOX || d->shapeCount > LP_IW_MAX_SHAPES || !ChildHull( d->shapes + k, kids + k ) )
+		{
+			free( kids );
+			return -1; // a sphere with anything, or a child that is not a solid
+		}
+		points += kids[k].points, faces += kids[k].faces;
+	}
 	if ( w->count == w->capacity )
 	{
 		int c = w->capacity = w->capacity ? 2 * w->capacity : 64;
@@ -441,7 +590,6 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 	}
 	int i = w->count++, n = d->shapeCount > 0 ? d->shapeCount : 1;
 	bool box = d->shape == LPK_SHAPE_BOX;
-	LP_ASSERT( d->shapeCount == 0 || ( box && d->shapeCount <= LP_IW_MAX_SHAPES ) ); // a sphere with anything: refused
 	if ( w->colliders + n > w->colliderCapacity )
 	{
 		int c = w->colliderCapacity = 2 * ( w->colliders + n ) > 64 ? 2 * ( w->colliders + n ) : 64;
@@ -462,8 +610,8 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 	w->colliders += n;
 	if ( box )
 	{
-		GROW( w->hullVertices, w->hullVertexCount + 8 * n );
-		GROW( w->hullFaces, w->hullFaceCount + 6 * n );
+		GROW( w->hullVertices, w->hullVertexCount + ( kids ? points : 8 ) );
+		GROW( w->hullFaces, w->hullFaceCount + ( kids ? faces : 6 ) );
 	}
 	double reach = box ? sqrt( d->half[0] * d->half[0] + d->half[1] * d->half[1] + d->half[2] * d->half[2] ) : d->radius;
 	int eR = 0;
@@ -526,8 +674,9 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 	}
 	if ( d->shapeCount > 0 )
 	{
-		Compound( w, i, d );
+		Compound( w, i, d, kids );
 	}
+	free( kids );
 	w->flags[i] = d->dynamic ? LP_IW_DYNAMIC | LP_IW_AWAKE : 0u;
 	w->ghostsStale = w->ghostsStale || !d->dynamic;
 	w->still[i] = 0;
@@ -1187,12 +1336,18 @@ static void TimeOfImpact( lpIWorld* w, int i, int32_t t, lpkV3 dp )
 // ---------------------------------------------------------------------------------------------------------------------
 
 // The gap between a sphere's centre c (in the static's frame, P units at e_p) and a static shape, less the radius
-static int32_t Gap( const lpkShape* s, lpkV3 c, int32_t radius, int ep )
+static int32_t Gap( const lpkShape* s, const lpkHullFace* faces, lpkV3 c, int32_t radius, int ep )
 {
 	lpkV3 e = lpkV3Make( lpkRescale( s->ext.x, ep - s->eR ), lpkRescale( s->ext.y, ep - s->eR ),
 						 lpkRescale( s->ext.z, ep - s->eR ) );
 	lpkV3 d = c;
-	if ( s->type == LPK_SHAPE_HULL ) // its bounding box: a lower bound on the gap
+	int32_t plane = -LPK_MAX32;
+	for ( uint32_t f = 0; f < s->faceCount && s->type == LPK_SHAPE_HULL; ++f ) // the farthest face plane: the other
+	{																			// bound, a box's no larger than its own
+		const lpkHullFace* h = faces + s->faceStart + f;
+		plane = lpkMax( plane, lpkSubSat( lpkDot3( h->normal, c, LPK_S_Q ), lpkRescale( h->offset, ep - s->eR ) ) );
+	}
+	if ( s->type == LPK_SHAPE_HULL ) // its bounding box and its face planes: lower bounds on the gap
 	{
 		lpkV3 m = lpkV3Make( lpkRescale( s->mid.x, ep - s->eR ), lpkRescale( s->mid.y, ep - s->eR ),
 							 lpkRescale( s->mid.z, ep - s->eR ) );
@@ -1203,7 +1358,7 @@ static int32_t Gap( const lpkShape* s, lpkV3 c, int32_t radius, int ep )
 	{
 		radius = lpkAddSat( radius, lpkRescale( s->radius, ep - s->eR ) );
 	}
-	return lpkSubSat( lpkLen3( d ), radius );
+	return lpkMax( lpkSubSat( lpkLen3( d ), radius ), lpkSubSat( plane, radius ) );
 }
 
 static void Sweep( lpIWorld* w, int i )
@@ -1243,7 +1398,7 @@ static void Sweep( lpIWorld* w, int i )
 		int32_t len = lpkLen3( d );
 		int32_t radius = lpkRescale( s->radius, ep - s->eR );
 		int32_t slop = lpkRescale( LP_IW_SLOP, LPK_S_S - LPK_S_R + ep );
-		if ( len <= 0 || Gap( so, c0, radius, ep ) <= slop )
+		if ( len <= 0 || Gap( so, w->hullFaces, c0, radius, ep ) <= slop )
 		{
 			continue; // touching at the start: the rows hold it
 		}
@@ -1251,7 +1406,7 @@ static void Sweep( lpIWorld* w, int i )
 		for ( int iter = 0; iter < 32 && t < best; ++iter )
 		{
 			lpkV3 c = lpkAddSat3( c0, lpkMulSV( (int32_t)t, d, 30 ) );
-			int32_t gap = Gap( so, c, radius, ep );
+			int32_t gap = Gap( so, w->hullFaces, c, radius, ep );
 			if ( gap <= slop )
 			{
 				best = t;

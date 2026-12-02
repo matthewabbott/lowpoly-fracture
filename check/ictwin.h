@@ -33,12 +33,23 @@ lpIwBodyDef lpIcBall( double r, double x, double y, double z, double density );
 lpIcTwin* lpIcTwin_Ground( bool box3d, double half, double gravity );
 lpIcTwin* lpIcTwin_GroundOn( bool box3d, double half, double gravity, lpTaskPool* pool ); // the core on a pool
 
+// A box made a rock for a compound's child (def, its arrays here: used where it lies): a hull of its corners cut
+// unevenly (24 points), or (sides > 0) a prism of that many sides about y (radius half[0], half height half[1]), made
+// as the engine makes a piece's; its material and pose kept
+typedef struct lpIcHull
+{
+	lpIwShapeDef def;
+	double points[3 * 128], planes[4 * 128];
+	uint8_t sizes[128], indices[512];
+} lpIcHull;
+lpIwBodyDef lpIcRock( lpIwBodyDef box, lpIcHull* h, int sides );
+
 // The toy's scenes (lab/gpu/toy/scene.c), for the tests and the bench: stack10, a 10 m ground and ten 0.5 m cubes
 // (bodies 0-10); pile200, a pit (a ground 12 m wide and four walls 2.5 m high, bodies 0-4) and 200 boxes of 0.2 to
 // 0.4 m sides, turned at random by the seed, in 8 layers of 5 x 5 from 3 m up. pile200 writes the 205 bodies' defs to
 // defs when given
 void lpIcStack10( lpIcTwin* t );
-void lpIcPile200( lpIcTwin* t, uint64_t seed, lpIwBodyDef* defs );
+void lpIcPile200( lpIcTwin* t, uint64_t seed, lpIwBodyDef* defs, lpIcHull* rocks ); // rocks: 200 (lpIcRock's)
 
 // Kinetic energy of the dynamic bodies, J (translation and rotation, inertia from the body's own mass and shape)
 double lpIcTwin_Energy( const lpIcTwin* t );

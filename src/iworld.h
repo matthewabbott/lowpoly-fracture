@@ -38,11 +38,18 @@ typedef struct lpIwDef
 
 lpIwDef lpIw_DefaultDef( void );
 
-// A compound's box: in the body definition's frame (p, q), with its own material (the engine's per-piece shape)
+// A compound's child: a box, or a hull of points and faces as lpPhys_CreateHullFromFaces takes them (planes: a unit
+// normal and its offset; faceSizes[f] point indices a loop, counter-clockwise from outside), in the body definition's
+// frame (p, q), with its own material (the engine's per-piece shape)
 typedef struct lpIwShapeDef
 {
 	double half[3], p[3], q[4]; // q: x, y, z, s
 	double density, friction, restitution;
+	const double* points; // 3 a point; pointCount 0: the box
+	const double* planes; // 4 a face
+	const uint8_t* faceSizes;
+	const uint8_t* indices;
+	int pointCount, faceCount;
 } lpIwShapeDef;
 
 #define LP_IW_MAX_SHAPES 64 // a compound's
@@ -60,8 +67,9 @@ typedef struct lpIwBodyDef
 	double density;
 	double friction;
 	double restitution;
-	const lpIwShapeDef* shapes; // a compound of boxes (half, density, friction and restitution above unused): its centre
-	int shapeCount;				// of mass at p + q c; 0, the one shape above. A sphere with anything is refused (§14)
+	const lpIwShapeDef* shapes; // a compound (half, density, friction and restitution above unused): its centre of mass
+	int shapeCount;				// at p + q c; 0, the one shape above. Refused (-1): a sphere with anything, a child that
+								// is not a solid (§14)
 } lpIwBodyDef;
 
 lpIwBodyDef lpIw_DefaultBodyDef( void ); // a static unit box at the origin, density 1000, friction 0.6

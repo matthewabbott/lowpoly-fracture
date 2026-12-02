@@ -26,11 +26,14 @@ enum
 static const char* ccdTargets[CCD_TARGETS] = { "piece", "wall", "edge", "ground", "graze" };
 
 // One shot: tunnelled (the projectile got past its target untouched) and hit (the target stopped or took it)
-static void CcdShot( bool box3d, bool chip, double speed, int target, int phase, bool* tunnelled, bool* hit )
+static void CcdShot( bool box3d, int shape, double speed, int target, int phase, bool* tunnelled, bool* hit )
 {
+	bool chip = shape > 0;
+	static lpIcHull rocks[2];
 	lpIcTwin* t = lpIcTwin_Ground( box3d, 20, 0.0 ); // no gravity, straight shots: at 10 m/s a ball would fall 20 cm
 	lpIwBodyDef p = target == CCD_PIECE ? lpIcBox( 0.025, 0.025, 0.025, 0, 0.025, 0, 2500 ) // the piece, or the wall
 										: lpIcBox( 0.1, 1.0, 1.0, 0, 1.0, 0, 0 );
+	p = shape == 2 && target == CCD_PIECE ? lpIcRock( p, rocks, 0 ) : p;
 	int piece = target <= CCD_EDGE ? lpIcTwin_Add( t, &p ) : -1;
 	piece = target == CCD_PIECE ? piece : -1;
 	// the projectile starts 2 m and a phase of a tick's travel short of its target
@@ -52,6 +55,7 @@ static void CcdShot( bool box3d, bool chip, double speed, int target, int phase,
 	b.radius = chip ? b.radius : 0.025;
 	b.v[0] = speed * c;
 	b.v[1] = -speed * s;
+	b = shape == 2 ? lpIcRock( b, rocks + 1, 0 ) : b;
 	int shot = lpIcTwin_Add( t, &b );
 	*tunnelled = *hit = false;
 	lpIcBodyRead last = lpIcTwin_Read( t, shot );
@@ -92,12 +96,12 @@ static const int ccdBox3dPiece[2][3] = { { 10, 14, 15 }, { 10, 14, 14 } };
 // (§4's bar), the chip at 68 m/s into the wall included since the edge's slack stopped growing past 2 cm (narrow.c)
 static int CcdShots( bool box3d )
 {
-	for ( int chip = 0; chip < 2; ++chip )
+	for ( int chip = 0; chip < ( box3d ? 2 : 3 ); ++chip ) // ball, chip, the core's rock (the piece a rock too)
 	{
 		for ( int v = 0; v < 3; ++v )
 		{
-			printf( "  %-5s %-4s %2.0f m/s, tunnelled/missed of 16:", box3d ? "Box3D" : "core", chip ? "chip" : "ball",
-					ccdSpeeds[v] );
+			const char* shape = chip == 2 ? "rock" : chip ? "chip" : "ball";
+			printf( "  %-5s %-4s %2.0f m/s, tunnelled/missed of 16:", box3d ? "Box3D" : "core", shape, ccdSpeeds[v] );
 			int bad = 0;
 			for ( int target = 0; target < CCD_TARGETS; ++target )
 			{
@@ -105,7 +109,7 @@ static int CcdShots( bool box3d )
 				for ( int phase = 0; phase < 16; ++phase )
 				{
 					bool tu, hit;
-					CcdShot( box3d, chip != 0, ccdSpeeds[v], target, phase, &tu, &hit );
+					CcdShot( box3d, chip, ccdSpeeds[v], target, phase, &tu, &hit );
 					tunnelled += tu ? 1 : 0;
 					missed += hit ? 0 : 1;
 				}
@@ -183,7 +187,7 @@ static uint64_t CcdPile( bool box3d, int seed, double deepest[8], lpTaskPool* po
 	};
 	static double half[N][3], pos[N][3], rot[N][3][3];
 	static lpIwBodyDef defs[N];
-	lpIcPile200( t, (uint64_t)seed, defs );
+	lpIcPile200( t, (uint64_t)seed, defs, NULL );
 	for ( int k = 0; k < N; ++k )
 	{
 		memcpy( half[k], defs[k].half, sizeof( half[k] ) );

@@ -57,7 +57,7 @@ static uint64_t IScene( int scene )
 	}
 	if ( scene == 1 )
 	{
-		lpIcPile200( t, 1, NULL );
+		lpIcPile200( t, 1, NULL, NULL );
 	}
 	else if ( scene == 0 )
 	{
