@@ -497,3 +497,28 @@ void ProveUnghost( void )
 		ASSERT( k >= r.count || r.id[k - 1u] < r.id[k], "in order" );
 	}
 }
+
+// Step 3's helpers (3a), free of UB on any input: lpkSolve3 and lpkInvSym3 (k within +-2^7), lpkTwist (within [-pi,
+// pi]: twice a rounded pi / 2) and lpkClampLen3
+static lpkV3 AnyVector( void )
+{
+	return lpkV3Make( AnyValue(), AnyValue(), AnyValue() );
+}
+
+void ProveSolve3( void )
+{
+	int32_t k = nondet_int32();
+	ASSUME( k >= -128 && k <= 128 );
+	(void)lpkSolve3( AnyVector(), AnyVector(), AnyVector(), AnyVector(), k );
+	lpkSym3 a = { AnyValue(), AnyValue(), AnyValue(), AnyValue(), AnyValue(), AnyValue() };
+	(void)lpkInvSym3( a, k );
+}
+
+void ProveStep3Small( void )
+{
+	int32_t a = lpkTwist( lpkQ4Make( AnyValue(), AnyValue(), AnyValue(), AnyValue() ) );
+	ASSERT( a >= -1686629714 && a <= 1686629714, "within [-pi, pi]" );
+	int32_t m = AnyValue();
+	ASSUME( m >= 0 );
+	(void)lpkClampLen3( AnyVector(), m );
+}

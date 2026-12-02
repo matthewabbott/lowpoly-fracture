@@ -600,6 +600,150 @@ LPK_FN int32_t lpkLen3( lpkV3 a )
 }
 
 // =====================================================================================================================
+// Step 3's helpers: 3x3 systems (the gyroscopic term, the joints' blocks), the hinge's angle, the motors' caps
+// =====================================================================================================================
+
+// each component's format changed by sh bits (lpkRescale)
+LPK_FN lpkV3 lpkRescale3( lpkV3 a, int32_t sh )
+{
+	return lpkV3Make( lpkRescale( a.x, sh ), lpkRescale( a.y, sh ), lpkRescale( a.z, sh ) );
+}
+
+// a scaled to length m when longer (m >= 0, a's format; Box3D's caps: m a / |a| when |a| > m)
+LPK_FN lpkV3 lpkClampLen3( lpkV3 a, int32_t m )
+{
+	lpkV3 u = lpkUnit3( a );
+	return lpkDot3( a, u, LPK_S_Q ) > m ? lpkMulSV( m, u, LPK_S_Q ) : a;
+}
+
+// b3GetTwistAngle: 2 atan2( q.z, q.s ) of a relative rotation, its sign taken from q.s so it lies in [-pi, pi]; Q2.29
+LPK_FN int32_t lpkTwist( lpkQ4 q )
+{
+	int32_t a = q.s < 0 ? lpkAtan2( -q.z, -q.s ) : lpkAtan2( q.z, q.s );
+	return lpkAddSat( a, a );
+}
+
+// The highest set bit of |x| (-1 for 0), |x| < 2^63; x 2^-s narrowed, rounded as lpkMas (s in [0, 62], |x| < 2^62)
+LPK_FN int32_t lpkMsb64( int64_t x )
+{
+	uint64_t u = (uint64_t)( x < 0 ? -x : x );
+	return ( u >> 32 ) != 0u ? 63 - lpkClz( (uint32_t)( u >> 32 ) ) : 31 - lpkClz( (uint32_t)u );
+}
+
+LPK_FN int32_t lpkNarrow64( int64_t x, int32_t s )
+{
+	return lpkSat32( lpkAsr64( x + lpkAsr64( ( (int64_t)1 << s ) + lpkAsr64( x, 63 ), 1 ), s ) );
+}
+
+LPK_FN int32_t lpkMaxAbs3( lpkV3 a )
+{
+	return lpkMax( lpkMax( lpkAbs( a.x ), lpkAbs( a.y ) ), lpkAbs( a.z ) );
+}
+
+// a . b in 64 bits, unrounded (wrapping past 2^63: below it for the sweep's operands, §8, and the solve's); a x b's
+// largest msb (exact: entries below 2^29), and a x b narrowed by s
+LPK_FN int64_t lpkDot64( lpkV3 a, lpkV3 b )
+{
+	return lpkAddWrap64( lpkAddWrap64( lpkMulWide( a.x, b.x ), lpkMulWide( a.y, b.y ) ), lpkMulWide( a.z, b.z ) );
+}
+
+LPK_FN int32_t lpkCrossMsb( lpkV3 a, lpkV3 b )
+{
+	int32_t x = lpkMsb64( lpkMulWide( a.y, b.z ) - lpkMulWide( a.z, b.y ) );
+	int32_t y = lpkMsb64( lpkMulWide( a.z, b.x ) - lpkMulWide( a.x, b.z ) );
+	return lpkMax( lpkMax( x, y ), lpkMsb64( lpkMulWide( a.x, b.y ) - lpkMulWide( a.y, b.x ) ) );
+}
+
+LPK_FN lpkV3 lpkCrossNarrow( lpkV3 a, lpkV3 b, int32_t s )
+{
+	return lpkV3Make( lpkNarrow64( lpkMulWide( a.y, b.z ) - lpkMulWide( a.z, b.y ), s ),
+					  lpkNarrow64( lpkMulWide( a.z, b.x ) - lpkMulWide( a.x, b.z ), s ),
+					  lpkNarrow64( lpkMulWide( a.x, b.y ) - lpkMulWide( a.y, b.x ), s ) );
+}
+
+// A 3x3 matrix's inverse as rows over a determinant, block-scaled (lpkAdjugate): m^-1 = r / d 2^-e, with r's entries
+// below 2^29 and |d| below 2^30 (0: singular to the scaling, Box3D's |det| <= 1000 FLT_MIN)
+LPK_STRUCT( lpkAdj3 )
+{
+	lpkV3 r0;
+	lpkV3 r1;
+	lpkV3 r2;
+	int32_t d;
+	int32_t e;
+};
+
+// The matrix of columns c0, c1, c2 (any int32 entries, taken as integers): its entries rounded below 2^29 when larger
+// (2^-em), the inverse's rows (Cramer, as b3Solve3: c1 x c2, c2 x c0, c0 x c1) narrowed below 2^29 together (2^-ec),
+// the determinant c0 . r0 narrowed below 2^30 (2^-ed): m^-1 = r / d 2^-(em + ed)
+LPK_FN lpkAdj3 lpkAdjugate( lpkV3 c0, lpkV3 c1, lpkV3 c2 )
+{
+	int32_t em = lpkMax( lpkMsb( lpkMax( lpkMax( lpkMaxAbs3( c0 ), lpkMaxAbs3( c1 ) ), lpkMaxAbs3( c2 ) ) ) - 28, 0 );
+	lpkV3 a = lpkRescale3( c0, em );
+	lpkV3 b = lpkRescale3( c1, em );
+	lpkV3 c = lpkRescale3( c2, em );
+	int32_t ec = lpkMax( lpkMax( lpkMax( lpkCrossMsb( b, c ), lpkCrossMsb( c, a ) ), lpkCrossMsb( a, b ) ) - 28, 0 );
+	lpkAdj3 m;
+	m.r0 = lpkCrossNarrow( b, c, ec );
+	m.r1 = lpkCrossNarrow( c, a, ec );
+	m.r2 = lpkCrossNarrow( a, b, ec );
+	int64_t det = lpkDot64( a, m.r0 );
+	int32_t ed = lpkMax( lpkMsb64( det ) - 29, 0 );
+	m.d = lpkNarrow64( det, ed );
+	m.e = em + ed;
+	return m;
+}
+
+// n / d 2^r rounded (|n| <= 2^30 + 1, r within +-2^8): n shifted to 29 bits or more, the quotient taken to 30 bits
+// (n 2^k / d, k in [0, 31]), then shifted; past int32 saturates (counted); 0 for d == 0
+LPK_FN int32_t lpkQuotient( int32_t n, int32_t d, int32_t r )
+{
+	int32_t x = 0;
+	if ( n != 0 && d != 0 )
+	{
+		int32_t t = lpkMax( 28 - lpkMsb( n ), 0 );
+		int32_t m = n * ( 1 << t );
+		int32_t k = lpkClamp( lpkMsb( d ) - lpkMsb( m ) + 29, 0, 32 );
+		int32_t q = lpkDivQ31( m, d, k );
+		int32_t s = r - k - t; // the result is q 2^s
+		x = s <= 0 ? lpkRescale( q, lpkMin( -s, 62 ) ) : lpkRescale( q, lpkMax( -s, -30 ) );
+		x = s > 30 ? lpkRescale( x, -1 ) : x;
+	}
+	return x;
+}
+
+// 2^k m^-1 b, m's and b's entries taken as integers (x's format: b's less m's plus k), as Box3D's b3Solve3: b shifted
+// to [2^28, 2^29), each row's dot exact below 2^60 and the three narrowed below 2^30 together (2^-en). 0 when b is 0
+// or m singular to the scaling
+LPK_FN lpkV3 lpkSolve3( lpkV3 c0, lpkV3 c1, lpkV3 c2, lpkV3 b, int32_t k )
+{
+	lpkAdj3 m = lpkAdjugate( c0, c1, c2 );
+	int32_t eb = 28 - lpkMsb( lpkMaxAbs3( b ) );
+	lpkV3 a = lpkRescale3( b, -eb );
+	int64_t n0 = lpkDot64( m.r0, a );
+	int64_t n1 = lpkDot64( m.r1, a );
+	int64_t n2 = lpkDot64( m.r2, a );
+	int32_t en = lpkMax( lpkMax( lpkMax( lpkMsb64( n0 ), lpkMsb64( n1 ) ), lpkMsb64( n2 ) ) - 29, 0 );
+	int32_t r = k + en - eb - m.e;
+	return lpkV3Make( lpkQuotient( lpkNarrow64( n0, en ), m.d, r ), lpkQuotient( lpkNarrow64( n1, en ), m.d, r ),
+					  lpkQuotient( lpkNarrow64( n2, en ), m.d, r ) );
+}
+
+// 2^k a^-1 for a symmetric a, its entries taken as integers
+LPK_FN lpkSym3 lpkInvSym3( lpkSym3 a, int32_t k )
+{
+	lpkAdj3 m = lpkAdjugate( lpkV3Make( a.xx, a.xy, a.xz ), lpkV3Make( a.xy, a.yy, a.yz ), lpkV3Make( a.xz, a.yz, a.zz ) );
+	int32_t r = k - m.e;
+	lpkSym3 x;
+	x.xx = lpkQuotient( m.r0.x, m.d, r );
+	x.xy = lpkQuotient( m.r0.y, m.d, r );
+	x.xz = lpkQuotient( m.r0.z, m.d, r );
+	x.yy = lpkQuotient( m.r1.y, m.d, r );
+	x.yz = lpkQuotient( m.r1.z, m.d, r );
+	x.zz = lpkQuotient( m.r2.z, m.d, r );
+	return x;
+}
+
+// =====================================================================================================================
 // Positions and the broadphase grid
 // =====================================================================================================================
 

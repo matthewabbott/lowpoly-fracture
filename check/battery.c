@@ -183,6 +183,7 @@ void lpBattery_Run( lpBattery* b )
 		"mul",		 "sum2/dif2", "sum3",	"addSat/subSat", "rescale",		  "select",		   "clz",	   "msb/shiftOf",
 		"divQ31",	 "recip",	  "divClamp", "rsqrt",		   "recipE",		  "sqrt",		   "isqrt64",  "discScale",
 		"atan2",	 "quatNormalize", "quatMul", "rotate",	   "unit3/len3",	  "pos/grid",	   "posDelta", "hash",
+		"solve3/invSym3", "twist/clamp",
 	};
 	memset( b, 0, sizeof( *b ) );
 	uint64_t all = LP_HASH_INIT;
@@ -412,7 +413,7 @@ void lpBattery_Run( lpBattery* b )
 					OutV( r, pq );
 					break;
 				}
-				default:
+				case 23:
 				{
 					uint32_t category = Next( r );
 					lpkH2 x = lpkHashStart( category, Next( r ) );
@@ -423,6 +424,27 @@ void lpBattery_Run( lpBattery* b )
 					x = lpkHashEnd( x );
 					Out( r, (int32_t)x.a );
 					Out( r, (int32_t)x.b );
+					break;
+				}
+				case 24:
+				{
+					lpkV3 c0 = Vec( r, INT32_MAX ); // any matrix: its entries as integers
+					lpkV3 c1 = Vec( r, INT32_MAX );
+					lpkV3 c2 = Vec( r, INT32_MAX );
+					lpkV3 v = Vec( r, INT32_MAX );
+					OutV( r, lpkSolve3( c0, c1, c2, v, Int( r, -40, 70 ) ) );
+					lpkSym3 x = lpkInvSym3( ( lpkSym3 ){ c0.x, c0.y, c0.z, c1.y, c1.z, c2.z }, Int( r, 0, 90 ) );
+					OutV( r, lpkV3Make( x.xx, x.xy, x.xz ) );
+					OutV( r, lpkV3Make( x.yy, x.yz, x.zz ) );
+					break;
+				}
+				default:
+				{
+					lpkQ4 q = Quat( r );
+					q.z = Next( r ) % 8u == 0u ? Value( r ) : q.z; // any z: twist reads z and s
+					Out( r, lpkTwist( q ) );
+					lpkV3 v = Vec( r, INT32_MAX );
+					OutV( r, lpkClampLen3( v, lpkAbs( Value( r ) ) ) );
 					break;
 				}
 			}

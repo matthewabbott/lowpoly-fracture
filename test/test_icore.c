@@ -5,6 +5,7 @@
 #include "test_macros.h"
 
 #include "battery.h"
+#include "core.h"
 #include "icrows.h"
 
 #include <inttypes.h>
@@ -18,6 +19,7 @@ static const uint64_t s_batteryHashes[LP_BATTERY_HELPERS] = {
 	0x279cf685307516afull, 0x7655cf322e488fccull, 0x5c50330734532345ull, 0x5fd31562d4be1ae7ull,
 	0xeb0bf759a843ba36ull, 0xadaa6ba9b4d6ce9full, 0xb0cab8f37f362a6eull, 0xc74befd2102fc03aull,
 	0xea8126badab698b5ull, 0x1b91d05316c777a6ull, 0x8065ed894547d51bull, 0xa27a65b78e15912dull,
+	0xd9cac9287ec6cc45ull, 0xfcabf34d73f35f05ull,
 };
 
 static int TestIcoreBattery( void )
@@ -123,6 +125,54 @@ static int TestIcoreContactPush( void )
 	return 0;
 }
 
+// lpkSolve3 and lpkInvSym3 on Gram matrices G^T G (symmetric positive definite: the gyroscopic Jacobian's and the
+// joints' kind) against the inverse in doubles: each entry within 2^-26 cond of the largest, cond = |M| |M^-1| in the
+// max norm (a float solve's is about 2^-24 cond)
+static int TestIcoreSolve3( void )
+{
+	lpRandom rng;
+	lpRandom_Seed( &rng, 3, 0 );
+	double worst = 0.0;
+	for ( int t = 0; t < 4096; ++t )
+	{
+		int32_t g[9], m[9], bits = 1 + (int32_t)( lpRandom_Next( &rng ) % 14u ), e2;
+		for ( int j = 0; j < 9; ++j )
+		{
+			g[j] = (int32_t)( lpRandom_Next( &rng ) >> ( 32 - bits ) ) - ( 1 << ( bits - 1 ) );
+		}
+		for ( int j = 0; j < 9; ++j ) // M = G^T G, row by row
+		{
+			m[j] = g[j / 3 * 3] * g[j % 3 * 3] + g[j / 3 * 3 + 1] * g[j % 3 * 3 + 1] + g[j / 3 * 3 + 2] * g[j % 3 * 3 + 2];
+		}
+		double c[9], det = 0.0, most = 0.0, inv = 0.0; // the cofactors
+		for ( int j = 0; j < 9; ++j )
+		{
+			int r1 = ( j / 3 + 1 ) % 3, r2 = ( j / 3 + 2 ) % 3, c1 = ( j % 3 + 1 ) % 3, c2 = ( j % 3 + 2 ) % 3;
+			c[j] = (double)m[3 * r1 + c1] * m[3 * r2 + c2] - (double)m[3 * r1 + c2] * m[3 * r2 + c1];
+			det += j < 3 ? m[j] * c[j] : 0.0, most = fmax( most, fabs( (double)m[j] ) );
+		}
+		for ( int j = 0; j < 9; ++j )
+		{
+			inv = fmax( inv, fabs( c[j] / det ) );
+		}
+		(void)frexp( inv, &e2 ); // exact: the inverse's largest entry in [2^28, 2^29) at 2^k
+		int32_t k = 29 - e2;
+		lpkSym3 a = { m[0], m[1], m[2], m[4], m[5], m[8] };
+		lpkSym3 x = det == 0.0 || most * inv > 1e5 ? ( lpkSym3 ){ 0 } : lpkInvSym3( a, k ); // well conditioned only
+		lpkV3 y = lpkSolve3( lpkV3Make( m[0], m[1], m[2] ), lpkV3Make( m[3], m[4], m[5] ), lpkV3Make( m[6], m[7], m[8] ),
+							 lpkV3Make( 0, 1 << 28, 0 ), k - 28 ); // M^-1's second column
+		int32_t got[12] = { x.xx, x.xy, x.xz, x.xy, x.yy, x.yz, x.xz, x.yz, x.zz, y.x, y.y, y.z };
+		for ( int j = 0; j < 12 && x.xx != 0; ++j ) // M^-1 is symmetric: c[j] at 9 + i is the cofactor of (1, i)
+		{
+			double e = fabs( got[j] - ldexp( c[j < 9 ? j : 3 * ( j - 9 ) + 1] / det, k ) );
+			worst = fmax( worst, e / ( ldexp( inv, k ) * most * inv ) );
+		}
+	}
+	printf( "  worst error 2^%.1f cond of the largest entry\n", log2( worst ) );
+	ENSURE( worst < 1.0 / 67108864.0 );
+	return 0;
+}
+
 int IworldTest( void );
 
 int IcoreTest( void )
@@ -130,5 +180,6 @@ int IcoreTest( void )
 	RUN_TEST( TestIcoreBattery, MECHANISM );
 	RUN_TEST( TestIcoreContactRows, MECHANISM );
 	RUN_TEST( TestIcoreContactPush, MECHANISM );
+	RUN_TEST( TestIcoreSolve3, MECHANISM );
 	return IworldTest();
 }

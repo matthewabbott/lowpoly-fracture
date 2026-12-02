@@ -10,7 +10,7 @@
 
 enum
 {
-	LP_BATTERY_HELPERS = 24
+	LP_BATTERY_HELPERS = 26
 };
 
 typedef struct lpBattery

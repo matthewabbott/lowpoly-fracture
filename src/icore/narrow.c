@@ -58,12 +58,6 @@ LPK_FN lpkV3 lpkNeg3( lpkV3 a )
 	return lpkV3Make( -a.x, -a.y, -a.z );
 }
 
-// each component's format changed by sh bits (lpkRescale)
-LPK_FN lpkV3 lpkRescale3( lpkV3 a, int32_t sh )
-{
-	return lpkV3Make( lpkRescale( a.x, sh ), lpkRescale( a.y, sh ), lpkRescale( a.z, sh ) );
-}
-
 LPK_FN lpkV3 lpkMid3( lpkV3 a, lpkV3 b )
 {
 	return lpkV3Make( lpkAsr32( lpkAddSat( a.x, b.x ), 1 ), lpkAsr32( lpkAddSat( a.y, b.y ), 1 ),
@@ -1129,12 +1123,6 @@ LPK_FN lpkContactOut lpkRecycle( lpkContactOut c, lpkPose pa, lpkPose pb, lpkSha
 // ---------------------------------------------------------------------------------------------------------------------
 // The hull sweep (§4, §8): conservative advancement on the SAT's separation
 // ---------------------------------------------------------------------------------------------------------------------
-
-// a . b in 64 bits, unrounded (wrapping past 2^63: below it for the sweep's operands, §8)
-LPK_FN int64_t lpkDot64( lpkV3 a, lpkV3 b )
-{
-	return lpkAddWrap64( lpkAddWrap64( lpkMulWide( a.x, b.x ), lpkMulWide( a.y, b.y ) ), lpkMulWide( a.z, b.z ) );
-}
 
 // The gap along n (A's frame) between hull A and hull B (B's frame in A's by f): the least of B's vertices' projections
 // less the largest of A's, each exact in 64 bits (n Q1.30, points below 2^31 P units: sums below 2^63), floored
