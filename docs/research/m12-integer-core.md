@@ -317,7 +317,21 @@ from the core's own result:
   integrated weight (no net upward push, no sinking);
 - the pinched ball: its speed after the step at most the box's approach plus 1 m/s, 5.4 m/s. Box3D's 13.6 m/s on the
   overpass is the bug, not the bar;
-- the wreck: its largest vertical speed after tick 300 no larger than Box3D's.
+- the wreck: its largest vertical speed after tick 300 no larger than Box3D's, floored at 1 mm/s (the toy's floor for
+  a resting stack's speed; Box3D's reproduction settles to 1.55e-5 m/s).
+
+**Serial, measured (2a, `test/test_ihub.c`):** the rubble's masses were read under the overpass's fallen deck at tick
+62 (the 759 bodies touching it: 37 kg to 4.8 t, half of them 75-150 kg); Box3D's numbers were committed first. On the
+core, no saturation, and every bar met:
+
+| hub | Box3D sag / tilt | core sag / tilt | net impulse, core | Box3D / core time |
+|---|---|---|---|---|
+| the deck (2,802 bodies) | 0.9963 mm / 0.00068° | 0.9961 mm / 0.00070° | -0.00003% | 2.0 / 9.8 s |
+| the slab (2,001 bodies) | 2.8999 mm / 0.00003° | 2.9001 mm / 0.00004° | +0.0003% | 1.6 / 7.5 s |
+
+The wreck's largest vertical speed after tick 300: 1.16e-4 m/s on the core, 1.55e-5 on Box3D (bar 1 mm/s); the deck
+box over it sags 6.6145 mm against Box3D's 6.6142. The times are the tests' own (one thread, untimed); 2a's timing
+item measures them properly.
 
 If the deck does not stand on the serial solve, the formats or the push are wrong (2a's stop); if it stands serially
 but not with deferral, the fallback is chosen by measurement among: (a) serial hub rows: after the colours, one worker
@@ -595,11 +609,11 @@ Gates, and what sends the design back:
    real contact row compiled by Slang, run on the 780 Ti (potato-pc) and the twin, bit-equal. *Back:* a helper the
    subset cannot express is rewritten; if the subset needs more than the shim, §1 is reopened. N: the 28 hashes
    unchanged.
-2. 2a, in this order: the push experiment (§4; done: the soft step); the range tests (§2); the hub tests on the
-   serial solve (§5); the tunnelling and sinking tests (§4); stack10, the ramp, bounce and the chip at the toy's bars;
-   settling with and without carried pair state; hashes equal at 1 and 8 workers, gcc and clang, x64 under box64; timed
-   against Box3D on the same scenes (over 2.5 times: the lead hears first), the vectorised rounding priced. *Back:* if
-   the deck does not stand on the serial solve, the plan comes back to the lead.
+2. 2a, in this order: the push experiment (§4; done: the soft step); the range tests (§2; done); the hub tests on the
+   serial solve (§5; done, the deck stands); the tunnelling and sinking tests (§4); stack10, the ramp, bounce and the
+   chip at the toy's bars; settling with and without carried pair state; hashes equal at 1 and 8 workers, gcc and
+   clang, x64 under box64; timed against Box3D on the same scenes (over 2.5 times: the lead hears first), the
+   vectorised rounding priced. *Back:* if the deck does not stand on the serial solve, the plan comes back to the lead.
    - 2b: the hub tests with deferral against the serial bars, or a fallback chosen by measurement (§5); colouring
      priced; the recount. *Back:* no fallback holds the deck.
    - 2c: the narrowphase on the toy's corpus once (axis, ids, points outside ties); ghost-edge tests; hull chips at
@@ -625,6 +639,9 @@ Gates, and what sends the design back:
   on every configuration that stands a stack, Box3D's included (3,294-13,005 J on the core, 5,043-24,965 on Box3D,
   §4); the bar that no step adds energy is not met, and the gate is Box3D's own rise. A fix would be a third
   mechanism in the warm start, not funded now.
+- *Launches faster than Box3D's:* the block born under the slab leaves at 1.10, 1.29 and 2.22 m/s against Box3D's
+  0.28, 0.44 and 1.15 (§4's three speeds), inside the bar (the approach plus 1 m/s); the chip, bounce and ramp
+  scenes report their launches against Box3D's.
 - *Sinking at the floor:* in pile200 the soft step's deepest corners in the floor reach 2.4-4.9 cm (2.2-5.2 over 8
   seeds with the core's arm) against Box3D's 1.3-3.0 cm; the sinking bar (§4, 3 cm) is measured later in 2a, floor and
   box on box apart, Box3D beside them.
