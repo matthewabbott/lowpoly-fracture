@@ -326,12 +326,12 @@ core, no saturation, and every bar met:
 
 | hub | Box3D sag / tilt | core sag / tilt | net impulse, core | Box3D / core time |
 |---|---|---|---|---|
-| the deck (2,802 bodies) | 0.9963 mm / 0.00068° | 0.9961 mm / 0.00070° | -0.00003% | 2.0 / 9.8 s |
+| the deck (2,802 bodies) | 0.9573 mm / 0.00067° | 0.9576 mm / 0.00068° | -0.00004% | 2.0 / 9.8 s |
 | the slab (2,001 bodies) | 2.8999 mm / 0.00003° | 2.9001 mm / 0.00004° | +0.0003% | 1.6 / 7.5 s |
 
 The wreck's largest vertical speed after tick 300: 1.16e-4 m/s on the core, 1.55e-5 on Box3D (bar 1 mm/s); the deck
-box over it sags 6.6145 mm against Box3D's 6.6142. The times are the tests' own (one thread, untimed); 2a's timing
-item measures them properly.
+box over it sags 6.6145 mm against Box3D's 6.6142. (The deck as first committed drew two halves inside one call's
+arguments, so its rubble differed by compiler; re-recorded with one draw a declarator.) Timed in §11.
 
 If the deck does not stand on the serial solve, the formats or the push are wrong (2a's stop); if it stands serially
 but not with deferral, the fallback is chosen by measurement among: (a) serial hub rows: after the colours, one worker
@@ -552,6 +552,13 @@ slower than spark-d683's stored baseline that day, so only shares are used above
 | pile | 1.31 (1.08) | 0.89 (0.69) | siege | 9.63 (6.16) | 6.20 (2.73) |
 | tower | 1.40 (1.16) | 0.88 (0.64) | track | 0.28 (0.22) | 0.24 (0.17) |
 | overpass | 2.62 (2.03) | 1.87 (1.30) | others | under 0.2 | |
+
+**The hubs timed (2a, serial, scalar, unoptimised).** `tools/timed.py`, one thread, the step loop only, best of 3:
+the deck 9.8 s on the core against 2.0 on Box3D (4.9 times; 16.3 against 3.3 ms a tick), the slab 7.5 against 1.5 s
+(5.0 times). §10's estimate put a scalar integer solve at 4 to 5 times Box3D's 4-wide one; these scenes are solver
+bound. The core's profile on the deck, self time: `lpkPrepareContacts` 21.8%, `lpkSolveContacts` 18.5%,
+`lpkPushContacts` 15.2%, `lpkWarmStart` 6.7%, `memcpy` 5.9% (each row kernel copies its manifold in and out, the
+subset's form: no pointers), then `lpkMulSym` 5.6%, `FindPairs` 3.8%; the narrowphase 2.1%. Not the 2a timing item.
 
 ### 12. Scope moves and cuts (R11, the accepted cuts)
 
