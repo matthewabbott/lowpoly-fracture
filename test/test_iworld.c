@@ -47,6 +47,23 @@ static void Tick( lpIcTwin* t, Watch* w )
 	w->ke = ke;
 }
 
+// A watched run of n ticks, then the twin destroyed: out[0] the largest launch of the given bodies from y0, out[2]
+// the energy rise
+static void Watched( lpIcTwin* t, Watch* w, int ticks, const int* bodies, int count, double y0, double out[3] )
+{
+	out[0] = 0.0;
+	for ( int k = 0; k < ticks; ++k )
+	{
+		Tick( t, w );
+		for ( int c = 0; c < count; ++c )
+		{
+			out[0] = fmax( out[0], Launch( t, bodies[c], y0 ) );
+		}
+	}
+	out[2] = w->rise;
+	lpIcTwin_Destroy( t );
+}
+
 // C6b: a 69 kg block under a 29 t section on two pillars lies on a 360 kg piece that splits, the halves grown 10 cm up
 // into the block (the keeper merge's overlap)
 static void SplitUnderSection( double out[3] )
@@ -74,16 +91,8 @@ static void SplitUnderSection( double out[3] )
 		lpIwBodyDef half = lpIcBox( 0.21, 0.15, 0.3, pr.p[0] + 0.2 * s, pr.p[1] + 0.05, pr.p[2], 2500 );
 		Track( t, &w, lpIcTwin_Add( t, &half ) );
 	}
-	double y0 = lpIcTwin_Read( t, block ).p[1], approach = fabs( lpIcTwin_Read( t, heavy ).v[1] );
-	out[0] = 0.0;
-	for ( int k = 0; k < 180; ++k )
-	{
-		Tick( t, &w );
-		out[0] = fmax( out[0], Launch( t, block, y0 ) );
-	}
-	out[1] = approach + 1.0;
-	out[2] = w.rise;
-	lpIcTwin_Destroy( t );
+	out[1] = fabs( lpIcTwin_Read( t, heavy ).v[1] ) + 1.0;
+	Watched( t, &w, 180, &block, 1, lpIcTwin_Read( t, block ).p[1], out );
 }
 
 // A 0.78 kg ball under a 941 kg box sliding at 4.4 m/s on frictionless rails, pinched by 2 cm
@@ -99,25 +108,13 @@ static void PinchedBall( double out[3] )
 	lpIwBodyDef box = lpIcBox( 1.0, 0.25, 0.8, -3.0, 0.43, 0, 941.0 / 1.6 );
 	box.v[0] = 4.4;
 	box.friction = 0.0;
-	lpIwBodyDef ball = lpIw_DefaultBodyDef();
-	ball.shape = LPK_SHAPE_SPHERE;
-	ball.radius = 0.1;
-	ball.dynamic = true;
-	ball.p[1] = 0.1;
-	ball.density = 0.78 / ( 4.0 / 3.0 * 3.14159265358979 * 0.001 );
+	lpIwBodyDef ball = lpIcBall( 0.1, 0, 0.1, 0, 0.78 / ( 4.0 / 3.0 * 3.14159265358979 * 0.001 ) );
 	int heavy = lpIcTwin_Add( t, &box ), b = lpIcTwin_Add( t, &ball );
 	Watch w = { 0 };
 	Track( t, &w, heavy );
 	Track( t, &w, b );
-	out[0] = 0.0;
-	for ( int k = 0; k < 120; ++k )
-	{
-		Tick( t, &w );
-		out[0] = fmax( out[0], Launch( t, b, 0.1 ) );
-	}
 	out[1] = 5.4; // the recorded case's bar (§5)
-	out[2] = w.rise;
-	lpIcTwin_Destroy( t );
+	Watched( t, &w, 120, &b, 1, 0.1, out );
 }
 
 // Four 125 kg chips born 5, 7, 9 and 11 cm into a resting 2.5 t block
@@ -140,18 +137,8 @@ static void WedgedChips( double out[3] )
 		chips[c] = lpIcTwin_Add( t, &chip );
 		Track( t, &w, chips[c] );
 	}
-	out[0] = 0.0;
-	for ( int k = 0; k < 180; ++k )
-	{
-		Tick( t, &w );
-		for ( int c = 0; c < 4; ++c )
-		{
-			out[0] = fmax( out[0], Launch( t, chips[c], 0.185 ) );
-		}
-	}
 	out[1] = 1.0;
-	out[2] = w.rise;
-	lpIcTwin_Destroy( t );
+	Watched( t, &w, 180, chips, 4, 0.185, out );
 }
 
 static int TestIworldSqueezes( void )
@@ -186,14 +173,7 @@ static void BornUnderSlab( bool box3d, double speed, double out[3] )
 	Watch w = { 0 };
 	Track( t, &w, slab );
 	Track( t, &w, block );
-	out[0] = 0.0;
-	for ( int k = 0; k < 180; ++k )
-	{
-		Tick( t, &w );
-		out[0] = fmax( out[0], Launch( t, block, 0.23 ) );
-	}
-	out[2] = w.rise;
-	lpIcTwin_Destroy( t );
+	Watched( t, &w, 180, &block, 1, 0.23, out );
 }
 
 // The zero-energy bar fails here for every configuration that stands a stack, Box3D's included (carried impulses
@@ -256,13 +236,10 @@ static int TestIworldRangeAnchors( void )
 	for ( int k = 0; k < 5; ++k )
 	{
 		printf( " %+.2f mm", ( core[k] - box3d[k] ) * 1e3 );
+		ENSURE_NEAR( core[k], box3d[k], 1e-3 );
 	}
 	printf( "\n" );
 	ENSURE( saturations == 0 );
-	for ( int k = 0; k < 5; ++k )
-	{
-		ENSURE_NEAR( core[k], box3d[k], 1e-3 );
-	}
 	return 0;
 }
 
@@ -271,13 +248,8 @@ static int TestIworldRangeAnchors( void )
 static int TestIworldRangeSpin( void )
 {
 	lpIcTwin* t = lpIcTwin_Ground( false, 20, 10.0 );
-	lpIwBodyDef ball = lpIw_DefaultBodyDef();
-	ball.shape = LPK_SHAPE_SPHERE;
-	ball.radius = 0.02;
-	ball.dynamic = true;
+	lpIwBodyDef ball = lpIcBall( 0.02, -15.0, 0.5, 0, 1000 ); // on the ground for the 6 ticks watched
 	ball.friction = 1.0;
-	ball.p[0] = -15.0; // on the ground for the 6 ticks watched
-	ball.p[1] = 0.5;
 	ball.v[0] = 300.0;
 	ball.v[1] = -100.0;
 	int b = lpIcTwin_Add( t, &ball );

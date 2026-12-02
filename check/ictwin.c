@@ -132,8 +132,7 @@ int lpIcTwin_Add( lpIcTwin* t, const lpIwBodyDef* d )
 		for ( int f = 0; f < 6; ++f )
 		{
 			lpVec3 n = { 0.0f, 0.0f, 0.0f };
-			float s = f & 1 ? -1.0f : 1.0f;
-			( &n.x )[f / 2] = s;
+			( &n.x )[f / 2] = f & 1 ? -1.0f : 1.0f;
 			planes[f] = ( lpPlane ){ n, (float)d->half[f / 2] };
 		}
 		lpPhysHull* hull = lpPhys_CreateHullFromFaces( points, 8, planes, sizes, 6, loops );
@@ -157,11 +156,9 @@ void lpIcTwin_Remove( lpIcTwin* t, int body )
 	if ( t->world )
 	{
 		lpIw_RemoveBody( t->world, body );
+		return;
 	}
-	else
-	{
-		lpPhys_DestroyBody( t->phys, t->bodies[body] );
-	}
+	lpPhys_DestroyBody( t->phys, t->bodies[body] );
 }
 
 void lpIcTwin_SetVelocity( lpIcTwin* t, int body, const double v[3], const double w[3] )
@@ -169,13 +166,11 @@ void lpIcTwin_SetVelocity( lpIcTwin* t, int body, const double v[3], const doubl
 	if ( t->world )
 	{
 		lpIw_SetVelocity( t->world, body, v, w );
+		return;
 	}
-	else
-	{
-		lpPhys_SetLinearVelocity( t->phys, t->bodies[body], V( v ) );
-		lpPhys_SetAngularVelocity( t->phys, t->bodies[body], V( w ) );
-		lpPhys_SetAwake( t->phys, t->bodies[body], true );
-	}
+	lpPhys_SetLinearVelocity( t->phys, t->bodies[body], V( v ) );
+	lpPhys_SetAngularVelocity( t->phys, t->bodies[body], V( w ) );
+	lpPhys_SetAwake( t->phys, t->bodies[body], true );
 }
 
 void lpIcTwin_Step( lpIcTwin* t )
@@ -183,11 +178,9 @@ void lpIcTwin_Step( lpIcTwin* t )
 	if ( t->world )
 	{
 		lpIw_Step( t->world );
+		return;
 	}
-	else
-	{
-		lpPhys_Step( t->phys, 1.0f / (float)t->def.hz, t->def.substeps );
-	}
+	lpPhys_Step( t->phys, 1.0f / (float)t->def.hz, t->def.substeps );
 }
 
 lpIcBodyRead lpIcTwin_Read( const lpIcTwin* t, int body )
@@ -206,12 +199,9 @@ lpIcBodyRead lpIcTwin_Read( const lpIcTwin* t, int body )
 	lpPos c = lpPhys_GetWorldCenter( t->phys, t->bodies[body] );
 	const float* f[4] = { &c.x, &x.q.v.x, &v.x, &w.x };
 	double* out[4] = { r.p, r.q, r.v, r.w };
-	for ( int k = 0; k < 4; ++k )
+	for ( int k = 0; k < 12; ++k )
 	{
-		for ( int j = 0; j < 3; ++j )
-		{
-			out[k][j] = f[k][j];
-		}
+		out[k / 3][k % 3] = f[k / 3][k % 3];
 	}
 	r.q[3] = x.q.s;
 	return r;

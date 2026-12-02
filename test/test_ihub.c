@@ -50,13 +50,12 @@ typedef struct HubResult
 } HubResult;
 
 // The deck's sag and tilt over the run, and its net vertical contact impulse from tick 60 on: gravity is its only
-// other force, so that impulse is m (v_end - v_60) + m g T
-static void HubRun( lpIcTwin* t, int top, int ticks, int watch, HubResult* r )
+// other force, so that impulse is m (v_end - v_60) + m g T. The twin is destroyed
+static HubResult HubRun( lpIcTwin* t, int top, int ticks, int watch )
 {
 	lpIcBodyRead r0 = lpIcTwin_Read( t, top );
 	double v60 = 0.0, m = lpIcTwin_Mass( t, top );
-	r->saturations = 0;
-	r->speed = 0.0;
+	HubResult res = { 0 }, *r = &res;
 	double start = (double)clock();
 	for ( int k = 0; k < ticks; ++k )
 	{
@@ -73,6 +72,8 @@ static void HubRun( lpIcTwin* t, int top, int ticks, int watch, HubResult* r )
 	r->tilt = acos( fmin( 1.0, up ) ) * 180.0 / 3.14159265358979;
 	double weight = m * HUB_G * ( ticks - 60 ) / HUB_HZ;
 	r->impulse = ( m * ( r1.v[1] - v60 ) + weight ) / weight - 1.0;
+	lpIcTwin_Destroy( t );
+	return res;
 }
 
 // The deck: a 1,008 t box with the overpass deck's footprint (8.4 by 52 m) on 2,800 boxes and balls 0.3 m high with
@@ -96,10 +97,7 @@ static HubResult HubDeck( bool box3d )
 	lpIwBodyDef load = HubBox( 0.9, 0.7, 2.2, 0, 1.9, 10.0, 1700.0 );
 	int top = lpIcTwin_Add( t, &deck );
 	lpIcTwin_Add( t, &load );
-	HubResult r = { 0 };
-	HubRun( t, top, 600, -1, &r );
-	lpIcTwin_Destroy( t );
-	return r;
+	return HubRun( t, top, 600, -1 );
 }
 
 // The slab: a 1,000 t box (16 by 20 m) on 2,000 stones, boxes 0.3 m high of 0.2 to 0.38 m sides, 600 ticks
@@ -118,11 +116,7 @@ static HubResult HubSlab( bool box3d )
 		}
 	}
 	lpIwBodyDef slab = HubBox( 8.0, 0.65, 10.0, 0, 0.95, 0, 1000e3 );
-	int top = lpIcTwin_Add( t, &slab );
-	HubResult r = { 0 };
-	HubRun( t, top, 600, -1, &r );
-	lpIcTwin_Destroy( t );
-	return r;
+	return HubRun( t, lpIcTwin_Add( t, &slab ), 600, -1 );
 }
 
 // The wreck: a 1.2 t box (a car, 4.2 by 1.4 by 1.8 m) across the road under the middle of the deck box, which lies on
@@ -138,11 +132,7 @@ static HubResult HubWreck( bool box3d )
 	lpIwBodyDef car = HubBox( 2.1, 0.7, 0.9, 0, 0.7, 0, 1200.0 );
 	int wreck = lpIcTwin_Add( t, &car );
 	lpIwBodyDef deck = HubBox( 4.2, 0.45, 26.0, 0, 1.85, 0, 1008e3 );
-	int top = lpIcTwin_Add( t, &deck );
-	HubResult r = { 0 };
-	HubRun( t, top, 900, wreck, &r );
-	lpIcTwin_Destroy( t );
-	return r;
+	return HubRun( t, lpIcTwin_Add( t, &deck ), 900, wreck );
 }
 
 // Box3D's runs, recorded before the core ran these scenes (the deck re-recorded with its draws in order, one a

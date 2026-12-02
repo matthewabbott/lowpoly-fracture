@@ -65,8 +65,7 @@ static void CcdShot( bool box3d, bool chip, double speed, int target, int phase,
 	b.v[0] = speed * c;
 	b.v[1] = -speed * s;
 	int shot = lpIcTwin_Add( t, &b );
-	*tunnelled = false;
-	*hit = false;
+	*tunnelled = *hit = false;
 	lpIcBodyRead last = lpIcTwin_Read( t, shot );
 	for ( int k = 0; k < 2 + (int)( lead * 60.0 / speed ) + 10; ++k )
 	{
@@ -146,15 +145,12 @@ static double CcdDepth( const double pa[3], const double ra[3][3], const double 
 			axes[3 + i][k] = rb[k][i];
 		}
 	}
-	for ( int i = 0; i < 3; ++i )
+	for ( int i = 0; i < 9; ++i )
 	{
-		for ( int j = 0; j < 3; ++j )
-		{
-			double* x = axes[6 + 3 * i + j];
-			x[0] = axes[i][1] * axes[3 + j][2] - axes[i][2] * axes[3 + j][1];
-			x[1] = axes[i][2] * axes[3 + j][0] - axes[i][0] * axes[3 + j][2];
-			x[2] = axes[i][0] * axes[3 + j][1] - axes[i][1] * axes[3 + j][0];
-		}
+		double *x = axes[6 + i], *u = axes[i / 3], *v = axes[3 + i % 3];
+		x[0] = u[1] * v[2] - u[2] * v[1];
+		x[1] = u[2] * v[0] - u[0] * v[2];
+		x[2] = u[0] * v[1] - u[1] * v[0];
 	}
 	for ( int a = 0; a < 15; ++a )
 	{
