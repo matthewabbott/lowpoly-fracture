@@ -22,6 +22,7 @@
 #define LP_IW_SPECULATIVE 83886	 // 4 linear slop, 2 cm
 #define LP_IW_SLEEP_SPEED 209715 // 0.05 m/s, Q9.22
 #define LP_IW_SLEEP_TICKS 30
+#define LP_IW_RESTITUTION_PASSES 2 // Box3D's default (b3DefaultWorldDef: restitutionIterations = 2)
 #define LP_IW_CHUNKS 16 // the parallel kernels' ranges: fixed, so any worker count gives the same calls
 
 struct lpIWorld
@@ -787,7 +788,10 @@ void lpIw_Step( lpIWorld* w )
 		Bodies( w, lpkIntegratePositions );
 		Rows( w, &w->params, lpkSolveContacts );
 	}
-	Rows( w, &w->params, lpkRestitution );
+	for ( int pass = 0; pass < LP_IW_RESTITUTION_PASSES; ++pass )
+	{
+		Rows( w, &w->params, lpkRestitution );
+	}
 	Rows( w, &w->params, lpkStoreImpulses );
 	if ( w->def.sweep )
 	{

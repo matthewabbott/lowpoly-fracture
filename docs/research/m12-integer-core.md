@@ -200,7 +200,8 @@ islands never couple through one (§6).
 7. **Substeps** (n), Box3D's soft step: integrate velocities; per colour, warm start and the biased rows (speculative
    where apart, the soft overlap bias where touching), then the hubs' gathers; the remainder; integrate positions
    under Box3D's caps; per colour the relax rows (no bias where touching), the gathers, the remainder.
-8. **Continuous collision,** then restitution and store (friction, twist, rolling as Box3D's convex path).
+8. **Continuous collision,** then restitution, two passes as Box3D's default (`restitutionIterations`, types.c:19), and
+   store (friction, twist, rolling as Box3D's convex path).
 9. **Still and sleep:** still when the speed (linear, plus angular times the extent capped at 1 m) is under the body's
    threshold; an island sleeps when all its bodies have been still 30 ticks; sleepers stay colliders; a row with an
    awake body, a command or a broken joint wakes them, a sleeping ball inside the substep a row touches it.
