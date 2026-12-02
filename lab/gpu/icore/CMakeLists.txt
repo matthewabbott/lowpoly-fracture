@@ -17,3 +17,15 @@ add_executable(icore_rows rows.c ../src/vk_util.c "${REPO}/src/icore/contact.c" 
 target_include_directories(icore_rows PRIVATE ../src "${REPO}/src" "${REPO}/src/icore" "${REPO}/check")
 target_link_libraries(icore_rows PRIVATE Vulkan::Vulkan)
 target_compile_definitions(icore_rows PRIVATE _CRT_SECURE_NO_WARNINGS)
+
+# Every kernel family on the GPUs against the core on real scenes (families.c, through lpIw_labHook): it includes
+# iworld.c and links the engine, built here from the repository's own CMake (only what it links: EXCLUDE_FROM_ALL)
+set(LPF_SANDBOX OFF CACHE BOOL "" FORCE)
+set(LPF_BENCH OFF CACHE BOOL "" FORCE)
+set(LPF_TESTS ON CACHE BOOL "" FORCE) # lpf_check
+add_subdirectory("${REPO}" lpf EXCLUDE_FROM_ALL)
+add_executable(icore_families families.c deck.c ../src/vk_util.c)
+target_include_directories(icore_families PRIVATE ../src "${REPO}/src" "${REPO}/src/icore" "${REPO}/check"
+	"${REPO}/test")
+target_link_libraries(icore_families PRIVATE lpf_check Vulkan::Vulkan)
+target_compile_definitions(icore_families PRIVATE _CRT_SECURE_NO_WARNINGS)
