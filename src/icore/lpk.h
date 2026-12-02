@@ -28,6 +28,9 @@
 //           return;
 //       lpkThing t = LPK_BUF( things )[LPK_START + LPK_INDEX];
 //   }
+//
+//   LPK_FN lpkThing lpkLoad( LPK_ARGS_PARAM( lpkFooArgs ) uint32_t i )   a helper that reads buffers: C passes the
+//       lpkLoad( LPK_ARGS_PASS i )                                     args on, Slang reads its globals
 #ifndef LPK_H
 #define LPK_H
 
@@ -59,6 +62,8 @@ struct lpkDispatch
 #define LPK_START ( lpkPush.start )
 #define LPK_COUNT ( lpkPush.count )
 #define LPK_BUF( name ) name
+#define LPK_ARGS_PARAM( args )
+#define LPK_ARGS_PASS
 #define LPK_SATURATED() InterlockedAdd( lpkCounters[0], 1u )
 
 #else
@@ -66,6 +71,7 @@ struct lpkDispatch
 #if defined( LPK_CHECK )
 #include "lpk_check.hpp" // the four types as classes, and the primitives on them
 #else
+#include <stdbool.h>
 #include <stdint.h>
 #endif
 
@@ -122,6 +128,8 @@ extern LPK_THREAD_LOCAL uint32_t lpk_saturations;
 #define LPK_START ( lpkArgs->start )
 #define LPK_COUNT ( lpkArgs->count )
 #define LPK_BUF( name ) ( lpkArgs->name )
+#define LPK_ARGS_PARAM( args ) const args* lpkArgs,
+#define LPK_ARGS_PASS lpkArgs,
 #define LPK_SATURATED() ( lpk_saturations += 1u )
 
 #endif

@@ -102,8 +102,8 @@ lpf_warnings(lpf_box3d)
 # conversion warnings are errors on every leg whatever LPF_WARNINGS_AS_ERRORS says, and a C++20 build of every kernel
 # on lpk_check.hpp's classes (compile only, never linked) rejects the operators the subset forbids. slangc builds the
 # same files to SPIR-V on the Spark only (tools/kernels.py).
-set(lpf_icore_kernels icore/contact.c)
-add_library(lpf_icore OBJECT icore/lpk.c icore/lpk.h icore/lpnum.h icore/contact.h ${lpf_icore_kernels})
+set(lpf_icore_kernels icore/contact.c icore/narrow.c)
+add_library(lpf_icore OBJECT icore/lpk.c icore/lpk.h icore/lpnum.h icore/contact.h icore/narrow.h ${lpf_icore_kernels})
 set_target_properties(lpf_icore PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
 lpf_warnings(lpf_icore)
 if(MSVC AND NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
