@@ -823,7 +823,7 @@ static int TestIworldGyro( void )
 		b.shapes = run == 1 ? slab : L, b.shapeCount = run == 7 ? 0 : run == 1 ? 1 : 2, b.v[0] = drop ? 1 : 0;
 		b.w[0] = drop ? 2 : run == 1 ? 0.01 : 3, b.w[1] = drop ? 0.5 : run == 1 ? 0.01 : 1, b.w[2] = drop ? 4 : 5;
 		b.q[0] = drop ? tilt[run - 2][0] : 0, b.q[3] = drop ? tilt[run - 2][1] : 1;
-		run == 7 ? memcpy( b.q, needle, sizeof( b.q ) ) : (void)0; // 0.7 rad about (1, 2, 3)
+		run == 7 ? (void)memcpy( b.q, needle, sizeof( b.q ) ) : (void)0; // 0.7 rad about (1, 2, 3)
 		int i = lpIcTwin_Add( t, &b ), flips[4] = { 0 }, n = 0, ticks = drop ? 300 : run == 1 ? 360 : 120;
 		double ke0 = lpIcTwin_Energy( t ), keMax = ke0, last = 1.0, z[3] = { 0, 0, 1 }, u[3];
 		lpIcBodyRead r;
@@ -1194,7 +1194,7 @@ static void Leg( lpIcTwin* t, lpIwJointDef* jd, int a, const double ao[3], doubl
 		jd[k].bodyB = prev = lpIcTwin_Add( t, &b ), jd[k].lower = -legLimit[k], jd[k].upper = legLimit[k];
 		jd[k].pA[0] = k ? anchor[k][0] - c[k - 1][0] : hx - ao[0], jd[k].pA[1] = k ? anchor[k][1] - c[k - 1][1] : 0;
 		jd[k].pA[2] = k ? 0 : hz - ao[2], jd[k].pB[0] = anchor[k][0] - c[k][0], jd[k].pB[1] = anchor[k][1] - c[k][1];
-		k ? memcpy( jd[k].qA, one, 32 ) : Qm( q, rx, jd[k].qA ), memcpy( jd[k].qB, k ? one : rx, 32 );
+		k ? (void)memcpy( jd[k].qA, one, 32 ) : Qm( q, rx, jd[k].qA ), memcpy( jd[k].qB, k ? one : rx, 32 );
 		jd[k].motor = true, lpIcTwin_AddJoint( t, jd + k );
 	}
 }
