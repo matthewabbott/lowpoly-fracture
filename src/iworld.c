@@ -49,6 +49,11 @@ struct lpIWorld
 	int32_t* inner;	 // the smallest half extent, Q9.22 (isFast)
 	int32_t* island; // a sleeper's island (its root when it fell asleep)
 	int64_t* bounds; // 6 a collider: min x y z, max x y z, Q32.32
+	int32_t* key;	 // by collider: the host's, for queries
+	uint64_t* filter; // 2 a collider: category and mask
+	int64_t* qbounds; // as bounds, at the poses (no travel), for queries: made when queryStale
+	bool queryStale;
+	lpIwShapeRef* found; // lpIw_OverlapBox's
 	uint32_t* awake; // the awake dynamic bodies, by index
 	int awakeCount;
 
@@ -236,7 +241,8 @@ void lpIw_Destroy( lpIWorld* w )
 					   w->order,	w->colour,	 w->hubSide,  w->hubs,	   w->entries,	w->items,	  w->copies,
 					   w->gathers,	w->degree,	 w->best,	  w->used,	   w->hullVertices, w->hullFaces, w->hullEdges,
 					   w->sweepItems, w->patches, w->cposes, w->owner, w->material, w->first, w->center,
-					   w->joints,	w->jointOn,	 w->jointList, w->jointOrder, w->joined, w->wheels, w->sliding };
+					   w->joints,	w->jointOn,	 w->jointList, w->jointOrder, w->joined, w->wheels, w->sliding,
+					   w->key,		w->filter,	 w->qbounds,  w->found };
 	for ( size_t i = 0; i < sizeof( arrays ) / sizeof( arrays[0] ); ++i )
 	{
 		free( arrays[i] );
@@ -642,6 +648,8 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 		GROW( w->owner, c );
 		GROW( w->material, 2 * c );
 		GROW( w->bounds, 6 * c );
+		GROW( w->key, c );
+		GROW( w->filter, 2 * c );
 	}
 	w->first[i] = w->colliders;
 	for ( int k = 0; k < n; ++k )
@@ -650,7 +658,12 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 		w->owner[w->colliders + k] = (uint32_t)i;
 		w->material[2 * ( w->colliders + k )] = Q32( c ? c->friction : d->friction, LPK_S_MS );
 		w->material[2 * ( w->colliders + k ) + 1] = Q32( c ? c->restitution : d->restitution, LPK_S_MS );
+		w->key[w->colliders + k] = c ? c->key : d->key;
+		uint64_t category = c ? c->category : d->category, mask = c ? c->mask : d->mask;
+		w->filter[2 * ( w->colliders + k )] = category ? category : 1u;
+		w->filter[2 * ( w->colliders + k ) + 1] = mask ? mask : ~(uint64_t)0;
 	}
+	w->queryStale = true;
 	w->colliders += n;
 	if ( box )
 	{
@@ -738,6 +751,7 @@ void lpIw_RemoveBody( lpIWorld* w, int body )
 {
 	w->ghostsStale = w->ghostsStale || !( w->flags[body] & LP_IW_DYNAMIC );
 	w->flags[body] = LP_IW_REMOVED;
+	w->queryStale = true;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1090,8 +1104,9 @@ static int64_t Abs64( int64_t x )
 	return x < 0 ? -x : x;
 }
 
-// A collider's bounds grown by the speculative distance and, moving, by a tick's travel (linear and turning)
-static void Bound( lpIWorld* w, int c )
+// A collider's bounds (a hull's local box turned, as Box3D's) grown by the speculative distance and, moving (the
+// step's; not the queries'), by a tick's travel (linear and turning)
+static void Bound( lpIWorld* w, int c, int64_t* bounds, bool moving )
 {
 	const lpkShape* s = w->shapes + c;
 	int i = (int)w->owner[c];
@@ -1110,7 +1125,7 @@ static void Bound( lpIWorld* w, int c )
 	int sh = LPK_S_P - LPK_S_R + s->eR;
 	int64_t grow = (int64_t)LP_IW_SPECULATIVE << ( LPK_S_P - LPK_S_S );
 	int64_t travel[3] = { 0, 0, 0 };
-	if ( w->flags[i] & LP_IW_AWAKE )
+	if ( moving && ( w->flags[i] & LP_IW_AWAKE ) )
 	{
 		const lpkBodyState* st = w->states + i;
 		int64_t turn = (int64_t)lpkLen3( st->w ) * w->extent[i] >> LPK_S_W; // Q9.22
@@ -1127,8 +1142,8 @@ static void Bound( lpIWorld* w, int c )
 	for ( int k = 0; k < 3; ++k )
 	{
 		int64_t r = ( (int64_t)ext[k] << sh ) + grow + travel[k];
-		w->bounds[6 * c + k] = p[k] - r;
-		w->bounds[6 * c + 3 + k] = p[k] + r;
+		bounds[k] = p[k] - r;
+		bounds[3 + k] = p[k] + r;
 	}
 }
 
@@ -1203,7 +1218,7 @@ static void FindPairs( lpIWorld* w )
 	{
 		if ( !( w->flags[w->owner[i]] & LP_IW_REMOVED ) )
 		{
-			Bound( w, i );
+			Bound( w, i, w->bounds + 6 * i, true );
 			minx[n] = w->bounds[6 * i];
 			order[n++] = (uint64_t)i;
 		}
@@ -2223,9 +2238,10 @@ static void Ghosts( lpIWorld* w )
 
 void lpIw_Step( lpIWorld* w )
 {
-	uint64_t total = w->stats.saturationsTotal;
+	uint64_t total = w->stats.saturationsTotal, queried = w->stats.queryCounted;
 	memset( &w->stats, 0, sizeof( w->stats ) );
 	w->stats.saturationsTotal = total;
+	w->stats.queryCounted = queried;
 	w->awakeCount = 0;
 	for ( int i = 0; i < w->count; ++i )
 	{
@@ -2318,6 +2334,7 @@ void lpIw_Step( lpIWorld* w )
 	w->stats.rows = w->rowCount;
 	w->stats.saturationsTotal += w->stats.saturations;
 	w->tick += 1;
+	w->queryStale = true;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -2437,4 +2454,136 @@ uint64_t lpIw_Hash( const lpIWorld* w )
 		}
 	}
 	return h;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Queries (step 4, §13 [f]): read only; the shape tests are query.c's, the walk, filter, skips and ties here
+// ---------------------------------------------------------------------------------------------------------------------
+
+static bool Queried( lpIWorld* w, int c, lpIwFilter f, const int64_t lo[3], const int64_t hi[3] )
+{
+	if ( w->queryStale )
+	{
+		GROW( w->qbounds, 6 * w->colliderCapacity );
+		for ( int k = 0; k < w->colliders; ++k )
+		{
+			Bound( w, k, w->qbounds + 6 * k, false );
+		}
+		w->queryStale = false;
+	}
+	const int64_t* b = w->qbounds + 6 * c;
+	return !( w->flags[w->owner[c]] & LP_IW_REMOVED ) && ( w->filter[2 * c] & f.mask ) &&
+		   ( w->filter[2 * c + 1] & f.category ) && b[0] <= hi[0] && b[1] <= hi[1] && b[2] <= hi[2] &&
+		   b[3] >= lo[0] && b[4] >= lo[1] && b[5] >= lo[2];
+}
+
+// The query in collider c's body frame at the least e_p >= e_r putting the origin's offset, the translation and the
+// shape below 2^28 P units (Q32.32 >> 8 + e_p): every query fits (Q32.32 values below 2^63: e_p <= 27)
+static void Frame( lpIWorld* w, int c, const int64_t o[3], const int64_t d[3], lpkV3* lo, lpkV3* ld, int32_t* ep )
+{
+	const lpkShape* s = w->shapes + c;
+	lpkPose pose = w->poses[w->owner[c]];
+	int64_t rel[3] = { o[0] - pose.p.x, o[1] - pose.p.y, o[2] - pose.p.z }, m = 0;
+	int64_t shape = (int64_t)( s->type == LPK_SHAPE_SPHERE ? s->radius : lpkMaxAbs3( s->mid ) + lpkMaxAbs3( s->ext ) )
+					<< ( 8 + s->eR );
+	for ( int k = 0; k < 3; ++k )
+	{
+		m = Abs64( rel[k] ) > m ? Abs64( rel[k] ) : m;
+		m = Abs64( d[k] ) > m ? Abs64( d[k] ) : m;
+	}
+	m = shape > m ? shape : m;
+	*ep = lpkMax( s->eR, lpkMsb64( m ) - 35 );
+	*lo = lpkInvRotate( pose.q, lpkV3Make( lpkNarrow64( rel[0], 8 + *ep ), lpkNarrow64( rel[1], 8 + *ep ),
+										   lpkNarrow64( rel[2], 8 + *ep ) ) );
+	*ld = lpkInvRotate( pose.q, lpkV3Make( lpkNarrow64( d[0], 8 + *ep ), lpkNarrow64( d[1], 8 + *ep ),
+										   lpkNarrow64( d[2], 8 + *ep ) ) );
+}
+
+lpIwHit lpIw_CastRay( lpIWorld* w, const double origin[3], const double translation[3], lpIwFilter filter,
+					  const lpIwSkip* skip )
+{
+	int64_t o[3], d[3], lo[3], hi[3];
+	for ( int k = 0; k < 3; ++k )
+	{
+		o[k] = Q( origin[k], LPK_S_P ), d[k] = Q( translation[k], LPK_S_P );
+		lo[k] = d[k] < 0 ? o[k] + d[k] : o[k], hi[k] = d[k] < 0 ? o[k] : o[k] + d[k];
+	}
+	lpkCollideArgs a;
+	memset( &a, 0, sizeof( a ) );
+	a.vertices = w->hullVertices, a.faces = w->hullFaces, a.edges = w->hullEdges;
+	lpkQueryHit best = { -1, { 0, 0, 0 } };
+	int at = -1;
+	for ( int c = 0; c < w->colliders; ++c )
+	{
+		lpkV3 ro, rd;
+		int32_t ep;
+		if ( !Queried( w, c, filter, lo, hi ) )
+		{
+			continue;
+		}
+		Frame( w, c, o, d, &ro, &rd, &ep );
+		lpk_saturations = 0u;
+		lpkQueryHit h = w->shapes[c].type == LPK_SHAPE_SPHERE ? lpkRaySphere( w->shapes[c], ro, rd, ep )
+															 : lpkRayHull( &a, w->shapes[c], ro, rd, ep );
+		w->stats.queryCounted += lpk_saturations;
+		int b = (int)w->owner[c];
+		bool skipped = h.fraction < 0 || ( h.fraction == 0 && !skip->startInside ) ||
+					   ( skip->only >= 0 && b != skip->only ) || ( skip->staticOnly && ( w->flags[b] & LP_IW_DYNAMIC ) );
+		for ( int k = 0; k < skip->bodyCount; ++k )
+		{
+			skipped = skipped || skip->bodies[k] == b;
+		}
+		if ( !skipped && ( at < 0 || h.fraction < best.fraction ||
+						   ( h.fraction == best.fraction && w->key[c] < w->key[at] ) ) ) // then the lower collider
+		{
+			best = h, at = c;
+		}
+	}
+	lpIwHit r;
+	memset( &r, 0, sizeof( r ) );
+	r.shape.body = r.shape.child = r.shape.key = -1;
+	if ( at >= 0 )
+	{
+		int b = (int)w->owner[at];
+		lpkV3 n = lpkRotate( w->poses[b].q, best.normal );
+		const int32_t nn[3] = { n.x, n.y, n.z };
+		r.hit = true, r.fraction = ldexp( best.fraction, -LPK_S_Q ), r.friction = ldexp( w->material[2 * at], -LPK_S_MS );
+		r.shape.body = b, r.shape.child = at - w->first[b], r.shape.key = w->key[at];
+		for ( int k = 0; k < 3; ++k )
+		{
+			int64_t at = lpkAsr64( d[k], 30 ) * best.fraction + ( ( d[k] & 0x3FFFFFFF ) * best.fraction >> 30 ); // floored
+			r.point[k] = ldexp( (double)( o[k] + at ), -LPK_S_P );
+			r.normal[k] = ldexp( nn[k], -LPK_S_Q );
+		}
+	}
+	return r;
+}
+
+static int CompareShapeRef( const void* a, const void* b )
+{
+	const lpIwShapeRef* x = (const lpIwShapeRef*)a;
+	const lpIwShapeRef* y = (const lpIwShapeRef*)b;
+	int a1 = x->key != y->key ? x->key : ( x->body != y->body ? x->body : x->child );
+	int b1 = x->key != y->key ? y->key : ( x->body != y->body ? y->body : y->child );
+	return ( a1 > b1 ) - ( a1 < b1 );
+}
+
+int lpIw_OverlapBox( lpIWorld* w, const double lo[3], const double hi[3], lpIwFilter filter,
+					 const lpIwShapeRef** shapes )
+{
+	int64_t a[3] = { Q( lo[0], LPK_S_P ), Q( lo[1], LPK_S_P ), Q( lo[2], LPK_S_P ) };
+	int64_t b[3] = { Q( hi[0], LPK_S_P ), Q( hi[1], LPK_S_P ), Q( hi[2], LPK_S_P ) };
+	GROW( w->found, w->colliders > 0 ? w->colliders : 1 );
+	int n = 0;
+	for ( int c = 0; c < w->colliders; ++c )
+	{
+		if ( Queried( w, c, filter, a, b ) )
+		{
+			lpIwShapeRef* f = w->found + n++;
+			f->body = (int)w->owner[c], f->child = c - w->first[f->body], f->key = w->key[c];
+		}
+	}
+	qsort( w->found, (size_t)n, sizeof( lpIwShapeRef ), CompareShapeRef );
+	*shapes = w->found;
+	return n;
 }

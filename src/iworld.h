@@ -13,6 +13,7 @@
 #include "icore/contact.h"
 #include "icore/joint.h"
 #include "icore/narrow.h"
+#include "icore/query.h"
 
 typedef struct lpTaskPool lpTaskPool;
 typedef struct lpIWorld lpIWorld;
@@ -51,6 +52,8 @@ typedef struct lpIwShapeDef
 	const uint8_t* faceSizes;
 	const uint8_t* indices;
 	int pointCount, faceCount;
+	int key;				   // the host's, for queries: their ties and hits (step 5's piece index)
+	uint64_t category, mask; // Box3D's shape filter, for queries (0: its defaults, category 1, mask all)
 } lpIwShapeDef;
 
 #define LP_IW_MAX_SHAPES 64 // a compound's
@@ -69,6 +72,8 @@ typedef struct lpIwBodyDef
 	double friction;
 	double restitution;
 	double inertiaRadius;		// m: m r^2 added to the inertia about every axis (lpObjectDef's, lpPhys_UpdateMass)
+	int key;					// the one shape's: as lpIwShapeDef's
+	uint64_t category, mask;
 	const lpIwShapeDef* shapes; // a compound (half, density, friction and restitution above unused): its centre of mass
 	int shapeCount;				// at p + q c; 0, the one shape above. Refused (-1): a sphere with anything, a child that
 								// is not a solid (§14)
@@ -170,6 +175,7 @@ typedef struct lpIwStats
 	int splitBodies;	   // bodies copied in the remainder
 	uint32_t saturations; // this step's
 	uint64_t saturationsTotal;
+	uint64_t queryCounted; // the queries' saturations, since the world was made
 	double deepest; // the deepest point this step, m (>= 0)
 } lpIwStats;
 
@@ -183,4 +189,39 @@ extern lpIwLabHook lpIw_labHook;
 // The state's hash: every body's pose, velocities and sleep state, every manifold's points and impulses by pair key,
 // every joint's impulses by its key (none in a world without joints)
 uint64_t lpIw_Hash( const lpIWorld* w );
+
+// Queries (step 4, §13 [f]): read only, on the poses the last step left (bodies added since among them); a shape
+// test's saturation is counted (stats' queryCounted). Box3D's filter: a shape counts when its category meets the
+// query's mask and its mask the query's category
+typedef struct lpIwFilter
+{
+	uint64_t category, mask;
+} lpIwFilter;
+// What a cast passes through (phys.h's lpPhysCastSkip less noPieces, step 5's): a hit counts unless on one of bodies,
+// on another body than only (when >= 0), on a dynamic body when staticOnly, or at fraction 0 unless startInside
+typedef struct lpIwSkip
+{
+	const int* bodies;
+	int bodyCount, only;
+	bool staticOnly, startInside;
+} lpIwSkip;
+typedef struct lpIwShapeRef
+{
+	int body, child, key; // child: a compound's shape (0 alone)
+} lpIwShapeRef;
+typedef struct lpIwHit
+{
+	bool hit;
+	double fraction;			// of the translation
+	double point[3], normal[3]; // world; the normal zero when the cast starts inside
+	lpIwShapeRef shape;
+	double friction;
+} lpIwHit;
+// The closest counted hit; at equal fractions the lower key, then body, then child
+lpIwHit lpIw_CastRay( lpIWorld* w, const double origin[3], const double translation[3], lpIwFilter filter,
+					  const lpIwSkip* skip );
+// The shapes whose bounds (at their poses, grown by the speculative distance) overlap the box [lo, hi], by key, body
+// and child; valid until the next query or step
+int lpIw_OverlapBox( lpIWorld* w, const double lo[3], const double hi[3], lpIwFilter filter,
+					 const lpIwShapeRef** shapes );
 uint64_t lpIw_HashGhosts( const lpIWorld* w ); // the ghost patches' words (built in doubles: the legs compare them)

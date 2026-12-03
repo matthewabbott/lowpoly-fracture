@@ -1139,6 +1139,74 @@ static int TestIworldRope( void )
 
 // 3c: an 857 kg box on four wheels (k 10 kN/m) dropped 1.5 m onto the plane y = 0, the host's cast each tick: no load
 // in the air, the stop reached (the hub at the cast's slop) and held, at rest the mean compression m g / 4 k +-0.5 mm
+// The queries (step 4, §13 [f]) on poses as made: rays into a box's face, edge and from inside, into a sphere; the
+// skips, the filter, the tie to the lower key; the overlap's set; a world queried each tick hashing as one not queried
+static lpIWorld* QueryWorld( void )
+{
+	lpIwDef def = lpIw_DefaultDef();
+	lpIWorld* w = lpIw_Create( &def );
+	lpIwBodyDef g = lpIcBox( 5, 0.5, 5, 0, -0.5, 0, 0 ), b = lpIcBox( 0.5, 0.5, 0.5, 0, 2, 0, 100 ), s = b;
+	lpIwBodyDef t1 = lpIcBox( 0.5, 0.5, 0.5, -2, 2, 0, 100 ), t2 = lpIcBox( 0.5, 0.5, 0.5, -1, 2, 0, 100 );
+	s.shape = LPK_SHAPE_SPHERE, s.radius = 0.5, s.p[0] = 3;
+	g.key = 1, b.key = 2, s.key = 3, t1.key = 7, t2.key = 5, b.category = 2;
+	lpIw_AddBody( w, &g ), lpIw_AddBody( w, &b ), lpIw_AddBody( w, &s ), lpIw_AddBody( w, &t1 ), lpIw_AddBody( w, &t2 );
+	return w;
+}
+
+static int TestIworldQueries( void )
+{
+	lpIWorld* w = QueryWorld();
+	lpIwFilter all = { ~0ull, ~0ull };
+	lpIwSkip none = { NULL, 0, -1, false, true }, outside = none, statics = none, only = none;
+	outside.startInside = false, statics.staticOnly = true, only.only = 2;
+	int box = 1;
+	lpIwHit h = lpIw_CastRay( w, ( double[3] ){ 0, 5, 0 }, ( double[3] ){ 0, -5, 0 }, all, &none ); // the top face
+	ENSURE( h.hit && h.shape.body == 1 && h.shape.key == 2 && h.normal[1] == 1.0 );
+	ENSURE_NEAR( h.fraction, 0.5, 2e-9 );
+	ENSURE_NEAR( h.point[1], 2.5, 1e-8 );
+	h = lpIw_CastRay( w, ( double[3] ){ 2, 4, 0 }, ( double[3] ){ -3, -3, 0 }, all, &none ); // the edge at (0.5, 2.5)
+	ENSURE( h.hit && h.shape.body == 1 && ( h.normal[0] == 1.0 || h.normal[1] == 1.0 ) );
+	ENSURE_NEAR( h.fraction, 0.5, 2e-9 );
+	h = lpIw_CastRay( w, ( double[3] ){ 0, 2, 0 }, ( double[3] ){ 3, 0, 0 }, all, &none ); // inside the box
+	ENSURE( h.hit && h.fraction == 0.0 && h.shape.body == 1 && h.normal[0] == 0 && h.normal[1] == 0 );
+	h = lpIw_CastRay( w, ( double[3] ){ 0, 2, 0 }, ( double[3] ){ 3, 0, 0 }, all, &outside ); // through it: the sphere
+	ENSURE( h.hit && h.shape.body == 2 && h.shape.key == 3 );
+	ENSURE_NEAR( h.fraction, 2.5 / 3, 4e-9 );
+	ENSURE_NEAR( h.normal[0], -1.0, 1e-8 );
+	h = lpIw_CastRay( w, ( double[3] ){ 5, 2, 0 }, ( double[3] ){ -4, 0, 0 }, all, &none ); // the sphere's near side
+	ENSURE( h.hit && h.shape.body == 2 );
+	ENSURE_NEAR( h.fraction, 0.375, 4e-9 );
+	ENSURE_NEAR( h.point[0], 3.5, 1e-7 );
+	h = lpIw_CastRay( w, ( double[3] ){ 0, 5, 0 }, ( double[3] ){ 0, -5, 0 }, all, &statics ); // the ground at 1
+	ENSURE( h.hit && h.shape.body == 0 && h.fraction == 1.0 );
+	h = lpIw_CastRay( w, ( double[3] ){ 0, 5, 0 }, ( double[3] ){ 0, -5, 0 }, all, &only ); // only the sphere: none
+	ENSURE( !h.hit && h.shape.body == -1 );
+	only.only = -1, only.bodies = &box, only.bodyCount = 1;
+	h = lpIw_CastRay( w, ( double[3] ){ 0, 5, 0 }, ( double[3] ){ 0, -5, 0 }, all, &only );
+	ENSURE( h.hit && h.shape.body == 0 );
+	h = lpIw_CastRay( w, ( double[3] ){ 0, 5, 0 }, ( double[3] ){ 0, -5, 0 }, ( lpIwFilter ){ 1, ~2ull }, &none );
+	ENSURE( h.hit && h.shape.body == 0 ); // the box's category 2 is not in the mask
+	h = lpIw_CastRay( w, ( double[3] ){ -1.5, 5, 0 }, ( double[3] ){ 0, -5, 0 }, all, &none ); // two tops at one fraction
+	ENSURE( h.hit && h.shape.key == 5 && h.fraction == 0.5 );
+	const lpIwShapeRef* found;
+	int n = lpIw_OverlapBox( w, ( double[3] ){ -0.4, 1.9, -0.4 }, ( double[3] ){ 0.4, 2.1, 0.4 }, all, &found );
+	ENSURE( n == 1 && found[0].body == 1 && found[0].key == 2 && found[0].child == 0 );
+	n = lpIw_OverlapBox( w, ( double[3] ){ -9, -9, -9 }, ( double[3] ){ 9, 9, 9 }, all, &found );
+	ENSURE( n == 5 && found[0].key == 1 && found[1].key == 2 && found[2].key == 3 && found[3].key == 5 &&
+			found[4].key == 7 );
+	ENSURE( lpIw_GetStats( w ).queryCounted == 0 );
+	lpIWorld* v = QueryWorld();
+	for ( int k = 0; k < 60; ++k )
+	{
+		lpIw_CastRay( w, ( double[3] ){ 0.1, 5, 0 }, ( double[3] ){ 0, -6, 0 }, all, &none );
+		lpIw_OverlapBox( w, ( double[3] ){ -9, -9, -9 }, ( double[3] ){ 9, 9, 9 }, all, &found );
+		lpIw_Step( w ), lpIw_Step( v );
+	}
+	ENSURE( lpIw_Hash( w ) == lpIw_Hash( v ) && lpIw_GetStats( w ).queryCounted == 0 );
+	lpIw_Destroy( w ), lpIw_Destroy( v );
+	return 0;
+}
+
 static int TestIworldWheels( void )
 {
 	lpIwDef def = lpIw_DefaultDef();
@@ -1307,6 +1375,7 @@ int IworldTest( void )
 	RUN_TEST( TestIworldRope, MECHANISM );
 	RUN_TEST( TestIworldLoads, MECHANISM );
 	RUN_TEST( TestIworldWheels, MECHANISM );
+	RUN_TEST( TestIworldQueries, MECHANISM );
 	RUN_TEST( TestIworldLimbs, MECHANISM );
 	return 0;
 }

@@ -1814,6 +1814,17 @@ lpWorld's), boxes (debris, lpWorld's). The design:
      sorted and unique; Box3D's set (fat bounds: history) recorded beside it.
   6. *Skips, filter and ties:* rows 1-4's queries again with drawn skip lists and filters: 0 differences from
      phys_box3d.c's lpCastSkips and lpCastFcn, the ties included (each corpus carries 100 twin shapes, so ties occur).
+  Re-posed by the lead after commit 1's first run (the bar error was the lead's: at grazing incidence both answers are
+  off by up to kappa = 1 / |cos| times a quantum). Rows 1 and 6's point: within 0.05 mm of Box3D's, or within 0.05 mm +
+  kappa e of the exact (doubles on the defs' planes), the worst |core - exact| / (kappa e) at most 1; e = 3 2^(e_r-24) +
+  19 2^(e_p-24) m: the face within a unit at e_r (half its offset's and its Q1.30 normal over a reach below 2^(e_r+5)
+  m), the pose's Q1.30 rotation within 2^-28 rad over that reach (two), the frame within 19 at e_p (origin and
+  translation narrowed, 0.87 each, turned by lpkInvRotate, 5.2 each; the plane's rescale 0.5 and lpkRayPlane's 5 units
+  of 2^-30 over |d| < sqrt 3 2^28, 2.2; a sphere's t, c, root, length and quotient instead, 6.4). Grazing (more than 1%:
+  the corpus) judged against the exact: only robust shapes (still hit shrunk by 0.05 mm, the origin not inside them
+  grown by it, unless startInside) set the least, the core's fraction within 0.05 mm + kappa e of it, a miss only where
+  none is, a hit on another within 0.05 mm + e of its surface. Row 5: each member within 2 cm and 2 units by the core's
+  own bounds (a hull's local box turned, as Box3D's b3AABB_Transform), recomputed in doubles.
   7. *The car on its own cast:* 3c's rows 1-9 with the core's car cast by lpIw_CastWheel: each at its 3c bar, every
      number's move from 3c's close reported; 0 saturations.
   8. *Row 10's edge (moved from 3c):* the board's edge now seen: the board's peak speed at most 1.5 times the worst
