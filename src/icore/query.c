@@ -104,32 +104,59 @@ LPK_FN lpkV3 lpkRimPoint( lpkV3 c, lpkV3 rh, lpkV3 rv, uint32_t k )
 	return lpkAddSat3( c, lpkAddSat3( lpkMulSV( lpkRim( k ), rh, LPK_S_Q ), lpkMulSV( lpkRim( k + 6u ), rv, LPK_S_Q ) ) );
 }
 
-// y (on the disc's plane, axle its normal) inside every rim side (outward: side x axle)
-LPK_FN bool lpkInDisc( lpkV3 c, lpkV3 rh, lpkV3 rv, lpkV3 axle, lpkV3 y )
+// A pass's disc (5s: once a pass, not a feature): its centre and axle, its rim points (k + 1 at 8 is 0, lpkRim's
+// period), the sides to the next, their units and lengths (lpkLen3's) and outward normals (side x axle)
+LPK_STRUCT( lpkRimSides )
+{
+	lpkV3 c, axle;
+	LPK_ARRAY( lpkV3, a, 8 );
+	LPK_ARRAY( lpkV3, e, 8 );
+	LPK_ARRAY( lpkV3, u, 8 );
+	LPK_ARRAY( lpkV3, w, 8 );
+	LPK_ARRAY( int32_t, len, 8 );
+};
+
+LPK_FN lpkRimSides lpkRimOf( lpkV3 c, lpkV3 rh, lpkV3 rv, lpkV3 axle )
+{
+	lpkRimSides r;
+	r.c = c, r.axle = axle;
+	for ( uint32_t k = 0u; k < 8u; ++k )
+	{
+		r.a[k] = lpkRimPoint( c, rh, rv, k );
+	}
+	for ( uint32_t k = 0u; k < 8u; ++k )
+	{
+		r.e[k] = lpkSubSat3( r.a[( k + 1u ) & 7u], r.a[k] ), r.u[k] = lpkUnit3( r.e[k] );
+		r.len[k] = lpkDot3( r.e[k], r.u[k], LPK_S_Q ), r.w[k] = lpkCross3( r.u[k], axle, LPK_S_Q );
+	}
+	return r;
+}
+
+// y (on the disc's plane, axle its normal) inside every rim side
+LPK_FN bool lpkInDisc( lpkRimSides r, lpkV3 y )
 {
 	bool in = true;
 	for ( uint32_t k = 0u; k < 8u; ++k )
 	{
-		lpkV3 a = lpkRimPoint( c, rh, rv, k ), u = lpkUnit3( lpkSubSat3( lpkRimPoint( c, rh, rv, k + 1u ), a ) );
-		in = in && lpkDot3( lpkCross3( u, axle, LPK_S_Q ), lpkSubSat3( y, a ), LPK_S_Q ) <= 0;
+		in = in && lpkDot3( r.w[k], lpkSubSat3( y, r.a[k] ), LPK_S_Q ) <= 0;
 	}
 	return in;
 }
 
 // The disc's point nearest x: x on its plane when that is inside, else the nearest point of the rim's sides
-LPK_FN lpkV3 lpkOnDisc( lpkV3 c, lpkV3 rh, lpkV3 rv, lpkV3 axle, lpkV3 x )
+LPK_FN lpkV3 lpkOnDisc( lpkRimSides r, lpkV3 x )
 {
-	lpkV3 y = lpkMulSubSV( x, lpkDot3( axle, lpkSubSat3( x, c ), LPK_S_Q ), axle, LPK_S_Q ), best = y;
+	lpkV3 y = lpkMulSubSV( x, lpkDot3( r.axle, lpkSubSat3( x, r.c ), LPK_S_Q ), r.axle, LPK_S_Q ), best = y;
 	int32_t dist = LPK_MAX32;
 	for ( uint32_t k = 0u; k < 8u; ++k )
 	{
-		lpkV3 a = lpkRimPoint( c, rh, rv, k ), e = lpkSubSat3( lpkRimPoint( c, rh, rv, k + 1u ), a ), u = lpkUnit3( e );
-		lpkV3 z = lpkAddSat3( a, lpkMulSV( lpkClamp( lpkDot3( u, lpkSubSat3( x, a ), LPK_S_Q ), 0, lpkLen3( e ) ), u,
-										   LPK_S_Q ) );
-		best = lpkLen3( lpkSubSat3( x, z ) ) < dist ? z : best;
-		dist = lpkMin( dist, lpkLen3( lpkSubSat3( x, z ) ) );
+		lpkV3 a = r.a[k], u = r.u[k];
+		lpkV3 z = lpkAddSat3( a, lpkMulSV( lpkClamp( lpkDot3( u, lpkSubSat3( x, a ), LPK_S_Q ), 0, r.len[k] ), u, LPK_S_Q ) );
+		int32_t l = lpkLen3( lpkSubSat3( x, z ) );
+		best = l < dist ? z : best;
+		dist = lpkMin( dist, l );
 	}
-	return lpkInDisc( c, rh, rv, axle, y ) ? y : best;
+	return lpkInDisc( r, y ) ? y : best;
 }
 
 // p's least distance from segment a + l e (l in [0, 1]) as a hit: the distance, the unit from the segment to p, the
@@ -179,14 +206,28 @@ LPK_FN lpkQueryHit lpkSegments( lpkV3 a, lpkV3 ea, lpkV3 b, lpkV3 eb )
 	return h;
 }
 
+// The gap of [a0, a1] and [b0, b1] along an axis (either order), at most 2^30; and of two segments' boxes, squared
+// (below 3 2^60): a lower bound of their distance's square (5s)
+LPK_FN int32_t lpkGap1( int32_t a0, int32_t a1, int32_t b0, int32_t b1 )
+{
+	int32_t g = lpkMax( lpkSubSat( lpkMin( b0, b1 ), lpkMax( a0, a1 ) ), lpkSubSat( lpkMin( a0, a1 ), lpkMax( b0, b1 ) ) );
+	return lpkClamp( g, 0, 1 << 30 );
+}
+
+LPK_FN int64_t lpkBoxGap2( lpkV3 a, lpkV3 ea, lpkV3 b, lpkV3 eb )
+{
+	lpkV3 a1 = lpkAddSat3( a, ea ), b1 = lpkAddSat3( b, eb );
+	int32_t x = lpkGap1( a.x, a1.x, b.x, b1.x ), y = lpkGap1( a.y, a1.y, b.y, b1.y ), z = lpkGap1( a.z, a1.z, b.z, b1.z );
+	return lpkMulWide( x, x ) + lpkMulWide( y, y ) + lpkMulWide( z, z );
+}
+
 // The disc's gap along n ([f]): its rim points' least less the hull's vertices' most (a sphere's centre)
-LPK_FN int32_t lpkDiscGap( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape s, lpkV3 p, lpkV3 rh, lpkV3 rv, lpkV3 n,
-						   int32_t ep )
+LPK_FN int32_t lpkDiscGap( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape s, lpkRimSides r, lpkV3 n, int32_t ep )
 {
 	int32_t lo = LPK_MAX32, hi = s.type == LPK_SHAPE_SPHERE ? 0 : -LPK_MAX32;
 	for ( uint32_t k = 0u; k < 8u; ++k )
 	{
-		lo = lpkMin( lo, lpkDot3( n, lpkRimPoint( p, rh, rv, k ), LPK_S_Q ) );
+		lo = lpkMin( lo, lpkDot3( n, r.a[k], LPK_S_Q ) );
 	}
 	for ( uint32_t k = 0u; k < LPK_HULL_VERTICES; ++k )
 	{
@@ -200,11 +241,11 @@ LPK_FN int32_t lpkDiscGap( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape s, lpkV3 p,
 
 // The disc's pick ([f]): a feature within bound (its value dist, its normal n, the cast's point x) by its gap along
 // n, the largest kept (the first of equals); its point on the hull, dist back along n
-LPK_FN lpkQueryHit lpkCastPick( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape s, lpkV3 p, lpkV3 rh, lpkV3 rv, int32_t ep,
-								lpkQueryHit pk, int32_t bound, int32_t dist, lpkV3 n, lpkV3 x )
+LPK_FN lpkQueryHit lpkCastPick( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape s, lpkRimSides r, int32_t ep, lpkQueryHit pk,
+								int32_t bound, int32_t dist, lpkV3 n, lpkV3 x )
 {
 	lpkQueryHit c;
-	c.fraction = dist <= bound ? lpkDiscGap( LPK_ARGS_PASS s, p, rh, rv, n, ep ) : pk.fraction;
+	c.fraction = dist <= bound ? lpkDiscGap( LPK_ARGS_PASS s, r, n, ep ) : pk.fraction;
 	c.normal = n, c.point = lpkMulSubSV( x, dist, n, LPK_S_Q );
 	return c.fraction > pk.fraction ? c : pk;
 }
@@ -237,33 +278,37 @@ lpkQueryHit lpkCast( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape s, lpkV3 c, lpkV3
 		if ( ( !done && i < 20u ) || pick )
 		{
 			lpkV3 p = lpkMulAddSV( c, alpha, d, LPK_S_Q );
+			lpkRimSides rim = lpkRimOf( p, rh, rv, axle );
 			lpkQueryHit pk = h;
-			int32_t dn = 0; // the segments' largest band
+			int32_t dn = 0, lo2 = LPK_MAX32; // the segments' largest band; the second least value (5s)
+			int64_t cut2 = lpkShl64( 1, 61 ); // the least squared box gap of a pair not computed (5s)
 			pk.fraction = -LPK_MAX32 - 1;
-			lpkV3 at = disc && sphere ? lpkOnDisc( p, rh, rv, axle, zero ) : p; // the cast's nearest point
+			lpkV3 at = disc && sphere ? lpkOnDisc( rim, zero ) : p; // the cast's nearest point
 			lpkHullFace f;
 			f.normal = lpkUnit3( at ), f.offset = lpkLen3( at ), f.edge = 0u;
 			for ( uint32_t k = 0u; k < 8u; ++k ) // a rim point and the hull
 			{
 				if ( !sphere && ( k == 0u || disc ) )
 				{
-					lpkV3 x = lpkRimPoint( p, rh, rv, k );
+					lpkV3 x = rim.a[k];
 					lpkHullFace g = lpkPointHull( LPK_ARGS_PASS s, x, ep );
+					lo2 = k == 0u ? lo2 : lpkMin( lo2, lpkMax( g.offset, f.offset ) );
 					at = k == 0u || g.offset < f.offset ? x : at;
 					f = k == 0u || g.offset < f.offset ? g : f;
-					pk = pick ? lpkCastPick( LPK_ARGS_PASS s, p, rh, rv, ep, pk, bound, g.offset, g.normal, x ) : pk;
+					pk = pick ? lpkCastPick( LPK_ARGS_PASS s, rim, ep, pk, bound, g.offset, g.normal, x ) : pk;
 				}
 			}
 			for ( uint32_t k = 0u; k < LPK_HULL_VERTICES; ++k ) // a hull vertex and the disc
 			{
 				if ( disc && !sphere && k < s.vertexCount )
 				{
-					lpkV3 x = lpkQVertex( LPK_ARGS_PASS s, k, ep ), y = lpkOnDisc( p, rh, rv, axle, x );
+					lpkV3 x = lpkQVertex( LPK_ARGS_PASS s, k, ep ), y = lpkOnDisc( rim, x );
 					int32_t dist = lpkLen3( lpkSubSat3( y, x ) );
+					lo2 = lpkMin( lo2, lpkMax( dist, f.offset ) );
 					f.normal = dist < f.offset ? lpkUnit3( lpkSubSat3( y, x ) ) : f.normal;
 					at = dist < f.offset ? y : at;
 					lpkV3 u = pick ? lpkUnit3( lpkSubSat3( y, x ) ) : zero;
-					pk = pick ? lpkCastPick( LPK_ARGS_PASS s, p, rh, rv, ep, pk, bound, dist, u, y ) : pk;
+					pk = pick ? lpkCastPick( LPK_ARGS_PASS s, rim, ep, pk, bound, dist, u, y ) : pk;
 					f.offset = lpkMin( dist, f.offset );
 				}
 			}
@@ -278,21 +323,32 @@ lpkQueryHit lpkCast( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape s, lpkV3 c, lpkV3
 					int32_t sb = lpkDot3( axle, lpkSubSat3( p, lpkAddSat3( a, ea ) ), LPK_S_Q );
 					lpkV3 x = lpkAddSat3( a, lpkMulSV( lpkDivClamp( sa, sa - sb, LPK_S_Q, LPK_ONE ), ea, LPK_S_Q ) );
 					bool through = i == 0u && ( sa < 0 ) != ( sb < 0 ) && f.offset > 0;
-					through = through && lpkInDisc( p, rh, rv, axle, x );
+					through = through && lpkInDisc( rim, x );
 					f.normal = through ? zero : f.normal;
 					at = through ? x : at;
 					f.offset = through ? 0 : f.offset;
 					for ( uint32_t k = 0u; k < 8u; ++k )
 					{
-						lpkV3 b = lpkRimPoint( p, rh, rv, k ), eb = lpkSubSat3( lpkRimPoint( p, rh, rv, k + 1u ), b );
-						lpkQueryHit g = lpkSegments( a, ea, b, eb );
+						lpkV3 b = rim.a[k], eb = rim.e[k];
 						int64_t bd = lpkMulWide( lpkMaxAbs3( lpkSubSat3( b, a ) ), 4 ) + lpkMaxAbs3( ea ) + lpkMaxAbs3( eb );
-						int32_t dist = g.fraction;
-						dn = lpkMax( dn, 9 + (int32_t)lpkAsr64( bd + 2097151, 21 ) ); // 9 + ceil( (...) 2^-21 ) ([f])
-						pk = pick ? lpkCastPick( LPK_ARGS_PASS s, p, rh, rv, ep, pk, bound, dist, g.normal, g.point ) : pk;
-						f.normal = dist < f.offset ? g.normal : f.normal;
-						at = dist < f.offset ? g.point : at;
-						f.offset = lpkMin( dist, f.offset );
+						int32_t band = 9 + (int32_t)lpkAsr64( bd + 2097151, 21 ); // 9 + ceil( (...) 2^-21 ) ([f])
+						dn = lpkMax( dn, band );
+						// The cull (5s): a pair whose boxes lie past the least (on the pick's pass, past T too) by
+						// its band and 4 is never kept: its value is at most its band below its distance
+						int32_t reach = lpkAddSat( pick ? lpkMax( f.offset, bound ) : f.offset, band + 4 );
+						int64_t g2 = lpkBoxGap2( a, ea, b, eb );
+						bool kept = g2 <= lpkMulWide( reach, reach );
+						cut2 = kept || g2 > cut2 ? cut2 : g2;
+						if ( kept )
+						{
+							lpkQueryHit g = lpkSegments( a, ea, b, eb );
+							lo2 = lpkMin( lo2, lpkMax( g.fraction, f.offset ) );
+							pk = pick ? lpkCastPick( LPK_ARGS_PASS s, rim, ep, pk, bound, g.fraction, g.normal, g.point )
+									  : pk;
+							f.normal = g.fraction < f.offset ? g.normal : f.normal;
+							at = g.fraction < f.offset ? g.point : at;
+							f.offset = lpkMin( g.fraction, f.offset );
+						}
 					}
 				}
 			}
@@ -300,7 +356,7 @@ lpkQueryHit lpkCast( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape s, lpkV3 c, lpkV3
 			{
 				if ( i == 0u && disc && !sphere && f.offset > 0 )
 				{
-					lpkV3 x = lpkRimPoint( p, rh, rv, k ), e = lpkSubSat3( lpkRimPoint( p, rh, rv, k + 1u ), x );
+					lpkV3 x = rim.a[k], e = rim.e[k];
 					lpkQueryHit g = lpkRayHull( LPK_ARGS_PASS s, x, e, ep );
 					at = g.fraction >= 0 ? lpkMulAddSV( x, g.fraction, e, LPK_S_Q ) : at;
 					f.normal = g.fraction >= 0 ? zero : f.normal;
@@ -314,10 +370,14 @@ lpkQueryHit lpkCast( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape s, lpkV3 c, lpkV3
 			h.point = done ? lpkMulSubSV( at, back, f.normal, LPK_S_Q ) : h.point;
 			h.normal = pick ? pk.normal : h.normal;
 			h.point = pick ? pk.point : h.point;
-			pick = !pick && h.fraction >= 0 && i > 0u && disc && !sphere; // a hit: pick on the next pass
 			int32_t ed = lpkRescale( 3, ep - s.eR ) + lpkAsr32( f.offset, 25 ) + 20; // e_d / 2 ([f]), rounded up
 			bound = lpkAddSat( f.offset, lpkAddSat( dn, ed + ed ) );			  // the least and T
-			int32_t gap = disc ? lpkDiscGap( LPK_ARGS_PASS s, p, rh, rv, f.normal, ep ) : 0; // along the normal ([f])
+			// a hit: pick on the next pass, only when a second feature may lie within T (5s: else the pick keeps
+			// the least's own normal and point); a pair not computed is at least its box gap less dn
+			int32_t cut = h.fraction >= 0 ? (int32_t)lpkIsqrt64( (uint64_t)cut2 ) : LPK_MAX32;
+			bool tie = lo2 <= bound || lpkSubSat( cut, dn ) <= bound;
+			pick = !pick && h.fraction >= 0 && i > 0u && disc && !sphere && tie;
+			int32_t gap = disc ? lpkDiscGap( LPK_ARGS_PASS s, rim, f.normal, ep ) : 0; // along the normal ([f])
 			int32_t sep = disc ? lpkMin( f.offset, lpkSubSat( gap, 2 ) ) : f.offset;
 			bool far = sep > target; // the plane's step (moving away a miss), else only the 1-Lipschitz one
 			int64_t den = lpkDot64( d, f.normal );
