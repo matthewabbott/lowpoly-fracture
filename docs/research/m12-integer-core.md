@@ -1254,7 +1254,7 @@ Lines: core + tests (callers where marked). Days: agent-days, re-estimated after
 | 3 | joints (weld, hinge with servo, ball, rope), joint loads, the wheel row, gyroscopic [b] | 1,800 + 750 | 9 |
 | 3a | helpers (3x3 inverse and solve, hinge angle, vector clamp), the gyroscopic term [b] | 205 + 165 | |
 | 3b | joints: kernels, weld, rope, ball, hinge with servo, loads, host API, dispatch, twin [b] | 1,130 + 495 | |
-| 3c | the wheel row, its bars sent to the lead before any code [b] | 250 + 110 | |
+| 3c | the wheel row, its bars sent to the lead before any code [b] | 250 + 90 | |
 | 4 | queries: ray, rounded shape cast, overlap | 700 + 300 | 5 |
 | 5 | the dispatch table; commands, reads after writes, overlay, lag setting, hash, switches [e] | 1,000 + 1,500 | 14 |
 | 6 | islands and units, sets with held boundaries, images, per-unit rates and catch-up | 800 + 500 | 8 |
@@ -1469,9 +1469,96 @@ the weld's, no twist limit, no prismatic, motor or wheel joint. Row 4 deviates f
   (graveyard step3-proofs, each with a mutant): lpkTwist, the servo's speed, the cone and its zero axis, lpkLimit
   (P1-P3), lpkMas's rounding; lpkPrepareBodies' rotation diagonal (step3-rotdiag).
 
-*3c, the wheel row:* a joint type (no families of its own). Before any of its code the lead gets its bars: how the
-core's row is compared with wheel.c's path on Box3D (rest compression, and launch and braking on flat ground at
-least), and what moves to step 5. In step 3 the row is fed by a test-only plane cast; the real cast is step 4's.
+*3c, the wheel row* (the estimate and the bars, fixed before any 3c code or number; the lead's GO at 3b's close). A
+joint type (no families of its own) between a chassis and its ground body, made from wheel.c's tyre solve
+(`lpSolveTyres`, wheel.c:404-583) as §3 lists it: the cast's hit plane (point, normal, the ground's friction and
+body) given by the host each tick, the compression recomputed in every substep from that plane against the live
+mount (§3's reason for the servo's place); the suspension a soft row that only pushes, k (rest - length) + c closing as
+an implicit spring (Box3D's soft step with w^2 = k / m and 2 z w = c / m from the row's own mass each prepare, so a
+resting wheel carries exactly k x); the bottom-out stop a rigid one-sided row (lpkLimit); along and across the tyre two
+rows in the circle grip mu (spring + stop impulse) (slidingGrip while sliding, handbrakeGrip across when locked), the
+along row a capped motor: locked, braked (cap brake h), driven toward +-maxSpeed (cap drive h) or rolling (cap
+rollingResistance times the normal impulse); the side impulse at the point raised by rollFactor; on a dynamic ground
+the reaction capped as `lpGroundReaction` caps it (LP_WHEEL_KICK). Steering, supply and the controls stay host data,
+set each tick as the servo's target is. The reference is wheel.c's path on Box3D as shipped: one cast and four float
+iterations a tick on the chassis alone, applied as forces Box3D integrates over its substeps; the core solves the
+same laws inside the substep with the contacts. Equilibria must agree; transients may differ by the method, and
+their bars say how far.
+- *Lines (core 250, report there, stop 290; held lines from 3b stay held):* records and host API (lpIwWheelDef,
+  lpIw_AddWheel, the per-tick contact and control, the state read: load, impulses, sliding, length) 70; prepare (frame,
+  three effective masses, the soft coefficients) 45; the solve (live compression, spring and stop, the two friction
+  rows, the circle, the motor's four cases, the raised side point) 75; the reaction cap 15; warm start, sliding and
+  loads 20; hash, colouring and dispatch of the type (named fields, §5) 10; comments 20. **255, over 250**: reported,
+  not trimmed; range 230-285. The lead's ruling: 255 accepted, no new report line, 290 a hard stop, the close reports
+  the actual against 255; step 3 then 166 + 1,049 + 255 = 1,470 of 1,800; the 60 held (the dispatch) stay step 5's.
+- *The circle's length (the lead's ruling):* lpkClampLen3 with z = 0 (lpkUnit3's lpkRsqrt); the row never reaches
+  lpkIsqrt64 (the GB10's miscompile, §14), and any other square root is a new helper, asked first.
+- *Tests (90; 750 hard):* the plane cast in check/ictwin.c (lpCastWheel's disc on a plane: the lowest of the 8 rim
+  points rounded by half the width, along the chassis's down, fraction clamped, at the stop at 0) 25; `TestIworldWheels`
+  63: rest (each compression m_share g / k for a symmetric box, 0.5 mm), braking from 20 m/s (stopping distance
+  against Box3D's 19 as recorded constants), 0 saturations. **88**; if past 90, braking leaves the test for the
+  harness (rest stays in repo), at 0 net.
+- *The harness (off repo, graveyard step3c):* the reference is lpAddCar's car (style 0) on a flat static ground in an
+  lpWorld on Box3D (wheel.c's path whole); the core's car the same 19 boxes as one compound body (same densities, so
+  the same mass, centre and inertia to rounding), the four wheels with the same defs (k from 1.4 Hz on the sprung
+  mass, z 0.5, radius 0.36, maxLength 0.5), the plane cast above, rubber on the ground's material. Box3D's 19 runs
+  jitter the chassis's start by up to 0.1 mm and 0.1 mrad (h3's way); 60 Hz x 4. The controls are the host's: the
+  core is given, tick by tick, the steering angle wheel.c's ramp made in Box3D's base run and the same throttle, brake
+  and handbrake, supply 1 (row 7 compares tyres, not ramps). Cast parity, before any bar's number: in Box3D's runs the
+  plane cast is evaluated on the same chassis each tick beside Box3D's own cast, the worst difference in compression
+  and normal logged for rows 1-9; past 0.1 mm of compression on the flat plane it goes to the lead first. Row 10's box
+  is large enough that the cast sees only its top face over the window measured; an edge the plane cast cannot see is
+  reported, never fixed by a cast in the core (step 4's). Bars, the core against Box3D's 19 range widened as written,
+  all one run of the core unless said:
+  1. *Rest:* dropped 5 cm, read at 3 s: each wheel's compression within +-max( 0.5 mm, 1% ); pitch and roll within
+     +-0.5 mrad; drift no more than Box3D's worst + 1 mm.
+  2. *Settling:* from the same drop, the heave's overshoot within +-max( 2 mm, 15% ), its bounces (sign changes past
+     1 mm) within +-1.
+  3. *Launch:* throttle 1 from rest: speed at 0.5, 1, 2 and 3 s within +-max( 0.05 m/s, 2% ); distance at 3 s within
+     +-max( 5 cm, 2% ); squat (the peak pitch) within +-max( 1 mrad, 20% ).
+  4. *Top speed:* throttle 1 for 10 s: the speed within +-1%, never past maxSpeed + 0.05 m/s.
+  5. *Braking:* settled, set to 20 m/s, brake 1: stopping distance within +-max( 0.1 m, 2% ), the time within
+     +-max( 1 tick, 2% ), the dive within +-max( 1 mrad, 20% ); held 2 s after: drift at most 1 mm, |v| below 1 cm/s.
+  6. *Grip (the circle):* launch with maxDriveForce 40,000 N (grip-limited): speed at 1 s within +-2%; each wheel's
+     sliding the same as Box3D's base run on 95% of ticks; handbrake from 15 m/s: stopping distance within +-2%.
+  7. *Across:* at 15 m/s, steer 1 held 2 s: the yaw rate at 0.5, 1 and 2 s within +-max( 0.02 rad/s, 5% ); sliding as
+     in 6.
+  8. *Rolling:* coasting from 10 m/s for 5 s: the speed lost within +-max( 0.02 m/s, 5% ).
+  9. *Bottom-out:* dropped 1 m: the stop reached in both or neither; the chassis's lowest point no lower than Box3D's
+     worst - 5 mm (one-sided); then row 1's rest.
+  10. *Reaction cap:* a 10 kg box under the front left wheel, then a launch: the box's peak speed at most 1.5 times
+      Box3D's worst of 19 (one-sided, B40's multiple) and, every tick, within the cap (the wheel's speed + 5 m/s).
+  11. *Determinism:* iscene's sixth scene (bench/iscene.c: the car launched, turned and braked on the plane), the same
+      at 1 and 8 workers, gcc and clang; the lab runs it (the joint families) bit-equal on the 780 Ti, the GB10 and
+      llvmpipe.
+  Every row with 0 saturations. If Box3D's own 19 miss an absolute part (rows 5 and 10), the row goes to the lead as
+  row 4's servo did (not a stop). If a transient bar (2, 3's squat, 5's dive) fails, a doubles port of the core's row
+  per substep arbitrates: committed to the graveyard before the core's first number (as the slab's E was; its commit
+  named here), it goes to the lead with both, never widened.
+- *Proofs (CBMC, off repo by the lead's ruling, rerun on every kernels.lock change):* the circle's scaling (no
+  saturation, |result| within the limit, exact when inside); the soft coefficients over k, c, m and h in their
+  formats (240-960 substeps a second); the motor's cap. Each with a mutant.
+- *Hashes.* No hash may move: the 28 bench hashes (wheel.c is not touched in 3c: its dispatch is step 5's), iscene's
+  five, the battery 1c219bde96e50001, the rows 07ae858aeabc54fd and the saturations 187,310, the 26 helpers (no scene
+  among them has a wheel, and the joint category hashes named fields). New: iscene's sixth hash (row 11), printed by
+  `lpf_bench --iscene`, compared by ladder.sh and summarize.py, protected from the commit that adds it, the same at 1
+  and 8 workers on every CI leg (exit 2 when not). The lab: rock and deck digests never move; the joints' only in the
+  one commit that grows lpkJoint and only as layout (that commit names the old and new digests and sizeof( lpkJoint )
+  before and after, every other hash still, GB10 and llvmpipe bit-equal to the twin, the 780 Ti at the close); growth
+  past 64 bytes is asked first (every joint pays it).
+- *The lab (700, stop 720; 659 used):* the sixth scene, about 10 lines.
+- *Commits.* Hash-neutral: records, host API and the plane cast (no wheel solved); the suspension and the stop (rows
+  1, 2, 9); friction, drive and brakes (3-8); the reaction cap and loads (10); iscene's sixth and the CI ladder (11);
+  the lab; the close (the off-repo set rerun, the 780 Ti). Per commit 3b's gate: `--full` at most 171.6 s, asan,
+  kernels --check, CBMC rerun on any kernels.lock change, -Wpedantic and the one-void-arm grep; tests 90 hard.
+- *Sent back (stop):* a bar missed with Box3D's 19 inside theirs; any protected hash moving; a saturation in any row;
+  core past 290, a test line past 90, lab past 720, `--full` past 171.6 s; a proof's counterexample or timeout; a new
+  numeric helper in lpnum.h or a mechanism beyond the list above (asked first).
+- *Moves to step 4 and 5:* the real shape cast (step 4: `lpPhys_CastShape`'s rounded disc against hulls, the hit's
+  material and piece); to step 5 the cast budget (`maxWheelCastsPerStep`, round robin), parked chassis and the ground's
+  waking, supply's scale, the steering ramp, the tyre's spin and pose, wheels torn off and lost wheels, the stress
+  loads (`lpAddWheelLoads`, `lpRecheckGround`, the landing's check), the dispatch in wheel.c and link.c (60), the
+  vehicles suite, the track, the pinched ball and the wreck on wheels (gate 5), and lag 1's replanted compression.
 [c] 2d (the lead's split at 2c's close; report at 250 core lines, a hard stop at 300): hull bodies from given faces
 (`lpPhys_CreateHullFromFaces`'s contract, Box3D's numbering), polyhedron mass and inertia, compounds of hulls, the
 twin's Box3D hulls. Its gates, 2c's met on box stand-ins and re-run on real hulls, none dropped: the chips at 10, 30
