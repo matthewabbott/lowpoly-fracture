@@ -900,6 +900,7 @@ void lpIw_SetWheel( lpIWorld* w, int wheel, const lpIwWheelTick* t )
 	int g = t->ground;
 	w->sliding[wheel] = g >= 0 && lpIw_GetWheel( w, wheel ).sliding;
 	w->jointOn[wheel] = g >= 0;
+	j->linearImpulse.y = j->linearImpulse.z = 0; // the tyre from zero each tick (wheel.c:440-442): an axle is null
 	if ( g < 0 ) // in the air: nothing carried
 	{
 		j->linearImpulse = lpkV3Make( 0, 0, 0 );
@@ -1509,14 +1510,17 @@ static int Nodes( lpIWorld* w, int r, uint32_t node[2] )
 	return n;
 }
 
-// Joints first, then by priority lpMix64( key ), ties by key (a joint's key is its index)
+// Joints first, wheels first of them by falling index (on the static ground they take colours from the top down, so
+// they are solved in index order, wheel.c's: an axle's split between its wheels follows it, §14), then by priority
+// lpMix64( key ), ties by key (a joint's key is its index)
 static bool Before( const lpIWorld* w, int r, int s )
 {
 	bool jr = r >= w->rowCount, js = s >= w->rowCount;
 	uint64_t kr = jr ? w->jointList[r - w->rowCount] : w->rowKeys[r];
 	uint64_t ks = js ? w->jointList[s - w->rowCount] : w->rowKeys[s];
 	uint64_t a = lpMix64( kr ), b = lpMix64( ks );
-	return jr != js ? jr : a != b ? a > b : kr < ks;
+	bool wr = jr && w->joints[kr].type == LPK_JOINT_WHEEL, ws = js && w->joints[ks].type == LPK_JOINT_WHEEL;
+	return jr != js ? jr : wr != ws ? wr : wr ? kr > ks : a != b ? a > b : kr < ks;
 }
 
 static void JonesPlassmann( lpIWorld* w )

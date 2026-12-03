@@ -230,6 +230,9 @@ LPK_KERNEL( lpkPrepareJoints, lpkJointArgs )
 		int32_t nu = lpkDot3( j.axisZ, lpkRotate( j.frameQA, lpkV3Make( 0, LPK_ONE, 0 ) ), LPK_S_Q );
 		int32_t l = lpkMul( lpkSubSat( j.upper, j.lower ), nu, LPK_S_Q );
 		j.angle = lpkSubSat( -lpkDot3( lpkAddSat3( g, j.deltaCenter ), j.axisZ, LPK_S_Q ), l );
+		lpkV3 hd = lpkRotate( j.frameQA, lpkV3Make( 0, 0, LPK_ONE ) ); // along: the heading in the ground's plane
+		j.perpAxisX = lpkUnit3( lpkSubSat3( hd, lpkMulSV( lpkDot3( hd, j.axisZ, LPK_S_Q ), j.axisZ, LPK_S_Q ) ) );
+		j.perpAxisY = lpkCross3( j.axisZ, j.perpAxisX, LPK_S_Q );
 	}
 	int32_t shT = ( j.flags & LPK_JOINT_MOTOR ) != 0u ? lpkShiftOf( j.torqueE + LPK_S_H - eP ) : 1;
 	j.maxImpulse = lpkMul( j.torque, LPK_BUF( params )[0u].h, shT );
@@ -527,6 +530,33 @@ LPK_FN lpkV3 lpkWheelArm( lpkJointPair s, lpkJoint j )
 	return lpkRotate( s.a.dq, lpkRescale3( c, j.eRA ) );
 }
 
+// A wheel row's inverse mass along d (format eK): the masses, A's levers (rA x d) . IA (pA x d) (the across row's
+// impulse acts at the raised point pA, its velocity read at the contact rA; lpkLeverMass's when pA = rA), B's
+LPK_FN int32_t lpkWheelK( lpkJoint j, lpkV3 rA, lpkV3 pA, lpkV3 rB, lpkV3 d )
+{
+	int32_t k = j.massK;
+	if ( ( j.flags & LPK_SOLVE_A ) != 0u )
+	{
+		lpkV3 u = lpkMulSym( j.invIA, lpkCross3( pA, d, LPK_S_Q ), 29 );
+		int32_t sh = lpkShiftOf( 2 * LPK_S_R - 29 - 2 * j.eRA + j.eIA - j.eK );
+		k = lpkAddSat( k, lpkDot3( lpkCross3( rA, d, LPK_S_Q ), u, sh ) );
+	}
+	if ( ( j.flags & LPK_SOLVE_B ) != 0u )
+	{
+		k = lpkAddSat( k, lpkLeverMass( j.invIB, lpkCross3( rB, d, LPK_S_Q ), j.eRB, j.eIB, j.eK ) );
+	}
+	return k;
+}
+
+// The across row's point on A: the contact raised toward the centre by (1 - rollFactor) of its height along A's up
+// (wheel.c's: the side force rolls the body less)
+LPK_FN lpkV3 lpkWheelSide( lpkJointPair s, lpkJoint j, lpkV3 cA )
+{
+	lpkV3 up = lpkRotate( lpkQuatMul( s.a.dq, j.frameQA ), lpkV3Make( 0, LPK_ONE, 0 ) );
+	int32_t h = lpkMul( LPK_ONE - j.motorW.z, lpkDot3( cA, up, LPK_S_Q ), LPK_S_Q );
+	return lpkSubSat3( cA, lpkMulSV( h, up, LPK_S_Q ) );
+}
+
 // A wheel (lpSolveTyres as the arbiter of graveyard e5bcc53 runs it per substep): the normal mass from the substep's
 // levers; the spring along the ground's normal, soft at k / (c + h k) with G = h (c + h k) (is = 1 / (1 + G K), ms =
 // 1 - is), push-only, its gap from the mount less the spring's zero; the bottom-out stop (lpkLimit at the spring's
@@ -540,15 +570,7 @@ LPK_FN lpkJointRun lpkSolveWheel( lpkJointParams p, lpkJointRun r, bool useBias 
 	lpkV3 cA = lpkWheelArm( s, j );
 	lpkV3 rB = lpkRotate( s.b.dq, j.frameB );
 	int32_t gap = lpkSubSat( -lpkDot3( lpkAnchorGap( s, j, lpkRotate( s.a.dq, j.frameA ), rB ), n, LPK_S_Q ), j.angle );
-	int32_t k = j.massK;
-	if ( ( j.flags & LPK_SOLVE_A ) != 0u )
-	{
-		k = lpkAddSat( k, lpkLeverMass( j.invIA, lpkCross3( cA, n, LPK_S_Q ), j.eRA, j.eIA, j.eK ) );
-	}
-	if ( ( j.flags & LPK_SOLVE_B ) != 0u )
-	{
-		k = lpkAddSat( k, lpkLeverMass( j.invIB, lpkCross3( rB, n, LPK_S_Q ), j.eRB, j.eIB, j.eK ) );
-	}
+	int32_t k = lpkWheelK( j, cA, cA, rB, n );
 	lpkMantissa mn = lpkRecipE( k, j.eK );
 	j.axialMass = mn.m;
 	j.shAx = lpkShiftOf( mn.e + LPK_S_V - j.eP );
@@ -566,7 +588,29 @@ LPK_FN lpkJointRun lpkSolveWheel( lpkJointParams p, lpkJointRun r, bool useBias 
 	int32_t nu = lpkDot3( n, lpkRotate( j.frameQA, lpkV3Make( 0, LPK_ONE, 0 ) ), LPK_S_Q );
 	int64_t c = (int64_t)gap + lpkMul( j.lower, nu, LPK_S_Q );
 	j.lowerImpulse = lpkLimit( p, j, useBias, c, LPK_S_R, cdot, LPK_S_V, old );
-	r.s = lpkJointApply( s, j, cA, rB, lpkMulSV( old - j.lowerImpulse, n, LPK_S_Q ), none );
+	s = lpkJointApply( s, j, cA, rB, lpkMulSV( old - j.lowerImpulse, n, LPK_S_Q ), none );
+
+	// the tyre (lpSolveTyres' iteration): across at the raised point within its share of the circle, along by the
+	// motor (driven or braked: its cap over the substep) or unpowered (feed: rolling or locked), then the circle
+	lpkV3 rS = lpkWheelSide( s, j, cA );
+	int32_t load = lpkAddSat( j.linearImpulse.x, j.lowerImpulse );
+	int32_t limit = lpkMul( j.gain, load, LPK_S_BR );
+	int32_t side = lpkMul( j.top, limit, LPK_S_Q );
+	int32_t cap = ( j.flags & LPK_JOINT_MOTOR ) != 0u ? j.maxImpulse : lpkMul( j.feed, load, LPK_S_BR );
+	lpkV3 v = lpkAnchorVelocity( s, j, cA, rB ); // the ground's less the chassis's
+	lpkMantissa ms = lpkRecipE( lpkWheelK( j, cA, rS, rB, j.perpAxisY ), j.eK );
+	lpkMantissa mf = lpkRecipE( lpkWheelK( j, cA, cA, rB, j.perpAxisX ), j.eK );
+	lpkV3 f = j.linearImpulse;
+	int32_t vs = lpkDot3( v, j.perpAxisY, LPK_S_Q );
+	int32_t vf = lpkAddSat( j.target, lpkDot3( v, j.perpAxisX, LPK_S_Q ) );
+	f.z = lpkClamp( lpkAddSat( f.z, lpkMul( ms.m, vs, lpkShiftOf( ms.e + LPK_S_V - j.eP ) ) ), -side, side );
+	f.y = lpkClamp( lpkAddSat( f.y, lpkMul( mf.m, vf, lpkShiftOf( mf.e + LPK_S_V - j.eP ) ) ), -cap, cap );
+	lpkV3 c2 = lpkClampLen3( lpkV3Make( f.y, f.z, 0 ), limit );
+	f.y = c2.x;
+	f.z = c2.y;
+	s = lpkJointApply( s, j, cA, rB, lpkMulSV( j.linearImpulse.y - f.y, j.perpAxisX, LPK_S_Q ), none );
+	r.s = lpkJointApply( s, j, rS, rB, lpkMulSV( j.linearImpulse.z - f.z, j.perpAxisY, LPK_S_Q ), none );
+	j.linearImpulse = f;
 	r.j = j;
 	return r;
 }
@@ -602,10 +646,13 @@ LPK_KERNEL( lpkWarmStartJoints, lpkJointArgs )
 	{
 		p = lpkMulSV( -j.upperImpulse, lpkUnit3( lpkAnchorGap( s, j, rA, rB ) ), LPK_S_Q );
 	}
-	if ( j.type == LPK_JOINT_WHEEL ) // at the contact, A pushed off the ground
+	if ( j.type == LPK_JOINT_WHEEL ) // at the contact, A pushed off the ground and along; across at the raised point
 	{
 		rA = lpkWheelArm( s, j );
 		p = lpkMulSV( -lpkAddSat( j.linearImpulse.x, j.lowerImpulse ), j.axisZ, LPK_S_Q );
+		p = lpkSubSat3( p, lpkMulSV( j.linearImpulse.y, j.perpAxisX, LPK_S_Q ) );
+		lpkV3 across = lpkMulSV( -j.linearImpulse.z, j.perpAxisY, LPK_S_Q );
+		s = lpkJointApply( s, j, lpkWheelSide( s, j, rA ), rB, across, lpkV3Make( 0, 0, 0 ) );
 	}
 	s = lpkJointApply( s, j, rA, rB, p, l );
 	lpkJointFinish( LPK_ARGS_PASS j, s );

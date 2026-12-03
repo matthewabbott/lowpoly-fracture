@@ -1545,11 +1545,15 @@ their bars say how far.
      +-max( 5 cm, 2% ); squat (the peak pitch) within +-max( 1 mrad, 20% ).
   4. *Top speed:* throttle 1 for 10 s: the speed within +-1%, never past maxSpeed + 0.05 m/s.
   5. *Braking:* settled, set to 20 m/s, brake 1: stopping distance within +-max( 0.1 m, 2% ), the time within
-     +-max( 1 tick, 2% ), the dive within +-max( 1 mrad, 20% ); held 2 s after: drift at most 1 mm, |v| below 1 cm/s.
+     +-max( 1 tick, 2% ), the dive within +-max( 1 mrad, 20% ); held (re-posed in row 1's one-sided form, the
+     lead's ruling (e): Box3D's car moves 35 mm after its first tick under 1 cm/s): the drift from the stop tick at
+     most Box3D's worst + 1 mm, |v| below 1 cm/s at the run's end.
   6. *Grip (the circle):* launch with maxDriveForce 40,000 N (grip-limited): speed at 1 s within +-2%; each wheel's
      sliding the same as Box3D's base run on 95% of ticks; handbrake from 15 m/s: stopping distance within +-2%.
   7. *Across:* at 15 m/s, steer 1 held 2 s: the yaw rate at 0.5, 1 and 2 s within +-max( 0.02 rad/s, 5% ); sliding as
-     in 6.
+     in 6 on wheels 0, 2 and 3, wheel 1 (the outer rear) recorded only (the tyre scheme, §14); the path (added at
+     commit 3, stricter): the chassis's position at 1 and 2 s within Box3D's 19 range +-max( 5 cm, 2% of the
+     distance travelled), its heading within the yaw bar.
   8. *Rolling:* coasting from 10 m/s for 5 s: the speed lost within +-max( 0.02 m/s, 5% ).
   9. *Bottom-out:* dropped 1 m: the stop reached in both or neither; the chassis's lowest point no lower than Box3D's
      worst - 5 mm (one-sided); then row 1's rest.
@@ -1593,7 +1597,7 @@ their bars say how far.
 - *Commit 2 (the suspension and the stop; rows 1, 2, 9):* `lpkSolveWheel` in joint.c, 68 lines (the core at 182
   against 290 / 320); `TestIworldWheels` 40 (the tests at 80 of 90): an 857 kg box on four wheels dropped 1.5 m
   (k 10 kN/m): no load in the air, the stop reached and held (the hub 4.2 mm into the ground against the cast's
-  5 mm; without the stop 124 mm), at rest each compression m g / 4 k within 17 um, no saturation. Row 1 against
+  5 mm; without the stop 124 mm), at rest the mean compression m g / 4 k within 17 um, no saturation. Row 1 against
   Box3D kept awake (the core's sleep off too, the same setting): each compression within 5 um of Box3D's 19. Box3D's
   sleep parks the car 1.2 mm high, the core's at about tick 45, 0.9 mm high (vy 0.018 m/s at tick 40: its 30 still
   ticks): reported, not a bar. Row 9's 1 m drop never reaches the stop, in Box3D's 19 or the core (the shortest
@@ -1601,6 +1605,26 @@ their bars say how far.
   Rows 2 and 9 (core; arbiter; Box3D's 19 kept awake): the overshoot 6.17; 6.17; 7.54-7.58 mm (bar +-2 mm), bounces
   1; 1; 2 (+-1); row 9's lowest 0.5334; 0.5334; 0.5321 m (no lower than 0.5271), its overshoot 0.1924; 0.1924;
   0.1936-0.1937 m, its rest as row 1's. Every row 0 saturations.
+- *Commit 3 (friction, drive and brakes; rows 3-8):* lpkSolveWheel's tyre, the arbiter's: across at the point raised
+  by (1 - rollFactor) (velocity read at the contact, the two-lever mass), along by the motor (driven or braked: its
+  cap over the substep; else feed N), the circle by lpkClampLen3; the tyre rows from zero each tick (wheel.c:440-442,
+  lpIw_SetWheel), carried between substeps; the wheels solved in index order (iworld.c's Before: on the static
+  ground they colour from the top down). Each axle is a null mode (below), so the order and the tick's start decide
+  its split: in the keys' order (3, 1, 2, 0) with the warm start carried across ticks, the core pumped row 6's front
+  pair to 0.994 of the smaller limit and latched wheel 3; the arbiter run in that order reproduces it to three
+  digits (graveyard 5989d62 and the lockstep after it). In index order from zero: the front pair at most 0.057 (row
+  6), the core with its arbiter. Rows (the core; Box3D's 19, kept awake):
+  3: 2.6599 / 5.4519 / 11.0343 / 16.6167 against 2.6565 / 5.4476 / 11.0309 / 16.6182 m/s, 24.810 against 24.797 m,
+  squat 49.1 against 50.3 mrad. 4: 30.000 m/s. 5: 32.237 against 31.810 m (+1.34%), dive -51.8 against -49.9 mrad,
+  held 7.4 mm (Box3D 35.1) and 0.0020 m/s; the time 226 against 193 ticks a miss: the spring scheme (the
+  explicit-spring arbiter 193, 31.814 m, -49.87 mrad, held 35.3 mm; §14). 6: 5.5975 against 5.6293 m/s at 1 s, the
+  handbrake 37.852 against 37.392 m (+1.23%). 7: yaw -0.4015 / -0.4744 / -0.5627 against -0.3945 / -0.4712 / -0.5627
+  rad/s; the path at 1 s 4.9 cm outside the range (27 cm allowed), at 2 s 17.5 cm (49), heading -4.1% and -2.1%;
+  wheel 1 slides 0 ticks against Box3D's 110 (the tyre scheme, §14). 8: 0.7495 against 0.7497 m/s lost. Sliding per
+  wheel at least 98.3% of ticks on rows 3-6, 61 and 8 and on row 7's wheels 0, 2 and 3. Every row 0 saturations;
+  rows 1, 2, 9 and 9b within 0.1 mm of the tyre's first commit. 9b (the lead's ruling (a), outcome 2): at a 3 m drop
+  the core's stop, solved every substep, holds the chassis 0.35676 m low against Box3D's 0.33175-0.33189 and
+  overshoots 0.36901 against 0.39388-0.39401 m (bars: at least 0.32675, at most 0.39601), every wheel at its stop.
 - *Proofs (CBMC, off repo by the lead's ruling, rerun on every kernels.lock change):* the circle's scaling (no
   saturation, |result| within the limit, exact when inside); the soft coefficients over k, c, m and h in their
   formats (240-960 substeps a second); the motor's cap. Each with a mutant.
@@ -1711,6 +1735,35 @@ Gates, and what sends the design back:
 - *The servo's scheme (3b):* the core's servo makes its speed each substep and Box3D's path once a tick, so on an
   overloaded upswing the motors brake up to about 25 N m apart (row 4's stall); the harness's per-tick arm keeps the
   joint solve itself checked against Box3D.
+- *The wheel's spring and tyre schemes (3c; rows 2, 5, 7 and 9b):* the core solves the spring implicitly and soft
+  each substep, the stop every substep through lpkLimit, and the tyre per substep; wheel.c sets the spring's force
+  explicitly from the tick's start, its stop at the tick's start (wheel.c:305), and its tyre once a tick on its own
+  copy of the velocity, handed to Box3D as forces (across at the raised point). Row 2: the explicit spring alone
+  lands inside Box3D's 19 (7.558 against 7.544-7.576 mm), so the core's -1.4 mm and its bounces (1 against 2) are
+  the implicit spring. Row 5: the explicit-spring arbiter stops at 193 ticks, 31.814 m (Box3D 193, 31.810), the core
+  at 226 (+1.34%). Row 9b, partly explained: at 3 m Box3D passes the stop by about 25 mm and rebounds about 25 mm
+  higher; the late stop plus the explicit spring sit 7.3 mm past Box3D on each side (lowest 0.33914 against
+  0.33175-0.33189, overshoot 0.38662 against 0.39388-0.39401); untested: a velocity-only stop with no bias in the
+  tyre's iterations, the tyre's whole force over the tick. Row 7 (graveyard 5989d62): wheel.c's tyre verbatim in the
+  arbiter slides Box3D's outer rear on every tick and carries its rear sum (-4117 / -5547 / -4954 N at ticks 9, 20,
+  119 against -4128 / -5604 / -4962; the core -1053 / -1786 / -1269), so the core's rear axle carries a quarter of
+  the side force and its outer rear does not slide; its path stays within 4.9 and 17.5 cm. A game moving backends
+  sees less bounce on hard landings, a longer stopping tail and a rear that slides less in a turn.
+- *An axle is a null mode (3c):* two wheels on one normal whose offset lies along dS (an unsteered axle) have
+  r1 x dS = r0 x dS, so their across rows are one Jacobian (to the suspensions' heights): their difference is
+  exactly null on the rear, near null on the steered front (the yaw parts differ by about s sin(delta)). No velocity
+  sets an axle's split: the solve order, the circles and what the rows carry do, and only the axle's sum and the
+  car's path are physical. Which wheel of an axle latches its sliding is partly the solver's path.
+- *Wheels on dynamic ground (3c):* the index order holds on static ground only. A wheel on a dynamic body takes the
+  lowest free colour, so it is solved first: row 10 in the core with the board (off repo, graveyard step3c-wheel)
+  solves 3, 0, 1, 2 while wheel 3 is on it, 1, 0, 2, 3 while wheel 1 is, 0, 1, 2, 3 between. There the colours
+  decide an axle's split; only the axle's sum and the path are physical. Measured there: the pairs at most 0.049 of
+  the smaller limit (front, ticks 0-20) and 0.046 (rear, ticks 56-59; Box3D's 0.021 and 0.035); wheel 1 slides 15
+  ticks against Box3D's 20 (85%; it does not slide on its board ticks 56-59, Box3D's does), recorded only: row
+  10's bars are the reaction cap's (commit 4).
+- *A wheel's reach (3c):* the contact is anchored on the ground body at Q8.24 x 2^e_r from its centre (128 m x
+  2^e_r), as a joint's anchor: the host names the ground body under the wheel (the harness's tile: row 4 past
+  z = 128 m on the first tile saturated 11,540 times before it did).
 - *The joints' order (3b):* the core solves joints in its keys' priority order (§5), Box3D in their creation order;
   the chain of row 5 as built is 1.33 mm off Box3D's index order at tick 30, and Box3D itself moves 1.34 mm between
   the two orders (to 0.5 s). Row 5 is judged in the matched order (within 3e-6 m); index order in the core was

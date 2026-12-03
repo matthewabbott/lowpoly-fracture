@@ -1138,7 +1138,7 @@ static int TestIworldRope( void )
 }
 
 // 3c: an 857 kg box on four wheels (k 10 kN/m) dropped 1.5 m onto the plane y = 0, the host's cast each tick: no load
-// in the air, the stop reached (the hub at the cast's slop) and held, at rest each compression m g / 4 k (0.5 mm)
+// in the air, the stop reached (the hub at the cast's slop) and held, at rest the mean compression m g / 4 k +-0.5 mm
 static int TestIworldWheels( void )
 {
 	lpIwDef def = lpIw_DefaultDef();
