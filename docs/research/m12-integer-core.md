@@ -1648,6 +1648,9 @@ their bars say how far.
   to +4.3%, ticks 15-20 to -5.7%; wheel 1 ticks 56-59 +3.4 to +15%). Rows 1-9 bit-identical to commit 3; 0
   saturations. The core at 276 of 290 / 320 (commit 4 +43 against 20 estimated: R kept apart for the exact total,
   the most at the prepare); tests 80.
+  These used ground friction on the board. At wood's (step 4): 12 of 25 outside 1% on this cast (wheel 3, 7-12,
+  15-20), 15 on the core's (the F1'' build, graveyard 37b166a, before the step fix and the pick: wheel 1 57-59 too);
+  flags as above; the lockstep's worst 0.38% (tick 52); the heavy board within 0.033%; no verdict flipped.
 - *Commit 5 (row 11):* iscene's sixth scene, the car (bench/iscene.c's `Car`): an 857 kg box on four wheels (the
   rear driven at 2.5 kN each and held by the handbrake, brakes 4 kN, grip 1, sliding 0.8, friction 0.6) on a ground
   200 m wide for 240 ticks: settled 30, launched 80 (the rear slides: 2.5 kN against about 1.6 kN of grip), turned 60
@@ -1767,8 +1770,9 @@ lpWorld's), boxes (debris, lpWorld's). The design:
   That least is the distance only for disjoint
   shapes, so an exact overlap test runs first (a hit at 0, as GJK's 0): a cast point inside the hull (every plane
   <= 0), a hull edge through the cast's polygon, or a polygon edge through a hull face; one point, the first alone.
-  The proxy is 1 point or up to 8 coplanar points (LP_WHEEL_RIM); any other is refused and counted (iworld.h says so,
-  step 5's dispatch keeps it). Spheres as targets by the point's distance to the
+  The proxy is 1 point with a radius >= 0 (lpIw_CastShape) or the tyre's 8 coplanar rim points (lpIw_CastWheel):
+  the calls take no other, so step 5's dispatch refuses and counts any other phys.h proxy.
+  Spheres as targets by the point's distance to the
   cast's polygon. No integer GJK, no simplex: every case is a closed form on at most 8 x 128 feature pairs.
   The disc's step (row 4's probe: a near tie's normal does not separate, so the plane's step overshot): the step is
   taken from sep = min(least, gap - 2), where gap is the rim points' least along the normal less the hull's vertices'
@@ -1859,6 +1863,8 @@ lpWorld's), boxes (debris, lpWorld's). The design:
      kept, the smallest gap; and sep = the least against the 6 overs before the step fix. Seed +20261203's 10,000
      (seen) is diagnostic: 22 normal misses before the fix. Not a judge: the core's own cast beside the plane-cast
      arbiter on 3c's heavy board (wheel 1, ticks 56-59, -13% to -15%): a different cast against the arbiter's plane.
+     Report only: lengths off Box3D's past 0.1 mm, the 2,000's 5 to 9 (309, an over, gone; five new), all short (the
+     conservative step), inside the window's 1.25 mm; the 10,000's 48, in the 358 rule. Box3D's normal fails (i) 3x.
   5. *Overlap:* 10,000 boxes (0.01-5 m) over the corpora: every shape whose exact bounds (its vertices', in doubles)
      overlap the box is in the core's set, and every shape in it has exact bounds within 2 cm and 2 units of the box;
      sorted and unique; Box3D's set (fat bounds: history) recorded beside it.
@@ -1905,6 +1911,10 @@ lpWorld's), boxes (debris, lpWorld's). The design:
       lpkUnit3, then lpkSegments and lpkPointSeg. The tripwire fired; step 8's candidates, unfunded: a bounds cull of
       edge and side pairs against the running least, values compared squared (no unit) off the pick's candidates, a
       pick triggered by a near tie.
+      The ray 3.6 times (0.28 us against 0.08). The overpass at tick 64 (2,787 bodies, 3 static: every body cast, 1
+      worker): the ray 32-36 times, the tyre 4,086-4,116 (9.7-9.9 ms against 2.4 us); the walk tests every collider's
+      bounds against the swept box (Box3D: its tree). Four tyres at 9.8 ms are about 39 ms a tick: step 5's clause
+      (the speed comes forward) is likely to fire. Iterations at most 4 on the 150, 6 once on the 10,000; none at 20.
   Every row with 0 saturations and 0 refusals on the corpora. Gate 4's floor (10,000 casts, the same piece outside
   ties, fractions within 1 mm of travel) is met by rows 1-4 together, at tighter bands.
 - *Proofs (CBMC off repo, graveyard step4-proofs; each with a mutant that must fail; rerun on every kernels.lock
@@ -1914,14 +1924,23 @@ lpWorld's), boxes (debris, lpWorld's). The design:
   ProveCastStep or any full-width form of no undefined behaviour goes to the lead before the next commit (no stop).
   - *ProveRayPlane* (one plane's clip: the fraction the floor of the exact quotient within 1 unit, lower and upper
     kept ordered, an empty interval a miss): the reach within 2^28 units, (a): refused and counted by the framing;
-    |n|^2 <= 2^60 + 2^37, (a): the clip refuses a plane past it, as lpkSweepGap does. Linear: expected to prove.
+    |n|^2 <= 2^60 + 2^37, (a): the clip refuses a plane past it, as lpkSweepGap does. Linear: expected to prove;
+    it timed out (EXIT 124 at 1800 s): not proved, sweepray its evidence (§14).
   - *ProveCastStep* (the loop's advance: from a lower bound g >= target and an approach, alpha grows and stops short of
     the true crossing, at most 20 steps, a miss when not approaching): g a lower bound, (c) until the distance's
-    sweep below; the rest integers in range, (b) of the framing. Expected to prove.
+    sweep below; the rest integers in range, (b) of the framing. Expected to prove; the old advance proved (1751 s,
+    6df4eb0), the step fix's timed out (1800 s): not proved (§14), the sweeps its evidence. The gap (lo - hi) is
+    (b): Frame puts the origin's offset, the translation, the rim's reach and the shape's box each below 2^28 units
+    per component, then turns them, so the cast's point is within 2 sqrt 3 2^28, a rim point within 2^28 of it,
+    a hull vertex within sqrt 3 2^28 of the origin; with n's components within 2^30 (|n| < 2^30 + 31, §8) the dots
+    are within (1 + 2^-27) of the lengths: |lo - hi| and the least below 6.21 2^28 < 13 2^27 (the rerun's ASSUME;
+    2^30 assumed before was narrower than this, so the 2 h rerun assumes the derived bound). The 2 h rerun on the
+    derived gap timed out too: not proved, class (c), final.
   - *ProveSegments*, *ProvePointHull*, *ProveRaySphere* (the distance within 2 units below the true one, segments' band
     above; the root
     within 1 unit): products of products and a root, the class 3c's circle timed out on. Each is written twice:
-    no undefined behaviour and the parameters in [0, 1] over the full width (expected to prove), and the value bound
+    no undefined behaviour and the parameters in [0, 1] over the full width (expected to prove; ProveSegments and
+    ProveSegmentsSafe timed out at 1800 s, not proved, §14), and the value bound
     on a reduced model (coordinates below 2^12 units: proved there or not), the full width swept (100M drawn and the
     edges: 0, 1, 2^27, 2^28 - 1, parallel and crossing segments, faces seen edge on). The docs name what is proved
     at which width.
@@ -1942,6 +1961,14 @@ lpWorld's), boxes (debris, lpWorld's). The design:
   pieces' indices as keys and their materials), their callers (wheel.c, gait.c, debris.c, blow.c, world.c), the
   overlay of a tick's topology edits (§3: casts see new bodies, not destroyed ones), lag 1's casts, the cast budget
   and the vehicles and rigs suites on the core (gate 5); the walk's speed to step 8 if row 10's tripwire fires.
+- *At its close* (243d383, eaa042e, 6df4eb0, c331956; core 630 net since ccd8444, past 560, tests 90): rows 1-9 met at
+  their bars (row 4 after the step fix and the pick, 0 of every bar on the 2,000 and a fresh 10,000; rows 7-9 50 of
+  51 at 3c's, row 5's stop tick as 3c's); row 8 (the board's peak) unmet, §14; row 10's tripwire fired (step 8's
+  bar). Hashes: iscene's sixth b39e51a5a3959c79 at 1 and 8 workers, the rest unmoved; the lab's car b13678aef8064713
+  (wild db48496891e4fae0), bit-equal on the 780 Ti, the GB10 and llvmpipe. -Wpedantic: query.c and test_iworld.c 0,
+  iworld.c 1 (2138, step 2's, a qualified array pointer, not undefined). On c331956's lock change only query.c's row
+  moved: CBMC's 30, the 8 joint proofs, provewheel and sweepcircle and sweepsoft compile none of its files and were
+  not rerun; the query rows' gate was run.sh's ubsan and sweep (sweepseg 1M and q4 clean, sweepray and sweepcast).
 
 Box recycling moved from 2c to 2a (the toy's stack bars were reached with it, so 2a's boxes cannot be judged without
 it), within 2a's cap. Step 1 came to 2,557 lines (3e468ae; core about 1,190, harness about 1,370: battery, row
@@ -1992,8 +2019,10 @@ Gates, and what sends the design back:
 8. Town, the overpass and siege at 1 and 4 workers within 2.5 times Box3D scalar and 1.5 vectorised; SIMD and scalar
    bits equal. *Back:* a miss goes to the lead with the profile; missing 2.5 at the end goes to the owner.
    The tyre cast and the ray at most 3 times Box3D (row 10's corpora, 1 worker) is a step 8 bar, judged, not a
-   tripwire; M12 does not close with it missed. If step 5's vehicles and rigs suites or `--full` cannot meet their
-   caps because of the cast's cost, the speed work comes forward and is asked first.
+   tripwire; M12 does not close with it missed. Its corpora: the one box and the overpass at tick 64 (every body, 1
+   worker), the tyre and the ray each; if step 8's plan finds that unreachable it asks the lead first. If step 5's
+   vehicles and rigs suites or `--full` cannot meet their caps because of the cast's cost, the speed work comes
+   forward and is asked first.
 9. The exit; the reviewers' proposals adjudicated.
 
 ### 14. Risks not priced
@@ -2034,7 +2063,9 @@ Gates, and what sends the design back:
   (above). The cap is ported exactly (commit 4's lockstep) and on a near-static board the rows match the arbiter
   within 0.18%, yet the reaction misses Box3D's 19 by more than 1% on 17 of 25 ticks: up to +15% on wheel 1's
   ticks 56-59, which Box3D slides (total / limit 1.0, load 6.3-6.5 kN) and the core does not (0.47-0.52, load
-  10.0-11.0 kN). Those used ground friction under the tyre on the board; at wood's (step 4) 12 of 25 miss, wheel 3's.
+  10.0-11.0 kN). Those used ground friction under the tyre on the board; at wood's (step 4) 12 of 25 miss, wheel 3's,
+  on 3c's plane cast, and 15 on the core's cast (the F1'' build, graveyard 37b166a, before the step fix and the
+  pick; wheel 1's ticks 57-59 too).
   A game moving backends sees boards kicked by the same cap and moved faster: the next item.
 - *Boards under driven wheels (step 4; unmet; owner: the M12 plan's agent, about a day, estimate, unfunded, with 2e):*
   row 10's board peaks at 0.391 m/s on the core's cast (0.503 on 3c's plane cast) against Box3D's 0.0198 (bar 0.030),
@@ -2042,6 +2073,9 @@ Gates, and what sends the design back:
   response to the edge's normal (the normal held up: 0.0004 there, yet a 0.459 peak); wheel 1 carries 7.5-10.5 kN
   (Box3D's 6.3-7.1), grips the drive's 5000 N where Box3D's slides at 3.6-3.9 kN, the board sinking 3 mm and rocking
   (1.2 rad/s). It blocks M12's close unless the owner makes it record-only.
+  Re-judged after the pick (each engine's own peak, 9 digits): the core 0.391134140 m/s (0.391154968 before it),
+  Box3D's 19 0.019762255-0.019808251 (bar 0.029712377). c331956's message says 0.0198: that was Box3D's, read
+  through the harness's shared peak with no board in the core (fixed off repo, graveyard step4-queries c3/peak).
 - *A wheel's reach (3c):* the contact is anchored on the ground body at Q8.24 x 2^e_r from its centre (128 m x
   2^e_r), as a joint's anchor: the host names the ground body under the wheel (the harness's tile: row 4 past
   z = 128 m on the first tile saturated 11,540 times before it did).
@@ -2168,6 +2202,14 @@ Gates, and what sends the design back:
   saturation counted, for G in [0, 2^30], K >= 0 (both unproven: the car's G 582,542,222, K 21,550,054-23,441,244),
   any x, old >= 0 and any shift: CBMC timed out (EXIT 124 at 7200 s). A C sweep of 40,081,920 cases (the edges
   crossed, then random) finds each counted or holding, none neither; its mutant (the bound one unit lower) fails.
+- *The queries' proofs, not proved (step 4; Kissat, 30 minutes; each class (c), the sweeps the evidence):*
+  ProveRayPlane (|t den - num 2^30| <= 3 |den| + 2 |num|) timed out; sweepray 41,301,516 cases, 0 fail, its mutant
+  fails. ProveSegments (never over, the band below) and ProveSegmentsSafe (no undefined behaviour, s and t in [0, 1])
+  timed out, their mutants too; sweepseg 139,315,991 cases under UBSan, every bar 0, its mutants fail; sweeppt 10M.
+  ProveCastStep proved on the old advance (1751 s) and timed out on the step fix's; the 2 h rerun on the derived
+  gap (13 2^27) timed out too, final; it assumes the distance a lower
+  bound (lpkSegments' never-over: the sweeps), lpkRayPlane's contract (sweepray) and the gap's bound (derived, [f]);
+  q4's rows 3 and 6 (24,337 and 16,998 stops), the 2,000 and the 10,000 0 over, sweepcast the same.
 - *The sweeps as proofs:* a kernels.lock change reruns `run.sh sweep` beside the proofs: the same counts, else stop.
 - *A hull pivots on its manifold:* in the rock pile a rock rocking on a pit corner sinks a vertex outside its
   manifold, 7.03 cm on the core and 4.65 cm on Box3D (diagnosis D), inside the 40-seed gate.
