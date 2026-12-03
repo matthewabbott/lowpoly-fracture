@@ -546,6 +546,11 @@ static void Joints( int ticksRun ) // iscene's fifth scene (bench/iscene.c): eve
 	(void)ticksRun, lpIScene_Run( 4, NULL );
 }
 
+static void Car( int ticksRun ) // iscene's sixth (bench/iscene.c): four wheels launched, turned and braked
+{
+	(void)ticksRun, lpIScene_Run( 5, NULL );
+}
+
 // The first pass picks the ticks, the second compares them
 static void Scene( const char* name, void ( *run )( int ), int ticksRun )
 {
@@ -637,14 +642,17 @@ int main( int argc, char** argv )
 	Family deck[FAMILIES];
 	memcpy( deck, fam, sizeof( fam ) );
 	Scene( "the joints (iscene's fifth)", Joints, 240 );
+	Family joints[FAMILIES];
+	memcpy( joints, fam, sizeof( fam ) );
+	Scene( "the car (iscene's sixth)", Car, 240 );
 	lpIw_labHook = NULL;
 	int unchecked = 0;
 	for ( int f = 0; f < FAMILIES; ++f )
 	{
-		bool none = rock[f].dispatches + deck[f].dispatches + fam[f].dispatches == 0;
+		bool none = rock[f].dispatches + deck[f].dispatches + joints[f].dispatches + fam[f].dispatches == 0;
 		unchecked += none;
 		none ? printf( "NOT CHECKED: %s (no non-empty dispatch compared)\n", names[f] ) : 0;
-		rock[f].wildSaturating + deck[f].wildSaturating + fam[f].wildSaturating == 0
+		rock[f].wildSaturating + deck[f].wildSaturating + joints[f].wildSaturating + fam[f].wildSaturating == 0
 			? printf( "no saturating dispatch: %s\n", names[f] )
 			: 0;
 	}
