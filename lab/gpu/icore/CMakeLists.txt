@@ -24,8 +24,8 @@ set(LPF_SANDBOX OFF CACHE BOOL "" FORCE)
 set(LPF_BENCH OFF CACHE BOOL "" FORCE)
 set(LPF_TESTS ON CACHE BOOL "" FORCE) # lpf_check
 add_subdirectory("${REPO}" lpf EXCLUDE_FROM_ALL)
-add_executable(icore_families families.c deck.c ../src/vk_util.c)
+add_executable(icore_families families.c deck.c "${REPO}/bench/iscene.c" ../src/vk_util.c)
 target_include_directories(icore_families PRIVATE ../src "${REPO}/src" "${REPO}/src/icore" "${REPO}/check"
-	"${REPO}/test")
+	"${REPO}/test" "${REPO}/bench")
 target_link_libraries(icore_families PRIVATE lpf_check Vulkan::Vulkan)
 target_compile_definitions(icore_families PRIVATE _CRT_SECURE_NO_WARNINGS)

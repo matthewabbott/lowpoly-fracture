@@ -18,7 +18,7 @@ static void* LabRealloc( void* p, size_t n )
 	size_t* q = (size_t*)realloc( p ? (size_t*)p - 2 : NULL, n + 2 * sizeof( size_t ) );
 	size_t was = p ? q[0] : 0;
 	q[0] = n;
-	n > was ? memset( (char*)( q + 2 ) + was, 0, n - was ) : (void)0;
+	n > was ? (void)memset( (char*)( q + 2 ) + was, 0, n - was ) : (void)0;
 	return q + 2;
 }
 static void LabFree( void* p )
@@ -31,6 +31,7 @@ static void LabFree( void* p )
 #define free LabFree
 #include "iworld.c"
 #include "ictwin.h"
+#include "iscene.h"
 #include "vk_util.h"
 
 #include <stddef.h>
@@ -38,18 +39,22 @@ static void LabFree( void* p )
 void DeckTicks( int ticks ); // deck.c: test_ihub.c's deck on rubble, on the core
 enum
 {
-	FAMILIES = 13,
+	FAMILIES = 17,
 	SLOTS = 11,
 	TICKS = 1024,
 	PICKS = 8
 };
 static const char* names[FAMILIES] = { "bodies",	  "integrate v", "integrate p", "prepare", "warm start",
 									   "push",		  "solve",		 "restitution", "store",   "gather hubs",
-									   "copy hubs", "collide",	 "sweep" };
+									   "copy hubs", "collide",	 "sweep",		"prepare j", "warm j",
+									   "push j",	  "relax j" };
 static const char* spvs[FAMILIES] = { "lpkPrepareBodies", "lpkIntegrateVelocities", "lpkIntegratePositions",
 									  "lpkPrepareContacts", "lpkWarmStart", "lpkPushContacts", "lpkSolveContacts",
 									  "lpkRestitution", "lpkStoreImpulses", "lpkGatherHubs", "lpkCopyHubs", "lpkCollide",
-									  "lpkSweep" };
+									  "lpkSweep", "lpkPrepareJoints", "lpkWarmStartJoints", "lpkPushJoints",
+									  "lpkRelaxJoints" };
+static uint32_t ( *const jointKernels[4] )( const lpkJointArgs*, uint32_t, uint32_t ) = {
+	lpkPrepareJoints, lpkWarmStartJoints, lpkPushJoints, lpkRelaxJoints }; // families 13-16
 static uint32_t ( *const solves[11] )( const lpkSolveArgs*, uint32_t, uint32_t ) = {
 	lpkPrepareBodies, lpkIntegrateVelocities, lpkIntegratePositions, lpkPrepareContacts, lpkWarmStart, lpkPushContacts,
 	lpkSolveContacts, lpkRestitution,		  lpkStoreImpulses,		 lpkGatherHubs,		  lpkCopyHubs };
@@ -115,6 +120,7 @@ static const Field poseFields[] = { { (uint16_t)offsetof( lpkPose, p ), 3, 1 } }
 static Field contactFields[4 + 1];
 static const Field rawSweep[] = { FIELD( lpkSweepItem, dp, 7 ) }; // --raw-q1's: dp and q1
 static const Field sweepFields[] = { FIELD( lpkSweepItem, dp, 3 ), { (uint16_t)offsetof( lpkSweepItem, q1 ), 1, 3 } };
+static const Field jointFields[] = { FIELD( lpkJoint, linearImpulse, 11 ) }; // the carried impulses, not eP
 
 static void MakeFields( void )
 {
@@ -147,7 +153,14 @@ static int FamilyOf( const lpIwRun* r )
 			return f;
 		}
 	}
-	return r->solve == NULL ? 11 : -1;
+	for ( int f = 0; f < 4; ++f )
+	{
+		if ( r->joint && r->joint == jointKernels[f] )
+		{
+			return 13 + f;
+		}
+	}
+	return r->solve == NULL && r->joint == NULL ? 11 : -1;
 }
 
 static void Set( int i, const void* data, size_t element, int count, bool rw, const Field* fields, int fieldCount )
@@ -157,9 +170,21 @@ static void Set( int i, const void* data, size_t element, int count, bool rw, co
 }
 
 // The dispatch's buffers, in binding order
-static void Slots( const lpIWorld* w, int f, const lpkSolveArgs* a, const lpkCollideArgs* c )
+static void Slots( const lpIWorld* w, int f, const lpkSolveArgs* a, const lpkCollideArgs* c, const lpkJointArgs* j )
 {
 	memset( slots, 0, sizeof( slots ) );
+	if ( j )
+	{
+		Set( 0, j->params, sizeof( lpkJointParams ), 1, false, NULL, 0 );
+		Set( 1, j->list, 4, (int)( j->start + j->count ), false, NULL, 0 );
+		Set( 2, j->joints, sizeof( lpkJoint ), w->jointCount, true, jointFields, 1 );
+		Set( 3, j->bodies, sizeof( lpkBodyState ), w->count, true, stateFields, 2 );
+		Set( 4, j->masses, sizeof( lpkBodyMass ), w->count, false, NULL, 0 );
+		Set( 5, j->poses, sizeof( lpkPose ), w->count, false, NULL, 0 );
+		Set( 6, j->copies, sizeof( lpkBodyState ), w->count, false, NULL, 0 );
+		Set( 7, j->gathers, sizeof( lpkGather ), w->rowCount + w->jointRows, true, gatherFields, 1 );
+		return;
+	}
 	if ( a )
 	{
 		int listed = a->list ? (int)( a->start + a->count ) : 0;
@@ -170,7 +195,7 @@ static void Slots( const lpIWorld* w, int f, const lpkSolveArgs* a, const lpkCol
 		Set( 4, a->masses, sizeof( lpkBodyMass ), w->count, true, massFields, 1 );
 		Set( 5, a->rotations, sizeof( lpkQ4 ), w->count, false, NULL, 0 );
 		Set( 6, a->copies, sizeof( lpkBodyState ), w->count, true, stateFields, 2 );
-		Set( 7, a->gathers, sizeof( lpkGather ), w->rowCount, true, gatherFields, 1 );
+		Set( 7, a->gathers, sizeof( lpkGather ), w->rowCount + w->jointRows, true, gatherFields, 1 ); // joints' last
 		Set( 8, a->hubs, sizeof( lpkHub ), w->itemCapacity, false, NULL, 0 );
 		Set( 9, a->entries, 4, w->itemCapacity, false, NULL, 0 );
 		return;
@@ -253,7 +278,7 @@ static uint32_t RunGpu( Gpu* g, int f, void* const* in, void** out, uint32_t sta
 			g->buf[i] = vku_buffer( &g->g, need + need / 2, true );
 		}
 		memset( g->buf[i].mapped, 0, need );
-		i < SLOTS && size ? memcpy( g->buf[i].mapped, in[i], size ) : (void)0;
+		i < SLOTS && size ? (void)memcpy( g->buf[i].mapped, in[i], size ) : (void)0;
 		bi[i] = ( VkDescriptorBufferInfo ){ g->buf[i].buffer, 0, VK_WHOLE_SIZE };
 		wr[i] = ( VkWriteDescriptorSet ){ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
 		wr[i].dstSet = g->set, wr[i].dstBinding = i < SLOTS ? (uint32_t)i : 15u, wr[i].descriptorCount = 1;
@@ -269,7 +294,7 @@ static uint32_t RunGpu( Gpu* g, int f, void* const* in, void** out, uint32_t sta
 	vku_submit_wait( &g->g, cb );
 	for ( int i = 0; i < SLOTS; ++i )
 	{
-		slots[i].rw && slots[i].size ? memcpy( out[i], g->buf[i].mapped, slots[i].size ) : (void)0;
+		slots[i].rw && slots[i].size ? (void)memcpy( out[i], g->buf[i].mapped, slots[i].size ) : (void)0;
 	}
 	return ( (const uint32_t*)g->buf[SLOTS].mapped )[0];
 }
@@ -317,6 +342,13 @@ static int Compare( const lpIWorld* w, int f, void* const* in, void* const* want
 // The CPU's kernel on the buffers b (in binding order) in place of the world's. Returns its saturations
 static uint32_t RunCpu( int f, const lpIwRun* r, const lpkCollideArgs* c, uint32_t count, void* const* b )
 {
+	if ( r && r->joint )
+	{
+		lpkJointArgs a = *r->jointArgs;
+		a.params = b[0], a.list = b[1], a.joints = b[2], a.bodies = b[3], a.masses = b[4], a.poses = b[5];
+		a.copies = b[6], a.gathers = b[7];
+		return r->joint( &a, 0, count );
+	}
 	if ( r && r->solve )
 	{
 		lpkSolveArgs a = *r->solveArgs;
@@ -389,7 +421,7 @@ static void Wild( const lpIWorld* w, int f, const lpIwRun* r, const lpkCollideAr
 		{
 			in[i] = realloc( in[i], slots[i].size ), cpu[i] = realloc( cpu[i], slots[i].size ), size[i] = slots[i].size;
 		}
-		slots[i].size ? memcpy( in[i], copy[i], slots[i].size ) : (void)0;
+		slots[i].size ? (void)memcpy( in[i], copy[i], slots[i].size ) : (void)0;
 		for ( size_t e = 0; slots[i].fields && e < slots[i].size / slots[i].element; ++e )
 		{
 			uint32_t pick = lpRandom_Next( &rng ); // a quarter of the elements
@@ -401,7 +433,7 @@ static void Wild( const lpIWorld* w, int f, const lpIwRun* r, const lpkCollideAr
 				}
 			}
 		}
-		slots[i].size ? memcpy( cpu[i], in[i], slots[i].size ) : (void)0;
+		slots[i].size ? (void)memcpy( cpu[i], in[i], slots[i].size ) : (void)0;
 	}
 	uint32_t sat = RunCpu( f, r, c, count, cpu );
 	int bad = Compare( w, f, in, cpu, sat, start, count, "wild" );
@@ -443,7 +475,7 @@ static void Hook( const lpIWorld* w, const void* run, const lpkCollideArgs* swee
 	const lpkCollideArgs* c = sweep ? sweep : ( r ? r->collideArgs : NULL );
 	int f = r ? FamilyOf( r ) : 12;
 	uint32_t count = r ? r->count : c->count;
-	uint32_t start = r && r->solve ? r->solveArgs->start : c->start;
+	uint32_t start = r && r->solve ? r->solveArgs->start : r && r->joint ? r->jointArgs->start : c->start;
 	Tick* t = ticks + ( w->tick < TICKS ? w->tick : TICKS - 1 );
 	if ( count == 0 || f < 0 )
 	{
@@ -463,7 +495,7 @@ static void Hook( const lpIWorld* w, const void* run, const lpkCollideArgs* swee
 	{
 		return;
 	}
-	Slots( w, f, r && r->solve ? r->solveArgs : NULL, c );
+	Slots( w, f, r && r->solve ? r->solveArgs : NULL, c, r && r->joint ? r->jointArgs : NULL );
 	if ( !after )
 	{
 		for ( int i = 0; i < SLOTS; ++i )
@@ -472,7 +504,7 @@ static void Hook( const lpIWorld* w, const void* run, const lpkCollideArgs* swee
 			{
 				copy[i] = realloc( copy[i], slots[i].size ), copySize[i] = slots[i].size;
 			}
-			slots[i].size ? memcpy( copy[i], slots[i].data, slots[i].size ) : (void)0;
+			slots[i].size ? (void)memcpy( copy[i], slots[i].data, slots[i].size ) : (void)0;
 		}
 		satBefore = w->stats.saturations;
 		return;
@@ -507,6 +539,11 @@ static void RockPile( int ticksRun ) // iscene's fourth scene: pile200 of rocks,
 		lpIcTwin_Step( t );
 	}
 	lpIcTwin_Destroy( t );
+}
+
+static void Joints( int ticksRun ) // iscene's fifth scene (bench/iscene.c): every joint type, a hub of 20 welds
+{
+	(void)ticksRun, lpIScene_Run( 4, NULL );
 }
 
 // The first pass picks the ticks, the second compares them
@@ -597,14 +634,19 @@ int main( int argc, char** argv )
 	Family rock[FAMILIES];
 	memcpy( rock, fam, sizeof( fam ) );
 	Scene( "the deck on rubble (test_ihub.c's HubDeck)", DeckTicks, 240 );
+	Family deck[FAMILIES];
+	memcpy( deck, fam, sizeof( fam ) );
+	Scene( "the joints (iscene's fifth)", Joints, 240 );
 	lpIw_labHook = NULL;
 	int unchecked = 0;
 	for ( int f = 0; f < FAMILIES; ++f )
 	{
-		bool none = rock[f].dispatches + fam[f].dispatches == 0;
+		bool none = rock[f].dispatches + deck[f].dispatches + fam[f].dispatches == 0;
 		unchecked += none;
 		none ? printf( "NOT CHECKED: %s (no non-empty dispatch compared)\n", names[f] ) : 0;
-		rock[f].wildSaturating + fam[f].wildSaturating == 0 ? printf( "no saturating dispatch: %s\n", names[f] ) : 0;
+		rock[f].wildSaturating + deck[f].wildSaturating + fam[f].wildSaturating == 0
+			? printf( "no saturating dispatch: %s\n", names[f] )
+			: 0;
 	}
 	for ( int k = 0; k < gpuCount; ++k )
 	{
