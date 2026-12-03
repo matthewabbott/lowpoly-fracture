@@ -607,7 +607,7 @@ LPK_FN lpkJointRun lpkSolveWheel( lpkJointParams p, lpkJointRun r, bool useBias 
 	lpkMantissa mn = lpkRecipE( k, j.eK );
 	j.axialMass = mn.m;
 	j.shAx = lpkShiftOf( mn.e + LPK_S_V - j.eP );
-	int32_t gk = lpkMul( j.motorW.x, k, j.motorW.y + j.eK - LPK_S_R ); // G K, Q8.24
+	int32_t gk = lpkMul( j.motorW.x, k, lpkShiftOf( j.motorW.y + j.eK - LPK_S_R ) ); // G K, Q8.24
 	int32_t is = lpkRecip( lpkAddSat( 1 << LPK_S_R, gk ), LPK_S_R, LPK_S_Q );
 	int32_t cdot = -lpkDot3( lpkAnchorVelocity( s, j, cA, rB ), n, LPK_S_Q );
 	int32_t x = lpkMul( j.axialMass, lpkAddSat( cdot, lpkMul( j.springBiasRate, gap, LPK_S_BR + LPK_S_R - LPK_S_V ) ),
