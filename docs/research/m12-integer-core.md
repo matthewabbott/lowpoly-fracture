@@ -1574,6 +1574,33 @@ their bars say how far.
   row 4's servo did (not a stop). If a transient bar (2, 3's squat, 5's dive) fails, a doubles port of the core's row
   per substep arbitrates: committed to the graveyard before the core's first number (as the slab's E was; its commit
   named here), it goes to the lead with both, never widened.
+- *The arbiter (graveyard e5bcc53, `w3c arbiter ROW`; a706569 its first form):* the core's wheel row in doubles per
+  substep, committed before the core's first number. Its one correction before any core number: the lever arm is the
+  contact from A's centre taken at the tick's prepare and turned with A each substep, never a point fixed in the
+  ground (at 20 m/s the chassis moves 0.33 m a tick; a fixed point left the springs' forces behind the tyres, row 5
+  4.8% long and its dive 18% deep; turned with A, +1.5% and -51.8 against -49.9 mrad). The ground's plane gives the
+  gap only.
+- *Row 10's board and its bind rule (the lead's ruling, before any core runs row 10; graveyard d932995):* the 10 kg
+  board (wood, half extents 0.25 x 0.012 x 0.7 m, 10.074 kg, at (0.78, 0.012, 1.35) under the front left wheel;
+  rubble unfrozen for the row). Box3D's reaction is recomputed in the harness (lpGroundReaction's expressions, the
+  state before the step, the link's uncapped force). Over the launch, 25 top-face wheel-ticks in each of the 19
+  runs. A tick is marginal when Box3D's change / most over the 19 reaches into [0.99, 1.01]: its magnitude is
+  compared (the 19's range widened by 1%), its bind flag recorded, not compared; on every other compared tick the
+  flag agrees, a disagreement a miss for the lead with the arbiter's answer. The floor: at least 9 clear bound and 1
+  clear free tick (the cap acts); a board below it goes to the lead. Measured: bound wheel 3 ticks 0-4 (change /
+  most 1.4934 to 1.0866) and wheel 1 ticks 56-59 (1.9342-1.9355 to 1.2101-1.2104), 9; marginal only wheel 3 tick 5
+  (1.0061-1.0063); free wheel 3 ticks 6-20 (0.9327 to 0.6464), 15.
+- *Commit 2 (the suspension and the stop; rows 1, 2, 9):* `lpkSolveWheel` in joint.c, 68 lines (the core at 182
+  against 290 / 320); `TestIworldWheels` 40 (the tests at 80 of 90): an 857 kg box on four wheels dropped 1.5 m
+  (k 10 kN/m): no load in the air, the stop reached and held (the hub 4.2 mm into the ground against the cast's
+  5 mm; without the stop 124 mm), at rest each compression m g / 4 k within 17 um, no saturation. Row 1 against
+  Box3D kept awake (the core's sleep off too, the same setting): each compression within 5 um of Box3D's 19. Box3D's
+  sleep parks the car 1.2 mm high, the core's at about tick 45, 0.9 mm high (vy 0.018 m/s at tick 40: its 30 still
+  ticks): reported, not a bar. Row 9's 1 m drop never reaches the stop, in Box3D's 19 or the core (the shortest
+  length 0.1755 and 0.1768 m): the bar's "both or neither" is neither, so the stop is exercised by the test alone.
+  Rows 2 and 9 (core; arbiter; Box3D's 19 kept awake): the overshoot 6.17; 6.17; 7.54-7.58 mm (bar +-2 mm), bounces
+  1; 1; 2 (+-1); row 9's lowest 0.5334; 0.5334; 0.5321 m (no lower than 0.5271), its overshoot 0.1924; 0.1924;
+  0.1936-0.1937 m, its rest as row 1's. Every row 0 saturations.
 - *Proofs (CBMC, off repo by the lead's ruling, rerun on every kernels.lock change):* the circle's scaling (no
   saturation, |result| within the limit, exact when inside); the soft coefficients over k, c, m and h in their
   formats (240-960 substeps a second); the motor's cap. Each with a mutant.

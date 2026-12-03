@@ -1137,6 +1137,45 @@ static int TestIworldRope( void )
 	return 0;
 }
 
+// 3c: an 857 kg box on four wheels (k 10 kN/m) dropped 1.5 m onto the plane y = 0, the host's cast each tick: no load
+// in the air, the stop reached (the hub at the cast's slop) and held, at rest each compression m g / 4 k (0.5 mm)
+static int TestIworldWheels( void )
+{
+	lpIwDef def = lpIw_DefaultDef();
+	def.sleep = false;
+	lpIWorld* w = lpIw_Create( &def );
+	lpIwBodyDef g = lpIcBox( 50, 0.5, 50, 0, -0.5, 0, 0 ), c = lpIcBox( 0.85, 0.3, 2.1, 0, 2.5, 0, 200 );
+	lpIw_AddBody( w, &g );
+	int car = lpIw_AddBody( w, &c );
+	lpIwWheelDef e = { .chassis = car, .mount = { 0, -0.3, 0 }, .radius = 0.36, .width = 0.24, .restLength = 0.5,
+					   .maxLength = 0.5, .stiffness = 10000, .damping = 1000, .grip = 1 }, d[4];
+	double flat[4] = { 0, 1, 0, 0 }, low = 1, len = 0, p[3], q[4];
+	for ( int i = 0; i < 4; ++i )
+	{
+		d[i] = e, d[i].mount[0] = i & 1 ? 0.78 : -0.78, d[i].mount[2] = i & 2 ? 1.35 : -1.35;
+		lpIw_AddWheel( w, d + i );
+	}
+	for ( int k = 0; k < 240; ++k )
+	{
+		lpIw_GetPosition( w, car, p );
+		lpIw_GetRotation( w, car, q );
+		low = fmin( low, p[1] - 0.66 ); // the hub's lowest point less its rounding: -0.005 at the stop
+		for ( int i = 0; i < 4; ++i )
+		{
+			lpIwWheelTick t = { .frame = { 0, 0, 0, 1 }, .supply = 1 };
+			lpIcPlaneCast( p, q, d + i, flat, 0, &t );
+			lpIw_SetWheel( w, i, &t );
+			len = ( i == 0 ? 0 : len ) + t.length / 4;
+		}
+		ENSURE( k > 0 || ( !lpIw_GetWheel( w, 0 ).grounded && lpIw_GetWheel( w, 0 ).load == 0 ) );
+		lpIw_Step( w );
+	}
+	printf( "  lowest hub %.6f m, rest compression %.6f m (m g / 4 k %.6f)\n", low, 0.5 - len, 856.8 * 10 / 4e4 );
+	ENSURE( fabs( low + 0.005 ) <= 0.002 && fabs( 0.5 - len - 0.2142 ) <= 5e-4 && !lpIw_GetStats( w ).saturationsTotal );
+	lpIw_Destroy( w );
+	return 0;
+}
+
 // Row 7 (3b): a 5 kg box (0.2 m) hanging still for 1 s below a static on each type, from its top's centre (the rope
 // 0.3 m): the joint's force on it within 1% of its weight and of Box3D's 19 (49.99999-50 N, the graveyard harness)
 static int TestIworldLoads( void )
@@ -1267,6 +1306,7 @@ int IworldTest( void )
 	RUN_TEST( TestIworldBall, MECHANISM );
 	RUN_TEST( TestIworldRope, MECHANISM );
 	RUN_TEST( TestIworldLoads, MECHANISM );
+	RUN_TEST( TestIworldWheels, MECHANISM );
 	RUN_TEST( TestIworldLimbs, MECHANISM );
 	return 0;
 }

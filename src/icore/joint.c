@@ -223,6 +223,14 @@ LPK_KERNEL( lpkPrepareJoints, lpkJointArgs )
 	}
 	j.axialMass = am.m;
 	j.shAx = j.type == LPK_JOINT_WELD || am.m == 0 ? 1 : lpkShiftOf( am.e + shAm - eP );
+	if ( j.type == LPK_JOINT_WHEEL ) // the ground's normal; the spring's zero n . (mount - contact) - (L - rest) n . up
+	{
+		j.axisZ = lpkRotate( j.frameQB, lpkV3Make( 0, LPK_ONE, 0 ) );
+		lpkV3 g = lpkSubSat3( lpkRescale3( j.frameB, -j.eRB ), lpkRescale3( j.frameA, -j.eRA ) );
+		int32_t nu = lpkDot3( j.axisZ, lpkRotate( j.frameQA, lpkV3Make( 0, LPK_ONE, 0 ) ), LPK_S_Q );
+		int32_t l = lpkMul( lpkSubSat( j.upper, j.lower ), nu, LPK_S_Q );
+		j.angle = lpkSubSat( -lpkDot3( lpkAddSat3( g, j.deltaCenter ), j.axisZ, LPK_S_Q ), l );
+	}
 	int32_t shT = ( j.flags & LPK_JOINT_MOTOR ) != 0u ? lpkShiftOf( j.torqueE + LPK_S_H - eP ) : 1;
 	j.maxImpulse = lpkMul( j.torque, LPK_BUF( params )[0u].h, shT );
 	LPK_BUF( joints )[k] = j;
@@ -512,6 +520,57 @@ LPK_FN lpkJointRun lpkSolveRope( lpkJointParams p, lpkJointRun r, bool useBias )
 	return r;
 }
 
+// A wheel's lever on A: the contact from A's centre at the prepare (B's anchor and the centres' gap), turned with A
+LPK_FN lpkV3 lpkWheelArm( lpkJointPair s, lpkJoint j )
+{
+	lpkV3 c = lpkAddSat3( lpkRescale3( j.frameB, -j.eRB ), j.deltaCenter ); // Q8.24
+	return lpkRotate( s.a.dq, lpkRescale3( c, j.eRA ) );
+}
+
+// A wheel (lpSolveTyres as the arbiter of graveyard e5bcc53 runs it per substep): the normal mass from the substep's
+// levers; the spring along the ground's normal, soft at k / (c + h k) with G = h (c + h k) (is = 1 / (1 + G K), ms =
+// 1 - is), push-only, its gap from the mount less the spring's zero; the bottom-out stop (lpkLimit at the spring's
+// gap + rest (n . up)). The impulses push A off the ground at the contact (B, the ground, takes their negatives).
+LPK_FN lpkJointRun lpkSolveWheel( lpkJointParams p, lpkJointRun r, bool useBias )
+{
+	lpkJoint j = r.j;
+	lpkJointPair s = r.s;
+	lpkV3 none = lpkV3Make( 0, 0, 0 );
+	lpkV3 n = j.axisZ;
+	lpkV3 cA = lpkWheelArm( s, j );
+	lpkV3 rB = lpkRotate( s.b.dq, j.frameB );
+	int32_t gap = lpkSubSat( -lpkDot3( lpkAnchorGap( s, j, lpkRotate( s.a.dq, j.frameA ), rB ), n, LPK_S_Q ), j.angle );
+	int32_t k = j.massK;
+	if ( ( j.flags & LPK_SOLVE_A ) != 0u )
+	{
+		k = lpkAddSat( k, lpkLeverMass( j.invIA, lpkCross3( cA, n, LPK_S_Q ), j.eRA, j.eIA, j.eK ) );
+	}
+	if ( ( j.flags & LPK_SOLVE_B ) != 0u )
+	{
+		k = lpkAddSat( k, lpkLeverMass( j.invIB, lpkCross3( rB, n, LPK_S_Q ), j.eRB, j.eIB, j.eK ) );
+	}
+	lpkMantissa mn = lpkRecipE( k, j.eK );
+	j.axialMass = mn.m;
+	j.shAx = lpkShiftOf( mn.e + LPK_S_V - j.eP );
+	int32_t gk = lpkMul( j.motorW.x, k, j.motorW.y + j.eK - LPK_S_R ); // G K, Q8.24
+	int32_t is = lpkRecip( lpkAddSat( 1 << LPK_S_R, gk ), LPK_S_R, LPK_S_Q );
+	int32_t cdot = -lpkDot3( lpkAnchorVelocity( s, j, cA, rB ), n, LPK_S_Q );
+	int32_t x = lpkMul( j.axialMass, lpkAddSat( cdot, lpkMul( j.springBiasRate, gap, LPK_S_BR + LPK_S_R - LPK_S_V ) ),
+						 j.shAx );
+	int32_t old = j.linearImpulse.x;
+	int32_t soft = lpkSubSat( lpkMul( is - LPK_ONE, x, LPK_S_Q ), lpkMul( is, old, LPK_S_Q ) );
+	j.linearImpulse.x = lpkMax( lpkAddSat( old, soft ), 0 );
+	s = lpkJointApply( s, j, cA, rB, lpkMulSV( old - j.linearImpulse.x, n, LPK_S_Q ), none );
+	old = j.lowerImpulse;
+	cdot = -lpkDot3( lpkAnchorVelocity( s, j, cA, rB ), n, LPK_S_Q );
+	int32_t nu = lpkDot3( n, lpkRotate( j.frameQA, lpkV3Make( 0, LPK_ONE, 0 ) ), LPK_S_Q );
+	int64_t c = (int64_t)gap + lpkMul( j.lower, nu, LPK_S_Q );
+	j.lowerImpulse = lpkLimit( p, j, useBias, c, LPK_S_R, cdot, LPK_S_V, old );
+	r.s = lpkJointApply( s, j, cA, rB, lpkMulSV( old - j.lowerImpulse, n, LPK_S_Q ), none );
+	r.j = j;
+	return r;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // lpkWarmStartJoints (b3WarmStartJoint): the carried impulses applied at the substep's anchors
 // ---------------------------------------------------------------------------------------------------------------------
@@ -543,6 +602,11 @@ LPK_KERNEL( lpkWarmStartJoints, lpkJointArgs )
 	{
 		p = lpkMulSV( -j.upperImpulse, lpkUnit3( lpkAnchorGap( s, j, rA, rB ) ), LPK_S_Q );
 	}
+	if ( j.type == LPK_JOINT_WHEEL ) // at the contact, A pushed off the ground
+	{
+		rA = lpkWheelArm( s, j );
+		p = lpkMulSV( -lpkAddSat( j.linearImpulse.x, j.lowerImpulse ), j.axisZ, LPK_S_Q );
+	}
 	s = lpkJointApply( s, j, rA, rB, p, l );
 	lpkJointFinish( LPK_ARGS_PASS j, s );
 }
@@ -568,6 +632,10 @@ LPK_FN void lpkSolveJoint( LPK_ARGS_PARAM( lpkJointArgs ) uint32_t k, bool useBi
 	if ( r.j.type == LPK_JOINT_ROPE )
 	{
 		r = lpkSolveRope( p, r, useBias );
+	}
+	if ( r.j.type == LPK_JOINT_WHEEL )
+	{
+		r = lpkSolveWheel( p, r, useBias );
 	}
 	LPK_BUF( joints )[k] = r.j;
 	lpkJointFinish( LPK_ARGS_PASS r.j, r.s );
