@@ -742,8 +742,10 @@ row, then 2a, 2b, 2c, 3).
 outside the lab): each of the 13 SPIR-V entries runs on every Vulkan GPU over a copy of a real dispatch's buffers.
 That is the 12 families, with the split push as `lpkSplitMass` in prepare. Every writable buffer and the saturation
 count must equal the C twin's byte for byte, on every dispatch of the chosen ticks:
-- the rock pile (seed 1): ticks 43, 159, 44 and 197, which are first contact, peak, the first TOI and settled;
-- the deck on rubble: ticks 0 and 239, with split rows, deferral and 56 hub gathers and copies.
+- the rock pile (seed 1): ticks 43, 164, 44 and 202, which are first contact, peak, the first TOI and settled (43,
+  159, 44 and 197 until 3a's gyro moved the pile: 94ae9f4, then 05adecd);
+- the deck on rubble: ticks 0 and 239, with split rows, deferral and 56 hub gathers and copies;
+- the joints (iscene's fifth, 3b's four joint families too): ticks 33, 36 and 133.
 A wild pass reruns up to 4 dispatches a family with value fields drawn inside their contracts (PCG32, fixed seed):
 - int32s within +-(2^30 - 1), lpkMas' operands (test/icore/prove.c:47);
 - the integrations and the store over the whole int32: one product (lpnum.h:116), or two with unit tangents
@@ -755,9 +757,13 @@ Every family with a saturating op saturates there and compares equal. Copy hubs 
 (contact.c:916).
 
 The result: bit-equal on the 780 Ti, the GB10 and llvmpipe. The digests of the compared dispatches are the same on
-all three:
-- rock pile: real c584e9cf3b3237ba, wild 304f56e438e68b9d;
-- deck: real ae3c8fc74e763415, wild c58d6b87318a973d.
+all three (at 2078604, 3b's close):
+- rock pile: real 52e165fc0e0f2f97, wild 500b61aec207766c;
+- deck: real 61b58542d219c948, wild 5d16a7a33e2e9921;
+- joints: real 81884d9dec7e42a0, wild d44641078e6272a8.
+At 2e (1ed34a4) they were c584e9cf3b3237ba / 304f56e438e68b9d and ae3c8fc74e763415 / c58d6b87318a973d. 3a moved
+them twice: the gyro (94ae9f4: the pile's trajectory, and integrate v's kernel; rock 5aee02b9897c1419 /
+0deaf009440d0c8b, deck wild 75aea971920693ad) and J's format (05adecd: integrate v's kernel and the pile again).
 `icore_families` reruns the comparison; give it a step's new kernels as they come.
 
 ### 8. Verification
@@ -1456,6 +1462,12 @@ the weld's, no twist limit, no prismatic, motor or wheel joint. Row 4 deviates f
   - Joints coloured first change a jointed scene's colouring against contacts only: no jointless hash moves.
   - The hinge angle near +-pi (lpkTwist's doubled atan2) and the cone at 0 (an axis of zero length): proved by CBMC.
   - Lines: the hinge with the servo (260) is the largest item and the least certain; past 1,130 the lead hears first.
+- *At its close* (20be7fc ... 2078604; core 1,049 net, tests 495, lab 659, bench +119 -44): rows 1-10 met at their
+  bars, 0 saturations in every row; iscene's fifth hash 97de07fce8e567ee at 1 and 8 workers on every CI leg; the lab's
+  joint families bit-equal on the 780 Ti, the GB10 and llvmpipe (joints 81884d9dec7e42a0, wild d44641078e6272a8);
+  the off-repo set rerun at 2078604, every item passing and each jointless one as at 3a's close. Proved off repo
+  (graveyard step3-proofs, each with a mutant): lpkTwist, the servo's speed, the cone and its zero axis, lpkLimit
+  (P1-P3), lpkMas's rounding; lpkPrepareBodies' rotation diagonal (step3-rotdiag).
 
 *3c, the wheel row:* a joint type (no families of its own). Before any of its code the lead gets its bars: how the
 core's row is compared with wheel.c's path on Box3D (rest compression, and launch and braking on flat ground at
@@ -1560,6 +1572,10 @@ Gates, and what sends the design back:
   engines push nothing there. The gap and bias are int64 now and clamped, counted only where the clamp could change
   the impulse (an impulse left); proved off repo (provejoints.c: ProveLimit, ProveLimitSame, ProveLimitClamp,
   ProveRoundMonotone), no hash moved.
+- *The contacts' speculative bias (3b, unchanged):* contact.c:536, 584 and 667 put s / h into Q9.22 (512 m/s); s is
+  at most the grown margin, 2 cm + V / hz, so it leaves the format from a closing speed of 512 / substeps - 0.02 hz
+  m/s (126.8 at 60 Hz x 4), below Box3D's 400 m/s cap and 1.9 times the fastest pair yet seen (68 m/s). Measured
+  (graveyard step3-limit): 0 counts to 130 m/s, counted from 150, at :536 and :584 only; counted, never silent.
 - *Energy from carried impulses (open):* a block born under a falling slab gains kinetic energy beyond gravity's work
   on every configuration that stands a stack, Box3D's included (3,294-13,005 J on the core, 5,043-24,965 on Box3D,
   §4); the bar that no step adds energy is not met, and the gate is Box3D's own rise. A fix would be a third
@@ -1627,9 +1643,11 @@ Gates, and what sends the design back:
   separation in doubles, to tell a defect (fixed in row 7) from rounding at a threshold (recorded).
 - *Kernel families on the 780 Ti, paid (d01845e, 0f25f4b; §7):* the families are compared on the GPUs. Every
   family is bit-equal to the twin on potato-pc's 780 Ti, the Spark's GB10 and llvmpipe, on real dispatches of the
-  rock pile and the deck on rubble and on in-contract wild draws. The digests agree on all three:
-  - rock pile: real c584e9cf3b3237ba, wild 304f56e438e68b9d;
-  - deck: real ae3c8fc74e763415, wild c58d6b87318a973d.
+  rock pile and the deck on rubble and on in-contract wild draws, and from 3b the joints scene. The digests agree on
+  all three (§7 has today's and why they moved at 3a: 94ae9f4, 05adecd):
+  - rock pile: real 52e165fc0e0f2f97, wild 500b61aec207766c;
+  - deck: real 61b58542d219c948, wild 5d16a7a33e2e9921;
+  - joints: real 81884d9dec7e42a0, wild d44641078e6272a8.
   The contact push's own runner (lab/gpu/icore/rows.c) stays bit-equal too (tame fb6d6da14d341afa, wild
   8116dcbdc50e6d7a, at 1e88db3).
 - *The GB10 miscompiles lpkIsqrt64 at x >= 2^62 (driver 68.328; graveyard e76976b):* there the result is
