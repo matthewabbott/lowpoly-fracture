@@ -1255,7 +1255,7 @@ Lines: core + tests (callers where marked). Days: agent-days, re-estimated after
 | 3a | helpers (3x3 inverse and solve, hinge angle, vector clamp), the gyroscopic term [b] | 205 + 165 | |
 | 3b | joints: kernels, weld, rope, ball, hinge with servo, loads, host API, dispatch, twin [b] | 1,130 + 495 | |
 | 3c | the wheel row, its bars sent to the lead before any code [b] | 250 + 90 | |
-| 4 | queries: ray, rounded shape cast, overlap | 700 + 300 | 5 |
+| 4 | queries: ray, rounded shape cast, overlap [f] | 515 + 60 | 5 |
 | 5 | the dispatch table; commands, reads after writes, overlay, lag setting, hash, switches [e] | 1,000 + 1,500 | 14 |
 | 6 | islands and units, sets with held boundaries, images, per-unit rates and catch-up | 800 + 500 | 8 |
 | 7 | the catalogue at lag 0, the lag-1 list, S15, `moon` 2^14 timed and in CI, the integer ladder | 500 + tuning | 14 |
@@ -1735,6 +1735,141 @@ are unchanged line for line, and gauge-hulls, rock-t-rows and hubs-hulls give 2d
 - *`Ghosts` at scale* (§14): pairs by the shapes' bounds and work in proportion to the statics that changed; the
   lead's starting bar, the worst tick at 1 worker within 10% of Box3D's step on that tick.
 
+[f] Step 4, the queries (the estimate and the bars, fixed before any step 4 code or number; the lead's GO after 3c's
+close). `lpPhys_CastRay`, `lpPhys_CastShape` and `lpPhys_OverlapBox` (phys.h:322-353) on the core's integers, on the
+CPU (§4's item 10), as iworld.h calls; phys.h's dispatch is step 5's. The reference is Box3D as phys_box3d.c calls it:
+b3RayCastHull (hull.c:2893: the planes clipped, the entering face's normal; a ray starting inside hits at 0 with no
+normal), the sphere's ray, b3ShapeCast (distance.c:1048: conservative advancement on GJK's distance, 20 iterations,
+the target max( slop, radii - slop ), the tolerance a quarter slop, a miss when not approaching, a start within the
+target a hit at 0 with no normal; canEncroach off), the world's cast keeping the least fraction and at equal ones the
+lower piece (lpCastFcn), the overlap on fattened bounds. Its uses: the tyre (8 rim points rounded by half the width),
+the gait's sole and a light body's bounce (one point rounded), rays (the blower's shields, ghosts' landing chords,
+lpWorld's), boxes (debris, lpWorld's). The design:
+- *Where.* The shape tests in a new subset file, src/icore/query.c (no kernel: the C build and the C++ check, scanned
+  and locked by kernels.py, CPU only, so lpkIsqrt64's GB10 fault (§14) does not reach it); the walk, filter, skips
+  and ties in iworld.c. Each test runs in the target's frame at a scale that puts the query's reach (origin, sweep
+  and radius) within 2^28 units, as lpkSweep frames its pair: a query that does not fit is refused and counted.
+- *Ray.* The hull's planes clipped as b3RayCastHull, each plane's fraction a floored Q1.30 quotient (lpkDivClamp) of
+  64-bit exact terms; the sphere's by its root (lpkIsqrt64). The fraction is Q1.30 of the translation (2^-30 of it).
+- *Shape cast.* b3ShapeCast's loop, its constants and exits, on a distance computed exactly by features instead of
+  GJK (cut in §12): the cast's points (1 or 8; the disc is flat) against the hull's faces (the point's projection
+  inside the face), edges (point and segment) and vertices, the hull's vertices against the cast's polygon, the
+  cast's edges against the hull's edges (segment and segment); the least, with its normal and points, a lower bound
+  within 2 units of the true distance (the bound the sweep checks). That least is the distance only for disjoint
+  shapes, so an exact overlap test runs first (a hit at 0, as GJK's 0): a cast point inside the hull (every plane
+  <= 0), a hull edge through the cast's polygon, or a polygon edge through a hull face; one point, the first alone.
+  The proxy is 1 point or up to 8 coplanar points (LP_WHEEL_RIM); any other is refused and counted (iworld.h says so,
+  step 5's dispatch keeps it). Spheres as targets by the point's distance to the
+  cast's polygon. No integer GJK, no simplex: every case is a closed form on at most 8 x 128 feature pairs.
+- *Overlap.* The bounds the step leaves (each collider's at its pose after the step, grown by Box3D's speculative
+  distance, 2 cm, made lazily once a step), sorted by key, unique. Box3D's fat bounds depend on history (a proxy is
+  re-inserted when it leaves its fat box): the core's set is canonical, sandwiched by the bar.
+- *Walk.* Every collider's bounds against the query's swept box, in key order (linear: a tree or the sort-and-sweep
+  reused is step 8's, if the cost tripwire says so); Box3D's filter (category and mask, new on the body def, read by
+  queries only); the skip list as phys.h states it (bodies, only, staticOnly, startInside); the least fraction, ties
+  to the lower key. A shape's key is the host's (lpIwShapeDef gains one: step 5 gives it the piece index, so the
+  tie is Box3D's lower piece); the hit gives the body, the key, the friction, the point and the normal.
+- *The wheel's cast.* `lpIw_CastWheel( w, wheel, frame )`: the tyre's 8 rim points made in integers when the wheel is
+  added (wheel.c's lpCastWheel: radius - width / 2 at its cosines, rounded by width / 2, from the mount along the
+  chassis's down for maxLength), turned by the core's own chassis pose and the tick's frame, cast, and the tick's
+  contact set from the hit (ground, length, point, normal, friction), slop as wheel.c sees it: no host arithmetic on
+  floats, so the contraction control has nothing to fuse. bench/iscene.c's car and `TestIworldWheels` call it;
+  `lpIcPlaneCast` and `LP_IC_CAST_SLOP` leave check/ictwin.c.
+- *Lines (core 515, report at 560, stop at 640; range 420-640; the table's 700 came before the feature distance):*
+  iworld.h (the hit, the skip, the filter and key fields, four calls) 35; iworld.c (lazy bounds 20, walk, filter, skips
+  and ties 45, framing and refusal 20, the wheel's cast 30, overlap 20) 135; query.h 15; query.c (the hull's ray 35, the
+  sphere's 25, point and hull 50, segment and segment 40, point and polygon 30, the overlap at the start 30, the least
+  over features with its normal and points 30, spheres as targets 15, the cast's loop 45) 300; comments 30. The
+  commit that passes 560 says so; a projection past 640 stops before that code is written, the default a scope cut
+  named to the lead.
+- *Tests (net 60: report at 90, stop at 110):* `TestIworldQueries` 100: a ray into a box's face, edge and from inside
+  (fraction within 1 unit of the analytic, 0 and no normal inside), a sphere's ray, a point cast onto a face, an edge
+  and a vertex (stopping at radius - slop, within 2 units), the disc over a box's edge, a disc a hull's edge pierces
+  (no vertex inside either: a hit at 0), the overlap's set, every skip
+  rule, the tie (two shapes at one fraction: the lower key), a world queried every tick hashing as one not queried;
+  `TestIworldWheels` on lpIw_CastWheel 0; check/ictwin.c's plane cast gone, -40.
+- *The harness (off repo, graveyard step4-queries, `q4.c`):* both worlds from the twin (lpIcTwin: the same boxes,
+  hulls and spheres; Box3D's queries through phys_box3d.c), corpora drawn by PCG32 from a named seed: the rock hulls of
+  pile200 (iscene's fourth), S15's slabs and crates, the deck's planks, boxes and spheres of 0.05-1 m, at their poses
+  after 0, 60 and 240 ticks. A query is *grazing* when Box3D's own answer turns within the band (below): its closest
+  approach to the target, or its final distance to the cast's stop, within 0.05 mm for a ray, 0.1 mm for a cast;
+  grazing queries are counted and recorded, never compared, and more than 1% of a row's grazing goes to the lead.
+  Box3D's cast failures (20 iterations; a normal not unit) are counted apart, not compared; more than 0.1% to the lead.
+  Bars, the core against Box3D on the same geometry, every query:
+  1. *Rays and hulls (and boxes):* 40,000 rays (10% starting inside, 10% along a face within 1 mm): the hit and the
+     body and key the same outside grazing; the point within 0.05 mm (fraction times length); the normal the same face
+     (exact plane) unless two faces' fractions are within 0.05 mm (a corner: either); inside, 0 and no normal on both.
+  2. *Rays and spheres:* 10,000: the hit the same outside grazing, the point within 0.05 mm, the normal within 1e-4 rad.
+  3. *Rounded points (the sole, the bounce):* 40,000 casts of radius 0.02-0.3 m (half below 2 slop, where the target is
+     slop) against hulls, boxes and spheres: the hit, body and key the same outside grazing; the fraction times the
+     sweep within 0.1 mm; the point within 0.1 mm; the normal within 1e-3 rad outside a feature change (two features
+     within 0.1 mm: either); a start within the target the same on both, over at least 200 starts that interpenetrate
+     with no vertex of either shape inside the other (rows 3 and 4 each).
+  4. *The tyre:* every wheel-tick of 3c's rows 1-10, the core's cast on Box3D's chassis pose beside Box3D's own (3c's
+     parity, now with row 10's edge ticks 22-57): grounded the same on every wheel-tick, the length within 0.1 mm, the
+     point within 0.1 mm, the normal within 1e-3 rad; and 10,000 drawn discs over box edges and corners (steered 0-0.5
+     rad, tilted to 0.3 rad, radius 0.3-0.5 m, width 0.15-0.3 m) at row 3's bars.
+  5. *Overlap:* 10,000 boxes (0.01-5 m) over the corpora: every shape whose exact bounds (its vertices', in doubles)
+     overlap the box is in the core's set, and every shape in it has exact bounds within 2 cm and 2 units of the box;
+     sorted and unique; Box3D's set (fat bounds: history) recorded beside it.
+  6. *Skips, filter and ties:* rows 1-4's queries again with drawn skip lists and filters: 0 differences from
+     phys_box3d.c's lpCastSkips and lpCastFcn, the ties included (each corpus carries 100 twin shapes, so ties occur).
+  7. *The car on its own cast:* 3c's rows 1-9 with the core's car cast by lpIw_CastWheel: each at its 3c bar, every
+     number's move from 3c's close reported; 0 saturations.
+  8. *Row 10's edge (moved from 3c):* the board's edge now seen: the board's peak speed at most 1.5 times the worst
+     of Box3D's 19 runs; on every tick the kick bound (the board's speed change at the contact at most the cap's most
+     plus rounding, L1's); the bind flag as L1 on the clear ticks, the edge ticks included, marginal ones recorded;
+     the cap's lockstep rerun.
+  9. *Determinism:* iscene's sixth hash moves once, in the commit that casts the car in the core (72aa7e91038f5a10 to
+     the one named there), then protected: the same at 1 and 8 workers, gcc and clang, every CI leg, the contraction
+     control strict on all six again (`differs`' exception out of summarize.py, determinism-rules.md's line with it).
+     The lab's car digests move in that commit only (named, the three GPUs bit-equal to the twin); rock, deck and
+     joints never move. Nothing else moves: the 28 bench hashes, iscene's first five, the battery 1c219bde96e50001,
+     the rows 07ae858aeabc54fd, the saturations 187,310; no new helper in lpnum.h (one found needed is asked first).
+     Contraction measured: in the contract build objdump finds 0 fmadd and fmsub in query.c.o and in lpIw_CastWheel
+     and each iworld.c function it calls on a tick (`--disassemble=<sym>`); the frame (the steering) enters the
+     integers once, JointFrame's Q32 per component (iworld.c:785; Q is ldexp and a rounding), no float before it.
+  10. *Cost (a tripwire to the lead, not a stop):* the tyre's cast and a ray at most 3 times Box3D's (timed.py, best of
+      3, the harness's corpora at 1 worker); the step's times unchanged (queries run outside it). Reported, not
+      judged: one ray and one tyre cast against the overpass's statics (about 2,837 bodies) at 1 worker beside
+      Box3D's, the number step 8 decides the walk on.
+  Every row with 0 saturations and 0 refusals on the corpora. Gate 4's floor (10,000 casts, the same piece outside
+  ties, fractions within 1 mm of travel) is met by rows 1-4 together, at tighter bands.
+- *Proofs (CBMC off repo, graveyard step4-proofs; each with a mutant that must fail; rerun on every kernels.lock
+  change with 3c's sweeps).* Each property reads "a saturation or a refusal is counted, or it holds". Kissat's budget
+  is 30 minutes; the sweep standing in for a proof is written and run before the proof (its seed, edges and mutant),
+  so a timeout is reported as not proved, the sweep its evidence, with no second run. A timeout of ProveRayPlane,
+  ProveCastStep or any full-width form of no undefined behaviour goes to the lead before the next commit (no stop).
+  - *ProveRayPlane* (one plane's clip: the fraction the floor of the exact quotient within 1 unit, lower and upper
+    kept ordered, an empty interval a miss): the reach within 2^28 units, (a): refused and counted by the framing;
+    |n|^2 <= 2^60 + 2^37, (a): the clip refuses a plane past it, as lpkSweepGap does. Linear: expected to prove.
+  - *ProveCastStep* (the loop's advance: from a lower bound g >= target and an approach, alpha grows and stops short of
+    the true crossing, at most 20 steps, a miss when not approaching): g a lower bound, (c) until the distance's
+    sweep below; the rest integers in range, (b) of the framing. Expected to prove.
+  - *ProveSegments*, *ProvePointHull*, *ProveRaySphere* (the distance within 2 units below the true one; the root
+    within 1 unit): products of products and a root, the class 3c's circle timed out on. Each is written twice:
+    no undefined behaviour and the parameters in [0, 1] over the full width (expected to prove), and the value bound
+    on a reduced model (coordinates below 2^12 units: proved there or not), the full width swept (100M drawn and the
+    edges: 0, 1, 2^27, 2^28 - 1, parallel and crossing segments, faces seen edge on). The docs name what is proved
+    at which width.
+  - Assumes left, each classed: the hull's normals and offsets as iworld.c makes them from a body's doubles, (c)
+    (unproven, a host conversion: the corpora's largest |n|^2 recorded beside it); the cast's points within the
+    framing, (a); the radius >= 0, (b) (LP_ASSERT at the call).
+- *Commits.* Hash-neutral: the rays, the walk, skips, ties and overlap (rows 1, 2, 5, 6); the distance and the shape
+  cast (rows 3, 4, 6); the wheel's cast and the car on it (rows 7-9: iscene's sixth, the lab's car digests and the
+  control's rule move together, nothing else); the close (the off-repo set, the 780 Ti). Per commit 3c's gate:
+  `--full` at most 171.6 s on an incremental build (a cold build's stage reported beside it, never judged), asan,
+  kernels --check, CBMC's 30, the joint proofs and 3c's sweeps on any kernels.lock change, -Wpedantic and the
+  one-void-arm grep, lines at most 120.
+- *Sent back (stop):* a bar missed outside grazing; a protected hash moving, or the sixth moving outside its commit or
+  differing across workers or legs; a saturation or refusal on a corpus; core past 640, tests past 110, `--full` past
+  171.6 s; a proof's counterexample at any width (a timeout is reported as not proved, never a stop: the sweep
+  decides, a count differing on rerun a stop); a new lpnum.h helper or a mechanism beyond this list (asked first).
+- *Moves to step 5:* phys.h's three calls on the integer backend (the dispatch, lpPhysFilter's categories, noPieces,
+  pieces' indices as keys and their materials), their callers (wheel.c, gait.c, debris.c, blow.c, world.c), the
+  overlay of a tick's topology edits (§3: casts see new bodies, not destroyed ones), lag 1's casts, the cast budget
+  and the vehicles and rigs suites on the core (gate 5); the walk's speed to step 8 if row 10's tripwire fires.
+
 Box recycling moved from 2c to 2a (the toy's stack bars were reached with it, so 2a's boxes cannot be judged without
 it), within 2a's cap. Step 1 came to 2,557 lines (3e468ae; core about 1,190, harness about 1,370: battery, row
 generator, proofs, the GPU runner, `tools/kernels.py`), over its 1,600 with the lead's waiver: all 22 helpers kept
@@ -1770,8 +1905,9 @@ Gates, and what sends the design back:
    0 saturations (3b), and the wheel row's (3c). The links, vehicles and rigs suites on the core, the pinched ball
    and the wreck on wheels move to step 5 (gate 5 runs every suite on the core). *Back:* a joint block that
    saturates on the mech's limbs gets row scaling, then a rethink.
-4. 10,000 casts against Box3D: the same piece outside ties, fractions within 1 mm of travel.
-   The core's cast replaces `lpIcPlaneCast` in the car scene; the control is strict on all six iscene hashes again.
+4. 10,000 casts against Box3D: the same piece outside ties, fractions within 1 mm of travel ([f]'s rows 1-4, at
+   tighter bands). The core's cast replaces `lpIcPlaneCast` in the car scene; the control is strict on all six iscene
+   hashes again.
 5. Box3D's hashes unchanged; every suite runs on the integer backend at lag 0, the links, vehicles and rigs suites
    among them, with the pinched ball and the wreck on wheels at §5's bars (from gate 3); the lag-1 list runs and its
    failures are listed; the reads-after-writes tests (§3) pass; the overpass recount and `Ghosts` at their bars [e].
