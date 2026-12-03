@@ -1655,6 +1655,7 @@ their bars say how far.
   m/s at the end); 0 saturations. Its hash 72aa7e91038f5a10, the same at 8 workers, protected from this commit;
   `lpf_bench --iscene` prints six, ladder.sh's row takes six, summarize.py compares them. The other hashes still.
   No core or test line.
+  The contraction control's car differs (1f28cab351b2a649, ictwin.c's float cast fuses): unjudged until step 4.
 - *Proofs (CBMC, off repo by the lead's ruling, rerun on every kernels.lock change):* the circle's scaling (no
   saturation, |result| within the limit, exact when inside); the soft coefficients over k, c, m and h in their
   formats (240-960 substeps a second); the motor's cap. Each with a mutant.
@@ -1748,6 +1749,7 @@ Gates, and what sends the design back:
    and the wreck on wheels move to step 5 (gate 5 runs every suite on the core). *Back:* a joint block that
    saturates on the mech's limbs gets row scaling, then a rethink.
 4. 10,000 casts against Box3D: the same piece outside ties, fractions within 1 mm of travel.
+   The core's cast replaces `lpIcPlaneCast` in the car scene; the control is strict on all six iscene hashes again.
 5. Box3D's hashes unchanged; every suite runs on the integer backend at lag 0, the links, vehicles and rigs suites
    among them, with the pinched ball and the wreck on wheels at §5's bars (from gate 3); the lag-1 list runs and its
    failures are listed; the reads-after-writes tests (§3) pass; the overpass recount and `Ghosts` at their bars [e].

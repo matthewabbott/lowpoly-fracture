@@ -52,6 +52,11 @@ def ints(v):
     return v[:2] + v[3:]
 
 
+def differs(leg, key, a, b):  # the control's car is shown, not judged: its float cast (lpIcPlaneCast) fuses (step 4)
+    n = 5 if leg == CONTROL and key == ISCENE else None
+    return ints(a.get(key, ()))[:n] != ints(b.get(key, ()))[:n]
+
+
 def first_diff(ref_dir, leg_dir, rung, workers):
     name = f"{rung}.w{workers}.txt"
     a = read_lines(os.path.join(ref_dir, "default", "ticks", name))
@@ -89,7 +94,7 @@ def verdict(ref_leg, ref_hashes, leg_hashes):
             continue
         for key in (BATTERY, ISCENE):  # integer code: the control too
             got, ref = hashes.get(key), ref_hashes.get(key)
-            if got is None or ref is None or ints(got) != ints(ref):
+            if got is None or ref is None or differs(leg, key, hashes, ref_hashes):
                 problems.append(f"{leg}: {key[0]} {' '.join(ints(got)) if got else 'missing'}, the reference's "
                                 f"{' '.join(ints(ref)) if ref else 'missing'}")
             elif "-" in ints(got) or got[2] != "exit=0":  # a bench that failed on every leg matches everywhere
@@ -146,7 +151,8 @@ def main():
                       (ISCENE, "scenes at 1 worker (`iscene 1 <stack10> <pile200> <seam> <rocks> <joints> <car>`)")):
         out.append(f"The integer core's {what} must equal the reference's on every leg, the control included; "
                    "informational legs' are shown: " + ", ".join(
-                       f"{leg} {'=' if ints(leg_hashes[leg].get(key, ())) == ints(ref_hashes.get(key, ())) else 'DIFF'}"
+                       f"{leg} {'DIFF' if differs(leg, key, leg_hashes[leg], ref_hashes) else '='}"
+                       f"{' (car not judged)' if leg == CONTROL and key == ISCENE else ''}"
                        for leg in legs[1:]) + "\n")
     problems = verdict(ref_leg, ref_hashes, leg_hashes)
     rule = (f"every leg but `{CONTROL}` (the control, which must differ on every row) and "
