@@ -101,6 +101,8 @@ static Gpu gpus[4];
 static int gpuCount, wildBudget = 4, pass, picked[PICKS], pickCount, failures;
 static const char* spvDir = "build/kernels";
 static Tick ticks[TICKS];
+static const int carTicks[PICKS] = { 0, 20, 60, 140, 185, 220, -1, -1 }; // rest x2, launch, turn, brake, handbrake
+static const int* fixedTicks; // a scene's own picks: the car has no contact rows, so its phases by CarTick's script
 static Family fam[FAMILIES];
 static Slot slots[SLOTS];
 static void* copy[SLOTS]; // the inputs, as the CPU had them
@@ -581,6 +583,10 @@ static void Scene( const char* name, void ( *run )( int ), int ticksRun )
 		need = need < 0 && !has[3] && t->patches ? 7 : need;
 		want[need >= 0 && want[need] < 0 ? need : 0] = need >= 0 && want[need] < 0 ? k : want[0];
 	}
+	for ( int p = 0; fixedTicks != NULL && p < PICKS; ++p )
+	{
+		want[p] = fixedTicks[p];
+	}
 	pickCount = 0;
 	for ( int p = 0; p < PICKS; ++p )
 	{
@@ -644,7 +650,9 @@ int main( int argc, char** argv )
 	Scene( "the joints (iscene's fifth)", Joints, 240 );
 	Family joints[FAMILIES];
 	memcpy( joints, fam, sizeof( fam ) );
+	fixedTicks = carTicks;
 	Scene( "the car (iscene's sixth)", Car, 240 );
+	fixedTicks = NULL;
 	lpIw_labHook = NULL;
 	int unchecked = 0;
 	for ( int f = 0; f < FAMILIES; ++f )
