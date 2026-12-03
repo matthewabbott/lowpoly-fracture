@@ -1970,6 +1970,86 @@ lpWorld's), boxes (debris, lpWorld's). The design:
   moved: CBMC's 30, the 8 joint proofs, provewheel and sweepcircle and sweepsoft compile none of its files and were
   not rerun; the query rows' gate was run.sh's ubsan and sweep (sweepseg 1M and q4 clean, sweepray and sweepcast).
 
+[h] Step 5 (the plan, graveyard step5-plan; the lead's rulings on its draft; docs only, no step 5 code before this is
+pushed): phys.h on the integer backend behind a table of two, commands and reads after writes, the suites on the
+core, [e] and lag 1. Projection first (graveyard step5-plan/measure: each suite's casts counted by kind, Box3D's tree
+leaves as candidates, perf's Box3D share; the core's step taken at 6 times Box3D's, §11): the vehicles suite 0.27 s
+on Box3D, about 38 s on the core, 37 s of it the tyre (153,517 candidates at row 10's 243 us); rigs 4.4 s, links
+0.2 s (points and rays: 1.2-2.2 and 0.18-0.33 us a candidate); debris 52, world 75, stress 98, fracture 27 s, the
+step's share most of it. So §13 gate 8's "asked first" fired and the speed comes forward:
+- *5s, the tyre's speed (first, before 5a; funded from step 8's budget, brought forward: report 60, stop 80 raw net;
+  tests 0, the harness off repo):* step 4's three candidates (the bounds cull of edge and side pairs against the
+  running least, the squared compare off the pick's candidates, the pick triggered by a near tie) as a pure
+  refactor, bit-identical or a stop: q4's digests, disc4's A/B on the 2,000 and the fresh 10,000 (fraction, normal,
+  point, piece), sweepcast's corpus, iscene's six (b39e51a5a3959c79), the battery, the 28, the lab's car
+  b13678aef8064713 on the GPUs; nothing rides along. A mutant per change, too aggressive, each caught by the A/B
+  corpora (the cull without its tie margin or strict where it must not be, the squared compare in a form that
+  overflows, the pick triggered at 0), else the case added or a stop; UBSan on the A/B runs 0; query.c's proofs
+  rerun (CBMC's 30, ProveCastStep as recorded; a timeout not proved, its class as now). Bar: at most 20 us a
+  candidate on row 10's one box (timed.py, best of 3, 1 worker); reported: the overpass at tick 64 and the tyre
+  against one 128-edge fracture hull. A miss is a report with the profile, not a stop. Step 8's 3 times stays.
+- *`--full`:* gcc-release and clang-release run every suite on both backends; gcc-asan runs the integer backend on
+  icore, ihub, iccd, links, vehicles, rigs and systems; gcc-portable and gcc-assert stay Box3D's. 171.6 s holds
+  through 5s and until 5a's commit that wires it, which measures `--full` (warm, incremental, best of 2): the bar
+  becomes that x 1.1, at most 210 s; past 191 s goes to the lead before a bar is set. The integer backend's whole
+  lpf_test under gcc-asan runs at each sub-step's close (the lead's verify job): 0 reports, else a stop.
+- *CI (projected, measured at 5a before CI is wired; reported):* the native legs run lpf_test whole and serial in
+  a 15-minute step: Box3D's about 116 s here, the integer suites about 300 s more here, 1.5-2 times that on a
+  hosted runner: inside 15 minutes on the native legs, not under Rosetta (macos-x64-rosetta, 2-3 times slower
+  again). The emulated legs (box64 default and strict, Prism) run the ladder, not lpf_test: the integer rungs at
+  about 6 times Box3D's step under a 120-minute job. Proposal, as moon's: a leg whose job cannot fit runs the seam's
+  suites (icore, ihub, iccd, links, vehicles, rigs, systems) on the integer backend and the integer rungs at 120
+  ticks and compares its hashes across legs; the rest run all. Only a leg 5a's measurement shows cannot fit; a
+  native leg projected past 12 of its 15 minutes, or Rosetta's subset not fitting, goes to the lead with the
+  numbers before CI is wired (reports).
+- *Sub-steps,* each closing on a report to the lead; 5b-5d's numbers sent before their code. 5a, the seam (650:
+  report 600, stop 720): `lpWorldDef.physics` and `lag` in the def and the session; src/phys.c's table of two for
+  phys.h's 80 calls; src/phys_int.c on iworld.h (dispatch 160, phys_int.c 330, iworld.c's missing reads and setters
+  160); `--physics integer` on lpf_test, lpf_bench, the sandbox and coop.py; writes at once on both in 5a. 5b,
+  commands and reads after writes (300, stop 360): §3's R5 on the core. 5c, vehicles, links and rigs (core 150,
+  callers 60: report 200, stop 240): 3c's moves (the dispatch in wheel.c and link.c, the cast budget, parked
+  chassis, wheels torn off, the stress loads, the steering ramp, the tyre's spin and pose), the pinched ball and
+  the wreck on wheels. 5d, [e] and lag 1 (report 380, stop 450). Step 5: 1,500 lines, tests 600; the targets
+  sum to 1,530: past 1,500 is a report, not a stop (each sub-step's stop stands; 5s is step 8's).
+- *Row 8 (the board under driven wheels):* step 5 moves wheel.c's tick onto 3c's row unchanged and does not fix
+  it. A vehicles failure traced to a board or loose piece under a driven wheel goes to the lead as row 8, never
+  tuned; row 8 is remeasured once through phys.h, each engine's own peak, and recorded. The owner's block stands.
+
+Rows (bars here, before any step 5 code or number; a miss a stop unless reported):
+1. *Box3D unchanged:* its 28 hashes, iscene's six, the battery and q4's digests in every commit; Box3D's ladder
+   through the table within 2% of 544c574's (timed.py, best of 3; a miss rerun at --repeat 5 before it stops).
+2. *Each call on the core (5a):* a table test per call family on the twin's scenes: a body made this tick answers
+   its def (mass, centre, inertia within 2^-24 relative), poses and velocities bit-equal to lpIw_Get*, the touching
+   sets equal Box3D's on a resting stack and pile200 outside ties, hits and moves in the same order and count on
+   the drop scenes outside ties, the queries as step 4's rows through phys.h. A tie, fixed here: a pair whose least
+   separation on either engine lies within 0.1 mm + e_d of the speculative distance that decides touching, a hit
+   whose approach speed on either lies within 1 mm/s of the threshold, or two reports at equal keys; ties counted
+   per table and reported, a table past 5% ties to the lead before it is judged (a report). A fault injected per
+   call family (a pose off by one unit, a touching pair dropped, two hits swapped), caught outside ties, as step
+   4's: one escaping adds the case, or a stop.
+3. *Reads after writes (5b):* §3's tests on both backends (split, cast and destroy in one tick; slot reuse across
+   a step; a moving car's and a limb's hits); impact.c:1019-1041 and split.c:102-106 unchanged.
+4. *The suites at lag 0 (gate 5):* every outcome and determinism test of links, vehicles, rigs, systems, world,
+   debris, stress and fracture as written on the integer backend; a failure to the lead with its numbers (judged
+   by the catalogue's rules, never in the test); mechanism tests pinning Box3D's internals get counterparts, listed.
+5. *Lag 1 (reported):* the fixed list runs (stress, links, vehicles, systems, rigs, world, debris); failures listed.
+6. *Determinism:* the integer hashes the same at 1 and 8 workers, gcc and clang, on every leg; the session names
+   backend and lag; `--check-hash` (the kept hash against a full one every tick) on the integer backend on town,
+   track and mech (structures and debris, wheels, limbs).
+7. *[e] (5d):* compounds past 64 shapes (the cap at or above the engine's 3,123, else asked), the overpass recount
+   on the core's own contacts (deferral measured, §11's price replaced), `Ghosts` at scale (the worst tick at 1
+   worker within 10% of Box3D's step on it).
+8. *Cost (a tripwire to the lead):* each suite's time on the integer backend beside its projection; past 3 times
+   it, to the lead. No per-suite time bar; a test's timeout kills only a hang past 10 times.
+9. *Row 8 (reported):* remeasured through phys.h, per engine; unmet stands.
+- *Hashes.* Box3D's never move; the integer ladder (bench/hashes.json) recorded at 5a's close, protected from
+  then, each later move named in its commit.
+- *Sent back (stop):* a Box3D hash moving; a 5s answer not bit-identical; a saturation or refusal uncounted; an
+  integer hash differing across workers, compilers or legs; a sub-step past its stop; `--full` past its bar; an
+  asan report; a suite failure without a named cause; a new lpnum.h helper or mechanism beyond this list.
+- *Moves on:* islands, units and images (6); the catalogue's re-judgements and moon (7); the step's speed and the
+  tyre's 3 times Box3D (8); row 8's fix (the owner).
+
 Box recycling moved from 2c to 2a (the toy's stack bars were reached with it, so 2a's boxes cannot be judged without
 it), within 2a's cap. Step 1 came to 2,557 lines (3e468ae; core about 1,190, harness about 1,370: battery, row
 generator, proofs, the GPU runner, `tools/kernels.py`), over its 1,600 with the lead's waiver: all 22 helpers kept
