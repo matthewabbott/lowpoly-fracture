@@ -1555,6 +1555,11 @@ Gates, and what sends the design back:
   Q30 when |q|^2 rounds just above 1 or q lies on an axis (2 y^2 = 2.0), clamped by 1 LSB and counted (every pile,
   row 8's chain, row 9's stance). Not lpkShare's clamp: the lead's ruling, fixed, 0 saturations kept as a gate.
   Rounded once now (lpkMas with 1 as a product, below 2^62): it never saturates, and no scene's state moved.
+- *The speculative limit (3b):* lpkLimit's gap c / h left the rate's format past 512 h m of rope slack or 2048 h rad
+  of angle (a rope 3 m slack at 240 substeps a second; a hinge more than 4 rad from a limit), counted although both
+  engines push nothing there. The gap and bias are int64 now and clamped, counted only where the clamp could change
+  the impulse (an impulse left); proved off repo (provejoints.c: ProveLimit, ProveLimitSame, ProveLimitClamp,
+  ProveRoundMonotone), no hash moved.
 - *Energy from carried impulses (open):* a block born under a falling slab gains kinetic energy beyond gravity's work
   on every configuration that stands a stack, Box3D's included (3,294-13,005 J on the core, 5,043-24,965 on Box3D,
   §4); the bar that no step adds energy is not met, and the gate is Box3D's own rise. A fix would be a third

@@ -362,27 +362,37 @@ LPK_FN lpkJointRun lpkSolveWeld( lpkJointParams p, lpkJointRun r, bool useBias )
 	return lpkSolvePoint( r, f, biased );
 }
 
-// A one-sided limit (Box3D's: a hinge's angles, a ball's cone, a rope's length): the gap c (format sc, > 0 apart:
-// speculative, c / h), soft with the bias when past, rigid in the relax; the rate cdot (format sv) and the accumulated
-// impulse old (e_P, the joint's axial mass); returns the new accumulated impulse, at least 0
-LPK_FN int32_t lpkLimit( lpkJointParams p, lpkJoint j, bool useBias, int32_t c, int32_t sc, int32_t cdot, int32_t sv,
+// A one-sided limit (Box3D's: a hinge's angles, a ball's cone, a rope's length): the gap c (format sc, exact: two
+// int32s' difference; > 0 apart: speculative, c / h), soft with the bias when past, rigid in the relax; the rate cdot
+// (format sv) and the accumulated impulse old (e_P, the joint's axial mass); returns the new accumulated impulse, at
+// least 0. The rate and its bias are summed in 64 bits; apart, the gap and the sum are clamped from above (a larger
+// one only lowers the impulse: lpkMul is monotone, the axial mass >= 0), counted only where an impulse is left
+LPK_FN int32_t lpkLimit( lpkJointParams p, lpkJoint j, bool useBias, int64_t c, int32_t sc, int32_t cdot, int32_t sv,
 						 int32_t old )
 {
-	int32_t bias = 0;
+	int64_t s = cdot;
 	int32_t ms = LPK_ONE;
 	int32_t is = 0;
+	bool clamped = c > LPK_MAX32;
 	if ( c > 0 )
 	{
-		bias = lpkMul( c, p.invH, sc + LPK_S_IH - sv );
+		int32_t sh = sc + LPK_S_IH - sv;
+		s += lpkAsr64( lpkMulWide( clamped ? LPK_MAX32 : (int32_t)c, p.invH ) + ( (int64_t)1 << ( sh - 1 ) ), sh );
 	}
 	else if ( useBias )
 	{
-		bias = lpkMul( p.biasRate, c, LPK_S_BR + sc - sv );
+		s += lpkMul( p.biasRate, lpkSat32( c ), LPK_S_BR + sc - sv );
 		ms = p.massScale;
 		is = p.impulseScale;
 	}
-	int32_t x = lpkMul( j.axialMass, lpkAddSat( cdot, bias ), j.shAx );
-	return lpkMax( lpkAddSat( old, lpkSubSat( lpkMul( -ms, x, LPK_S_Q ), lpkMul( is, old, LPK_S_Q ) ) ), 0 );
+	clamped = clamped || s > LPK_MAX32;
+	int32_t x = lpkMul( j.axialMass, s > LPK_MAX32 ? LPK_MAX32 : ( s < -LPK_MAX32 ? -LPK_MAX32 : (int32_t)s ), j.shAx );
+	int32_t r = lpkMax( lpkAddSat( old, lpkSubSat( lpkMul( -ms, x, LPK_S_Q ), lpkMul( is, old, LPK_S_Q ) ) ), 0 );
+	if ( s < -LPK_MAX32 || ( clamped && r > 0 ) )
+	{
+		LPK_SATURATED();
+	}
+	return r;
 }
 
 // An angular impulse d (e_P) along the axis u on B, its negative on A
@@ -416,11 +426,11 @@ LPK_FN lpkJointRun lpkSolveHinge( lpkJointParams p, lpkJointRun r, bool useBias 
 	{
 		int32_t old = j.lowerImpulse;
 		int32_t cdot = lpkDot3( lpkSubSat3( s.b.w, s.a.w ), j.axisZ, LPK_S_Q );
-		j.lowerImpulse = lpkLimit( p, j, useBias, lpkSubSat( j.angle, j.lower ), LPK_S_A, cdot, LPK_S_W, old );
+		j.lowerImpulse = lpkLimit( p, j, useBias, (int64_t)j.angle - j.lower, LPK_S_A, cdot, LPK_S_W, old );
 		s = lpkAxial( s, j, j.axisZ, lpkSubSat( j.lowerImpulse, old ) );
 		old = j.upperImpulse;
 		cdot = lpkDot3( lpkSubSat3( s.a.w, s.b.w ), j.axisZ, LPK_S_Q );
-		j.upperImpulse = lpkLimit( p, j, useBias, lpkSubSat( j.upper, j.angle ), LPK_S_A, cdot, LPK_S_W, old );
+		j.upperImpulse = lpkLimit( p, j, useBias, (int64_t)j.upper - j.angle, LPK_S_A, cdot, LPK_S_W, old );
 		s = lpkAxial( s, j, j.axisZ, lpkSubSat( old, j.upperImpulse ) );
 	}
 	lpkV3 bias = lpkV3Make( 0, 0, 0 );
@@ -473,7 +483,7 @@ LPK_FN lpkJointRun lpkSolveBall( lpkJointParams p, lpkJointRun r, bool useBias )
 		int32_t swing = lpkAtan2( lpkLen3( lpkV3Make( rel.x, rel.y, 0 ) ), lpkLen3( lpkV3Make( rel.z, rel.s, 0 ) ) );
 		int32_t old = j.upperImpulse;
 		int32_t cdot = lpkDot3( lpkSubSat3( s.a.w, s.b.w ), j.perpAxisX, LPK_S_Q );
-		j.upperImpulse = lpkLimit( p, j, useBias, lpkSubSat( j.upper, lpkAddSat( swing, swing ) ), LPK_S_A, cdot,
+		j.upperImpulse = lpkLimit( p, j, useBias, (int64_t)j.upper - lpkAddSat( swing, swing ), LPK_S_A, cdot,
 								   LPK_S_W, old );
 		s = lpkAxial( s, j, j.perpAxisX, lpkSubSat( old, j.upperImpulse ) );
 	}
@@ -494,7 +504,7 @@ LPK_FN lpkJointRun lpkSolveRope( lpkJointParams p, lpkJointRun r, bool useBias )
 	lpkV3 n = lpkUnit3( sep );
 	int32_t old = j.upperImpulse;
 	int32_t cdot = -lpkDot3( lpkAnchorVelocity( s, j, rA, rB ), n, LPK_S_Q );
-	j.upperImpulse = lpkLimit( p, j, useBias, lpkSubSat( j.upper, lpkDot3( sep, n, LPK_S_Q ) ), LPK_S_R, cdot, LPK_S_V,
+	j.upperImpulse = lpkLimit( p, j, useBias, (int64_t)j.upper - lpkDot3( sep, n, LPK_S_Q ), LPK_S_R, cdot, LPK_S_V,
 							   old );
 	r.s = lpkJointApply( s, j, rA, rB, lpkMulSV( lpkSubSat( old, j.upperImpulse ), n, LPK_S_Q ), lpkV3Make( 0, 0, 0 ) );
 	j.perpAxisY = n; // the line, for the host's read of the load
