@@ -1507,4 +1507,12 @@ lpkContactOut lpkSeam( lpkContactOut w, lpkContactOut l, uint32_t dw, uint32_t d
 {
 	return lpkMergeSeam( w, l, dw, dl, sw, sl, eD, eW, eL );
 }
+
+// lpkHullSphere for query.c's cast: the point c's distance to the hull (offset) and its normal, as a plane
+lpkHullFace lpkPointHull( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape s, lpkV3 c, int32_t ep )
+{
+	lpkLocal m = lpkHullSphere( LPK_ARGS_PASS s, c, 0, ep, LPK_MAX32 );
+	lpkHullFace f = { m.normal, m.sep[0], 0u };
+	return f;
+}
 #endif

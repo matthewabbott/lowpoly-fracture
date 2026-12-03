@@ -4,6 +4,7 @@
 #include "query.h"
 
 #define LPK_ONE ( 1 << LPK_S_Q )
+#define LPK_CAST_SLOP 83886 // Box3D's linear slop, 5 mm, Q8.24
 
 // A face's fraction num / den in Q1.30, both terms exact (|num| < 2^60, |den| < 2^59): the denominator narrowed below
 // 2^29, the numerator by as much (below 2^30, else the quotient is past 2: +-2^31 by the signs), the quotient
@@ -53,6 +54,7 @@ lpkQueryHit lpkRayHull( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape s, lpkV3 o, lp
 	lpkQueryHit h;
 	h.fraction = missed ? -1 : lower;
 	h.normal = !missed && best >= 0 ? LPK_BUF( faces )[s.faceStart + (uint32_t)best].normal : lpkV3Make( 0, 0, 0 );
+	h.point = lpkV3Make( 0, 0, 0 );
 	return h;
 }
 
@@ -66,6 +68,7 @@ lpkQueryHit lpkRaySphere( lpkShape s, lpkV3 o, lpkV3 d, int32_t ep )
 	lpkQueryHit h;
 	h.fraction = lpkDot64( o, o ) < rr ? 0 : -1; // inside: 0
 	h.normal = lpkV3Make( 0, 0, 0 );
+	h.point = h.normal;
 	int32_t len = lpkLen3( d );
 	lpkV3 u = lpkUnit3( d );
 	int32_t t = -lpkDot3( o, u, LPK_S_Q );
@@ -78,6 +81,42 @@ lpkQueryHit lpkRaySphere( lpkShape s, lpkV3 o, lpkV3 d, int32_t ep )
 		{
 			h.fraction = lpkDivClamp( front, len, LPK_S_Q, LPK_ONE );
 			h.normal = lpkUnit3( lpkMulAddSV( o, h.fraction, d, LPK_S_Q ) );
+		}
+	}
+	return h;
+}
+
+// b3ShapeCast (distance.c) of a point of radius r against a hull or a sphere (b3ShapeCastHull's and
+// b3ShapeCastSphere's pairs): conservative advancement on the point's distance to the hull (narrow.c's lpkHullSphere)
+// or the sphere's centre, 20 iterations, to max( slop, radii - slop ) within a quarter slop, each advance
+// lpkRayPlane's; approaching no more, or past the translation, a miss. A start within hits at 0 with no normal, its
+// point halfway between the shapes' (pointA + rA n and pointB - rB n; inside a hull, the point itself)
+lpkQueryHit lpkCastPoint( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape s, lpkV3 c, lpkV3 d, int32_t r, int32_t ep )
+{
+	bool sphere = s.type == LPK_SHAPE_SPHERE, done = false;
+	int32_t rs = sphere ? lpkRescale( s.radius, ep - s.eR ) : 0, slop = lpkRescale( LPK_CAST_SLOP, ep ), alpha = 0;
+	int32_t target = lpkMax( slop, lpkAddSat( rs, r ) - slop );
+	lpkQueryHit h;
+	h.fraction = -1;
+	h.normal = lpkV3Make( 0, 0, 0 );
+	h.point = h.normal;
+	for ( uint32_t i = 0u; i < 20u; ++i )
+	{
+		if ( !done )
+		{
+			lpkV3 p = lpkMulAddSV( c, alpha, d, LPK_S_Q );
+			lpkHullFace f;
+			f.normal = lpkUnit3( p ), f.offset = lpkLen3( p ), f.edge = 0u;
+			f = sphere ? f : lpkPointHull( LPK_ARGS_PASS s, p, ep );
+			int32_t back = i > 0u ? f.offset - rs : ( f.offset > 0 ? lpkAsr32( f.offset - rs + r, 1 ) : 0 ); // b3's
+			done = f.offset < target + lpkAsr32( slop, 2 );
+			h.fraction = done ? alpha : -1;
+			h.normal = done && i > 0u ? f.normal : h.normal;
+			h.point = done ? lpkMulSubSV( p, back, f.normal, LPK_S_Q ) : h.point;
+			int64_t den = lpkDot64( d, f.normal );
+			int64_t next = alpha + ( done || den >= 0 ? 0 : lpkRayPlane( lpkMulWide( target - f.offset, LPK_ONE ), den ) );
+			done = done || den >= 0 || next >= LPK_ONE;
+			alpha = done ? alpha : (int32_t)next;
 		}
 	}
 	return h;

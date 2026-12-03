@@ -1825,6 +1825,11 @@ lpWorld's), boxes (debris, lpWorld's). The design:
   grown by it, unless startInside) set the least, the core's fraction within 0.05 mm + kappa e of it, a miss only where
   none is, a hit on another within 0.05 mm + e of its surface. Row 5: each member within 2 cm and 2 units by the core's
   own bounds (a hull's local box turned, as Box3D's b3AABB_Transform), recomputed in doubles.
+  Rows 3, 4 and 6's casts (the lead's ruling on commit 2): where two features' exact distances differ by at most e_d =
+  2 (3 2^(e_r-24) + 18 2^(e_p-24) m + 2^-25 d), the point may be either's closest within 0.1 mm (a feature's distance:
+  the shape 3 at e_r, as e; the point 13.1 at e_p, origin and translation narrowed and turned, the advance 0.87; the
+  feature 4.2, a vertex rescaled 0.87, an edge's point 0.87 and axis 2 over its length, lpkLen3's dot 0.5; its unit
+  2^-25 d, unit3bound). Grazing casts as rays' (band 0.1 mm), each shape's stop at its target and +-0.1 mm.
   7. *The car on its own cast:* 3c's rows 1-9 with the core's car cast by lpIw_CastWheel: each at its 3c bar, every
      number's move from 3c's close reported; 0 saturations.
   8. *Row 10's edge (moved from 3c):* the board's edge now seen: the board's peak speed at most 1.5 times the worst

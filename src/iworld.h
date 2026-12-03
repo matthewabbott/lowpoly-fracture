@@ -220,6 +220,10 @@ typedef struct lpIwHit
 // The closest counted hit; at equal fractions the lower key, then body, then child
 lpIwHit lpIw_CastRay( lpIWorld* w, const double origin[3], const double translation[3], lpIwFilter filter,
 					  const lpIwSkip* skip );
+// b3ShapeCast of a point of radius >= 0 (phys.h's lpPhys_CastShape of one point; the tyre's is lpIw_CastWheel): the
+// hit's point on the shape, or halfway at a start within (fraction 0, no normal)
+lpIwHit lpIw_CastShape( lpIWorld* w, const double origin[3], double radius, const double translation[3],
+						lpIwFilter filter, const lpIwSkip* skip );
 // The shapes whose bounds (at their poses, grown by the speculative distance) overlap the box [lo, hi], by key, body
 // and child; valid until the next query or step
 int lpIw_OverlapBox( lpIWorld* w, const double lo[3], const double hi[3], lpIwFilter filter,

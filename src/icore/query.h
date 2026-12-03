@@ -11,11 +11,13 @@ LPK_STRUCT( lpkQueryHit )
 {
 	int32_t fraction; // -1: no hit
 	lpkV3 normal;	  // the shape's frame, Q1.30; zero for a start inside
+	lpkV3 point;	  // a cast's (on the shape; a start within, halfway), the shape's frame at e_p; a ray's zero
 };
 
 #if !defined( __SLANG__ )
 lpkQueryHit lpkRayHull( const lpkCollideArgs* args, lpkShape s, lpkV3 o, lpkV3 d, int32_t ep );
 lpkQueryHit lpkRaySphere( lpkShape s, lpkV3 o, lpkV3 d, int32_t ep ); // about the frame's origin
+lpkQueryHit lpkCastPoint( const lpkCollideArgs* args, lpkShape s, lpkV3 c, lpkV3 d, int32_t r, int32_t ep );
 #endif
 
 #endif

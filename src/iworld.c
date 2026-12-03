@@ -2477,13 +2477,14 @@ static bool Queried( lpIWorld* w, int c, lpIwFilter f, const int64_t lo[3], cons
 		   b[3] >= lo[0] && b[4] >= lo[1] && b[5] >= lo[2];
 }
 
-// The query in collider c's body frame at the least e_p >= e_r putting the origin's offset, the translation and the
-// shape below 2^28 P units (Q32.32 >> 8 + e_p): every query fits (Q32.32 values below 2^63: e_p <= 27)
-static void Frame( lpIWorld* w, int c, const int64_t o[3], const int64_t d[3], lpkV3* lo, lpkV3* ld, int32_t* ep )
+// The query in collider c's body frame at the least e_p >= e_r putting the origin's offset, the translation, a cast's
+// radius r and the shape below 2^28 P units (Q32.32 >> 8 + e_p): every query fits (Q32.32 values below 2^63: e_p <= 27)
+static void Frame( lpIWorld* w, int c, const int64_t o[3], const int64_t d[3], int64_t r, lpkV3* lo, lpkV3* ld,
+				   int32_t* ep )
 {
 	const lpkShape* s = w->shapes + c;
 	lpkPose pose = w->poses[w->owner[c]];
-	int64_t rel[3] = { o[0] - pose.p.x, o[1] - pose.p.y, o[2] - pose.p.z }, m = 0;
+	int64_t rel[3] = { o[0] - pose.p.x, o[1] - pose.p.y, o[2] - pose.p.z }, m = r;
 	int64_t shape = (int64_t)( s->type == LPK_SHAPE_SPHERE ? s->radius : lpkMaxAbs3( s->mid ) + lpkMaxAbs3( s->ext ) )
 					<< ( 8 + s->eR );
 	for ( int k = 0; k < 3; ++k )
@@ -2499,20 +2500,21 @@ static void Frame( lpIWorld* w, int c, const int64_t o[3], const int64_t d[3], l
 										   lpkNarrow64( d[2], 8 + *ep ) ) );
 }
 
-lpIwHit lpIw_CastRay( lpIWorld* w, const double origin[3], const double translation[3], lpIwFilter filter,
-					  const lpIwSkip* skip )
+// The walk of a ray (radius < 0) or a point's cast: each collider's test in its frame, the least counted hit
+static lpIwHit Cast( lpIWorld* w, const double origin[3], const double translation[3], double radius,
+					 lpIwFilter filter, const lpIwSkip* skip )
 {
-	int64_t o[3], d[3], lo[3], hi[3];
+	int64_t o[3], d[3], lo[3], hi[3], rq = radius < 0 ? 0 : Q( radius, LPK_S_P );
 	for ( int k = 0; k < 3; ++k )
 	{
 		o[k] = Q( origin[k], LPK_S_P ), d[k] = Q( translation[k], LPK_S_P );
-		lo[k] = d[k] < 0 ? o[k] + d[k] : o[k], hi[k] = d[k] < 0 ? o[k] : o[k] + d[k];
+		lo[k] = ( d[k] < 0 ? o[k] + d[k] : o[k] ) - rq, hi[k] = ( d[k] < 0 ? o[k] : o[k] + d[k] ) + rq;
 	}
 	lpkCollideArgs a;
 	memset( &a, 0, sizeof( a ) );
 	a.vertices = w->hullVertices, a.faces = w->hullFaces, a.edges = w->hullEdges;
 	lpkQueryHit best = { -1, { 0, 0, 0 } };
-	int at = -1;
+	int at = -1, atEp = 0;
 	for ( int c = 0; c < w->colliders; ++c )
 	{
 		lpkV3 ro, rd;
@@ -2521,10 +2523,11 @@ lpIwHit lpIw_CastRay( lpIWorld* w, const double origin[3], const double translat
 		{
 			continue;
 		}
-		Frame( w, c, o, d, &ro, &rd, &ep );
+		Frame( w, c, o, d, rq, &ro, &rd, &ep );
 		lpk_saturations = 0u;
-		lpkQueryHit h = w->shapes[c].type == LPK_SHAPE_SPHERE ? lpkRaySphere( w->shapes[c], ro, rd, ep )
-															 : lpkRayHull( &a, w->shapes[c], ro, rd, ep );
+		lpkQueryHit h = radius >= 0 ? lpkCastPoint( &a, w->shapes[c], ro, rd, lpkNarrow64( rq, 8 + ep ), ep )
+						: w->shapes[c].type == LPK_SHAPE_SPHERE ? lpkRaySphere( w->shapes[c], ro, rd, ep )
+																: lpkRayHull( &a, w->shapes[c], ro, rd, ep );
 		w->stats.queryCounted += lpk_saturations;
 		int b = (int)w->owner[c];
 		bool skipped = h.fraction < 0 || ( h.fraction == 0 && !skip->startInside ) ||
@@ -2536,7 +2539,7 @@ lpIwHit lpIw_CastRay( lpIWorld* w, const double origin[3], const double translat
 		if ( !skipped && ( at < 0 || h.fraction < best.fraction ||
 						   ( h.fraction == best.fraction && w->key[c] < w->key[at] ) ) ) // then the lower collider
 		{
-			best = h, at = c;
+			best = h, at = c, atEp = ep;
 		}
 	}
 	lpIwHit r;
@@ -2546,17 +2549,32 @@ lpIwHit lpIw_CastRay( lpIWorld* w, const double origin[3], const double translat
 	{
 		int b = (int)w->owner[at];
 		lpkV3 n = lpkRotate( w->poses[b].q, best.normal );
-		const int32_t nn[3] = { n.x, n.y, n.z };
+		lpkV3 pt = lpkRotate( w->poses[b].q, best.point );
+		const int32_t nn[3] = { n.x, n.y, n.z }, pp[3] = { pt.x, pt.y, pt.z };
+		const int64_t pq[3] = { w->poses[b].p.x, w->poses[b].p.y, w->poses[b].p.z };
 		r.hit = true, r.fraction = ldexp( best.fraction, -LPK_S_Q ), r.friction = ldexp( w->material[2 * at], -LPK_S_MS );
 		r.shape.body = b, r.shape.child = at - w->first[b], r.shape.key = w->key[at];
 		for ( int k = 0; k < 3; ++k )
 		{
-			int64_t at = lpkAsr64( d[k], 30 ) * best.fraction + ( ( d[k] & 0x3FFFFFFF ) * best.fraction >> 30 ); // floored
-			r.point[k] = ldexp( (double)( o[k] + at ), -LPK_S_P );
+			int64_t along = lpkAsr64( d[k], 30 ) * best.fraction + ( ( d[k] & 0x3FFFFFFF ) * best.fraction >> 30 ); // floor
+			r.point[k] = ldexp( (double)( radius < 0 ? o[k] + along : pq[k] + pp[k] * ( (int64_t)1 << ( 8 + atEp ) ) ),
+							   -LPK_S_P );
 			r.normal[k] = ldexp( nn[k], -LPK_S_Q );
 		}
 	}
 	return r;
+}
+
+lpIwHit lpIw_CastRay( lpIWorld* w, const double origin[3], const double translation[3], lpIwFilter filter,
+					  const lpIwSkip* skip )
+{
+	return Cast( w, origin, translation, -1.0, filter, skip );
+}
+
+lpIwHit lpIw_CastShape( lpIWorld* w, const double origin[3], double radius, const double translation[3],
+						lpIwFilter filter, const lpIwSkip* skip )
+{
+	return Cast( w, origin, translation, radius, filter, skip );
 }
 
 static int CompareShapeRef( const void* a, const void* b )

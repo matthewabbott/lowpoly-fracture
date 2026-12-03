@@ -1140,7 +1140,9 @@ static int TestIworldRope( void )
 // 3c: an 857 kg box on four wheels (k 10 kN/m) dropped 1.5 m onto the plane y = 0, the host's cast each tick: no load
 // in the air, the stop reached (the hub at the cast's slop) and held, at rest the mean compression m g / 4 k +-0.5 mm
 // The queries (step 4, §13 [f]) on poses as made: rays into a box's face, edge and from inside, into a sphere; the
-// skips, the filter, the tie to the lower key; the overlap's set; a world queried each tick hashing as one not queried
+// skips, the filter, the tie to the lower key; the overlap's set; a world queried each tick hashing as one not queried.
+// A point's cast onto a face, an edge and a vertex (stopping at radius - slop, or slop below 2 slop) and a sphere, a
+// start within (at 0, no normal, the point halfway; skipped unless startInside)
 static lpIWorld* QueryWorld( void )
 {
 	lpIwDef def = lpIw_DefaultDef();
@@ -1188,6 +1190,28 @@ static int TestIworldQueries( void )
 	ENSURE( h.hit && h.shape.body == 0 ); // the box's category 2 is not in the mask
 	h = lpIw_CastRay( w, ( double[3] ){ -1.5, 5, 0 }, ( double[3] ){ 0, -5, 0 }, all, &none ); // two tops at one fraction
 	ENSURE( h.hit && h.shape.key == 5 && h.fraction == 0.5 );
+	h = lpIw_CastShape( w, ( double[3] ){ 0, 5, 0 }, 0.1, ( double[3] ){ 0, -5, 0 }, all, &none ); // the face
+	ENSURE( h.hit && h.shape.body == 1 && h.normal[1] == 1.0 && h.point[1] == 2.5 );
+	ENSURE_NEAR( h.fraction, 2.405 / 5, 1e-7 );
+	h = lpIw_CastShape( w, ( double[3] ){ 0, 5, 0 }, 0.002, ( double[3] ){ 0, -5, 0 }, all, &none ); // the slop
+	ENSURE_NEAR( h.fraction, 2.495 / 5, 1e-7 );
+	h = lpIw_CastShape( w, ( double[3] ){ 2, 4, 0 }, 0.1, ( double[3] ){ -3, -3, 0 }, all, &none ); // the edge
+	ENSURE( h.hit && h.shape.body == 1 && fabs( h.normal[0] - sqrt( 0.5 ) ) < 1e-8 && h.normal[2] == 0.0 );
+	ENSURE_NEAR( h.fraction, ( 1.5 - 0.095 / sqrt( 2.0 ) ) / 3, 1e-7 );
+	h = lpIw_CastShape( w, ( double[3] ){ 2, 4, 2 }, 0.1, ( double[3] ){ -3, -3, -3 }, all, &none ); // the vertex
+	ENSURE( h.hit && h.shape.body == 1 && fabs( h.normal[2] - sqrt( 1 / 3.0 ) ) < 1e-8 );
+	ENSURE_NEAR( h.fraction, ( 1.5 - 0.095 / sqrt( 3.0 ) ) / 3, 1e-7 );
+	ENSURE_NEAR( h.point[0] + h.point[1] + h.point[2], 3.5, 1e-7 );
+	h = lpIw_CastShape( w, ( double[3] ){ 5, 2, 0 }, 0.1, ( double[3] ){ -4, 0, 0 }, all, &none ); // the sphere
+	ENSURE( h.hit && h.shape.body == 2 && fabs( h.normal[0] - 1.0 ) < 1e-8 );
+	ENSURE_NEAR( h.fraction, 1.405 / 4, 1e-7 );
+	ENSURE_NEAR( h.point[0], 3.5, 1e-7 );
+	h = lpIw_CastShape( w, ( double[3] ){ 0, 2.55, 0 }, 0.1, ( double[3] ){ 0, -5, 0 }, all, &none ); // within
+	ENSURE( h.hit && h.shape.body == 1 && h.fraction == 0.0 && h.normal[1] == 0.0 );
+	ENSURE_NEAR( h.point[1], 2.475, 1e-7 );
+	h = lpIw_CastShape( w, ( double[3] ){ 0, 2.55, 0 }, 0.1, ( double[3] ){ 0, -5, 0 }, all, &outside ); // the ground
+	ENSURE( h.hit && h.shape.body == 0 );
+	ENSURE_NEAR( h.fraction, 2.455 / 5, 1e-7 );
 	const lpIwShapeRef* found;
 	int n = lpIw_OverlapBox( w, ( double[3] ){ -0.4, 1.9, -0.4 }, ( double[3] ){ 0.4, 2.1, 0.4 }, all, &found );
 	ENSURE( n == 1 && found[0].body == 1 && found[0].key == 2 && found[0].child == 0 );
