@@ -90,10 +90,10 @@ LPK_STRUCT( lpkJoint )
 	// carried from tick to tick (Box3D's warm starting), at e_P
 	int32_t eP; // the impulses' exponent (0: none yet)
 	lpkV3 linearImpulse;  // [the spring, along and across; the stop's lowerImpulse]
-	lpkV3 angularImpulse; // a weld's; a ball motor's
-	int32_t perpX;		  // a hinge's axis block
+	lpkV3 angularImpulse; // a weld's; a ball motor's [the tick's own (lpkWheelReact): the impulses on A, S]
+	int32_t perpX;		  // a hinge's axis block [x, y and upperImpulse z: what a dynamic ground was given, R]
 	int32_t perpY;
-	int32_t motorImpulse;
+	int32_t motorImpulse; // [the reaction's most: the chassis's speed at the contact + LP_WHEEL_KICK, Q9.22]
 	int32_t lowerImpulse;
 	int32_t upperImpulse; // (a ball's cone, a rope's length)
 };

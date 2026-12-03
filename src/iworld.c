@@ -940,7 +940,10 @@ lpIwWheelState lpIw_GetWheel( const lpIWorld* w, int wheel )
 	double s = ldexp( w->def.hz * w->def.substeps, -j->eP ), a = s * j->linearImpulse.y, c = s * j->linearImpulse.z;
 	double load = s * ( (double)j->linearImpulse.x + j->lowerImpulse );
 	bool on = w->jointOn[wheel] != 0, edge = sqrt( a * a + c * c ) >= 0.999 * ldexp( j->gain, -LPK_S_BR ) * load;
-	lpIwWheelState r = { load, a, c, on, on && load > 0.0 && edge };
+	const int32_t* g = &j->angularImpulse.x; // a dynamic ground's: given (R) less than the tick's sum (lpkWheelReact)
+	bool bound = ( j->flags & LPK_SOLVE_B ) != 0u && ( g[0] != j->perpX || g[1] != j->perpY || g[2] != j->upperImpulse );
+	double e = ldexp( 1.0, -j->eP ), react[3] = { e * j->perpX, e * j->perpY, e * j->upperImpulse };
+	lpIwWheelState r = { load, a, c, on, on && load > 0.0 && edge, { react[0], react[1], react[2] }, bound };
 	return r;
 }
 

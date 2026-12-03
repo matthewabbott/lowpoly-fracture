@@ -1571,6 +1571,13 @@ their bars say how far.
       row 10 move to step 4 with the edge cast, and 3c's projection drops by 20. The board's peak speed (1.5 times
       Box3D's worst) and the roll-off kick go to step 4, which owns the edge cast. Kept here: every tick, the core's
       own impulse within the cap (the change of velocity at the contact at most the wheel's speed + 5 m/s).
+      Re-posed after commit 4's probe (the lead's L1; the magnitude bar against Box3D was ill-posed, §14): against
+      Box3D's 19, the bind flag on every clear compared tick and the floor (9 clear bound, 1 clear free); the kick
+      bound on every tick (the board's speed change at the contact at most most + rounding); and the cap's lockstep,
+      off repo and rerun at each close: lpGroundReaction in doubles on the core's own tick-start state (its tick sum,
+      the contact, the board's mass, inertia and centre, the chassis's speed there), the flag the same on every tick
+      outside [0.99, 1.01], the capped magnitude within 0.5%, and what B was given over the tick equal to the core's
+      capped sum, in integers. The magnitudes against Box3D's 19 are recorded with commit 4.
   11. *Determinism:* iscene's sixth scene (bench/iscene.c: the car launched, turned and braked on the plane), the same
       at 1 and 8 workers, gcc and clang; the lab runs it (the joint families) bit-equal on the 780 Ti, the GB10 and
       llvmpipe.
@@ -1625,6 +1632,22 @@ their bars say how far.
   rows 1, 2, 9 and 9b within 0.1 mm of the tyre's first commit. 9b (the lead's ruling (a), outcome 2): at a 3 m drop
   the core's stop, solved every substep, holds the chassis 0.35676 m low against Box3D's 0.33175-0.33189 and
   overshoots 0.36901 against 0.39388-0.39401 m (bars: at least 0.32675, at most 0.39601), every wheel at its stop.
+- *Commit 4 (the reaction cap; row 10):* lpkWheelReact (joint.c). A takes the wheel's impulses in full; a dynamic
+  ground B is given, at each call, the tick's sum S (the impulses on A) clamped to most / K_B( S / |S| ) (B's lever
+  as it is then), less R, what it was given before, so that B's total over the tick is the capped sum exactly; most
+  is the chassis's speed at the contact at the prepare + 5 m/s. S, R and most are the tick's own, cleared at the
+  prepare (a stale most rescaled onto a new exponent saturated once). The first form recomputed what B had been
+  given from the old sum on the current lever: B's total missed the capped sum by up to 10,156 units on bound ticks;
+  now 0. Off repo (graveyard step3c-wheel, `w3c core 10` with W3C_CAPLOCK and joint.c's copy traced): the flag the
+  same on all 38 board wheel-ticks, the capped magnitude within 0.021% on the 25 compared ticks (0.42% at tick 52,
+  where the board turns most in the tick), B's total exact; the board's speed change at the contact at most 0.035
+  of most. The dynamic-ground path, the board 1000 times as dense: the core's tick sums within 0.177% of the
+  static-board arbiter in the core's order (3, 0, 1, 2 then 1, 0, 2, 3), free throughout. Against Box3D's 19
+  (recorded, §14): the flag on all 24 clear ticks (9 bound, 15 free); tick 5 marginal (wheel 3: the core bound at
+  55.324 against 55.880-55.885 N s); the magnitudes outside the 1% band on 17 of 25 ticks (wheel 3 ticks 6-12 +1.8
+  to +4.3%, ticks 15-20 to -5.7%; wheel 1 ticks 56-59 +3.4 to +15%). Rows 1-9 bit-identical to commit 3; 0
+  saturations. The core at 276 of 290 / 320 (commit 4 +43 against 20 estimated: R kept apart for the exact total,
+  the most at the prepare); tests 80.
 - *Proofs (CBMC, off repo by the lead's ruling, rerun on every kernels.lock change):* the circle's scaling (no
   saturation, |result| within the limit, exact when inside); the soft coefficients over k, c, m and h in their
   formats (240-960 substeps a second); the motor's cap. Each with a mutant.
@@ -1761,6 +1784,14 @@ Gates, and what sends the design back:
   the smaller limit (front, ticks 0-20) and 0.046 (rear, ticks 56-59; Box3D's 0.021 and 0.035); wheel 1 slides 15
   ticks against Box3D's 20 (85%; it does not slide on its board ticks 56-59, Box3D's does), recorded only: row
   10's bars are the reaction cap's (commit 4).
+- *A dynamic ground's reaction (3c):* on a bound tick lpGroundReaction gives most / K_B( u ), set by the chassis's
+  speed at the contact, the force's direction and the board's pose, not by the force's size; free, the tick's sum.
+  wheel.c holds the ground's velocity at the tick's start through its tyre (wheel.c:452); the core moves B inside the
+  tick (B's lever in the rows' mass), and its board's path differs with the spring, the order and the sliding
+  (above). The cap is ported exactly (commit 4's lockstep) and on a near-static board the rows match the arbiter
+  within 0.18%, yet the reaction misses Box3D's 19 by more than 1% on 17 of 25 ticks: up to +15% on wheel 1's
+  ticks 56-59, which Box3D slides (total / limit 1.0, load 6.3-6.5 kN) and the core does not (0.47-0.52, load
+  10.0-11.0 kN). A game moving backends sees boards kicked by the same cap, along slightly different paths.
 - *A wheel's reach (3c):* the contact is anchored on the ground body at Q8.24 x 2^e_r from its centre (128 m x
   2^e_r), as a joint's anchor: the host names the ground body under the wheel (the harness's tile: row 4 past
   z = 128 m on the first tile saturated 11,540 times before it did).

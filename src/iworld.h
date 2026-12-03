@@ -137,6 +137,8 @@ typedef struct lpIwWheelState
 {
 	double load, along, across; // N at the last substep: the push on the normal, the tyre's two forces
 	bool grounded, sliding;		// sliding: at 0.999 of the circle (wheel.c's: next tick's grip)
+	double reaction[3];			// the impulse on a dynamic ground over the tick, N s (lpGroundReaction's, capped)
+	bool bound;					// the cap bound
 } lpIwWheelState;
 
 int lpIw_AddWheel( lpIWorld* w, const lpIwWheelDef* def ); // its joint's index; in the air until set

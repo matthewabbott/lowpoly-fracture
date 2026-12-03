@@ -189,16 +189,17 @@ LPK_KERNEL( lpkPrepareJoints, lpkJointArgs )
 	int32_t mbk = dynB ? lpkRescale( mb.invMass, lpkShiftOf( mb.eM - j.eK ) ) : 0;
 	j.massK = lpkAddSat( mak, mbk );
 
-	// the warm start (Box3D's, scale 1) from last tick's exponent to this one's
+	// the warm start (Box3D's, scale 1) from last tick's exponent to this one's (a wheel's reaction: the tick's own)
 	int32_t shP = lpkMax( j.eP == 0 ? 0 : j.eP - eP, -30 );
+	bool wheel = j.type == LPK_JOINT_WHEEL;
 	j.eP = eP;
 	j.linearImpulse = lpkRescale3( j.linearImpulse, shP );
-	j.angularImpulse = lpkRescale3( j.angularImpulse, shP );
-	j.perpX = lpkRescale( j.perpX, shP );
-	j.perpY = lpkRescale( j.perpY, shP );
-	j.motorImpulse = lpkRescale( j.motorImpulse, shP );
+	j.angularImpulse = wheel ? lpkV3Make( 0, 0, 0 ) : lpkRescale3( j.angularImpulse, shP );
+	j.perpX = lpkRescale( wheel ? 0 : j.perpX, shP );
+	j.perpY = lpkRescale( wheel ? 0 : j.perpY, shP );
+	j.motorImpulse = lpkRescale( wheel ? 0 : j.motorImpulse, shP );
 	j.lowerImpulse = lpkRescale( j.lowerImpulse, shP );
-	j.upperImpulse = lpkRescale( j.upperImpulse, shP );
+	j.upperImpulse = lpkRescale( wheel ? 0 : j.upperImpulse, shP );
 
 	// the types' own: a hinge's axis (A's z; a ball's cone axis) and the warm start's axis block (a ball's swing axis,
 	// A's z x B's z, zero when they line up); the axial mass 1 / u (IA + IB) u on the hinge's axis or the ball's swing
@@ -233,6 +234,9 @@ LPK_KERNEL( lpkPrepareJoints, lpkJointArgs )
 		lpkV3 hd = lpkRotate( j.frameQA, lpkV3Make( 0, 0, LPK_ONE ) ); // along: the heading in the ground's plane
 		j.perpAxisX = lpkUnit3( lpkSubSat3( hd, lpkMulSV( lpkDot3( hd, j.axisZ, LPK_S_Q ), j.axisZ, LPK_S_Q ) ) );
 		j.perpAxisY = lpkCross3( j.axisZ, j.perpAxisX, LPK_S_Q );
+		lpkBodyState sa = LPK_BUF( bodies )[j.bodyA]; // the reaction's most: the chassis's speed at the contact + 5
+		lpkV3 c = lpkAddSat3( lpkRescale3( j.frameB, -j.eRB ), j.deltaCenter );
+		j.motorImpulse = lpkAddSat( lpkLen3( lpkAddSat3( sa.v, lpkCross3( sa.w, c, 22 ) ) ), 5 << LPK_S_V );
 	}
 	int32_t shT = ( j.flags & LPK_JOINT_MOTOR ) != 0u ? lpkShiftOf( j.torqueE + LPK_S_H - eP ) : 1;
 	j.maxImpulse = lpkMul( j.torque, LPK_BUF( params )[0u].h, shT );
@@ -557,6 +561,32 @@ LPK_FN lpkV3 lpkWheelSide( lpkJointPair s, lpkJoint j, lpkV3 cA )
 	return lpkSubSat3( cA, lpkMulSV( h, up, LPK_S_Q ) );
 }
 
+// lpGroundReaction (wheel.c): B, a dynamic ground, is given the wheel's impulses on A over the tick (S, p added)
+// capped so that its speed at the contact changes by at most the chassis's there at the tick's start + LP_WHEEL_KICK
+// (most): |S| K_B( S / |S| ) <= most; less what it was given (R)
+LPK_FN lpkJointRun lpkWheelReact( lpkJointPair s, lpkJoint j, lpkV3 rB, lpkV3 p )
+{
+	lpkJointRun r;
+	r.s = s;
+	j.angularImpulse = lpkAddSat3( j.angularImpulse, p );
+	if ( ( j.flags & LPK_SOLVE_B ) != 0u )
+	{
+		lpkV3 u = lpkCross3( rB, lpkUnit3( j.angularImpulse ), LPK_S_Q );
+		int32_t k = lpkRescale( j.invMassB, lpkShiftOf( j.shMB - j.eP + LPK_S_V - j.eK ) );
+		lpkMantissa m = lpkRecipE( lpkAddSat( k, lpkLeverMass( j.invIB, u, j.eRB, j.eIB, j.eK ) ), j.eK );
+		lpkV3 c = lpkClampLen3( j.angularImpulse, lpkMul( m.m, j.motorImpulse, lpkShiftOf( m.e + LPK_S_V - j.eP ) ) );
+		lpkJoint b = j;
+		b.flags = b.flags & ~LPK_SOLVE_A;
+		u = lpkSubSat3( c, lpkV3Make( j.perpX, j.perpY, j.upperImpulse ) );
+		r.s = lpkJointApply( s, b, rB, rB, u, lpkV3Make( 0, 0, 0 ) );
+		j.perpX = c.x;
+		j.perpY = c.y;
+		j.upperImpulse = c.z;
+	}
+	r.j = j;
+	return r;
+}
+
 // A wheel (lpSolveTyres as the arbiter of graveyard e5bcc53 runs it per substep): the normal mass from the substep's
 // levers; the spring along the ground's normal, soft at k / (c + h k) with G = h (c + h k) (is = 1 / (1 + G K), ms =
 // 1 - is), push-only, its gap from the mount less the spring's zero; the bottom-out stop (lpkLimit at the spring's
@@ -564,9 +594,12 @@ LPK_FN lpkV3 lpkWheelSide( lpkJointPair s, lpkJoint j, lpkV3 cA )
 LPK_FN lpkJointRun lpkSolveWheel( lpkJointParams p, lpkJointRun r, bool useBias )
 {
 	lpkJoint j = r.j;
+	lpkJoint ja = j; // the impulses on A here, B's capped at the end (lpkWheelReact)
+	ja.flags = ja.flags & ~LPK_SOLVE_B;
 	lpkJointPair s = r.s;
 	lpkV3 none = lpkV3Make( 0, 0, 0 );
 	lpkV3 n = j.axisZ;
+	lpkV3 f0 = lpkV3Make( lpkAddSat( j.linearImpulse.x, j.lowerImpulse ), j.linearImpulse.y, j.linearImpulse.z );
 	lpkV3 cA = lpkWheelArm( s, j );
 	lpkV3 rB = lpkRotate( s.b.dq, j.frameB );
 	int32_t gap = lpkSubSat( -lpkDot3( lpkAnchorGap( s, j, lpkRotate( s.a.dq, j.frameA ), rB ), n, LPK_S_Q ), j.angle );
@@ -582,13 +615,13 @@ LPK_FN lpkJointRun lpkSolveWheel( lpkJointParams p, lpkJointRun r, bool useBias 
 	int32_t old = j.linearImpulse.x;
 	int32_t soft = lpkSubSat( lpkMul( is - LPK_ONE, x, LPK_S_Q ), lpkMul( is, old, LPK_S_Q ) );
 	j.linearImpulse.x = lpkMax( lpkAddSat( old, soft ), 0 );
-	s = lpkJointApply( s, j, cA, rB, lpkMulSV( old - j.linearImpulse.x, n, LPK_S_Q ), none );
+	s = lpkJointApply( s, ja, cA, rB, lpkMulSV( old - j.linearImpulse.x, n, LPK_S_Q ), none );
 	old = j.lowerImpulse;
 	cdot = -lpkDot3( lpkAnchorVelocity( s, j, cA, rB ), n, LPK_S_Q );
 	int32_t nu = lpkDot3( n, lpkRotate( j.frameQA, lpkV3Make( 0, LPK_ONE, 0 ) ), LPK_S_Q );
 	int64_t c = (int64_t)gap + lpkMul( j.lower, nu, LPK_S_Q );
 	j.lowerImpulse = lpkLimit( p, j, useBias, c, LPK_S_R, cdot, LPK_S_V, old );
-	s = lpkJointApply( s, j, cA, rB, lpkMulSV( old - j.lowerImpulse, n, LPK_S_Q ), none );
+	s = lpkJointApply( s, ja, cA, rB, lpkMulSV( old - j.lowerImpulse, n, LPK_S_Q ), none );
 
 	// the tyre (lpSolveTyres' iteration): across at the raised point within its share of the circle, along by the
 	// motor (driven or braked: its cap over the substep) or unpowered (feed: rolling or locked), then the circle
@@ -608,11 +641,12 @@ LPK_FN lpkJointRun lpkSolveWheel( lpkJointParams p, lpkJointRun r, bool useBias 
 	lpkV3 c2 = lpkClampLen3( lpkV3Make( f.y, f.z, 0 ), limit );
 	f.y = c2.x;
 	f.z = c2.y;
-	s = lpkJointApply( s, j, cA, rB, lpkMulSV( j.linearImpulse.y - f.y, j.perpAxisX, LPK_S_Q ), none );
-	r.s = lpkJointApply( s, j, rS, rB, lpkMulSV( j.linearImpulse.z - f.z, j.perpAxisY, LPK_S_Q ), none );
+	s = lpkJointApply( s, ja, cA, rB, lpkMulSV( j.linearImpulse.y - f.y, j.perpAxisX, LPK_S_Q ), none );
+	s = lpkJointApply( s, ja, rS, rB, lpkMulSV( j.linearImpulse.z - f.z, j.perpAxisY, LPK_S_Q ), none );
 	j.linearImpulse = f;
-	r.j = j;
-	return r;
+	f0 = lpkSubSat3( f0, lpkV3Make( lpkAddSat( f.x, j.lowerImpulse ), f.y, f.z ) ); // A given: normal, along, across
+	lpkV3 pt = lpkAddSat3( lpkMulSV( f0.y, j.perpAxisX, LPK_S_Q ), lpkMulSV( f0.z, j.perpAxisY, LPK_S_Q ) );
+	return lpkWheelReact( s, j, rB, lpkAddSat3( lpkMulSV( f0.x, n, LPK_S_Q ), pt ) );
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -652,10 +686,14 @@ LPK_KERNEL( lpkWarmStartJoints, lpkJointArgs )
 		p = lpkMulSV( -lpkAddSat( j.linearImpulse.x, j.lowerImpulse ), j.axisZ, LPK_S_Q );
 		p = lpkSubSat3( p, lpkMulSV( j.linearImpulse.y, j.perpAxisX, LPK_S_Q ) );
 		lpkV3 across = lpkMulSV( -j.linearImpulse.z, j.perpAxisY, LPK_S_Q );
-		s = lpkJointApply( s, j, lpkWheelSide( s, j, rA ), rB, across, lpkV3Make( 0, 0, 0 ) );
+		lpkJointRun q = lpkWheelReact( s, j, rB, lpkAddSat3( p, across ) ); // B given its share; A the rest
+		LPK_BUF( joints )[k] = q.j;
+		l = lpkV3Make( 0, 0, 0 );
+		j.flags = j.flags & ~LPK_SOLVE_B;
+		s = lpkJointApply( q.s, j, lpkWheelSide( s, j, rA ), rB, across, l );
 	}
 	s = lpkJointApply( s, j, rA, rB, p, l );
-	lpkJointFinish( LPK_ARGS_PASS j, s );
+	lpkJointFinish( LPK_ARGS_PASS LPK_BUF( joints )[k], s ); // (a wheel's flags as they were)
 }
 
 LPK_FN void lpkSolveJoint( LPK_ARGS_PARAM( lpkJointArgs ) uint32_t k, bool useBias )
