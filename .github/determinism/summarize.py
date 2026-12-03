@@ -9,8 +9,10 @@ probe/*.bin (libm results), probe.txt, info.txt and test.txt. The reference leg 
 Exits 1, after writing the summary, when the verdict fails: a leg that must match the reference (every leg but the
 control and the informational ones) differs on a row or lacks one, or a leg's worker counts disagree, or the control
 matches a row (contraction no longer shows in the hashes), or a leg's integer battery or iscene line differs from the
-reference's, lacks a hash (`-`) or exited other than 0 (the control and the reference included: integer code)."""
+reference's, lacks a hash (`-`) or exited other than 0 (the control and the reference included: integer code), or a
+leg of the workflow's matrices uploaded nothing (its job failed or its runner was lost)."""
 import os
+import re
 import sys
 from array import array
 
@@ -26,6 +28,7 @@ RUNGS = bench.SCENES
 PROBES = ["cbrtf", "sqrtf", "sinf", "cosf", "atan2f"]
 BATTERY = ("battery", "1")  # ladder.sh's `battery 1 <helpers> <rows>`: the integer core's helpers and contact rows
 ISCENE = ("iscene", "1")  # ladder.sh's `iscene 1 <stack10> <pile200> <seam> <rocks> <joints> <car>`: the core's scenes
+WORKFLOW = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "workflows", "determinism.yml")
 
 
 def read_lines(path):
@@ -80,10 +83,12 @@ def cell(ref, got, ref_dir, leg_dir, rung, workers):
     return f"DIFF @{where}{mark}"
 
 
-def verdict(ref_leg, ref_hashes, leg_hashes):
-    """What breaks the contract, one line each (empty: the run passes)."""
+def verdict(ref_leg, ref_hashes, leg_hashes, expected):
+    """What breaks the contract, one line each (empty: the run passes); expected: the legs the workflow runs"""
     rows = [(rung, workers) for rung in RUNGS for workers in ("1", "8")]
-    problems = [] if ref_leg == REFERENCE else [f"the reference leg {REFERENCE} is missing"]
+    problems = [] if expected else ["no legs read from the matrices of .github/workflows/determinism.yml"]
+    problems += [f"{leg}: no results (det-{leg} was not uploaded: its job failed or its runner was lost)"
+                 for leg in expected if leg not in leg_hashes]
     for leg, hashes in leg_hashes.items():
         if leg in INFORMATIONAL:
             continue
@@ -148,7 +153,8 @@ def main():
                    "informational legs' are shown: " + ", ".join(
                        f"{leg} {'=' if ints(leg_hashes[leg].get(key, ())) == ints(ref_hashes.get(key, ())) else 'DIFF'}"
                        for leg in legs[1:]) + "\n")
-    problems = verdict(ref_leg, ref_hashes, leg_hashes)
+    expected = re.findall(r"\{ leg: ([\w-]+),", "\n".join(read_lines(WORKFLOW) or []))
+    problems = verdict(ref_leg, ref_hashes, leg_hashes, expected)
     rule = (f"every leg but `{CONTROL}` (the control, which must differ on every row) and "
             + ", ".join(f"`{leg}`" for leg in sorted(INFORMATIONAL)) + " (informational) {} the reference on all "
             + f"{len(ref_hashes)} rows ({2 * len(RUNGS)} rungs, the battery and iscene), with its worker counts "
