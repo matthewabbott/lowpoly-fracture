@@ -340,6 +340,16 @@ void lpIcTwin_SetGravityScale( lpIcTwin* t, int body, double scale )
 	lpPhys_SetGravityScale( t->phys, t->bodies[body], (float)scale );
 }
 
+void lpIcTwin_ApplyForce( lpIcTwin* t, int body, const double f[3], const double point[3] )
+{
+	if ( t->world )
+	{
+		lpIw_ApplyForce( t->world, body, f, point, true );
+		return;
+	}
+	lpPhys_ApplyForce( t->phys, t->bodies[body], V( f ), lpToPos( V( point ) ), true );
+}
+
 void lpIcTwin_Step( lpIcTwin* t )
 {
 	if ( t->world )

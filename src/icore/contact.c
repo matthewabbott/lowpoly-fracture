@@ -754,6 +754,7 @@ LPK_FN lpkV3 lpkGyroColumn( lpkSym3 n, lpkV3 w, int32_t h, int32_t c )
 // the body's frame (w1 its w, I its normalised inertia): w2 = w1 - J^-1 b, b = h w1 x I w1 (exact, then narrowed: 0 on
 // an isotropic body), J = I + skew(h w1) I - skew(h I w1) (lpkGyroColumn), J^-1 b turned to the world and taken
 // from w (Box3D turns w to the body and back; the delta keeps w's bits when b or det J is 0)
+// The forces (lpkBodyPush) are added with gravity, before the gyroscopic step (solver.c:98-102)
 LPK_KERNEL( lpkIntegrateVelocities, lpkSolveArgs )
 {
 	if ( LPK_INDEX >= LPK_COUNT )
@@ -765,6 +766,9 @@ LPK_KERNEL( lpkIntegrateVelocities, lpkSolveArgs )
 	lpkBodyState s = LPK_BUF( bodies )[i];
 	lpkSym3 n = LPK_BUF( masses )[i].inertia;
 	s.v = lpkAddSat3( lpkV3Make( 0, LPK_BUF( masses )[i].gravity, 0 ), s.v );
+	lpkBodyPush f = LPK_BUF( pushes )[i];
+	s.v = lpkAddSat3( f.dv, s.v );
+	s.w = lpkAddSat3( f.dw, s.w );
 	lpkQ4 q = lpkQuatMul( s.dq, LPK_BUF( rotations )[i] );
 	lpkV3 w = lpkInvRotate( q, s.w );
 	lpkV3 iw = lpkMulSym( n, w, LPK_S_Q );

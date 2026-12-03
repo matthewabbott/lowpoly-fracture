@@ -1195,6 +1195,40 @@ static int TestIworldGravityScale( void )
 	return 0;
 }
 
+// Box3D's forces, applied every substep (step 5a1), on both backends, bars set before the run: a box held up by half
+// its weight for 1 s (where it is, 1 mm), one pushed off its centre for 0.5 s (its spin, 0.5% of Box3D's) and one held
+// by all its weight, as a pull holds (its speed at the end, under 1 mm/s on both)
+static int TestIworldForces( void )
+{
+	double y[2], w[2], v[2];
+	for ( int box3d = 0; box3d < 2; ++box3d )
+	{
+		lpIcTwin* t = lpIcTwin_Ground( box3d, 10, 10 );
+		lpIwBodyDef a = lpIcBox( 0.1, 0.1, 0.1, 0, 10, 0, 1000 ), b = lpIcBox( 0.2, 0.05, 0.1, 3, 10, 0, 1000 );
+		lpIwBodyDef c = lpIcBox( 0.1, 0.1, 0.1, -3, 10, 0, 1000 );
+		int ia = lpIcTwin_Add( t, &a ), ib = lpIcTwin_Add( t, &b ), ic = lpIcTwin_Add( t, &c );
+		for ( int n = 0; n < 60; ++n )
+		{
+			lpIcBodyRead ra = lpIcTwin_Read( t, ia ), rb = lpIcTwin_Read( t, ib ), rc = lpIcTwin_Read( t, ic );
+			double fa[3] = { 0, 5 * lpIcTwin_Mass( t, ia ), 0 }, fb[3] = { 0, 0, 20 }, fc[3] = { 0, 0, 0 };
+			double pb[3] = { rb.p[0] + 0.2, rb.p[1], rb.p[2] };
+			fc[1] = 10 * lpIcTwin_Mass( t, ic );
+			lpIcTwin_ApplyForce( t, ia, fa, ra.p );
+			lpIcTwin_ApplyForce( t, ib, fb, n < 30 ? pb : rb.p );
+			lpIcTwin_ApplyForce( t, ic, fc, rc.p );
+			lpIcTwin_Step( t );
+		}
+		lpIcBodyRead rb = lpIcTwin_Read( t, ib ), rc = lpIcTwin_Read( t, ic );
+		y[box3d] = lpIcTwin_Read( t, ia ).p[1], w[box3d] = rb.w[1];
+		v[box3d] = sqrt( rc.v[0] * rc.v[0] + rc.v[1] * rc.v[1] + rc.v[2] * rc.v[2] );
+		lpIcTwin_Destroy( t );
+	}
+	printf( "  half held: fell %.6f m, %.6f m from Box3D's; pushed off centre: spin %.5f rad/s (Box3D %.5f); held: "
+			"%.2e m/s (Box3D %.2e)\n", 10 - y[1], fabs( y[0] - y[1] ), w[0], w[1], v[0], v[1] );
+	ENSURE( fabs( y[0] - y[1] ) < 0.001 && fabs( w[0] - w[1] ) < 0.005 * fabs( w[1] ) && v[0] < 0.001 && v[1] < 0.001 );
+	return 0;
+}
+
 // 3c: an 857 kg box on four wheels (k 10 kN/m) dropped 1.5 m onto the plane y = 0, the host's cast each tick: no load
 // in the air, the stop reached (the hub at the cast's slop) and held, at rest the mean compression m g / 4 k +-0.5 mm
 // The queries (step 4, §13 [f]) on poses as made: rays into a box's face, edge and from inside, into a sphere; the
@@ -1496,5 +1530,6 @@ int IworldTest( void )
 	RUN_TEST( TestIworldQueries, MECHANISM );
 	RUN_TEST( TestIworldLimbs, MECHANISM );
 	RUN_TEST( TestIworldGravityScale, MECHANISM );
+	RUN_TEST( TestIworldForces, MECHANISM );
 	return 0;
 }

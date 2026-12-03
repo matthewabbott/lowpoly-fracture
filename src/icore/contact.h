@@ -34,6 +34,14 @@ LPK_STRUCT( lpkBodyState )
 	lpkQ4 dq; // the rotation over the step, Q1.30
 };
 
+// A body's forces over a substep (Box3D's force and torque: h F / m and h I_w^-1 tau at the step's start), Q9.22 and
+// Q11.20; zero for a body without
+LPK_STRUCT( lpkBodyPush )
+{
+	lpkV3 dv;
+	lpkV3 dw;
+};
+
 // Inverse mass and inertia (mantissas: the value is m 2^-e), the material
 LPK_STRUCT( lpkBodyMass )
 {
@@ -166,6 +174,7 @@ LPK_RW( lpkBodyState, copies, 6 ) // by body: a copied body's state at its colou
 LPK_RW( lpkGather, gathers, 7 )	  // by row
 LPK_RO( lpkHub, hubs, 8 )
 LPK_RO( uint32_t, entries, 9 )
+LPK_RO( lpkBodyPush, pushes, 10 ) // by body
 LPK_ARGS_END( lpkSolveArgs )
 #endif
 

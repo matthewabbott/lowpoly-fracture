@@ -159,6 +159,9 @@ void lpIw_GetVelocity( const lpIWorld* w, int body, double v[3], double omega[3]
 double lpIw_GetMass( const lpIWorld* w, int body );
 bool lpIw_IsAwake( const lpIWorld* w, int body );
 void lpIw_SetVelocity( lpIWorld* w, int body, const double v[3], const double omega[3] ); // wakes it
+// Box3D's b3Body_ApplyForce: F (N) at a world point, applied every substep of the next step (torque about the centre)
+// to an awake body (woken when wake)
+void lpIw_ApplyForce( lpIWorld* w, int body, const double f[3], const double point[3], bool wake );
 
 typedef struct lpIwStats
 {

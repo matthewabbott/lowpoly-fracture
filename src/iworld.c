@@ -41,6 +41,8 @@ struct lpIWorld
 	lpkPose* poses;
 	lpkBodyState* states;
 	lpkBodyMass* masses;
+	double* force;		 // 6 a body: F and its torque about the centre (lpIw_ApplyForce), cleared by the step
+	lpkBodyPush* pushes; // the step's, from force
 	lpkQ4* rotations;
 	uint8_t* flags;
 	int32_t* still;	 // still ticks
@@ -242,7 +244,7 @@ void lpIw_Destroy( lpIWorld* w )
 					   w->gathers,	w->degree,	 w->best,	  w->used,	   w->hullVertices, w->hullFaces, w->hullEdges,
 					   w->sweepItems, w->patches, w->cposes, w->owner, w->material, w->first, w->center,
 					   w->joints,	w->jointOn,	 w->jointList, w->jointOrder, w->joined, w->wheels, w->sliding,
-					   w->key,		w->filter,	 w->qbounds,  w->found };
+					   w->key,		w->filter,	 w->qbounds,  w->found,  w->force,	 w->pushes };
 	for ( size_t i = 0; i < sizeof( arrays ) / sizeof( arrays[0] ); ++i )
 	{
 		free( arrays[i] );
@@ -623,6 +625,8 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 		GROW( w->poses, c );
 		GROW( w->states, c );
 		GROW( w->masses, c );
+		GROW( w->force, 6 * c );
+		GROW( w->pushes, c );
 		GROW( w->rotations, c );
 		GROW( w->flags, c );
 		GROW( w->still, c );
@@ -740,6 +744,7 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 	}
 	free( kids );
 	w->masses[i].gravity = w->params.gravityDelta.y; // scale 1
+	memset( w->force + 6 * i, 0, 6 * sizeof( double ) ), memset( w->pushes + i, 0, sizeof( lpkBodyPush ) );
 	w->flags[i] = d->dynamic ? LP_IW_DYNAMIC | LP_IW_AWAKE : 0u;
 	w->ghostsStale = w->ghostsStale || !d->dynamic;
 	w->still[i] = 0;
@@ -1032,6 +1037,7 @@ static lpkSolveArgs SolveArgs( lpIWorld* w, const lpkSolveParams* params, const 
 	a.gathers = w->gathers;
 	a.hubs = w->hubs;
 	a.entries = w->entries;
+	a.pushes = w->pushes;
 	return a;
 }
 
@@ -2256,6 +2262,19 @@ void lpIw_Step( lpIWorld* w )
 	}
 	w->stats.ghostPatches = w->ghostPatches;
 	Bodies( w, lpkPrepareBodies );
+	double h = 1.0 / ( w->def.hz * w->def.substeps );
+	for ( int k = 0; k < w->awakeCount; ++k ) // Box3D's h F / m and h I_w^-1 tau, I_w the step's start's
+	{
+		int i = (int)w->awake[k];
+		const double* f = w->force + 6 * i;
+		const lpkBodyMass* m = w->masses + i;
+		const lpkSym3 n = m->invIw;
+		double inv = ldexp( h * m->invMass, -m->eM ), s = ldexp( h, -m->eI );
+		w->pushes[i].dv = lpkV3Make( Q32( inv * f[0], LPK_S_V ), Q32( inv * f[1], LPK_S_V ), Q32( inv * f[2], LPK_S_V ) );
+		w->pushes[i].dw = lpkV3Make( Q32( s * ( n.xx * f[3] + n.xy * f[4] + n.xz * f[5] ), LPK_S_W ),
+									 Q32( s * ( n.xy * f[3] + n.yy * f[4] + n.yz * f[5] ), LPK_S_W ),
+									 Q32( s * ( n.xz * f[3] + n.yz * f[4] + n.zz * f[5] ), LPK_S_W ) );
+	}
 	FindPairs( w );
 	lpkCollideArgs ca = { 0,			  (uint32_t)w->pairCount, w->shapes,	  w->cposes,	w->pairs,
 						  w->pairList,	  w->contacts,			  w->lastContacts, w->hullVertices, w->hullFaces,
@@ -2328,6 +2347,7 @@ void lpIw_Step( lpIWorld* w )
 	w->stats.pairs = w->pairCount;
 	w->stats.rows = w->rowCount;
 	w->stats.saturationsTotal += w->stats.saturations;
+	memset( w->force, 0, 6 * (size_t)w->count * sizeof( double ) );
 	w->tick += 1;
 	w->queryStale = true;
 }
@@ -2378,16 +2398,37 @@ bool lpIw_IsAwake( const lpIWorld* w, int body )
 	return ( w->flags[body] & LP_IW_AWAKE ) != 0;
 }
 
-void lpIw_SetVelocity( lpIWorld* w, int body, const double v[3], const double omega[3] )
+static void Wake( lpIWorld* w, int body )
 {
-	lpkBodyState* s = w->states + body;
-	s->v = lpkV3Make( Q32( v[0], LPK_S_V ), Q32( v[1], LPK_S_V ), Q32( v[2], LPK_S_V ) );
-	s->w = lpkV3Make( Q32( omega[0], LPK_S_W ), Q32( omega[1], LPK_S_W ), Q32( omega[2], LPK_S_W ) );
 	if ( ( w->flags[body] & LP_IW_DYNAMIC ) && !( w->flags[body] & LP_IW_AWAKE ) )
 	{
 		w->flags[body] |= LP_IW_AWAKE;
 		w->island[body] = -1;
 		w->still[body] = 0;
+	}
+}
+
+void lpIw_SetVelocity( lpIWorld* w, int body, const double v[3], const double omega[3] )
+{
+	lpkBodyState* s = w->states + body;
+	s->v = lpkV3Make( Q32( v[0], LPK_S_V ), Q32( v[1], LPK_S_V ), Q32( v[2], LPK_S_V ) );
+	s->w = lpkV3Make( Q32( omega[0], LPK_S_W ), Q32( omega[1], LPK_S_W ), Q32( omega[2], LPK_S_W ) );
+	Wake( w, body );
+}
+
+void lpIw_ApplyForce( lpIWorld* w, int body, const double f[3], const double point[3], bool wake )
+{
+	if ( wake )
+	{
+		Wake( w, body );
+	}
+	if ( w->flags[body] & LP_IW_AWAKE ) // Box3D's: a sleeper left asleep takes nothing (body.c:1385)
+	{
+		double c[3], *a = w->force + 6 * body;
+		lpIw_GetPosition( w, body, c );
+		double r[3] = { point[0] - c[0], point[1] - c[1], point[2] - c[2] };
+		a[0] += f[0], a[1] += f[1], a[2] += f[2];
+		a[3] += r[1] * f[2] - r[2] * f[1], a[4] += r[2] * f[0] - r[0] * f[2], a[5] += r[0] * f[1] - r[1] * f[0];
 	}
 }
 

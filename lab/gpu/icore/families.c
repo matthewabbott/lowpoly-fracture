@@ -200,6 +200,7 @@ static void Slots( const lpIWorld* w, int f, const lpkSolveArgs* a, const lpkCol
 		Set( 7, a->gathers, sizeof( lpkGather ), w->rowCount + w->jointRows, true, gatherFields, 1 ); // joints' last
 		Set( 8, a->hubs, sizeof( lpkHub ), w->itemCapacity, false, NULL, 0 );
 		Set( 9, a->entries, 4, w->itemCapacity, false, NULL, 0 );
+		Set( 10, a->pushes, sizeof( lpkBodyPush ), w->count, false, NULL, 0 );
 		return;
 	}
 	bool sweep = f == 12;
