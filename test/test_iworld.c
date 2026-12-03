@@ -1212,6 +1212,10 @@ static int TestIworldQueries( void )
 	h = lpIw_CastShape( w, ( double[3] ){ 0, 2.55, 0 }, 0.1, ( double[3] ){ 0, -5, 0 }, all, &outside ); // the ground
 	ENSURE( h.hit && h.shape.body == 0 );
 	ENSURE_NEAR( h.fraction, 2.455 / 5, 1e-7 );
+	lpIwSkip ball = { NULL, 0, 2, false, true }; // passing beside the sphere, the step saturated past it (alpha > 0)
+	h = lpIw_CastShape( w, ( double[3] ){ 3.3293, 1.1281, 1.6465 }, 0.0, ( double[3] ){ -3.1129, 1.0225, -3.8149 }, all,
+						&ball ); // sweepcast's named case, scaled: a miss, alpha + step in 64 bits
+	ENSURE( !h.hit );
 	const lpIwShapeRef* found;
 	int n = lpIw_OverlapBox( w, ( double[3] ){ -0.4, 1.9, -0.4 }, ( double[3] ){ 0.4, 2.1, 0.4 }, all, &found );
 	ENSURE( n == 1 && found[0].body == 1 && found[0].key == 2 && found[0].child == 0 );

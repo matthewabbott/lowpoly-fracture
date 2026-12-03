@@ -114,7 +114,8 @@ lpkQueryHit lpkCastPoint( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape s, lpkV3 c, 
 			h.normal = done && i > 0u ? f.normal : h.normal;
 			h.point = done ? lpkMulSubSV( p, back, f.normal, LPK_S_Q ) : h.point;
 			int64_t den = lpkDot64( d, f.normal );
-			int64_t next = alpha + ( done || den >= 0 ? 0 : lpkRayPlane( lpkMulWide( target - f.offset, LPK_ONE ), den ) );
+			int64_t next = (int64_t)alpha; // in 64 bits: a far crossing's step saturates at 2^31 - 1, alpha below 2^30
+			next += done || den >= 0 ? 0 : lpkRayPlane( lpkMulWide( target - f.offset, LPK_ONE ), den );
 			done = done || den >= 0 || next >= LPK_ONE;
 			alpha = done ? alpha : (int32_t)next;
 		}
