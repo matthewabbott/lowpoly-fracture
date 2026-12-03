@@ -6,5 +6,6 @@
 #include "core.h"
 #include "tasks.h"
 
-// Scene 0-4 (stack10, pile200, the seam, the rock pile, the joints) on the integer core, its hash (pool NULL: 1 worker)
+// Scene 0-5 (stack10, pile200, the seam, the rock pile, the joints, the car) on the integer core, its hash (pool
+// NULL: 1 worker)
 uint64_t lpIScene_Run( int scene, lpTaskPool* pool );

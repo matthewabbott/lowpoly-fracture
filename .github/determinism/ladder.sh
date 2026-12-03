@@ -40,11 +40,11 @@ rows=$(sed -n 's/^battery rows \([0-9a-f]*\).*/\1/p' "$out/battery.txt")
 echo "battery 1 ${all:--} ${rows:--} exit=$code secs=$(( $(date +%s) - start ))" >> "$out/hashes.txt"
 echo "battery: exit $code"
 # The integer core's scenes at 1 worker (lpf_bench --iscene; exit 2 when 8 workers differ): a row
-# "iscene 1 <stack10> <pile200> <seam> <rocks> <joints>"
+# "iscene 1 <stack10> <pile200> <seam> <rocks> <joints> <car>"
 start=$(date +%s)
 "$@" "$bench" --iscene > "$out/iscene.txt" 2>&1
 code=$?
-scenes=$(sed -n 's/^iscene \(\([0-9a-f]\{16\} \)\{4\}[0-9a-f]\{16\}\)$/\1/p' "$out/iscene.txt")
-echo "iscene 1 ${scenes:-- - - - -} exit=$code secs=$(( $(date +%s) - start ))" >> "$out/hashes.txt"
+scenes=$(sed -n 's/^iscene \(\([0-9a-f]\{16\} \)\{5\}[0-9a-f]\{16\}\)$/\1/p' "$out/iscene.txt")
+echo "iscene 1 ${scenes:-- - - - - -} exit=$code secs=$(( $(date +%s) - start ))" >> "$out/hashes.txt"
 echo "iscene: exit $code"
 cat "$out/hashes.txt"

@@ -49,10 +49,46 @@ static void Joints( lpIcTwin* t )
 	}
 }
 
+// Scene 5 (3c's row 11): an 857 kg box on four wheels (the rear two driven at 2.5 kN and held by the handbrake,
+// brakes 4 kN, grip 1, sliding 0.8) on a ground 200 m wide, 240 ticks: settled for 30, launched for 80, turned for 60
+// (the front two at 0.2 rad, throttle 0.4), braked from 170, the handbrake on from 200
+static void Car( lpIcTwin* t, lpIwWheelDef* d, int* wheel )
+{
+	lpIwBodyDef g = lpIcBox( 100, 0.5, 100, 0, -0.5, 0, 0 ), c = lpIcBox( 0.85, 0.3, 2.1, 0, 1, -40, 200 );
+	lpIcTwin_Add( t, &g );
+	lpIwWheelDef e = { .chassis = lpIcTwin_Add( t, &c ), .mount = { 0, -0.3, 0 }, .radius = 0.36, .width = 0.24,
+					   .restLength = 0.5, .maxLength = 0.5, .stiffness = 20000, .damping = 2000, .grip = 1,
+					   .slidingGrip = 0.8, .handbrakeGrip = 0.5, .rollFactor = 0.5, .rollingResistance = 0.01,
+					   .brakeForce = 4000, .maxSpeed = 30 };
+	for ( int i = 0; i < 4; ++i ) // 0, 1 the rear; 1, 3 the left
+	{
+		d[i] = e, d[i].mount[0] = i & 1 ? 0.78 : -0.78, d[i].mount[2] = i & 2 ? 1.35 : -1.35;
+		d[i].driveForce = i < 2 ? 2500 : 0, d[i].handbrake = i < 2;
+		wheel[i] = lpIw_AddWheel( lpIcTwin_World( t ), d + i );
+	}
+}
+static void CarTick( lpIcTwin* t, const lpIwWheelDef* d, const int* wheel, int k )
+{
+	lpIWorld* w = lpIcTwin_World( t );
+	double p[3], q[4], flat[4] = { 0, 1, 0, 0 };
+	lpIw_GetPosition( w, d[0].chassis, p );
+	lpIw_GetRotation( w, d[0].chassis, q );
+	for ( int i = 0; i < 4; ++i )
+	{
+		bool turn = i >= 2 && k >= 110 && k < 170; // 0.2 rad about y
+		lpIwWheelTick s = { .frame = { 0, turn ? 0.0998334166468282 : 0, 0, turn ? 0.9950041652780258 : 1 },
+							.throttle = k < 30 || k >= 170 ? 0 : ( k < 110 ? 1 : 0.4 ), .brake = k >= 170,
+							.supply = 1, .handbrake = k >= 200 };
+		lpIcPlaneCast( p, q, d + i, flat, 0, &s );
+		s.friction = 0.6;
+		lpIw_SetWheel( w, wheel[i], &s );
+	}
+}
+
 // An integer-core scene, its hash (pool NULL: 1 worker): 0 stack10 (ten 0.5 m cubes, 120 ticks: asleep by 41), 1
 // pile200 (as test_iccd.c's CcdPile, seed 1: 200 boxes dropped into a pit, 300 ticks), 2 S15's seam (two static slabs
 // end to end, their ghost patches built in doubles and hashed too, five crates slid across: flat, pitched 3 and yawed
-// 20 degrees, both; 3 and 8 m/s; 240 ticks), 3 pile200 of rocks, 4 the joints (Joints)
+// 20 degrees, both; 3 and 8 m/s; 240 ticks), 3 pile200 of rocks, 4 the joints (Joints), 5 the car (Car)
 uint64_t lpIScene_Run( int scene, lpTaskPool* pool )
 {
 	lpIwDef d = lpIw_DefaultDef();
@@ -82,8 +118,18 @@ uint64_t lpIScene_Run( int scene, lpTaskPool* pool )
 	{
 		Joints( t );
 	}
-	for ( int k = 0; k < ( scene & 1 ? 300 : ( scene == 0 ? 120 : 240 ) ); ++k )
+	lpIwWheelDef car[4];
+	int wheel[4];
+	if ( scene == 5 )
 	{
+		Car( t, car, wheel );
+	}
+	for ( int k = 0; k < ( scene == 1 || scene == 3 ? 300 : ( scene == 0 ? 120 : 240 ) ); ++k )
+	{
+		if ( scene == 5 )
+		{
+			CarTick( t, car, wheel, k );
+		}
 		lpIcTwin_Step( t );
 	}
 	uint64_t hash = lpIw_Hash( lpIcTwin_World( t ) );

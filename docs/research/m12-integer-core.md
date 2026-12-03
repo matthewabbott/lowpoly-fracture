@@ -1648,6 +1648,13 @@ their bars say how far.
   to +4.3%, ticks 15-20 to -5.7%; wheel 1 ticks 56-59 +3.4 to +15%). Rows 1-9 bit-identical to commit 3; 0
   saturations. The core at 276 of 290 / 320 (commit 4 +43 against 20 estimated: R kept apart for the exact total,
   the most at the prepare); tests 80.
+- *Commit 5 (row 11):* iscene's sixth scene, the car (bench/iscene.c's `Car`): an 857 kg box on four wheels (the
+  rear driven at 2.5 kN each and held by the handbrake, brakes 4 kN, grip 1, sliding 0.8, friction 0.6) on a ground
+  200 m wide for 240 ticks: settled 30, launched 80 (the rear slides: 2.5 kN against about 1.6 kN of grip), turned 60
+  (the front at 0.2 rad, throttle 0.4: 0.40 rad/s of yaw at 5.3 m/s), braked from 170, the handbrake from 200 (0.4
+  m/s at the end); 0 saturations. Its hash 72aa7e91038f5a10, the same at 8 workers, protected from this commit;
+  `lpf_bench --iscene` prints six, ladder.sh's row takes six, summarize.py compares them. The other hashes still.
+  No core or test line.
 - *Proofs (CBMC, off repo by the lead's ruling, rerun on every kernels.lock change):* the circle's scaling (no
   saturation, |result| within the limit, exact when inside); the soft coefficients over k, c, m and h in their
   formats (240-960 substeps a second); the motor's cap. Each with a mutant.

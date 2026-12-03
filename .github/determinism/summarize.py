@@ -25,7 +25,7 @@ INFORMATIONAL = {"box64-default"}  # box64's default dynarec flags differed on o
 RUNGS = bench.SCENES
 PROBES = ["cbrtf", "sqrtf", "sinf", "cosf", "atan2f"]
 BATTERY = ("battery", "1")  # ladder.sh's `battery 1 <helpers> <rows>`: the integer core's helpers and contact rows
-ISCENE = ("iscene", "1")  # ladder.sh's `iscene 1 <stack10> <pile200> <seam> <rocks> <joints>`: the core's scenes
+ISCENE = ("iscene", "1")  # ladder.sh's `iscene 1 <stack10> <pile200> <seam> <rocks> <joints> <car>`: the core's scenes
 
 
 def read_lines(path):
@@ -143,7 +143,7 @@ def main():
         same.append(f"{leg} {n}/{len(ref_hashes)}")
     out.append("\nMatching the reference: " + ", ".join(same) + "\n")
     for key, what in ((BATTERY, "battery (`battery 1 <helpers> <rows>`)"),
-                      (ISCENE, "scenes at 1 worker (`iscene 1 <stack10> <pile200> <seam> <rocks> <joints>`)")):
+                      (ISCENE, "scenes at 1 worker (`iscene 1 <stack10> <pile200> <seam> <rocks> <joints> <car>`)")):
         out.append(f"The integer core's {what} must equal the reference's on every leg, the control included; "
                    "informational legs' are shown: " + ", ".join(
                        f"{leg} {'=' if ints(leg_hashes[leg].get(key, ())) == ints(ref_hashes.get(key, ())) else 'DIFF'}"
