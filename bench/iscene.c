@@ -5,13 +5,58 @@
 
 #include <string.h>
 
-// An integer-core scene at 1 worker, its hash: 0 stack10 (ten 0.5 m cubes, 120 ticks: asleep by 41), 1 pile200 (as
-// test_iccd.c's CcdPile, seed 1: 200 boxes dropped into a pit, 300 ticks), 2 S15's seam (two static slabs end to end,
-// their ghost patches built in doubles and hashed too, five crates slid across: flat, pitched 3 and yawed 20 degrees,
-// both; 3 and 8 m/s; 240 ticks)
-uint64_t lpIScene_Run( int scene )
+// Scene 4 (3b's row 10): every joint on a ground 10 m wide, 240 ticks: row 5's ball chain (five 0.4 m links of 1 kg,
+// cone 0.5) released level from a static at 3 m; row 6's 1 kg cube 1 m beside a static on a 2 m rope, dropped; a 1 m
+// arm on a hinge (limits +-1.2) its servo to 0.8 rad; and 16 hubs of 0.6 m, 1.2 m apart, each with 20 cubes of 0.16 m
+// welded to its four sides (one weld soft: 5 Hz), dropped from 2 m spinning, asleep by 140 (20 welds on one body, more
+// than the 16 colours: rows in the remainder; 327 joints and 343 bodies awake, so 8 workers share the dispatches)
+static void Joints( lpIcTwin* t )
+{
+	const double f[4] = { 0, 0.7071067811865476, 0, 0.7071067811865476 }, one[4] = { 0, 0, 0, 1 }; // z to x; none
+	lpIwBodyDef g = lpIcBox( 10, 0.5, 10, 0, -0.5, 0, 0 ), a = lpIcBox( 0.05, 0.05, 0.05, 0, 3, 0, 0 );
+	lpIwJointDef j = lpIw_DefaultJointDef();
+	lpIcTwin_Add( t, &g );
+	j.type = LPK_JOINT_BALL, j.cone = 0.5, j.bodyB = lpIcTwin_Add( t, &a );
+	memcpy( j.qA, f, sizeof f ), memcpy( j.qB, f, sizeof f );
+	for ( int i = 0; i < 5; ++i )
+	{
+		lpIwBodyDef b = lpIcBox( 0.2, 0.025, 0.025, 0.2 + 0.4 * i, 3, 0, 1000 );
+		j.bodyA = j.bodyB, j.bodyB = lpIcTwin_Add( t, &b ), j.pA[0] = i ? 0.2 : 0, j.pB[0] = -0.2;
+		lpIcTwin_AddJoint( t, &j );
+	}
+	lpIwBodyDef r = lpIcBox( 0.05, 0.05, 0.05, -3, 3, 0, 0 ), c = lpIcBox( 0.05, 0.05, 0.05, -2, 3, 0, 1000 );
+	j = lpIw_DefaultJointDef(), j.type = LPK_JOINT_ROPE, j.length = 2;
+	j.bodyA = lpIcTwin_Add( t, &r ), j.bodyB = lpIcTwin_Add( t, &c );
+	lpIcTwin_AddJoint( t, &j );
+	lpIwBodyDef h = lpIcBox( 0.1, 0.1, 0.1, 0, 1.5, -3, 0 ), arm = lpIcBox( 0.5, 0.05, 0.05, 0.6, 1.5, -3, 1000 );
+	j = lpIw_DefaultJointDef(), j.type = LPK_JOINT_HINGE, j.lower = -1.2, j.upper = 1.2, j.motor = true;
+	j.bodyA = lpIcTwin_Add( t, &h ), j.bodyB = lpIcTwin_Add( t, &arm ), j.pA[0] = 0.1, j.pB[0] = -0.5;
+	lpIcTwin_SetServo( t, lpIcTwin_AddJoint( t, &j ), 0.8, 4, 0, 4, 200 );
+	for ( int k = 0; k < 16 * 20; ++k ) // a hub's sides +x, -x, +z, -z; on each a 0.4 m square's corners and middle
+	{
+		double x = 1.5 + 1.2 * ( k / 20 % 4 ), z = 1.5 + 1.2 * ( k / 80 );
+		lpIwBodyDef hub = lpIcBox( 0.3, 0.3, 0.3, x, 2, z, 500 );
+		hub.w[0] = 1, hub.w[1] = 2 - 0.25 * ( k / 20 ), hub.w[2] = 0.5;
+		j = k % 20 ? j : lpIw_DefaultJointDef();
+		j.bodyA = k % 20 ? j.bodyA : lpIcTwin_Add( t, &hub );
+		int m = k % 5; // 0-3 the corners, 4 the middle
+		double s = k / 5 % 2 ? -0.38 : 0.38, u = m == 4 ? 0 : ( m % 2 ? 0.2 : -0.2 ), v = m == 4 ? 0 : ( m / 2 ? 0.2 : -0.2 );
+		j.pA[0] = k % 20 < 10 ? s : u, j.pA[1] = v, j.pA[2] = k % 20 < 10 ? u : s, j.hertz = k % 20 == 7 ? 5 : 0;
+		lpIwBodyDef b = lpIcBox( 0.08, 0.08, 0.08, x + j.pA[0], 2 + j.pA[1], z + j.pA[2], 800 );
+		memcpy( b.w, hub.w, sizeof b.w ), memcpy( j.qA, one, sizeof one ), memcpy( j.qB, one, sizeof one );
+		j.dampingRatio = 0.7, j.bodyB = lpIcTwin_Add( t, &b );
+		lpIcTwin_AddJoint( t, &j );
+	}
+}
+
+// An integer-core scene, its hash (pool NULL: 1 worker): 0 stack10 (ten 0.5 m cubes, 120 ticks: asleep by 41), 1
+// pile200 (as test_iccd.c's CcdPile, seed 1: 200 boxes dropped into a pit, 300 ticks), 2 S15's seam (two static slabs
+// end to end, their ghost patches built in doubles and hashed too, five crates slid across: flat, pitched 3 and yawed
+// 20 degrees, both; 3 and 8 m/s; 240 ticks), 3 pile200 of rocks, 4 the joints (Joints)
+uint64_t lpIScene_Run( int scene, lpTaskPool* pool )
 {
 	lpIwDef d = lpIw_DefaultDef();
+	d.pool = pool;
 	lpIcTwin* t = lpIcTwin_Create( false, &d );
 	const double q[5][4] = { { 0, 0, 0, 1 }, { 0.02617694831, 0, 0, 0.99965732498 }, { 0, 0.1736481777, 0, 0.984807753 },
 							 { 0, 0, 0, 1 }, { 0.02577926164, 0.17358867277, -0.00454557937, 0.98447028399 } };
@@ -33,7 +78,11 @@ uint64_t lpIScene_Run( int scene )
 	{
 		lpIcStack10( t );
 	}
-	for ( int k = 0; k < ( scene & 1 ? 300 : ( scene == 2 ? 240 : 120 ) ); ++k )
+	else if ( scene == 4 )
+	{
+		Joints( t );
+	}
+	for ( int k = 0; k < ( scene & 1 ? 300 : ( scene == 0 ? 120 : 240 ) ); ++k )
 	{
 		lpIcTwin_Step( t );
 	}

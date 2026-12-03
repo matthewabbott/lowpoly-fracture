@@ -463,11 +463,19 @@ int main( int argc, char** argv )
 	}
 	if ( argc == 2 && strcmp( argv[1], "--iscene" ) == 0 )
 	{
-		uint64_t stack = lpIScene_Run( 0 ), pile = lpIScene_Run( 1 );
-		uint64_t seam = lpIScene_Run( 2 );
-		printf( "iscene %016llx %016llx %016llx %016llx\n", (unsigned long long)stack, (unsigned long long)pile,
-				(unsigned long long)seam, (unsigned long long)lpIScene_Run( 3 ) );
-		return 0;
+		uint64_t h[2][5];
+		lpTaskPool* pool = lpTaskPool_Create( 8 );
+		for ( int k = 0; k < 10; ++k )
+		{
+			h[k / 5][k % 5] = lpIScene_Run( k % 5, k < 5 ? NULL : pool );
+		}
+		lpTaskPool_Destroy( pool );
+		printf( "iscene %016llx %016llx %016llx %016llx %016llx\n", (unsigned long long)h[0][0],
+				(unsigned long long)h[0][1], (unsigned long long)h[0][2], (unsigned long long)h[0][3],
+				(unsigned long long)h[0][4] );
+		bool same = memcmp( h[0], h[1], sizeof h[0] ) == 0;
+		printf( "iscene at 8 workers: %s\n", same ? "the same" : "DIFFERENT" );
+		return same ? 0 : 2;
 	}
 
 	for ( int i = 1; i < argc; ++i )

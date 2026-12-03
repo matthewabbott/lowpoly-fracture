@@ -1435,7 +1435,9 @@ the weld's, no twist limit, no prismatic, motor or wheel joint. Row 4 deviates f
      and row 4's approach bars, unchanged); a target blocked in one engine only is a stop. The legs' inertia padding
      (lpObjectDef.inertiaRadius, m r^2 on the diagonal) is ported as lpPhys_UpdateMass adds it (lpIwBodyDef); split's
      copy of it is step 4's.
-  10. *Determinism:* every scene above 1 and 8 workers the same; a body with 20 welds; gcc and clang.
+  10. *Determinism:* every scene above 1 and 8 workers the same; a body with 20 welds; gcc and clang. Done as
+     iscene's fifth scene (bench/iscene.c's `Joints`: rows 5 and 6's chain and rope, a servoed hinge, 16 hubs of
+     20 welds, one soft each); `--iscene` runs all five at 8 workers too and exits 2 when one differs.
 - *Hashes.* No hash may move: the 28 bench hashes, iscene's four, the battery 1c219bde96e50001, the rows
   07ae858aeabc54fd and the saturations 187,310 (no scene among them has a joint, and a jointless world takes no joint
   category). Row 10's jointed scene becomes iscene's fifth hash (the lead's ruling), printed by `lpf_bench --iscene`
