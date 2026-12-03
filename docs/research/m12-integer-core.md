@@ -1909,6 +1909,10 @@ Gates, and what sends the design back:
   - Only an out-of-contract (non-unit) q1 shows it: `icore_families --raw-q1`.
   - The lab harness is the guard against this class: `icore_families` reruns on the three GPUs whenever the GB10's
     driver changes.
+- *The GB10 loses lpkDivQ31's dividend when n and k are both constants (driver 580.82.09; graveyard 40418f7):* a
+  constant r = |n| 2^k >= 2^32 seeding the loop gives a wrong quotient, mostly 0. With n or k at run time it is right,
+  and the 780 Ti and llvmpipe agree with the C. lpkRecip's one call, the wheel's spring (joint.c:611), was the only
+  such call, and the car's lab showed it. r takes `| ( ud >> 32 )`, 0 in contract: the C is unchanged.
 - *A hull pivots on its manifold:* in the rock pile a rock rocking on a pit corner sinks a vertex outside its
   manifold, 7.03 cm on the core and 4.65 cm on Box3D (diagnosis D), inside the 40-seed gate.
 - *No gyroscopic term (to plan row 3):* Box3D always runs one Newton iteration of `I (w2 - w1) + h w2 x I w2 = 0`

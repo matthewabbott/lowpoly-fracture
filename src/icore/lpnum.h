@@ -262,7 +262,8 @@ LPK_FN int32_t lpkDivQ31( int32_t n, int32_t d, int32_t k )
 	int32_t q = 0;
 	if ( un != 0u )
 	{
-		uint64_t r = un << k;
+		// | ud >> 32, 0 in contract: the GB10 (driver 580.82.09) loses r when n and k are both constants (§14)
+		uint64_t r = ( un << k ) | ( ud >> 32 );
 		if ( ud == 0u || r >= ( ud << 31 ) )
 		{
 			LPK_SATURATED();
