@@ -333,7 +333,7 @@ LPK_KERNEL( lpkPrepareContacts, lpkSolveArgs )
 	m.tangent2 = lpkCross3( m.tangent1, n, LPK_S_Q );
 
 	// the warm start (Box3D's scale 1) from last tick's exponent to this one's; a manifold that carried nothing has e_P 0
-	int32_t shP = lpkMax( ePold == 0 ? 0 : ePold - eP, -30 );
+	int32_t shP = lpkClamp( ePold == 0 ? 0 : ePold - eP, -30, 62 );
 	m.frictionImpulse1 = lpkRescale( lpkDot3( m.frictionImpulse, m.tangent1, LPK_S_Q ), shP );
 	m.frictionImpulse2 = lpkRescale( lpkDot3( m.frictionImpulse, m.tangent2, LPK_S_Q ), shP );
 	m.twistImpulse = lpkRescale( m.twistImpulse, shP );

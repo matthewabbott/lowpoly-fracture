@@ -190,7 +190,7 @@ LPK_KERNEL( lpkPrepareJoints, lpkJointArgs )
 	j.massK = lpkAddSat( mak, mbk );
 
 	// the warm start (Box3D's, scale 1) from last tick's exponent to this one's (a wheel's reaction: the tick's own)
-	int32_t shP = lpkMax( j.eP == 0 ? 0 : j.eP - eP, -30 );
+	int32_t shP = lpkClamp( j.eP == 0 ? 0 : j.eP - eP, -30, 62 );
 	bool wheel = j.type == LPK_JOINT_WHEEL;
 	j.eP = eP;
 	j.linearImpulse = lpkRescale3( j.linearImpulse, shP );

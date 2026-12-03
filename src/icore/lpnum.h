@@ -144,7 +144,7 @@ LPK_FN int32_t lpkSubSat( int32_t a, int32_t b )
 	return lpkSat32( (int64_t)a - (int64_t)b );
 }
 
-// A format change by sh bits, the value kept: sh > 0 rounds as lpkMas, sh < 0 (to -30) shifts left, saturating
+// A format change by sh in [-30, 62] (callers clamp): sh > 0 rounds as lpkMas (0 from 32 on), sh < 0 shifts, saturating
 LPK_FN int32_t lpkRescale( int32_t x, int32_t sh )
 {
 	int32_t s = sh < 0 ? 0 : sh;
