@@ -613,12 +613,12 @@ the pit. It has two parts:
   slab at 3, 6, 10 cm and e 0; 6 cm at e 0.1; 6 and 10 cm at e 0.5); of the other five, three are over Box3D's base
   (3, 6 and 10 cm at e 0: by 0.0028, 0.0034, 0.0052, each within base + 0.02). Tripwires in the
   test: a second rescued row, a tie row on another shape, or a tick differing untied fails it (each goes to the lead).
-- *As shipped, unjudged (the owner's A, B or C is open):* recycling on, the rows where either engine's |w| moves by
-  more than 1e-3 when its own recycling is turned off are phase rows, the drops from 4 to 9 cm in every cell (the
+- *Recorded, not gated (the owner's A, 2026-12-02, permanently):* recycling on, the rows where either engine's |w| moves
+  by more than 1e-3 when its own recycling is turned off are phase rows, the drops from 4 to 9 cm in every cell (the
   slab at 5 cm, e 0.1: 0.197 rad/s on the core against Box3D's 0.012); the slab's 3, 10 and 12 cm rows are not phase
-  rows (they differ by 0.003-0.012 rad/s with recycling off too). Median / max |w| (rad/s), rows Box3D does not
-  sweep, the core before the two Box3D fidelity changes (8d96456) and after (two restitution passes, margins grown
-  only for fast pairs), against Box3D:
+  rows (they differ by 0.003-0.012 rad/s with recycling off too). Median / max |w| (rad/s), rows Box3D does not sweep,
+  the core before the two Box3D fidelity changes (8d96456) and after (two restitution passes, margins grown only for
+  fast pairs), against Box3D:
 
 | shape, e | 8d96456 | after | Box3D |
 |---|---|---|---|
@@ -1682,6 +1682,28 @@ their bars say how far.
   waking, supply's scale, the steering ramp, the tyre's spin and pose, wheels torn off and lost wheels, the stress
   loads (`lpAddWheelLoads`, `lpRecheckGround`, the landing's check), the dispatch in wheel.c and link.c (60), the
   vehicles suite, the track, the pinched ball and the wreck on wheels (gate 5), and lag 1's replanted compression.
+- *At its close* (0f5e037 ... 555429a; core 277 net, tests 80, lab 675): rows 1-11 met at their bars (row 10 as
+  re-posed), 0 saturations; iscene's sixth hash 72aa7e91038f5a10 at 1 and 8 workers on every CI leg (the control's
+  unjudged until step 4); the lab bit-equal on the 780 Ti, the GB10 and llvmpipe on a car tick of each phase (0, 20,
+  60, 140, 185, 220: f177cbfc5ccfdc08, wild 298cfcfc29b274eb; tick 0 alone before aca90ba) after lpkDivQ31's GB10
+  fix (9b68c26, §14). Lines 277 against 215 estimated (70 + 145): commit 1 114, then 68, 51, 43 (the reaction cap, 20
+  estimated), 0, 1, 0 and 0, under the risk's 294. The off-repo set rerun at c88299e, every item as at 3b's close but
+  its timings, row 10's cap lockstep byte-equal to 1682d3d's.
+  - *Shifts.* G K's shift (joint.c:610) went to lpkMul unguarded: it passes lpkShiftOf since 2f28866 (the scenes 34,
+    the harness's rows 27-34). The warm start's shP (contact.c:336, joint.c:193) is clamped to [-30, 62] since
+    555429a (from 32 on lpkRescale gives 0 uncounted, so no value changed; the scenes -1..0); below -30 it would
+    shift a unit to 2^30 where an exact shift saturates, unreachable. A sweep of every computed shift in src/icore
+    found the rest guarded or bounded by construction (graveyard step3c-proofs/sweep).
+  - *Proofs* (off repo, graveyard step3c-proofs 67772ea; every mutant fails). Planned (the proofs above): the
+    circle's scaling (no saturation, within the limit, exact inside), the soft coefficients, the motor's cap. v1
+    asserted no saturation on any input and failed where one is counted (|f| near 2^31.5 with a limit of 0; G K
+    saturated): a wrong assert, not a defect. v2's circle failed by the unit's rounding (a component 2 units past its
+    own). Proved, as "a saturation is counted, or it holds": the cap and the tyre's shares (cap, limit, side >= 0, the
+    tyre within them; 20 s). Not proved: the circle (three bands, d = 2, 2^-28 m + 2 and 2^-24 m + 2) and the soft
+    spring each timed out (EXIT 124 at 7200 s); C sweeps stand in for them, rerun like a proof (§14). The assumes
+    left: limit >= 0 and old >= 0 (proved of their producers); G in [0, 2^30], K >= 0, the host's forces and grips >=
+    0 and top in [0, 1] (unproven: a def's values are not checked; the car's in range, §14). The eight joint proofs
+    and their mutants rerun on 555429a.
 [c] 2d (the lead's split at 2c's close; report at 250 core lines, a hard stop at 300): hull bodies from given faces
 (`lpPhys_CreateHullFromFaces`'s contract, Box3D's numbering), polyhedron mass and inertia, compounds of hulls, the
 twin's Box3D hulls. Its gates, 2c's met on box stand-ins and re-run on real hulls, none dropped: the chips at 10, 30
@@ -1842,11 +1864,11 @@ Gates, and what sends the design back:
 - *Pairs born later than Box3D's:* Box3D's enlarged boxes (the hull's extent around each shape) make a contact ticks
   before the core's tight bounds do, so recycling's full collides fall on other ticks: a flat drop that Box3D catches
   from a recycled empty manifold (no points, then 2 mm in and pushed out softly) the core catches a tick early on four
-  speculative points, and the other way round. Phase only, no bias found (§5's gauge, recycling off: equal); the
-  phase rows are the drops from 4 to 9 cm (the slab at 5 cm: 0.197 rad/s against Box3D's 0.012). Matching would take
-  Box3D's broadphase margins, not funded. 2c's gate: the gauge reruns on hull boxes, every row gated, no exception, the
-  swept rows included once the hull sweep is in. Step 1 met it but the swept rows by §5's mechanical tie rule, no hand
-  list: exactly one row (the slab from 6 cm at e 0.1) passes only under it.
+  speculative points, and the other way round. Phase only, no bias found (§5's gauge, recycling off: equal); the phase
+  rows are the drops from 4 to 9 cm (the slab at 5 cm: 0.197 rad/s against Box3D's 0.012). The owner chose (2026-12-02)
+  not to match: recorded, judged by the equivalence. 2c's gate: the gauge reruns on hull boxes, every row gated, no
+  exception, the swept rows included once the hull sweep is in. Step 1 met it but the swept rows by §5's mechanical tie
+  rule, no hand list: exactly one row (the slab from 6 cm at e 0.1) passes only under it.
 - *The pile's settled box on box:* not met at the sweep's commit (7a8bca3: against the pit 3.2100, seed 6, and 3.1790,
   seed 4, against 3.0326), met once static rows are coloured last (worst 2.2966, §4's tables). The settled box on box
   went 3.3285 (b0ce9d6) -> 4.1775 (step 1) -> 4.8135 (the sweep) -> 5.8248 (statics last, seed 4): 1.8 mm under its
@@ -1913,6 +1935,21 @@ Gates, and what sends the design back:
   constant r = |n| 2^k >= 2^32 seeding the loop gives a wrong quotient, mostly 0. With n or k at run time it is right,
   and the 780 Ti and llvmpipe agree with the C. lpkRecip's one call, the wheel's spring (joint.c:611), was the only
   such call, and the car's lab showed it. r takes `| ( ud >> 32 )`, 0 in contract: the C is unchanged.
+  Possibly the same class of fault as lpkIsqrt64's above (a 64-bit loop value lost), unproven.
+- *The grip circle, not proved (3c):* lpkClampLen3( (fy, fz, 0), m ). With |f| >= 2^31 a saturation is counted
+  (857,964 of 857,964 drawn), the limit 2^31 - 1 among them: f comes back unchanged, counted (13,259 of 13,259).
+  Below, the contract is the rounding's: a component grows by at most 2^-24 m + 2, the result lies within the limit
+  to 2^-16 m + 2, and inside the circle it is f unless f lies within a band of the limit. CBMC proved neither part:
+  the band as d = 2, 2^-28 m + 2 and 2^-24 m + 2 each timed out (EXIT 124 at 7200 s; d = 2 is expected false, an f
+  5.07 units inside moving). The evidence is a C sweep alone (graveyard step3c-proofs, `run.sh sweep`): 20M draws
+  of |f| < 2^31 over every limit, none uncounted outside the rounding; 16.6M just inside, 2576 moved, the deepest
+  5.07 units or 0.878 of 2^-28 m inside. The car reaches |f| <= 37,141 and limits 3,432-15,679. A decomposed proof
+  (by m's exponent, or a narrower model) is step 9's or the owner's formal work.
+- *The soft spring, not proved (3c):* is = 2^54 / (2^24 + G K) exact in [0, 1] and the impulse push-only, or a
+  saturation counted, for G in [0, 2^30], K >= 0 (both unproven: the car's G 582,542,222, K 21,550,054-23,441,244),
+  any x, old >= 0 and any shift: CBMC timed out (EXIT 124 at 7200 s). A C sweep of 40,081,920 cases (the edges
+  crossed, then random) finds each counted or holding, none neither; its mutant (the bound one unit lower) fails.
+- *The sweeps as proofs:* a kernels.lock change reruns `run.sh sweep` beside the proofs: the same counts, else stop.
 - *A hull pivots on its manifold:* in the rock pile a rock rocking on a pit corner sinks a vertex outside its
   manifold, 7.03 cm on the core and 4.65 cm on Box3D (diagnosis D), inside the 40-seed gate.
 - *No gyroscopic term (to plan row 3):* Box3D always runs one Newton iteration of `I (w2 - w1) + h w2 x I w2 = 0`

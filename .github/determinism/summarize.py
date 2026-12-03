@@ -144,7 +144,7 @@ def main():
             out.append("| " + " | ".join(row) + " |")
     same = []
     for leg in legs[1:]:
-        n = sum(1 for k, v in leg_hashes[leg].items() if ref_hashes.get(k) and ints(v) == ints(ref_hashes[k]))
+        n = sum(1 for k in leg_hashes[leg] if ref_hashes.get(k) and not differs(leg, k, leg_hashes[leg], ref_hashes))
         same.append(f"{leg} {n}/{len(ref_hashes)}")
     out.append("\nMatching the reference: " + ", ".join(same) + "\n")
     for key, what in ((BATTERY, "battery (`battery 1 <helpers> <rows>`)"),
