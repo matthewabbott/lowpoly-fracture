@@ -1491,13 +1491,26 @@ their bars say how far.
   loads 20; hash, colouring and dispatch of the type (named fields, §5) 10; comments 20. **255, over 250**: reported,
   not trimmed; range 230-285. The lead's ruling: 255 accepted, no new report line, 290 a hard stop, the close reports
   the actual against 255; step 3 then 166 + 1,049 + 255 = 1,470 of 1,800; the 60 held (the dispatch) stay step 5's.
+  *Commit 1 (records, host API, plane cast), trimmed by the lead's ruling after a first count of 143:* 114. The
+  tick carries the tyre's frame (the host's, from wheel.c's steer: the cast and the core get the same one; the core
+  maps throttle, brake, handbrake and supply itself, with its own sliding of the last tick), and the wheel reuses
+  fields a wheel leaves idle (lpkJoint stays 444 bytes: no lab digest moves). Commit 1 is 114 against its estimate of
+  70. The rest re-estimated bottom-up: prepare 35, solve 65, reaction cap 20, warm start 8, dispatch and flags 6,
+  about 145 (120-180). *The lead's ruling on the lines:* commit 1's miss came from records and API, which have no
+  Box3D original to port line by line, while 3a's and 3b's ports landed under their estimates (166 against 205,
+  1,049 against 1,070). So the bottom-up 145 is the estimate, and its top (114 + 180 = 294) is the risk. 3c's hard
+  stop moves from 290 to 320, once; 290 becomes a report line (passed: said in the next report, no stop). At 320 the
+  default is a scope cut, not another raise. Step 3 is then at most 166 + 1,049 + 320 = 1,535 of 1,800. Each commit
+  reports the running net and re-projects the rest; a projection past 320 stops before that code is written.
 - *The circle's length (the lead's ruling):* lpkClampLen3 with z = 0 (lpkUnit3's lpkRsqrt); the row never reaches
   lpkIsqrt64 (the GB10's miscompile, §14), and any other square root is a new helper, asked first.
 - *Tests (90; 750 hard):* the plane cast in check/ictwin.c (lpCastWheel's disc on a plane: the lowest of the 8 rim
   points rounded by half the width, along the chassis's down, fraction clamped, at the stop at 0) 25; `TestIworldWheels`
   63: rest (each compression m_share g / k for a symmetric box, 0.5 mm), braking from 20 m/s (stopping distance
   against Box3D's 19 as recorded constants), 0 saturations. **88**; if past 90, braking leaves the test for the
-  harness (rest stays in repo), at 0 net.
+  harness (rest stays in repo), at 0 net. *The lead's ruling after commit 1:* the cast is 40 (check/ictwin.c and .h);
+  braking goes to the harness; `TestIworldWheels` a mechanism test within the rest (50): rest, a drive, the airborne
+  band if cheap, 0 saturations, analytic or pinned numbers (Box3D's bars live off repo; row 11's hash guards the bits).
 - *The harness (off repo, graveyard step3c):* the reference is lpAddCar's car (style 0) on a flat static ground in an
   lpWorld on Box3D (wheel.c's path whole); the core's car the same 19 boxes as one compound body (same densities, so
   the same mass, centre and inertia to rounding), the four wheels with the same defs (k from 1.4 Hz on the sprung
@@ -1508,9 +1521,23 @@ their bars say how far.
   plane cast is evaluated on the same chassis each tick beside Box3D's own cast, the worst difference in compression
   and normal logged for rows 1-9; past 0.1 mm of compression on the flat plane it goes to the lead first. Row 10's box
   is large enough that the cast sees only its top face over the window measured; an edge the plane cast cannot see is
-  reported, never fixed by a cast in the core (step 4's). Bars, the core against Box3D's 19 range widened as written,
-  all one run of the core unless said:
-  1. *Rest:* dropped 5 cm, read at 3 s: each wheel's compression within +-max( 0.5 mm, 1% ); pitch and roll within
+  reported, never fixed by a cast in the core (step 4's). *The cast's slop (the lead's ruling on the parity):* the
+  plane cast reproduces Box3D's cast, slop included. b3ShapeCast stops at the radii less B3_LINEAR_SLOP
+  (distance.c:1053), so wheel.c's tyre ends 5 mm into the ground, its length 5 mm / |down . n| longer, and a hit that
+  close to full droop misses (the airborne band: 12 and 104 wheel-ticks of rows 3 and 4 against the geometric cast
+  first logged). The rows compare tyres, not casts: the 5 mm is what wheel.c sees and every car is tuned on, and a
+  geometric cast would turn the band into a launch and top-speed difference no rest bar covers. `LP_IC_CAST_SLOP`
+  lives in check/ictwin.c only; the core takes what the host gives. The host's length carries it (the core's spring
+  zero folds the length in), the point stays on the surface as Box3D's: it is the lever arm (spring, along, across,
+  the raised side point), the first suspect if a later bar fails. Measured (graveyard df189f9, step3c-wheel), every
+  wheel-tick wheel.c cast from tick 0 (a parked chassis casts none, wheel.c:647, its stale length not compared): the
+  length within 0.16 µm on the ground (rows 1-9), 6.7 µm on row 10's plank top; the normal exact; airborne and
+  grounded the same on every wheel-tick; the point within 0.03 mm (0.4 mm before the slop). Row 10's plank edge is
+  under the front left tyre at the launch's ticks 22-57 (27 wheel-ticks, not compared): the top face alone is seen
+  over its first 21. Bars, the core against Box3D's 19 range widened as written, all one run of the core unless said:
+  1. *Rest:* dropped 5 cm, read at 3 s, against Box3D runs kept awake (a harness setting, the lead's ruling: Box3D's
+     sleep parks the car about 1.2 mm high before it settles; that is Box3D's sleeping height, not a target; a core
+     that sleeps the car early is reported): each wheel's compression within +-max( 0.5 mm, 1% ); pitch and roll within
      +-0.5 mrad; drift no more than Box3D's worst + 1 mm.
   2. *Settling:* from the same drop, the heave's overshoot within +-max( 2 mm, 15% ), its bounces (sign changes past
      1 mm) within +-1.
@@ -1526,8 +1553,20 @@ their bars say how far.
   8. *Rolling:* coasting from 10 m/s for 5 s: the speed lost within +-max( 0.02 m/s, 5% ).
   9. *Bottom-out:* dropped 1 m: the stop reached in both or neither; the chassis's lowest point no lower than Box3D's
      worst - 5 mm (one-sided); then row 1's rest.
-  10. *Reaction cap:* a 10 kg box under the front left wheel, then a launch: the box's peak speed at most 1.5 times
-      Box3D's worst of 19 (one-sided, B40's multiple) and, every tick, within the cap (the wheel's speed + 5 m/s).
+  10. *Reaction cap (redefined by the lead's ruling after commit 1):* lpGroundReaction caps the force the wheel puts
+      on the ground body, not the board's speed (a board on the ground is held by its own contact: its speed on
+      top-face ticks shows nothing). So the row measures the reaction itself. On each compared wheel-tick (the tyre
+      on the board's top face; edge ticks counted, not compared) the impulse the core gives the ground body over the
+      tick against the one Box3D's lpGroundReaction applied that step (logged in the harness only): whether the cap
+      binds agrees on every compared tick, and the magnitude is inside Box3D's 19-run range widened by 1% of its
+      value. A bind transition a tick off is a miss: it goes to the lead with the arbiter's answer beside it, never
+      widened. The board keeps the tyre on its top face and makes Box3D's cap bind on at least 10 compared
+      wheel-ticks: the 10 kg board if it binds, else a lighter one; its size, material and mass recorded at the
+      probe. The harness keeps rubble unfrozen for this row (a settled board is otherwise frozen static, and wheel.c
+      gives static ground no reaction). If no reasonable board makes the cap bind on top-face ticks, the cap and
+      row 10 move to step 4 with the edge cast, and 3c's projection drops by 20. The board's peak speed (1.5 times
+      Box3D's worst) and the roll-off kick go to step 4, which owns the edge cast. Kept here: every tick, the core's
+      own impulse within the cap (the change of velocity at the contact at most the wheel's speed + 5 m/s).
   11. *Determinism:* iscene's sixth scene (bench/iscene.c: the car launched, turned and braked on the plane), the same
       at 1 and 8 workers, gcc and clang; the lab runs it (the joint families) bit-equal on the 780 Ti, the GB10 and
       llvmpipe.
@@ -1555,7 +1594,9 @@ their bars say how far.
   core past 290, a test line past 90, lab past 720, `--full` past 171.6 s; a proof's counterexample or timeout; a new
   numeric helper in lpnum.h or a mechanism beyond the list above (asked first).
 - *Moves to step 4 and 5:* the real shape cast (step 4: `lpPhys_CastShape`'s rounded disc against hulls, the hit's
-  material and piece); to step 5 the cast budget (`maxWheelCastsPerStep`, round robin), parked chassis and the ground's
+  material and piece; it must reproduce b3ShapeCast's slop, parity at most 0.1 mm against it: departing from it moves
+  every car's ride by 5 mm and flips wheels in the last 5 mm of travel, a behaviour change that goes to the lead, not a
+  cleanup); to step 5 the cast budget (`maxWheelCastsPerStep`, round robin), parked chassis and the ground's
   waking, supply's scale, the steering ramp, the tyre's spin and pose, wheels torn off and lost wheels, the stress
   loads (`lpAddWheelLoads`, `lpRecheckGround`, the landing's check), the dispatch in wheel.c and link.c (60), the
   vehicles suite, the track, the pinched ball and the wreck on wheels (gate 5), and lag 1's replanted compression.

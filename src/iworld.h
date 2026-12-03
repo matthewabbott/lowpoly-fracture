@@ -107,6 +107,41 @@ double lpIw_GetMotorTorque( const lpIWorld* w, int joint ); // a hinge's, N m, a
 // torque: a rope's along its line, a ball's torque its motor's less its cone's)
 void lpIw_GetJointLoad( const lpIWorld* w, int joint, double force[3], double torque[3] );
 void lpIw_SetBallMotor( lpIWorld* w, int joint, const double omega[3], double maxTorque ); // B's spin on A's, rad/s
+
+// A wheel (step 3c): wheel.c's tyre, a joint (LPK_JOINT_WHEEL) from a chassis to the ground its cast finds a tick;
+// the forces are this wheel's shares of wheel.c's vehicle (maxDriveForce driveShare, ...)
+typedef struct lpIwWheelDef
+{
+	int chassis;
+	double mount[3];			  // the hub at full compression, from the chassis's origin
+	double radius, width;		  // the tyre: its cast is a disc of radius - width / 2 rounded by width / 2
+	double restLength, maxLength; // the spring's zero and the cast's reach, m
+	double stiffness, damping;	  // N/m, N s/m
+	double grip, slidingGrip, handbrakeGrip, rollFactor, rollingResistance;
+	double driveForce, brakeForce, maxSpeed; // N, N, m/s
+	bool handbrake;							 // locked by the handbrake
+} lpIwWheelDef;
+
+// A wheel's tick, as wheel.c's lpCastWheel and vehicle give it
+typedef struct lpIwWheelTick
+{
+	double frame[4];				// the tyre in the chassis's frame (x, y, z, s): y up, z its heading (steered)
+	int ground;						// the body the cast hit, -1 none
+	double length;					// the cast's, from the mount along -y, m
+	double point[3], normal[3], friction; // the contact, the ground's normal (world) and its friction
+	double throttle, brake, supply; // [-1, 1], [0, 1], [0, 1]
+	bool handbrake;
+} lpIwWheelTick;
+
+typedef struct lpIwWheelState
+{
+	double load, along, across; // N at the last substep: the push on the normal, the tyre's two forces
+	bool grounded, sliding;		// sliding: at 0.999 of the circle (wheel.c's: next tick's grip)
+} lpIwWheelState;
+
+int lpIw_AddWheel( lpIWorld* w, const lpIwWheelDef* def ); // its joint's index; in the air until set
+void lpIw_SetWheel( lpIWorld* w, int wheel, const lpIwWheelTick* tick );
+lpIwWheelState lpIw_GetWheel( const lpIWorld* w, int wheel );
 void lpIw_Step( lpIWorld* w );
 
 // Reads, in doubles from the integers

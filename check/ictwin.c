@@ -156,6 +156,40 @@ static lpVec3 V( const double v[3] )
 	return ( lpVec3 ){ (float)v[0], (float)v[1], (float)v[2] };
 }
 
+// b3ShapeCast stops where the shapes are their radii less B3_LINEAR_SLOP apart (distance.c:1053, target = totalRadius
+// - B3_LINEAR_SLOP): wheel.c's rounded tyre ends this far into the ground, and a hit this close to full droop misses
+#define LP_IC_CAST_SLOP 0.005
+
+void lpIcPlaneCast( const double p[3], const double q[4], const lpIwWheelDef* d, const double plane[4], int ground,
+					lpIwWheelTick* t )
+{
+	static const double c[8] = { 1.0, 0.70710678, 0.0, -0.70710678, -1.0, -0.70710678, 0.0, 0.70710678 };
+	lpQuat r = { { (float)q[0], (float)q[1], (float)q[2] }, (float)q[3] }, f = { V( t->frame ), (float)t->frame[3] };
+	lpVec3 hv = lpRotateVector( lpMulQuat( r, f ), ( lpVec3 ){ 0, 0, 1 } ), mv = lpRotateVector( r, V( d->mount ) );
+	lpVec3 dv = lpRotateVector( lpMulQuat( r, f ), ( lpVec3 ){ 0, -1, 0 } ); // the cast's direction
+	double h[3] = { hv.x, hv.y, hv.z }, dw[3] = { dv.x, dv.y, dv.z }, m[3] = { p[0] + mv.x, p[1] + mv.y, p[2] + mv.z };
+	double nh = 0.0, nd = 0.0, e = -plane[3], rim = d->radius - 0.5 * d->width;
+	for ( int i = 0; i < 3; ++i )
+	{
+		nh += h[i] * plane[i], nd += dw[i] * plane[i], e += m[i] * plane[i];
+	}
+	int b = 0; // the rim point nearest the plane (wheel.c's cosines, its sines c[(k + 6) % 8]), the first of equals
+	for ( int k = 1; k < 8; ++k )
+	{
+		b = c[k] * nh + c[( k + 6 ) % 8] * nd < c[b] * nh + c[( b + 6 ) % 8] * nd ? k : b;
+	}
+	double x = c[b], y = c[( b + 6 ) % 8];
+	e += rim * ( x * nh + y * nd ); // its height over the plane from the mount
+	double s = nd < 0.0 ? ( e - 0.5 * d->width + LP_IC_CAST_SLOP ) / ( -nd * d->maxLength ) : 2.0;
+	t->ground = s <= 1.0 ? ground : -1;
+	t->length = d->maxLength * ( s < 0.0 ? 0.0 : s > 1.0 ? 1.0 : s ); // starting inside: at the stop
+	e += t->length * nd;
+	for ( int i = 0; i < 3; ++i )
+	{
+		t->point[i] = m[i] + rim * ( x * h[i] + y * dw[i] ) + t->length * dw[i] - e * plane[i], t->normal[i] = plane[i];
+	}
+}
+
 // A box of half extents h on body b, or a compound's child (c: a box or a hull), at its pose in the body's frame
 static void AddBox( lpIcTwin* t, lpPhysBody b, const lpPhysShapeDef* sd, const double* h, const lpIwShapeDef* c )
 {

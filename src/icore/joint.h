@@ -16,15 +16,17 @@
 #define LPK_JOINT_HINGE 1u
 #define LPK_JOINT_BALL 2u
 #define LPK_JOINT_ROPE 3u
+#define LPK_JOINT_WHEEL 4u // wheel.c's tyre (3c): A the chassis, B the ground its cast hit this tick
 
 // A joint's flags beside contact.h's LPK_SOLVE_A, LPK_SOLVE_B, LPK_COPY_A and LPK_COPY_B
 #define LPK_JOINT_SPRING 32u // a weld with its own stiffness (its spring's constants)
 #define LPK_JOINT_LIMIT 64u	 // a hinge's angle limits
-#define LPK_JOINT_MOTOR 128u // a hinge's servo (the motor's speed from its target each solve, §3)
+#define LPK_JOINT_MOTOR 128u // a hinge's servo (the motor's speed from its target each solve, §3); a wheel's force cap
 
 LPK_STRUCT( lpkJoint )
 {
-	// the definition, the host's
+	// the definition, the host's (a wheel's a tick: A's frame the tyre's at the mount, y up, z its heading; B's the
+	// contact, y the ground's normal; the fields in brackets a wheel's)
 	lpkQ4 localQA; // the joint frame's rotation in A's frame, Q1.30
 	lpkQ4 localQB;
 	lpkV3 localA; // the joint frame's origin from A's centre of mass, A's frame, at A's e_r
@@ -35,18 +37,19 @@ LPK_STRUCT( lpkJoint )
 	uint32_t flags;	 // LPK_SOLVE_A, LPK_SOLVE_B (set by the host a tick), LPK_COPY_*, LPK_JOINT_*
 	uint32_t split;	 // mass splitting (§5), as lpkManifold's
 	uint32_t gather; // its row in the gathers (the host's, a tick)
-	int32_t springBiasRate; // a soft weld's (b3MakeSoft at its hertz and damping, the substep): Q8.24
+	int32_t springBiasRate; // a soft weld's (b3MakeSoft at its hertz and damping, the substep): Q8.24 [k / (c + h k)]
 	int32_t springMassScale;	 // Q1.30
 	int32_t springImpulseScale; // Q1.30
 	int32_t lower;				// a hinge's limits, Q2.29
-	int32_t upper;				// (a ball's cone, Q2.29; a rope's length, Q8.24)
-	int32_t target; // the servo (§3): speed = clamp( gain (target - angle) + feed, +-top ); target Q2.29
-	int32_t gain;	// 1/s, Q8.24
-	int32_t feed;	// rad/s, Q11.20
-	int32_t top;	// rad/s, Q11.20 (0: the motor holds still)
-	int32_t torque; // the motor's torque cap, a mantissa: torque 2^-torqueE N m
+	int32_t upper;				// (a ball's cone, Q2.29; a rope's length, Q8.24) [lower, upper: rest and cast lengths]
+	int32_t target; // the servo (§3): speed = clamp( gain (target - angle) + feed, +-top ); target Q2.29 [m/s, Q9.22]
+	int32_t gain;	// 1/s, Q8.24 [grip, Q8.24]
+	int32_t feed;	// rad/s, Q11.20 [unpowered, the cap along per unit normal impulse: rolling or locked, Q8.24]
+	int32_t top;	// rad/s, Q11.20 (0: the motor holds still) [the circle's share across, Q1.30]
+	int32_t torque; // the motor's torque cap, a mantissa: torque 2^-torqueE N m [drive or brake force, N]
 	int32_t torqueE;
-	lpkV3 motorW; // a ball motor's angular velocity, world frame, Q11.20 (the host's a tick)
+	lpkV3 motorW; // a ball motor's angular velocity, world frame, Q11.20 (the host's a tick) [h (c + h k) as x 2^-y kg;
+				  // z rollFactor, Q1.30]
 
 	// prepared a tick (b3Prepare*Joint)
 	lpkQ4 frameQA; // the frames' rotations in the world, Q1.30
@@ -74,19 +77,19 @@ LPK_STRUCT( lpkJoint )
 	int32_t shLA; // a lever's share of the point block -> eK (lpkLeverMass's)
 	int32_t shLB;
 	lpkSym3 invISum; // IA + IB in eT (the angular blocks)
-	lpkV3 axisZ;	 // a hinge's axis (A's frame's z in the world; a ball's cone axis), Q1.30
+	lpkV3 axisZ;	 // a hinge's axis (A's frame's z in the world; a ball's cone axis), Q1.30 [the ground's normal]
 	lpkV3 perpAxisX; // its axis block's Jacobians (half length; a ball's swing axis), Q1.30: the warm start's, then each
 					 // solve's
-	lpkV3 perpAxisY; // (a rope's line at its last solve)
+	lpkV3 perpAxisY; // (a rope's line at its last solve) [X, Y: along, across]
 	int32_t axialMass; // 1 / (z . (IA + IB) z), a mantissa, and its shift: x angular velocity -> impulse (e_P); a
-					   // ball's on its swing axis; a rope's on its line (x velocity)
+					   // ball's on its swing axis; a rope's on its line (x velocity) [on the normal]
 	int32_t shAx;
 	int32_t maxImpulse; // the motor's cap over a substep, e_P
-	int32_t angle;		// the hinge's angle at the last solve, Q2.29 (the host's read)
+	int32_t angle;		// the hinge's angle at the last solve, Q2.29 (the host's read) [the spring's zero, Q8.24]
 
 	// carried from tick to tick (Box3D's warm starting), at e_P
 	int32_t eP; // the impulses' exponent (0: none yet)
-	lpkV3 linearImpulse;
+	lpkV3 linearImpulse;  // [the spring, along and across; the stop's lowerImpulse]
 	lpkV3 angularImpulse; // a weld's; a ball motor's
 	int32_t perpX;		  // a hinge's axis block
 	int32_t perpY;

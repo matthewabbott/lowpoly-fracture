@@ -94,8 +94,10 @@ struct lpIWorld
 	int jointRows;
 	uint32_t* jointOrder; // by the colouring's place: a joint's index (order holds its row)
 	int32_t colourJoint[LP_IW_MAX_COLOURS + 2]; // a colour's first joint in order (its manifolds come first)
-	uint64_t* joined; // the joined body pairs (lo << 32 | hi), sorted: they never collide
+	uint64_t* joined; // the joined body pairs (lo << 32 | hi), sorted: they never collide (a wheel's do)
 	int joinedCount;
+	lpIwWheelDef* wheels; // by joint: a wheel's definition (step 3c)
+	uint8_t* sliding;	  // by joint: a wheel at its circle last tick (its grip this tick)
 	lpkJointParams jointParams;
 
 	// the colouring (§5), rebuilt each tick: rows by colour (the remainder last), the copied bodies by colour
@@ -234,7 +236,7 @@ void lpIw_Destroy( lpIWorld* w )
 					   w->order,	w->colour,	 w->hubSide,  w->hubs,	   w->entries,	w->items,	  w->copies,
 					   w->gathers,	w->degree,	 w->best,	  w->used,	   w->hullVertices, w->hullFaces, w->hullEdges,
 					   w->sweepItems, w->patches, w->cposes, w->owner, w->material, w->first, w->center,
-					   w->joints,	w->jointOn,	 w->jointList, w->jointOrder, w->joined };
+					   w->joints,	w->jointOn,	 w->jointList, w->jointOrder, w->joined, w->wheels, w->sliding };
 	for ( size_t i = 0; i < sizeof( arrays ) / sizeof( arrays[0] ); ++i )
 	{
 		free( arrays[i] );
@@ -762,7 +764,7 @@ static void Joined( lpIWorld* w )
 	{
 		uint64_t a = w->joints[k].bodyA, b = w->joints[k].bodyB;
 		w->joined[w->joinedCount] = a < b ? a << 32 | b : b << 32 | a;
-		w->joinedCount += w->jointOn[k];
+		w->joinedCount += w->jointOn[k] && w->joints[k].type != LPK_JOINT_WHEEL;
 	}
 	if ( w->joinedCount > 1 )
 	{
@@ -789,13 +791,15 @@ static void JointFrame( const lpIWorld* w, int body, const double* p, const doub
 int lpIw_AddJoint( lpIWorld* w, const lpIwJointDef* d )
 {
 	LP_ASSERT( d->bodyA >= 0 && d->bodyA < w->count && d->bodyB >= 0 && d->bodyB < w->count && d->bodyA != d->bodyB );
-	LP_ASSERT( d->type >= (int)LPK_JOINT_WELD && d->type <= (int)LPK_JOINT_ROPE );
+	LP_ASSERT( d->type >= (int)LPK_JOINT_WELD && d->type <= (int)LPK_JOINT_WHEEL );
 	if ( w->jointCount == w->jointCapacity )
 	{
 		w->jointCapacity = w->jointCapacity ? 2 * w->jointCapacity : 16;
 		GROW( w->joints, w->jointCapacity );
 		GROW( w->jointOn, w->jointCapacity );
 		GROW( w->jointList, w->jointCapacity );
+		GROW( w->wheels, w->jointCapacity );
+		GROW( w->sliding, w->jointCapacity );
 	}
 	int k = w->jointCount++;
 	lpkJoint* j = w->joints + k;
@@ -865,6 +869,78 @@ double lpIw_GetMotorTorque( const lpIWorld* w, int joint )
 {
 	const lpkJoint* j = w->joints + joint;
 	return ldexp( j->motorImpulse, -j->eP ) * w->def.hz * w->def.substeps;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Wheels (step 3c): wheel.c's tyre solve as a joint, its cast and controls given each tick (lpSolveTyres' choices)
+// ---------------------------------------------------------------------------------------------------------------------
+
+int lpIw_AddWheel( lpIWorld* w, const lpIwWheelDef* d )
+{
+	lpIwJointDef jd = lpIw_DefaultJointDef();
+	jd.type = (int)LPK_JOINT_WHEEL, jd.bodyA = d->chassis, jd.bodyB = d->chassis == 0 ? 1 : 0;
+	int k = lpIw_AddJoint( w, &jd );
+	lpkJoint* j = w->joints + k;
+	double h = 1.0 / ( w->def.hz * w->def.substeps ), g = h * ( d->damping + h * d->stiffness );
+	j->springBiasRate = Q32( d->stiffness / ( d->damping + h * d->stiffness ), LPK_S_BR );
+	j->motorW = lpkV3Make( Q32( g, ExpFor( g, 30 ) ), ExpFor( g, 30 ), Q32( d->rollFactor, LPK_S_Q ) );
+	j->lower = Q32( d->restLength, LPK_S_R );
+	w->wheels[k] = *d;
+	w->sliding[k] = w->jointOn[k] = 0;
+	Joined( w );
+	return k;
+}
+
+// The tick's cast and controls: A's frame the tyre's at the mount, B's the contact with y on the normal (in the
+// ground's frame from its origin); lpSolveTyres' controls with this wheel's sliding of the last tick
+void lpIw_SetWheel( lpIWorld* w, int wheel, const lpIwWheelTick* t )
+{
+	lpkJoint* j = w->joints + wheel;
+	const lpIwWheelDef* d = w->wheels + wheel;
+	int g = t->ground;
+	w->sliding[wheel] = g >= 0 && lpIw_GetWheel( w, wheel ).sliding;
+	w->jointOn[wheel] = g >= 0;
+	if ( g < 0 ) // in the air: nothing carried
+	{
+		j->linearImpulse = lpkV3Make( 0, 0, 0 );
+		j->lowerImpulse = 0;
+		return;
+	}
+	double c[3], q[4], p[3], n[3];
+	lpIw_GetPosition( w, g, c );
+	lpIw_GetRotation( w, g, q );
+	double r[3] = { t->point[0] - c[0], t->point[1] - c[1], t->point[2] - c[2] }, back[4] = { -q[0], -q[1], -q[2], q[3] };
+	Turn3( back, r, p );
+	Turn3( back, t->normal, n );
+	int eR = LPK_S_R - w->masses[g].eR;
+	double len = sqrt( n[2] * n[2] + n[0] * n[0] + ( 1.0 + n[1] ) * ( 1.0 + n[1] ) ); // a ground's: n.y > -1
+	j->localQB = lpkQuatNormalize( lpkQ4Make( Q32( n[2] / len, LPK_S_Q ), 0, Q32( -n[0] / len, LPK_S_Q ),
+											  Q32( ( 1.0 + n[1] ) / len, LPK_S_Q ) ) );
+	j->localB = lpkV3Make( Q32( p[0], eR ), Q32( p[1], eR ), Q32( p[2], eR ) );
+	j->bodyB = (uint32_t)g;
+	JointFrame( w, d->chassis, d->mount, t->frame, &j->localQA, &j->localA );
+	j->upper = Q32( t->length, LPK_S_R );
+	bool locked = t->handbrake && d->handbrake;
+	double grip = d->grip * t->friction * ( w->sliding[wheel] ? d->slidingGrip : 1.0 );
+	double brake = t->brake * d->brakeForce, drive = fabs( t->throttle ) * d->driveForce * t->supply;
+	double cap = locked ? 0.0 : brake > 0.0 ? brake : drive; // N (0: unpowered, feed)
+	j->gain = Q32( grip, LPK_S_BR );
+	j->top = Q32( locked ? d->handbrakeGrip : 1.0, LPK_S_Q );
+	j->feed = Q32( locked ? grip : d->rollingResistance, LPK_S_BR );
+	j->target = Q32( !locked && brake <= 0.0 && drive > 0.0 ? copysign( d->maxSpeed, t->throttle ) : 0.0, LPK_S_V );
+	j->flags = cap > 0.0 ? j->flags | LPK_JOINT_MOTOR : j->flags & ~LPK_JOINT_MOTOR;
+	j->torqueE = ExpFor( cap, 30 );
+	j->torque = Q32( cap, j->torqueE );
+}
+
+lpIwWheelState lpIw_GetWheel( const lpIWorld* w, int wheel )
+{
+	const lpkJoint* j = w->joints + wheel;
+	double s = ldexp( w->def.hz * w->def.substeps, -j->eP ), a = s * j->linearImpulse.y, c = s * j->linearImpulse.z;
+	double load = s * ( (double)j->linearImpulse.x + j->lowerImpulse );
+	bool on = w->jointOn[wheel] != 0, edge = sqrt( a * a + c * c ) >= 0.999 * ldexp( j->gain, -LPK_S_BR ) * load;
+	lpIwWheelState r = { load, a, c, on, on && load > 0.0 && edge };
+	return r;
 }
 
 void lpIw_RemoveJoint( lpIWorld* w, int joint )
