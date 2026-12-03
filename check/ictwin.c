@@ -330,6 +330,16 @@ void lpIcTwin_SetVelocity( lpIcTwin* t, int body, const double v[3], const doubl
 	lpPhys_SetAwake( t->phys, t->bodies[body], true );
 }
 
+void lpIcTwin_SetGravityScale( lpIcTwin* t, int body, double scale )
+{
+	if ( t->world )
+	{
+		lpIw_SetGravityScale( t->world, body, scale );
+		return;
+	}
+	lpPhys_SetGravityScale( t->phys, t->bodies[body], (float)scale );
+}
+
 void lpIcTwin_Step( lpIcTwin* t )
 {
 	if ( t->world )

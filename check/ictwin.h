@@ -19,6 +19,7 @@ void lpIcTwin_Destroy( lpIcTwin* t );
 int lpIcTwin_Add( lpIcTwin* t, const lpIwBodyDef* def );
 void lpIcTwin_Remove( lpIcTwin* t, int body );
 void lpIcTwin_SetVelocity( lpIcTwin* t, int body, const double v[3], const double w[3] );
+void lpIcTwin_SetGravityScale( lpIcTwin* t, int body, double scale );
 void lpIcTwin_Step( lpIcTwin* t );
 int lpIcTwin_AddJoint( lpIcTwin* t, const lpIwJointDef* def ); // Box3D's through phys.h (collideConnected false)
 // A hinge's servo (lpIw_SetServo); Box3D's motor speed set so from its angle before each step, as link.c does

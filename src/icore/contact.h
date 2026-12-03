@@ -47,6 +47,7 @@ LPK_STRUCT( lpkBodyMass )
 	int32_t eR; // the anchors' exponent
 	int32_t eL; // a compound's lever bits: its rows' eK that much lower (§2; 0 for one shape)
 	lpkSym3 inertia; // the inertia about the centre of mass, the body's frame, over its largest diagonal entry: Q1.30
+	int32_t gravity; // h g_y times its gravity scale (Box3D's per body), Q9.22: gravityDelta's y at scale 1
 };
 
 LPK_STRUCT( lpkContactPoint )

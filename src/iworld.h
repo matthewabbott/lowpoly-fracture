@@ -102,6 +102,7 @@ lpIWorld* lpIw_Create( const lpIwDef* def );
 void lpIw_Destroy( lpIWorld* w );
 int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* def ); // its index; a body added after the first step is born
 void lpIw_RemoveBody( lpIWorld* w, int body );			 // it collides with nothing from the next step on
+void lpIw_SetGravityScale( lpIWorld* w, int body, double scale ); // Box3D's: g times scale (1 when added)
 int lpIw_AddJoint( lpIWorld* w, const lpIwJointDef* def ); // its index (its key); bodies at rest stay asleep
 void lpIw_RemoveJoint( lpIWorld* w, int joint );
 // A hinge's servo (§3, link.c's lpDriveMotors in the substep): speed gain (target - angle) + feed within +-top, its

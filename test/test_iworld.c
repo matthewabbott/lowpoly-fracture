@@ -1137,6 +1137,64 @@ static int TestIworldRope( void )
 	return 0;
 }
 
+// Box3D's gravity scale (step 5a1), on both backends: a ball and a box in free fall 0.5 s at scale 0.5 and 0 (1 mm
+// apart), and a ball thrown down at 60 m/s onto the ground, margins not grown so it is swept to its time of impact:
+// its speed after that tick, which loses gravity over the tick's rest times the scale (Box3D's time loss; 1 cm/s)
+static int TestIworldGravityScale( void )
+{
+	// scale 1 set is the bits a body is added with, gravityDelta's (phys_int sets every body's): a world of three
+	// bodies falling 30 ticks, its hash the same with the scale set and not
+	uint64_t hashes[2];
+	for ( int set = 0; set < 2; ++set )
+	{
+		lpIcTwin* t = lpIcTwin_Ground( false, 10, 10 );
+		lpIwBodyDef a = lpIcBall( 0.1, -2, 5, 0, 1000 ), b = lpIcBox( 0.1, 0.1, 0.1, 2, 5, 0, 700 );
+		lpIwBodyDef c = lpIcBox( 0.3, 0.2, 0.1, 0, 4, 1, 300 );
+		int ia = lpIcTwin_Add( t, &a ), ib = lpIcTwin_Add( t, &b ), ic = lpIcTwin_Add( t, &c );
+		for ( int k = 0; k < 3 * set; ++k )
+		{
+			lpIw_SetGravityScale( lpIcTwin_World( t ), k == 0 ? ia : ( k == 1 ? ib : ic ), 1.0 );
+		}
+		for ( int n = 0; n < 30; ++n )
+		{
+			lpIcTwin_Step( t );
+		}
+		hashes[set] = lpIw_Hash( lpIcTwin_World( t ) );
+		lpIcTwin_Destroy( t );
+	}
+	ENSURE( hashes[0] == hashes[1] );
+	for ( int k = 0; k < 2; ++k )
+	{
+		double scale = k == 0 ? 0.5 : 0.0, y[2][2], speed[2] = { 0 };
+		for ( int box3d = 0; box3d < 2; ++box3d )
+		{
+			lpIwDef d = lpIw_DefaultDef();
+			d.sleep = false, d.grown = false;
+			lpIcTwin* t = lpIcTwin_Create( box3d, &d );
+			lpIwBodyDef g = lpIcBox( 10, 0.5, 10, 0, -0.5, 0, 0 );
+			lpIcTwin_Add( t, &g );
+			lpIwBodyDef a = lpIcBall( 0.1, -2, 5, 0, 1000 ), b = lpIcBox( 0.1, 0.1, 0.1, 2, 5, 0, 1000 );
+			lpIwBodyDef c = lpIcBall( 0.05, 0, 0.2, 3, 1000 ); // the ground at 0.15 of the tick
+			c.v[1] = -60;
+			int ia = lpIcTwin_Add( t, &a ), ib = lpIcTwin_Add( t, &b ), ic = lpIcTwin_Add( t, &c );
+			lpIcTwin_SetGravityScale( t, ia, scale ), lpIcTwin_SetGravityScale( t, ib, scale );
+			lpIcTwin_SetGravityScale( t, ic, scale );
+			for ( int n = 1; n <= 30; ++n )
+			{
+				lpIcTwin_Step( t );
+				speed[box3d] = n == 1 ? lpIcTwin_Read( t, ic ).v[1] : speed[box3d];
+			}
+			y[box3d][0] = lpIcTwin_Read( t, ia ).p[1], y[box3d][1] = lpIcTwin_Read( t, ib ).p[1];
+			lpIcTwin_Destroy( t );
+		}
+		double most = fmax( fabs( y[0][0] - y[1][0] ), fabs( y[0][1] - y[1][1] ) );
+		printf( "  scale %.1f: fallen %.6f m, %.6f m from Box3D's; after the swept tick %.4f m/s (Box3D %.4f)\n", scale,
+				5 - y[1][0], most, speed[0], speed[1] );
+		ENSURE( most < 0.001 && fabs( speed[0] - speed[1] ) < 0.01 );
+	}
+	return 0;
+}
+
 // 3c: an 857 kg box on four wheels (k 10 kN/m) dropped 1.5 m onto the plane y = 0, the host's cast each tick: no load
 // in the air, the stop reached (the hub at the cast's slop) and held, at rest the mean compression m g / 4 k +-0.5 mm
 // The queries (step 4, §13 [f]) on poses as made: rays into a box's face, edge and from inside, into a sphere; the
@@ -1437,5 +1495,6 @@ int IworldTest( void )
 	RUN_TEST( TestIworldWheels, MECHANISM );
 	RUN_TEST( TestIworldQueries, MECHANISM );
 	RUN_TEST( TestIworldLimbs, MECHANISM );
+	RUN_TEST( TestIworldGravityScale, MECHANISM );
 	return 0;
 }

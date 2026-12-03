@@ -764,7 +764,7 @@ LPK_KERNEL( lpkIntegrateVelocities, lpkSolveArgs )
 	uint32_t i = LPK_BUF( list )[LPK_START + LPK_INDEX];
 	lpkBodyState s = LPK_BUF( bodies )[i];
 	lpkSym3 n = LPK_BUF( masses )[i].inertia;
-	s.v = lpkAddSat3( sp.gravityDelta, s.v );
+	s.v = lpkAddSat3( lpkV3Make( 0, LPK_BUF( masses )[i].gravity, 0 ), s.v );
 	lpkQ4 q = lpkQuatMul( s.dq, LPK_BUF( rotations )[i] );
 	lpkV3 w = lpkInvRotate( q, s.w );
 	lpkV3 iw = lpkMulSym( n, w, LPK_S_Q );

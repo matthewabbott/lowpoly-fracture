@@ -739,12 +739,19 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 		Compound( w, i, d, kids );
 	}
 	free( kids );
+	w->masses[i].gravity = w->params.gravityDelta.y; // scale 1
 	w->flags[i] = d->dynamic ? LP_IW_DYNAMIC | LP_IW_AWAKE : 0u;
 	w->ghostsStale = w->ghostsStale || !d->dynamic;
 	w->still[i] = 0;
 	w->born[i] = w->tick;
 	w->island[i] = -1;
 	return i;
+}
+
+void lpIw_SetGravityScale( lpIWorld* w, int body, double scale )
+{
+	double h = 1.0 / ( w->def.hz * w->def.substeps ); // lpIw_Create's
+	w->masses[body].gravity = Q32( -w->def.gravity * h * scale, LPK_S_V ); // gravityDelta's bits at scale 1
 }
 
 void lpIw_RemoveBody( lpIWorld* w, int body )
@@ -1764,8 +1771,7 @@ static void TimeOfImpact( lpIWorld* w, int i, int32_t t, lpkV3 dp )
 	lpkBodyState* st = w->states + i;
 	w->stats.sweepHits += 1;
 	st->dp = dp;
-	lpkV3 h = w->params.gravityDelta; // g over a substep: n of them a tick, Q9.22
-	lpkV3 g = lpkV3Make( h.x * w->def.substeps, h.y * w->def.substeps, h.z * w->def.substeps );
+	lpkV3 g = lpkV3Make( 0, w->masses[i].gravity * w->def.substeps, 0 ); // its g over a substep, n of them a tick
 	st->v = lpkSubSat3( st->v, lpkMulSV( ( 1 << 30 ) - t, g, 30 ) );
 }
 
