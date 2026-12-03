@@ -17,7 +17,8 @@ LPK_STRUCT( lpkQueryHit )
 #if !defined( __SLANG__ )
 lpkQueryHit lpkRayHull( const lpkCollideArgs* args, lpkShape s, lpkV3 o, lpkV3 d, int32_t ep );
 lpkQueryHit lpkRaySphere( lpkShape s, lpkV3 o, lpkV3 d, int32_t ep ); // about the frame's origin
-lpkQueryHit lpkCastPoint( const lpkCollideArgs* args, lpkShape s, lpkV3 c, lpkV3 d, int32_t r, int32_t ep );
+lpkQueryHit lpkCast( const lpkCollideArgs* args, lpkShape s, lpkV3 c, lpkV3 rh, lpkV3 rv, lpkV3 d, int32_t r,
+					 int32_t ep );
 #endif
 
 #endif

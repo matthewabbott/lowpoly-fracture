@@ -895,8 +895,9 @@ int lpIw_AddWheel( lpIWorld* w, const lpIwWheelDef* d )
 	jd.type = (int)LPK_JOINT_WHEEL, jd.bodyA = d->chassis, jd.bodyB = d->chassis == 0 ? 1 : 0;
 	int k = lpIw_AddJoint( w, &jd );
 	lpkJoint* j = w->joints + k;
-	double h = 1.0 / ( w->def.hz * w->def.substeps ), g = h * ( d->damping + h * d->stiffness );
-	j->springBiasRate = Q32( d->stiffness / ( d->damping + h * d->stiffness ), LPK_S_BR );
+	double h = 1.0 / ( w->def.hz * w->def.substeps ), hk = d->stiffness / ( w->def.hz * w->def.substeps ); // no fma
+	double g = h * ( d->damping + hk );
+	j->springBiasRate = Q32( d->stiffness / ( d->damping + hk ), LPK_S_BR );
 	j->motorW = lpkV3Make( Q32( g, ExpFor( g, 30 ) ), ExpFor( g, 30 ), Q32( d->rollFactor, LPK_S_Q ) );
 	j->lower = Q32( d->restLength, LPK_S_R );
 	w->wheels[k] = *d;
@@ -905,8 +906,7 @@ int lpIw_AddWheel( lpIWorld* w, const lpIwWheelDef* d )
 	return k;
 }
 
-// The tick's cast and controls: A's frame the tyre's at the mount, B's the contact with y on the normal (in the
-// ground's frame from its origin); lpSolveTyres' controls with this wheel's sliding of the last tick
+// The tick's controls (the frames lpIw_CastWheel's): lpSolveTyres' with this wheel's sliding of the last tick
 void lpIw_SetWheel( lpIWorld* w, int wheel, const lpIwWheelTick* t )
 {
 	lpkJoint* j = w->joints + wheel;
@@ -921,20 +921,6 @@ void lpIw_SetWheel( lpIWorld* w, int wheel, const lpIwWheelTick* t )
 		j->lowerImpulse = 0;
 		return;
 	}
-	double c[3], q[4], p[3], n[3];
-	lpIw_GetPosition( w, g, c );
-	lpIw_GetRotation( w, g, q );
-	double r[3] = { t->point[0] - c[0], t->point[1] - c[1], t->point[2] - c[2] }, back[4] = { -q[0], -q[1], -q[2], q[3] };
-	Turn3( back, r, p );
-	Turn3( back, t->normal, n );
-	int eR = LPK_S_R - w->masses[g].eR;
-	double len = sqrt( n[2] * n[2] + n[0] * n[0] + ( 1.0 + n[1] ) * ( 1.0 + n[1] ) ); // a ground's: n.y > -1
-	j->localQB = lpkQuatNormalize( lpkQ4Make( Q32( n[2] / len, LPK_S_Q ), 0, Q32( -n[0] / len, LPK_S_Q ),
-											  Q32( ( 1.0 + n[1] ) / len, LPK_S_Q ) ) );
-	j->localB = lpkV3Make( Q32( p[0], eR ), Q32( p[1], eR ), Q32( p[2], eR ) );
-	j->bodyB = (uint32_t)g;
-	JointFrame( w, d->chassis, d->mount, t->frame, &j->localQA, &j->localA );
-	j->upper = Q32( t->length, LPK_S_R );
 	bool locked = t->handbrake && d->handbrake;
 	double grip = d->grip * t->friction * ( w->sliding[wheel] ? d->slidingGrip : 1.0 );
 	double brake = t->brake * d->brakeForce, drive = fabs( t->throttle ) * d->driveForce * t->supply;
@@ -953,7 +939,10 @@ lpIwWheelState lpIw_GetWheel( const lpIWorld* w, int wheel )
 	const lpkJoint* j = w->joints + wheel;
 	double s = ldexp( w->def.hz * w->def.substeps, -j->eP ), a = s * j->linearImpulse.y, c = s * j->linearImpulse.z;
 	double load = s * ( (double)j->linearImpulse.x + j->lowerImpulse );
-	bool on = w->jointOn[wheel] != 0, edge = sqrt( a * a + c * c ) >= 0.999 * ldexp( j->gain, -LPK_S_BR ) * load;
+	int64_t y = j->linearImpulse.y, z = j->linearImpulse.z; // the circle's test with no sum of products (no fma)
+	bool on = w->jointOn[wheel] != 0;
+	double m = sqrt( (double)( (uint64_t)( y * y ) + (uint64_t)( z * z ) ) ); // in uint64: both -2^31 fit
+	bool edge = s * m >= 0.999 * ldexp( j->gain, -LPK_S_BR ) * load;
 	const int32_t* g = &j->angularImpulse.x; // a dynamic ground's: given (R) less than the tick's sum (lpkWheelReact)
 	bool bound = ( j->flags & LPK_SOLVE_B ) != 0u && ( g[0] != j->perpX || g[1] != j->perpY || g[2] != j->upperImpulse );
 	double e = ldexp( 1.0, -j->eP ), react[3] = { e * j->perpX, e * j->perpY, e * j->upperImpulse };
@@ -2500,15 +2489,19 @@ static void Frame( lpIWorld* w, int c, const int64_t o[3], const int64_t d[3], i
 										   lpkNarrow64( d[2], 8 + *ep ) ) );
 }
 
-// The walk of a ray (radius < 0) or a point's cast: each collider's test in its frame, the least counted hit
-static lpIwHit Cast( lpIWorld* w, const double origin[3], const double translation[3], double radius,
-					 lpIwFilter filter, const lpIwSkip* skip )
+// The walk of a ray (rq < 0) or a cast of radius rq (a point, or the tyre's disc: rim, its heading and down, Q32.32):
+// each collider's test in its frame, the least counted hit; best and its e_p the integers' (the hit's collider frame)
+static lpIwHit Cast( lpIWorld* w, const int64_t o[3], const int64_t d[3], int64_t rq, const int64_t* rim,
+					 lpIwFilter filter, const lpIwSkip* skip, lpkQueryHit* raw, int32_t* rawEp )
 {
-	int64_t o[3], d[3], lo[3], hi[3], rq = radius < 0 ? 0 : Q( radius, LPK_S_P );
+	int64_t lo[3], hi[3], reach = rq < 0 ? 0 : rq;
+	for ( int k = 0; k < 6 && rim; ++k )
+	{
+		reach += Abs64( rim[k] );
+	}
 	for ( int k = 0; k < 3; ++k )
 	{
-		o[k] = Q( origin[k], LPK_S_P ), d[k] = Q( translation[k], LPK_S_P );
-		lo[k] = ( d[k] < 0 ? o[k] + d[k] : o[k] ) - rq, hi[k] = ( d[k] < 0 ? o[k] : o[k] + d[k] ) + rq;
+		lo[k] = ( d[k] < 0 ? o[k] + d[k] : o[k] ) - reach, hi[k] = ( d[k] < 0 ? o[k] : o[k] + d[k] ) + reach;
 	}
 	lpkCollideArgs a;
 	memset( &a, 0, sizeof( a ) );
@@ -2517,17 +2510,25 @@ static lpIwHit Cast( lpIWorld* w, const double origin[3], const double translati
 	int at = -1, atEp = 0;
 	for ( int c = 0; c < w->colliders; ++c )
 	{
-		lpkV3 ro, rd;
+		lpkV3 ro, rd, rh = { 0, 0, 0 }, rv = { 0, 0, 0 };
 		int32_t ep;
 		if ( !Queried( w, c, filter, lo, hi ) )
 		{
 			continue;
 		}
-		Frame( w, c, o, d, rq, &ro, &rd, &ep );
+		Frame( w, c, o, d, reach, &ro, &rd, &ep );
+		if ( rim )
+		{
+			lpkQ4 q = w->poses[w->owner[c]].q;
+			rh = lpkInvRotate( q, lpkV3Make( lpkNarrow64( rim[0], 8 + ep ), lpkNarrow64( rim[1], 8 + ep ),
+											 lpkNarrow64( rim[2], 8 + ep ) ) );
+			rv = lpkInvRotate( q, lpkV3Make( lpkNarrow64( rim[3], 8 + ep ), lpkNarrow64( rim[4], 8 + ep ),
+											 lpkNarrow64( rim[5], 8 + ep ) ) );
+		}
 		lpk_saturations = 0u;
-		lpkQueryHit h = radius >= 0 ? lpkCastPoint( &a, w->shapes[c], ro, rd, lpkNarrow64( rq, 8 + ep ), ep )
-						: w->shapes[c].type == LPK_SHAPE_SPHERE ? lpkRaySphere( w->shapes[c], ro, rd, ep )
-																: lpkRayHull( &a, w->shapes[c], ro, rd, ep );
+		lpkQueryHit h = rq >= 0 ? lpkCast( &a, w->shapes[c], ro, rh, rv, rd, lpkNarrow64( rq, 8 + ep ), ep )
+					: w->shapes[c].type == LPK_SHAPE_SPHERE ? lpkRaySphere( w->shapes[c], ro, rd, ep )
+															: lpkRayHull( &a, w->shapes[c], ro, rd, ep );
 		w->stats.queryCounted += lpk_saturations;
 		int b = (int)w->owner[c];
 		bool skipped = h.fraction < 0 || ( h.fraction == 0 && !skip->startInside ) ||
@@ -2542,6 +2543,7 @@ static lpIwHit Cast( lpIWorld* w, const double origin[3], const double translati
 			best = h, at = c, atEp = ep;
 		}
 	}
+	*raw = best, *rawEp = atEp;
 	lpIwHit r;
 	memset( &r, 0, sizeof( r ) );
 	r.shape.body = r.shape.child = r.shape.key = -1;
@@ -2557,7 +2559,7 @@ static lpIwHit Cast( lpIWorld* w, const double origin[3], const double translati
 		for ( int k = 0; k < 3; ++k )
 		{
 			int64_t along = lpkAsr64( d[k], 30 ) * best.fraction + ( ( d[k] & 0x3FFFFFFF ) * best.fraction >> 30 ); // floor
-			r.point[k] = ldexp( (double)( radius < 0 ? o[k] + along : pq[k] + pp[k] * ( (int64_t)1 << ( 8 + atEp ) ) ),
+			r.point[k] = ldexp( (double)( rq < 0 ? o[k] + along : pq[k] + pp[k] * ( (int64_t)1 << ( 8 + atEp ) ) ),
 							   -LPK_S_P );
 			r.normal[k] = ldexp( nn[k], -LPK_S_Q );
 		}
@@ -2568,13 +2570,59 @@ static lpIwHit Cast( lpIWorld* w, const double origin[3], const double translati
 lpIwHit lpIw_CastRay( lpIWorld* w, const double origin[3], const double translation[3], lpIwFilter filter,
 					  const lpIwSkip* skip )
 {
-	return Cast( w, origin, translation, -1.0, filter, skip );
+	return lpIw_CastShape( w, origin, -1.0, translation, filter, skip );
 }
 
 lpIwHit lpIw_CastShape( lpIWorld* w, const double origin[3], double radius, const double translation[3],
 						lpIwFilter filter, const lpIwSkip* skip )
 {
-	return Cast( w, origin, translation, radius, filter, skip );
+	int64_t o[3] = { Q( origin[0], LPK_S_P ), Q( origin[1], LPK_S_P ), Q( origin[2], LPK_S_P ) };
+	int64_t d[3] = { Q( translation[0], LPK_S_P ), Q( translation[1], LPK_S_P ), Q( translation[2], LPK_S_P ) };
+	lpkQueryHit raw;
+	int32_t ep;
+	return Cast( w, o, d, radius < 0 ? -1 : Q( radius, LPK_S_P ), NULL, filter, skip, &raw, &ep );
+}
+
+// wheel.c's lpCastWheel on the core's chassis pose and the tick's frame, all in integers: the disc of radius - width /
+// 2 at wheel.c's cosines rounded by width / 2, from the mount down maxLength, the chassis skipped; the hit gives the
+// joint's frames (A the tyre's at the mount; B the contact, y on the normal, up the suspension at a start within) and
+// t's ground, length, point, normal and friction
+void lpIw_CastWheel( lpIWorld* w, int wheel, lpIwFilter filter, lpIwWheelTick* t )
+{
+	lpkJoint* j = w->joints + wheel;
+	const lpIwWheelDef* d = w->wheels + wheel;
+	lpkPose pose = w->poses[d->chassis];
+	JointFrame( w, d->chassis, d->mount, t->frame, &j->localQA, &j->localA );
+	lpkQ4 q = lpkQuatMul( pose.q, j->localQA );
+	int32_t rim = Q32( d->radius - 0.5 * d->width, LPK_S_R ), down = Q32( d->maxLength, LPK_S_R );
+	lpkV3 m = lpkRotate( pose.q, j->localA ), h = lpkRotate( q, lpkV3Make( 0, 0, rim ) );
+	lpkV3 v = lpkRotate( q, lpkV3Make( 0, -rim, 0 ) ), dv = lpkRotate( q, lpkV3Make( 0, -down, 0 ) );
+	int64_t s = (int64_t)1 << ( 8 + w->masses[d->chassis].eR ); // to Q32.32
+	int64_t o[3] = { pose.p.x + m.x * s, pose.p.y + m.y * s, pose.p.z + m.z * s };
+	int64_t dd[3] = { dv.x * 256ll, dv.y * 256ll, dv.z * 256ll };
+	int64_t rv[6] = { h.x * 256ll, h.y * 256ll, h.z * 256ll, v.x * 256ll, v.y * 256ll, v.z * 256ll };
+	lpIwSkip skip = { &d->chassis, 1, -1, false, true };
+	lpkQueryHit raw;
+	int32_t ep;
+	lpIwHit hit = Cast( w, o, dd, Q( 0.5 * d->width, LPK_S_P ), rv, filter, &skip, &raw, &ep );
+	t->ground = hit.hit ? hit.shape.body : -1;
+	t->length = hit.hit ? hit.fraction * d->maxLength : d->maxLength;
+	t->friction = hit.friction;
+	memcpy( t->point, hit.point, sizeof( t->point ) ), memcpy( t->normal, hit.normal, sizeof( t->normal ) );
+	if ( hit.hit )
+	{
+		int g = hit.shape.body, eR = w->masses[g].eR;
+		lpkV3 up = lpkInvRotate( w->poses[g].q, lpkRotate( pose.q, lpkV3Make( 0, 1 << LPK_S_Q, 0 ) ) );
+		lpkV3 n = raw.fraction > 0 ? raw.normal : up;
+		bool under = n.y < 0; // y onto n: (n.z, 0, -n.x, 1 + n.y) / 2, below the other half-turn's (1 - n.y, n.x, 0, n.z)
+		int32_t c = ( 1 << ( LPK_S_Q - 1 ) ) + lpkAsr32( under ? -n.y : n.y, 1 );
+		j->localQB = lpkQuatNormalize( under ? lpkQ4Make( c, lpkAsr32( n.x, 1 ), 0, lpkAsr32( n.z, 1 ) )
+											 : lpkQ4Make( lpkAsr32( n.z, 1 ), 0, -lpkAsr32( n.x, 1 ), c ) );
+		j->localB = lpkV3Make( lpkRescale( raw.point.x, eR - ep ), lpkRescale( raw.point.y, eR - ep ),
+							   lpkRescale( raw.point.z, eR - ep ) );
+		j->bodyB = (uint32_t)g;
+		j->upper = lpkMul( raw.fraction, down, LPK_S_Q );
+	}
 }
 
 static int CompareShapeRef( const void* a, const void* b )

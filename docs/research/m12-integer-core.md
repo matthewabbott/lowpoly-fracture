@@ -1755,12 +1755,41 @@ lpWorld's), boxes (debris, lpWorld's). The design:
   GJK (cut in §12): the cast's points (1 or 8; the disc is flat) against the hull's faces (the point's projection
   inside the face), edges (point and segment) and vertices, the hull's vertices against the cast's polygon, the
   cast's edges against the hull's edges (segment and segment); the least, with its normal and points, a lower bound
-  within 2 units of the true distance (the bound the sweep checks). That least is the distance only for disjoint
+  within 2 units of the true distance (the bound the sweep checks; segment and segment, by the exact cross: at most it
+  and within 9 + (|ea| + |eb|) 2^-21 + |w| 2^-19 units below, infinity norms, from the formats: lpkSegments' bias and
+  the cost of a pair inside by less than its parameter error, 64 + 2^(msb(w x e) - msb(n) + 7) units of 2^-30, sent
+  to the clamped path, at most 2 e |ea| sin(theta); B's point within 3/2 + |eb| 2^-23 units of segment B: the axes
+  rounded, sqrt(3)/2, and |v| < 2^30 + 31 (§8) taken twice, by lpkLen3 and by the point: 63 |eb| 2^-30).
+  Off the inside path the least of the ends' distances to the other segment (each end decided exactly in 64 bits) less
+  K = 2 + ceil( (6 (|ea| + |eb|) + 25 |w|) 2^-24 ): a boundary point within 2 e |e| sin(theta) <= 2^-22 |e| + 3 2^-21
+  |w| of a pair the margin sent (2-norms 3^(1/2) of these), lpkLen3 (|u| within 2^30 +-32) and l rounded 5 units: at
+  most 1.37 + 2^-24 (|e| + |w|) + 2^-26 |e| more, 1.37 + 2^-24 (|e| + |w|) less; K and that under 9 + the band's terms.
+  That least is the distance only for disjoint
   shapes, so an exact overlap test runs first (a hit at 0, as GJK's 0): a cast point inside the hull (every plane
   <= 0), a hull edge through the cast's polygon, or a polygon edge through a hull face; one point, the first alone.
   The proxy is 1 point or up to 8 coplanar points (LP_WHEEL_RIM); any other is refused and counted (iworld.h says so,
   step 5's dispatch keeps it). Spheres as targets by the point's distance to the
   cast's polygon. No integer GJK, no simplex: every case is a closed form on at most 8 x 128 feature pairs.
+  The disc's step (row 4's probe: a near tie's normal does not separate, so the plane's step overshot): the step is
+  taken from sep = min(least, gap - 2), where gap is the rim points' least along the normal less the hull's vertices'
+  most (a sphere: its centre). The shapes cannot come closer along the normal than gap, so the plane's step keeps
+  the distance >= target for any normal; the 2 units are the two rounded dots. With sep <= target only the
+  1-Lipschitz step is taken: the distance falls at most |d| a unit of alpha, so the step is (least - target) / |d|,
+  with |d| rounded up by 2 + |d| 2^-27 (lpkUnit3 within 2^-27 of 1). The disc takes the larger of the two (both
+  conservative, never negative). Moving away is a miss only when sep > target. Points and spheres are unchanged:
+  their normal is the closest pair's (one point to a convex shape), so the window judge on q4's rows 3 and 6 is the
+  evidence (24,337 and 16,998 stops, 0 over).
+  The disc's normal (row 4's normal misses; the lead's ruling: a near tie decided by K's bias, an end pair's value K
+  under beating the true feature's, closer by less than K): the distance, the steps and the fraction do not change.
+  The pass that hits runs again at the same alpha and picks, among the features whose value is within T of the
+  least, the one whose gap along its own normal (the rim points' least less the hull's vertices' most, the step's) is
+  the largest, the first of equals in feature order; the normal and the point are that feature's (the point on the
+  hull: its value back along the normal). T is the largest downward error of a feature's value plus the largest
+  upward: the segments' band 9 + ceil( (|ea| + |eb| + 4 |w|) 2^-21 ) down (never over), its largest over the pass's
+  pairs; any other e_d / 2 each way (rows 3, 4 and 6's: 3 at e_r, 18 at e_p, the unit's 2^-25 d, each rounded up);
+  T = band + e_d. The true closest feature's value is then within T of the least, so it is a candidate, and for
+  convex shapes the closest pair's direction maximises the gap: the larger gap is never the worse normal. Points and
+  spheres have one feature, so their normal is unchanged.
 - *Overlap.* The bounds the step leaves (each collider's at its pose after the step, grown by Box3D's speculative
   distance, 2 cm, made lazily once a step), sorted by key, unique. Box3D's fat bounds depend on history (a proxy is
   re-inserted when it leaves its fat box): the core's set is canonical, sandwiched by the bar.
@@ -1808,7 +1837,28 @@ lpWorld's), boxes (debris, lpWorld's). The design:
   4. *The tyre:* every wheel-tick of 3c's rows 1-10, the core's cast on Box3D's chassis pose beside Box3D's own (3c's
      parity, now with row 10's edge ticks 22-57): grounded the same on every wheel-tick, the length within 0.1 mm, the
      point within 0.1 mm, the normal within 1e-3 rad; and 10,000 drawn discs over box edges and corners (steered 0-0.5
-     rad, tilted to 0.3 rad, radius 0.3-0.5 m, width 0.15-0.3 m) at row 3's bars.
+     rad, tilted to 0.3 rad, radius 0.3-0.5 m, width 0.15-0.3 m) at row 3's bars. Judged (commit 3, before the run)
+     against the exact distance D of the octagon and box (long double, by features): at the core's stop D within
+     [target - e_d, target + slop/4 + e_d] and never below target - e_d before it; a miss only where D stays above
+     target - e_d; the point within e_d of the box and of D from the octagon, the normal within e_d / D rad of the
+     closest pair's (e_d row 3's); Box3D's stops judged the same, reported; faults caught (a stop 0.5 mm past, one
+     advance short); each length off Box3D's by at most (slop/4 + e_d) / |cos| + 0.1 mm (cos: normal and sweep).
+     The accounting (the lead's ruling, before the fresh seed): a short stop may use e_d plus the band of the feature
+     the core stopped on (lpkSegments' F1''' band; the safe side, an accepted under-estimate); an over gets e_d only.
+     A normal past e_d / D must be a feature tie within e_d (commit 2's narrowed either rule), else a stop; a point
+     past e_d is within e_d plus the segments' band.
+     The normal's fix (commit 3; written before its runs; any miss a STOP): (i) on every judged hit, rows 3, 4 and 6
+     (disc and hull, point and hull, point and sphere), the whole shapes' exact gap along the core's normal at least
+     D - e_s, e_s = e_d + 4 units + (e_d / D + 2^-25) X: the points' rounding against the exact shapes (e_d: e_d / 2
+     on the gap and on D), the two gaps' rounded dots (2 units each, compared), the normal's angle (its Q1.30, 2^-25;
+     its point's rounding over D, the normal bar's e_d / D) levered over X, D plus the two shapes' diameters (the
+     disc's or the point's 2 r, the box's diagonal, the sphere's 2 r); (ii) the normal bar as it stands; (iii) the
+     point bar on the chosen feature's point; (iv) every judged disc's fraction bit-identical to the step fix's, the
+     hits whose normal changed counted. Sets: the 2,000 (its 7 to 0), a fresh 10,000 at seed 2026120412 (never run),
+     q4's rows 1-6, the 7 named (disc4's list and a test). Mutants, each must fail: T = 0, the pass's own normal
+     kept, the smallest gap; and sep = the least against the 6 overs before the step fix. Seed +20261203's 10,000
+     (seen) is diagnostic: 22 normal misses before the fix. Not a judge: the core's own cast beside the plane-cast
+     arbiter on 3c's heavy board (wheel 1, ticks 56-59, -13% to -15%): a different cast against the arbiter's plane.
   5. *Overlap:* 10,000 boxes (0.01-5 m) over the corpora: every shape whose exact bounds (its vertices', in doubles)
      overlap the box is in the core's set, and every shape in it has exact bounds within 2 cm and 2 units of the box;
      sorted and unique; Box3D's set (fat bounds: history) recorded beside it.
@@ -1849,6 +1899,12 @@ lpWorld's), boxes (debris, lpWorld's). The design:
       3, the harness's corpora at 1 worker); the step's times unchanged (queries run outside it). Reported, not
       judged: one ray and one tyre cast against the overpass's statics (about 2,837 bodies) at 1 worker beside
       Box3D's, the number step 8 decides the walk on.
+      Commit 3's tyre cast (timed.py, best of 3, 150 drawn discs x 20, the cast alone on one box, 1 worker): the step
+      fix alone 430-477 times Box3D's (190.7 us against 0.400 us), with the pick on every hit 600-605 times (243.2
+      against 0.402). The cause is the feature distance: about 96 lpkSegments a pass, 5 lpkUnit3 in each; perf's top
+      lpkUnit3, then lpkSegments and lpkPointSeg. The tripwire fired; step 8's candidates, unfunded: a bounds cull of
+      edge and side pairs against the running least, values compared squared (no unit) off the pick's candidates, a
+      pick triggered by a near tie.
   Every row with 0 saturations and 0 refusals on the corpora. Gate 4's floor (10,000 casts, the same piece outside
   ties, fractions within 1 mm of travel) is met by rows 1-4 together, at tighter bands.
 - *Proofs (CBMC off repo, graveyard step4-proofs; each with a mutant that must fail; rerun on every kernels.lock
@@ -1862,7 +1918,8 @@ lpWorld's), boxes (debris, lpWorld's). The design:
   - *ProveCastStep* (the loop's advance: from a lower bound g >= target and an approach, alpha grows and stops short of
     the true crossing, at most 20 steps, a miss when not approaching): g a lower bound, (c) until the distance's
     sweep below; the rest integers in range, (b) of the framing. Expected to prove.
-  - *ProveSegments*, *ProvePointHull*, *ProveRaySphere* (the distance within 2 units below the true one; the root
+  - *ProveSegments*, *ProvePointHull*, *ProveRaySphere* (the distance within 2 units below the true one, segments' band
+    above; the root
     within 1 unit): products of products and a root, the class 3c's circle timed out on. Each is written twice:
     no undefined behaviour and the parameters in [0, 1] over the full width (expected to prove), and the value bound
     on a reduced model (coordinates below 2^12 units: proved there or not), the full width swept (100M drawn and the
@@ -1934,6 +1991,9 @@ Gates, and what sends the design back:
    2^14 in CI as timed. *Back:* a row needing words the owner set goes to the owner.
 8. Town, the overpass and siege at 1 and 4 workers within 2.5 times Box3D scalar and 1.5 vectorised; SIMD and scalar
    bits equal. *Back:* a miss goes to the lead with the profile; missing 2.5 at the end goes to the owner.
+   The tyre cast and the ray at most 3 times Box3D (row 10's corpora, 1 worker) is a step 8 bar, judged, not a
+   tripwire; M12 does not close with it missed. If step 5's vehicles and rigs suites or `--full` cannot meet their
+   caps because of the cast's cost, the speed work comes forward and is asked first.
 9. The exit; the reviewers' proposals adjudicated.
 
 ### 14. Risks not priced
@@ -1974,7 +2034,14 @@ Gates, and what sends the design back:
   (above). The cap is ported exactly (commit 4's lockstep) and on a near-static board the rows match the arbiter
   within 0.18%, yet the reaction misses Box3D's 19 by more than 1% on 17 of 25 ticks: up to +15% on wheel 1's
   ticks 56-59, which Box3D slides (total / limit 1.0, load 6.3-6.5 kN) and the core does not (0.47-0.52, load
-  10.0-11.0 kN). A game moving backends sees boards kicked by the same cap, along slightly different paths.
+  10.0-11.0 kN). Those used ground friction under the tyre on the board; at wood's (step 4) 12 of 25 miss, wheel 3's.
+  A game moving backends sees boards kicked by the same cap and moved faster: the next item.
+- *Boards under driven wheels (step 4; unmet; owner: the M12 plan's agent, about a day, estimate, unfunded, with 2e):*
+  row 10's board peaks at 0.391 m/s on the core's cast (0.503 on 3c's plane cast) against Box3D's 0.0198 (bar 0.030),
+  inputs matched (wood's 0.6 and 0.05), the casts agreeing (41 board ticks, 0 missed). Tick 51's 0.24 m/s is the
+  response to the edge's normal (the normal held up: 0.0004 there, yet a 0.459 peak); wheel 1 carries 7.5-10.5 kN
+  (Box3D's 6.3-7.1), grips the drive's 5000 N where Box3D's slides at 3.6-3.9 kN, the board sinking 3 mm and rocking
+  (1.2 rad/s). It blocks M12's close unless the owner makes it record-only.
 - *A wheel's reach (3c):* the contact is anchored on the ground body at Q8.24 x 2^e_r from its centre (128 m x
   2^e_r), as a joint's anchor: the host names the ground body under the wheel (the harness's tile: row 4 past
   z = 128 m on the first tile saturated 11,540 times before it did).

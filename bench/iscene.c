@@ -70,16 +70,14 @@ static void Car( lpIcTwin* t, lpIwWheelDef* d, int* wheel )
 static void CarTick( lpIcTwin* t, const lpIwWheelDef* d, const int* wheel, int k )
 {
 	lpIWorld* w = lpIcTwin_World( t );
-	double p[3], q[4], flat[4] = { 0, 1, 0, 0 };
-	lpIw_GetPosition( w, d[0].chassis, p );
-	lpIw_GetRotation( w, d[0].chassis, q );
+	lpIwFilter all = { ~0ull, ~0ull };
 	for ( int i = 0; i < 4; ++i )
 	{
 		bool turn = i >= 2 && k >= 110 && k < 170; // 0.2 rad about y
 		lpIwWheelTick s = { .frame = { 0, turn ? 0.0998334166468282 : 0, 0, turn ? 0.9950041652780258 : 1 },
 							.throttle = k < 30 || k >= 170 ? 0 : ( k < 110 ? 1 : 0.4 ), .brake = k >= 170,
 							.supply = 1, .handbrake = k >= 200 };
-		lpIcPlaneCast( p, q, d + i, flat, 0, &s );
+		lpIw_CastWheel( w, wheel[i], all, &s );
 		s.friction = 0.6;
 		lpIw_SetWheel( w, wheel[i], &s );
 	}

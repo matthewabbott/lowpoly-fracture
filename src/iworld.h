@@ -224,6 +224,10 @@ lpIwHit lpIw_CastRay( lpIWorld* w, const double origin[3], const double translat
 // hit's point on the shape, or halfway at a start within (fraction 0, no normal)
 lpIwHit lpIw_CastShape( lpIWorld* w, const double origin[3], double radius, const double translation[3],
 						lpIwFilter filter, const lpIwSkip* skip );
+// wheel.c's lpCastWheel on the core's own chassis pose at t's frame (no float on the way): its disc of radius - width
+// / 2 rounded by width / 2 from the mount down maxLength, the chassis passed through; fills t's ground (-1: none),
+// length, point, normal and friction and sets the wheel's frames for lpIw_SetWheel, which follows it each tick
+void lpIw_CastWheel( lpIWorld* w, int wheel, lpIwFilter filter, lpIwWheelTick* t );
 // The shapes whose bounds (at their poses, grown by the speculative distance) overlap the box [lo, hi], by key, body
 // and child; valid until the next query or step
 int lpIw_OverlapBox( lpIWorld* w, const double lo[3], const double hi[3], lpIwFilter filter,

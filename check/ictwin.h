@@ -60,8 +60,3 @@ void lpIcPile200( lpIcTwin* t, uint64_t seed, lpIwBodyDef* defs, lpIcHull* rocks
 // Kinetic energy of the dynamic bodies, J (translation and rotation, inertia from the body's own mass and shape)
 double lpIcTwin_Energy( const lpIcTwin* t );
 
-// wheel.c's lpCastWheel on the plane n . x = plane[3], the chassis's origin at p turned by q (x, y, z, s): its disc
-// (8 rim points in t's frame's z and y, rounded by half the width) from the mount down maxLength, as Box3D casts it
-// (LP_IC_CAST_SLOP): fills t's ground (-1: no hit), length, point (on the plane) and normal
-void lpIcPlaneCast( const double p[3], const double q[4], const lpIwWheelDef* d, const double plane[4], int ground,
-					lpIwWheelTick* t );

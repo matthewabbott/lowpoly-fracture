@@ -1232,6 +1232,37 @@ static int TestIworldQueries( void )
 	}
 	ENSURE( lpIw_Hash( w ) == lpIw_Hash( v ) && lpIw_GetStats( w ).queryCounted == 0 );
 	lpIw_Destroy( w ), lpIw_Destroy( v );
+	// The tyre's disc (its chassis hit by nothing): over a box's edge, its lowest rim point stopping 0.115 m from it
+	// within a quarter slop; a thin disc through a rod's edges, and one whose rim side runs through a bar (no vertex in
+	// either): a hit at 0, no normal
+	lpIwDef ud = lpIw_DefaultDef();
+	w = lpIw_Create( &ud );
+	lpIwBodyDef cube = lpIcBox( 1, 1, 1, 0, 0, 0, 0 ), rod = lpIcBox( 2, 0.05, 0.05, 0, 10, 0, 0 );
+	lpIwBodyDef bar = lpIcBox( 0.05, 0.05, 2, 0, 9.57, 20, 0 ), ch = lpIcBox( 0.1, 0.1, 0.1, 1.05, 3, 0, 0 );
+	lpIw_AddBody( w, &cube ), lpIw_AddBody( w, &rod ), lpIw_AddBody( w, &bar );
+	lpIwWheelDef wd = { .radius = 0.36, .width = 0.24, .maxLength = 3 };
+	ch.category = ch.mask = 0;
+	for ( int k = 0; k < 3; ++k )
+	{
+		ch.p[0] = k ? 0 : 1.05, ch.p[1] = k ? 10 : 3, ch.p[2] = k == 2 ? 20 : 0;
+		wd.chassis = lpIw_AddBody( w, &ch ), wd.radius = k ? 0.5 : 0.36, wd.width = k ? 0.02 : 0.24;
+		lpIwWheelTick t = { .frame = { 0, 0, 0, 1 } };
+		lpIw_CastWheel( w, lpIw_AddWheel( w, &wd ), all, &t );
+		ENSURE( t.ground == k && ( k ? t.length == 0 && t.normal[1] == 0 : t.normal[0] > 0.4 && t.normal[1] > 0.8 ) );
+		ENSURE( k || ( t.length > 1.65505 && t.length < 1.656439 && fabs( t.point[0] - 1 ) < 6e-6 ) );
+		ENSURE( k || fabs( t.point[1] - 1 ) < 6e-6 ); // the point within the segments' band, [f]: 90 units here
+	}
+	lpIw_Destroy( w );
+	// Row 4's disc 1555 in the box's frame: an end pair K under beats the face by less than K; the face's normal ([f])
+	double z[] = { 1.25706863, 0.607520548, 0.604681708, -1.10248943, 1.01455107, -0.488929836, -0.0541660813,
+				   -0.895040231, -0.165395344, -0.410625622, 0.327029831, 0.189604741, 0.408127879 };
+	lpIwBodyDef bx = lpIcBox( z[0], z[1], z[2], 0, 0, 0, 0 ), c4 = lpIcBox( 0.05, 0.05, 0.05, z[3], z[4], z[5], 0 );
+	memcpy( c4.q, z + 6, sizeof( c4.q ) ), c4.category = c4.mask = 0, w = lpIw_Create( &ud ), lpIw_AddBody( w, &bx );
+	wd.chassis = lpIw_AddBody( w, &c4 ), wd.radius = z[10], wd.width = z[11], wd.maxLength = z[12];
+	lpIwWheelTick t4 = { .frame = { 0, 0, 0, 1 } };
+	lpIw_CastWheel( w, lpIw_AddWheel( w, &wd ), all, &t4 );
+	ENSURE( t4.ground == 0 && t4.normal[1] > 0.9999995 ); // within 1e-3 rad of (0, 1, 0); the pass's own: 8.4e-3
+	lpIw_Destroy( w );
 	return 0;
 }
 
@@ -1241,11 +1272,13 @@ static int TestIworldWheels( void )
 	def.sleep = false;
 	lpIWorld* w = lpIw_Create( &def );
 	lpIwBodyDef g = lpIcBox( 50, 0.5, 50, 0, -0.5, 0, 0 ), c = lpIcBox( 0.85, 0.3, 2.1, 0, 2.5, 0, 200 );
+	g.q[0] = 1, g.q[3] = 0; // the ground turned over: the normal (0, -1, 0) in its frame (the cast's other half-turn)
 	lpIw_AddBody( w, &g );
 	int car = lpIw_AddBody( w, &c );
 	lpIwWheelDef e = { .chassis = car, .mount = { 0, -0.3, 0 }, .radius = 0.36, .width = 0.24, .restLength = 0.5,
 					   .maxLength = 0.5, .stiffness = 10000, .damping = 1000, .grip = 1 }, d[4];
-	double flat[4] = { 0, 1, 0, 0 }, low = 1, len = 0, p[3], q[4];
+	double low = 1, len = 0, p[3];
+	lpIwFilter all = { ~0ull, ~0ull };
 	for ( int i = 0; i < 4; ++i )
 	{
 		d[i] = e, d[i].mount[0] = i & 1 ? 0.78 : -0.78, d[i].mount[2] = i & 2 ? 1.35 : -1.35;
@@ -1254,12 +1287,11 @@ static int TestIworldWheels( void )
 	for ( int k = 0; k < 240; ++k )
 	{
 		lpIw_GetPosition( w, car, p );
-		lpIw_GetRotation( w, car, q );
 		low = fmin( low, p[1] - 0.66 ); // the hub's lowest point less its rounding: -0.005 at the stop
 		for ( int i = 0; i < 4; ++i )
 		{
 			lpIwWheelTick t = { .frame = { 0, 0, 0, 1 }, .supply = 1 };
-			lpIcPlaneCast( p, q, d + i, flat, 0, &t );
+			lpIw_CastWheel( w, i, all, &t );
 			lpIw_SetWheel( w, i, &t );
 			len = ( i == 0 ? 0 : len ) + t.length / 4;
 		}
