@@ -18,7 +18,10 @@ add_library(lpf_core OBJECT
 	lab.c
 	link.c
 	lpmath.c
+	phys.c
 	phys.h
+	phys_int.c
+	phys_table.h
 	poly.c
 	poly.h
 	rig.c

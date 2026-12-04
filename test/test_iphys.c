@@ -1,0 +1,967 @@
+// SPDX-License-Identifier: MIT
+// Step 5's row 2 (docs/research/m12-integer-core.md, step 5's rows): each call family of phys.h on the integer backend,
+// a table each, on the twin's scenes, against the core's own reads (lpIw_*) and against Box3D through phys.h. The ties
+// are the row's, fixed before any number: a pair whose least separation on either engine lies within 0.1 mm + e_d of
+// the speculative distance that decides touching, a hit whose approach speed on either lies within 1 mm/s of the
+// threshold, or two reports at equal keys; counted per table, and a table past 5% ties fails (to the lead before it is
+// judged). Each table catches its injected fault outside ties (a pose off by one unit, a touching pair dropped, two
+// hits swapped, ...), or the test fails.
+#include "test_macros.h"
+
+#include "core.h"
+#include "ictwin.h"
+#include "iworld_int.h"
+#include "phys_extra.h"
+
+#include <float.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+// e_d, rows 3, 4 and 6's (§8): 2 (3 2^(e_r - 24) + 18 2^(e_p - 24) m + 2^-25 d) at e_r 0, e_p 4 and d 20 m
+#define IP_ED 3.6e-5
+#define IP_BAND ( 1e-4 + IP_ED )
+#define IP_SPECULATIVE 0.02 // both engines': B3_SPECULATIVE_DISTANCE, LP_IW_SPECULATIVE at 2^-22 m
+#define IP_BODIES 205
+
+typedef struct IpScene
+{
+	lpIwBodyDef defs[IP_BODIES];
+	lpIcHull rocks[200];
+	int count, first; // bodies; the first dynamic one
+} IpScene;
+
+static lpIwDef IpDef( bool sleep )
+{
+	lpIwDef d = lpIw_DefaultDef();
+	d.sleep = sleep;
+	return d;
+}
+
+// stack10 (which 0) or pile200 of rocks, seed 1 (which 1), its defs kept in the scene
+static lpIcTwin* IpMake( IpScene* s, int which, bool integer, bool sleep, float hitSpeed )
+{
+	lpIwDef d = IpDef( sleep );
+	lpIcTwin* t = lpIcTwin_CreatePhys( &d, integer, hitSpeed );
+	if ( which == 1 )
+	{
+		lpIcPile200( t, 1, s->defs, s->rocks );
+		s->count = IP_BODIES, s->first = 5;
+		return t;
+	}
+	s->defs[0] = lpIcBox( 10, 0.5, 10, 0, -0.5, 0, 0 );
+	for ( int i = 0; i < 10; ++i )
+	{
+		s->defs[i + 1] = lpIcBox( 0.25, 0.25, 0.25, 0, 0.25 + 0.5 * i, 0, 1000 );
+	}
+	for ( int i = 0; i < 11; ++i )
+	{
+		lpIcTwin_Add( t, s->defs + i );
+	}
+	s->count = 11, s->first = 1;
+	return t;
+}
+
+// The scene again from its defs, every body where t has it, at rest
+static lpIcTwin* IpPosed( const IpScene* s, lpIcTwin* t, bool integer, bool sleep, float hitSpeed )
+{
+	const lpPhysBody* tb;
+	lpPhys* tp = lpIcTwin_Phys( t, &tb );
+	lpIwDef d = IpDef( sleep );
+	lpIcTwin* out = lpIcTwin_CreatePhys( &d, integer, hitSpeed );
+	for ( int k = 0; k < s->count; ++k )
+	{
+		lpIwBodyDef b = s->defs[k];
+		if ( k >= s->first )
+		{
+			lpWorldTransform x = lpPhys_GetTransform( tp, tb[k] );
+			double p[3] = { x.p.x, x.p.y, x.p.z }, q[4] = { x.q.v.x, x.q.v.y, x.q.v.z, x.q.s };
+			memcpy( b.p, p, sizeof( p ) ), memcpy( b.q, q, sizeof( q ) );
+		}
+		lpIcTwin_Add( out, &b );
+	}
+	return out;
+}
+
+static double IpRelative( double a, double b, double scale )
+{
+	return fabs( a - b ) / scale;
+}
+
+// The core's inverse inertia, world frame, in doubles: R invI R^T
+static void IpInvInertia( const lpIWorld* w, int iw, double out[9] )
+{
+	const lpkSym3* l = &w->masses[iw].invIl;
+	double e = ldexp( 1.0, -w->masses[iw].eI ), q[4], r[9];
+	double m[9] = { l->xx * e, l->xy * e, l->xz * e, l->xy * e, l->yy * e, l->yz * e, l->xz * e, l->yz * e, l->zz * e };
+	lpIw_GetRotation( w, iw, q );
+	double x = q[0], y = q[1], z = q[2], s = q[3];
+	double rot[9] = { 1 - 2 * ( y * y + z * z ), 2 * ( x * y - s * z ), 2 * ( x * z + s * y ),
+					  2 * ( x * y + s * z ), 1 - 2 * ( x * x + z * z ), 2 * ( y * z - s * x ),
+					  2 * ( x * z - s * y ), 2 * ( y * z + s * x ), 1 - 2 * ( x * x + y * y ) };
+	for ( int i = 0; i < 9; ++i )
+	{
+		r[i] = 0.0;
+		for ( int k = 0; k < 3; ++k )
+		{
+			r[i] += rot[3 * ( i / 3 ) + k] * m[3 * k + i % 3];
+		}
+	}
+	for ( int i = 0; i < 9; ++i )
+	{
+		out[i] = 0.0;
+		for ( int k = 0; k < 3; ++k )
+		{
+			out[i] += r[3 * ( i / 3 ) + k] * rot[3 * ( i % 3 ) + k];
+		}
+	}
+}
+
+// A def's mass, centre (body frame) and inverse inertia (world frame) in doubles: a box in closed form, a hull by its
+// faces' triangles fanned to the origin (each tetrahedron's second moment V / 20 (sum v v^T + (sum v)(sum v)^T))
+static double IpExact( const lpIwBodyDef* d, double c[3], double inv[9] )
+{
+	double v = 0.0, m1[3] = { 0, 0, 0 }, m2[9] = { 0 }, rho = d->density;
+	const lpIwShapeDef* h = d->shapeCount > 0 && d->shapes[0].pointCount > 0 ? d->shapes : NULL;
+	if ( h == NULL )
+	{
+		const double* e = d->half;
+		v = 8.0 * e[0] * e[1] * e[2];
+		for ( int i = 0; i < 3; ++i )
+		{
+			m2[4 * i] = v * e[i] * e[i] / 3.0;
+		}
+	}
+	for ( int f = 0, at = 0; h && f < h->faceCount; at += h->faceSizes[f++] )
+	{
+		rho = h->density;
+		const double* a = h->points + 3 * h->indices[at];
+		for ( int k = 1; k + 1 < h->faceSizes[f]; ++k )
+		{
+			const double* b = h->points + 3 * h->indices[at + k];
+			const double* g = h->points + 3 * h->indices[at + k + 1];
+			double t = ( a[0] * ( b[1] * g[2] - b[2] * g[1] ) + a[1] * ( b[2] * g[0] - b[0] * g[2] ) +
+						 a[2] * ( b[0] * g[1] - b[1] * g[0] ) ) /
+					   6.0;
+			double sum[3] = { a[0] + b[0] + g[0], a[1] + b[1] + g[1], a[2] + b[2] + g[2] };
+			v += t;
+			for ( int i = 0; i < 3; ++i )
+			{
+				m1[i] += t * sum[i] / 4.0;
+				for ( int j = 0; j < 3; ++j )
+				{
+					m2[3 * i + j] += t / 20.0 * ( a[i] * a[j] + b[i] * b[j] + g[i] * g[j] + sum[i] * sum[j] );
+				}
+			}
+		}
+	}
+	double mass = rho * v, in[9];
+	for ( int i = 0; i < 3; ++i )
+	{
+		c[i] = m1[i] / v;
+	}
+	for ( int i = 0; i < 9; ++i ) // about the centre: tr(C) E - C, C the second moment less v c c^T
+	{
+		int r = i / 3, k = i % 3;
+		double cc = m2[i] - v * c[r] * c[k], tr = m2[0] + m2[4] + m2[8] - v * ( c[0] * c[0] + c[1] * c[1] + c[2] * c[2] );
+		in[i] = rho * ( ( r == k ? tr : 0.0 ) - cc );
+	}
+	double a = in[0], b = in[1], e = in[2], f = in[4], g = in[5], k = in[8];
+	double co[6] = { f * k - g * g, e * g - b * k, b * g - e * f, a * k - e * e, b * e - a * g, a * f - b * b };
+	double det = a * co[0] + b * co[1] + e * co[2];
+	double l[9] = { co[0], co[1], co[2], co[1], co[3], co[4], co[2], co[4], co[5] };
+	double n = sqrt( d->q[0] * d->q[0] + d->q[1] * d->q[1] + d->q[2] * d->q[2] + d->q[3] * d->q[3] );
+	double x = d->q[0] / n, y = d->q[1] / n, z = d->q[2] / n, s = d->q[3] / n, r[9];
+	double rot[9] = { 1 - 2 * ( y * y + z * z ), 2 * ( x * y - s * z ), 2 * ( x * z + s * y ),
+					  2 * ( x * y + s * z ), 1 - 2 * ( x * x + z * z ), 2 * ( y * z - s * x ),
+					  2 * ( x * z - s * y ), 2 * ( y * z + s * x ), 1 - 2 * ( x * x + y * y ) };
+	for ( int i = 0; i < 9; ++i )
+	{
+		r[i] = 0.0;
+		for ( int j = 0; j < 3; ++j )
+		{
+			r[i] += rot[3 * ( i / 3 ) + j] * l[3 * j + i % 3] / det;
+		}
+	}
+	for ( int i = 0; i < 9; ++i )
+	{
+		inv[i] = 0.0;
+		for ( int j = 0; j < 3; ++j )
+		{
+			inv[i] += r[3 * ( i / 3 ) + j] * rot[3 * ( i % 3 ) + j];
+		}
+	}
+	return mass;
+}
+
+// The worst relative errors of a mass, a centre (over the reach) and an inverse inertia (over its largest entry)
+static void IpErrors( double m, const double c[3], const double* ii, double mx, const double cx[3], const double* ix,
+					  double reach, double e[3] )
+{
+	double big = 0.0;
+	for ( int j = 0; j < 9; ++j )
+	{
+		big = fmax( big, fabs( ix[j] ) );
+	}
+	e[0] = IpRelative( m, mx, mx ), e[1] = 0.0, e[2] = 0.0;
+	for ( int j = 0; j < 3; ++j )
+	{
+		e[1] = fmax( e[1], IpRelative( c[j], cx[j], reach ) );
+	}
+	for ( int j = 0; j < 9; ++j )
+	{
+		e[2] = fmax( e[2], IpRelative( ii[j], ix[j], big ) );
+	}
+}
+
+// Row 2, bodies: a body made this tick answers its def: the core's mass and inverse inertia (in doubles) within 2^-24
+// relative of the def's (IpExact: the mass's, the largest entry), its centre within half a unit of its grid (2^(e_r -
+// 24) m: correctly rounded), and phys.h's reads of mass and centre bit-equal to the core's rounded to float; Box3D's
+// against the def, reported; faults: the mass off by 2^-22, the centre one unit off
+static int TestIphysBodies( void )
+{
+	static IpScene s;
+	double worst[2][3] = { { 0, 0, 0 }, { 0, 0, 0 } }, units = 0.0, unit = 0.0;
+	int over[3] = { 0, 0, 0 }, caught = 0, rows = 0, reads = 0, far = 0, moved = 0, worstRow = -1;
+	for ( int which = 0; which < 2; ++which )
+	{
+		lpIcTwin* ti = IpMake( &s, which, true, true, 1000.0f );
+		lpIcTwin* tb = IpMake( &s, which, false, true, 1000.0f );
+		const lpPhysBody *bi, *bb;
+		lpPhys* pi = lpIcTwin_Phys( ti, &bi );
+		lpPhys* pb = lpIcTwin_Phys( tb, &bb );
+		for ( int k = s.first; k < s.count; ++k, ++rows )
+		{
+			int iw;
+			const lpIWorld* w = lpPhys_IntegerWorld( pi, bi[k], &iw );
+			double cx[3], ix[9], mx = IpExact( s.defs + k, cx, ix ), ii[9], ib[9], e[3];
+			double m = lpIw_GetMass( w, iw ), reach = ldexp( w->extent[iw], -LPK_S_S );
+			int sc = LPK_S_R - w->masses[iw].eR;
+			double c[3] = { ldexp( w->center[iw].x, -sc ), ldexp( w->center[iw].y, -sc ), ldexp( w->center[iw].z, -sc ) };
+			IpInvInertia( w, iw, ii );
+			IpErrors( m, c, ii, mx, cx, ix, reach, e );
+			double u = 0.0;
+			for ( int j = 0; j < 3; ++j )
+			{
+				worst[0][j] = fmax( worst[0][j], e[j] );
+				over[j] += e[j] > 1.0 / 16777216.0 ? 1 : 0;
+				u = fmax( u, fabs( c[j] - cx[j] ) / ldexp( 1.0, -sc ) );
+			}
+			far += u > 0.5 ? 1 : 0;
+			moved += fabs( c[0] + ldexp( 1.0, -sc ) - cx[0] ) / ldexp( 1.0, -sc ) > 0.5 ? 1 : 0;
+			worstRow = u > units ? rows : worstRow;
+			unit = u > units ? ldexp( 1.0, -sc ) : unit;
+			units = fmax( units, u );
+			lpVec3 cb = lpPhys_GetLocalCenter( pb, bb[k] ), ci = lpPhys_GetLocalCenter( pi, bi[k] );
+			lpMatrix3 mb = lpPhys_GetInvInertia( pb, bb[k] );
+			double cbd[3] = { cb.x, cb.y, cb.z };
+			for ( int j = 0; j < 9; ++j )
+			{
+				ib[j] = ( &mb.cx.x )[j]; // column-major, symmetric
+			}
+			IpErrors( lpPhys_GetMass( pb, bb[k] ), cbd, ib, mx, cx, ix, reach, e );
+			for ( int j = 0; j < 3; ++j )
+			{
+				worst[1][j] = fmax( worst[1][j], e[j] );
+			}
+			reads += lpPhys_GetMass( pi, bi[k] ) == (float)m && ci.x == (float)c[0] && ci.y == (float)c[1] &&
+							 ci.z == (float)c[2]
+						 ? 1
+						 : 0;
+			caught += IpRelative( m * ( 1.0 + 1.0 / 4194304.0 ), mx, mx ) > 1.0 / 16777216.0 ? 1 : 0;
+		}
+		lpIcTwin_Destroy( ti ), lpIcTwin_Destroy( tb );
+	}
+	for ( int k = 0; k < 2; ++k )
+	{
+		printf( "  bodies, %s against the def: worst relative error: mass 2^%.1f, centre 2^%.1f, inverse inertia "
+				"2^%.1f\n",
+				k ? "Box3D" : "the core", log2( worst[k][0] + 1e-30 ), log2( worst[k][1] + 1e-30 ),
+				log2( worst[k][2] + 1e-30 ) );
+	}
+	printf( "  bodies: %d rows (stack10, pile200), 0 ties; the core's mass and inertia past 2^-24: %d, %d; its centre "
+			"past half a unit: %d (the worst, row %d: %.4f of 2^%.0f m); phys.h's reads equal on %d; the faults caught "
+			"on %d (mass), %d (centre)\n",
+			rows, over[0], over[2], far, worstRow, units, log2( unit ), reads, caught, moved );
+	ENSURE( over[0] == 0 && over[2] == 0 && far == 0 && reads == rows && caught == rows && moved == rows );
+	return 0;
+}
+
+// Row 2, poses and velocities: phys.h's reads bit-equal to lpIw_Get*'s (rounded to float) on every dynamic body of
+// pile200 every tick for 4 s; fault: the position off by one unit of the body's grid (2^(e_r - 24) m)
+static int TestIphysPoses( void )
+{
+	static IpScene s;
+	lpIcTwin* t = IpMake( &s, 1, true, true, 1000.0f );
+	const lpPhysBody* b;
+	lpPhys* p = lpIcTwin_Phys( t, &b );
+	long rows = 0, differ = 0, caught = 0;
+	for ( int tick = 0; tick < 240; ++tick )
+	{
+		lpIcTwin_Step( t );
+		for ( int k = s.first; k < s.count; ++k, ++rows )
+		{
+			int iw;
+			lpIWorld* w = lpPhys_IntegerWorld( p, b[k], &iw );
+			double c[3], q[4], v[3], o[3];
+			lpIw_GetPosition( w, iw, c ), lpIw_GetRotation( w, iw, q ), lpIw_GetVelocity( w, iw, v, o );
+			lpPos pc = lpPhys_GetWorldCenter( p, b[k] );
+			lpWorldTransform x = lpPhys_GetTransform( p, b[k] );
+			lpVec3 pv = lpPhys_GetLinearVelocity( p, b[k] ), pw = lpPhys_GetAngularVelocity( p, b[k] );
+			float want[13] = { (float)c[0], (float)c[1], (float)c[2], (float)q[0], (float)q[1], (float)q[2], (float)q[3],
+							   (float)v[0], (float)v[1], (float)v[2], (float)o[0], (float)o[1], (float)o[2] };
+			float got[13] = { pc.x, pc.y, pc.z, x.q.v.x, x.q.v.y, x.q.v.z, x.q.s, pv.x, pv.y, pv.z, pw.x, pw.y, pw.z };
+			differ += memcmp( want, got, sizeof( want ) ) != 0 ? 1 : 0;
+			double unit = ldexp( 1.0, w->masses[iw].eR - LPK_S_R );
+			float fault[3] = { (float)( c[0] + unit ), (float)( c[1] + unit ), (float)( c[2] + unit ) };
+			caught += memcmp( fault, got, sizeof( fault ) ) != 0 ? 1 : 0;
+		}
+	}
+	lpIcTwin_Destroy( t );
+	printf( "  poses: %ld rows (pile200, 240 ticks), 0 ties, %ld differ; the one-unit fault caught on %ld (%.1f%%)\n",
+			rows, differ, caught, 100.0 * (double)caught / (double)rows );
+	ENSURE( differ == 0 && caught > 0 );
+	return 0;
+}
+
+typedef struct IpPair
+{
+	int a, b;
+	float separation; // the least
+} IpPair;
+
+static int IpComparePairs( const void* x, const void* y )
+{
+	const IpPair* a = (const IpPair*)x;
+	const IpPair* b = (const IpPair*)y;
+	return a->a != b->a ? ( a->a > b->a ) - ( a->a < b->a ) : ( a->b > b->b ) - ( a->b < b->b );
+}
+
+// The touching pairs of the scene's dynamic bodies, sorted, each once at its least separation
+static int IpTouching( lpIcTwin* t, const IpScene* s, IpPair* out )
+{
+	const lpPhysBody* b;
+	lpPhys* p = lpIcTwin_Phys( t, &b );
+	int n = 0;
+	for ( int k = s->first; k < s->count; ++k )
+	{
+		const lpPhysContact* c;
+		int m = lpPhys_GetBodyContacts( p, b[k], &c );
+		for ( int j = 0; j < m; ++j )
+		{
+			int lo = c[j].piece < c[j].other ? c[j].piece : c[j].other, hi = c[j].piece ^ c[j].other ^ lo;
+			bool found = false;
+			for ( int i = n - 1; i >= 0 && !found; --i )
+			{
+				found = out[i].a == lo && out[i].b == hi;
+				out[i].separation = found ? fminf( out[i].separation, c[j].separation ) : out[i].separation;
+			}
+			if ( !found )
+			{
+				out[n++] = (IpPair){ lo, hi, c[j].separation };
+			}
+		}
+	}
+	qsort( out, (size_t)n, sizeof( IpPair ), IpComparePairs );
+	return n;
+}
+
+// The pairs in one set only: ties (a least separation within the band of the speculative distance), else counted
+static void IpJudgePairs( const IpPair* x, int nx, const IpPair* y, int ny, int* ties, int* untied )
+{
+	for ( int i = 0, j = 0; i < nx || j < ny; )
+	{
+		int order = i == nx ? 1 : j == ny ? -1 : IpComparePairs( x + i, y + j );
+		if ( order == 0 )
+		{
+			i += 1, j += 1;
+			continue;
+		}
+		const IpPair* one = order < 0 ? x + i : y + j;
+		bool tie = one->separation >= IP_SPECULATIVE - IP_BAND;
+		*ties += tie ? 1 : 0, *untied += tie ? 0 : 1;
+		i += order < 0 ? 1 : 0, j += order > 0 ? 1 : 0;
+	}
+}
+
+// Row 2, touching: the touching sets equal Box3D's outside ties on a resting stack and on pile200, both posed where the
+// integer engine settled them (4 s, 8 s) and stepped once from rest; fault: a touching pair dropped
+static int TestIphysTouching( void )
+{
+	static IpScene s;
+	static IpPair xi[2048], xb[2048];
+	for ( int which = 0; which < 2; ++which )
+	{
+		lpIcTwin* settle = IpMake( &s, which, true, true, 1000.0f );
+		for ( int tick = 0; tick < 240 * ( which + 1 ); ++tick )
+		{
+			lpIcTwin_Step( settle );
+		}
+		lpIcTwin* ti = IpPosed( &s, settle, true, false, 1000.0f );
+		lpIcTwin* tb = IpPosed( &s, settle, false, false, 1000.0f );
+		lpIcTwin_Step( ti ), lpIcTwin_Step( tb );
+		int ni = IpTouching( ti, &s, xi ), nb = IpTouching( tb, &s, xb ), ties = 0, untied = 0, faultTies = 0, caught = 0;
+		IpJudgePairs( xi, ni, xb, nb, &ties, &untied );
+		int drop = 0; // the fault: the first pair both have, outside the band, dropped from the integer set
+		while ( drop < ni && xi[drop].separation >= IP_SPECULATIVE - IP_BAND )
+		{
+			drop += 1;
+		}
+		memmove( xi + drop, xi + drop + 1, (size_t)( ni - drop - 1 ) * sizeof( IpPair ) );
+		IpJudgePairs( xi, ni - 1, xb, nb, &faultTies, &caught );
+		printf( "  touching (%s): %d pairs on the core, %d on Box3D, %d ties (%.1f%%), %d untied; a pair dropped: %d "
+				"untied\n",
+				which ? "pile200 at 8 s" : "stack10 at 4 s", ni, nb, ties, 100.0 * ties / ( nb > 0 ? nb : 1 ), untied,
+				caught );
+		ENSURE( untied == 0 && ties * 20 <= nb && caught == untied + 1 );
+		lpIcTwin_Destroy( settle ), lpIcTwin_Destroy( ti ), lpIcTwin_Destroy( tb );
+	}
+	return 0;
+}
+
+typedef struct IpTick
+{
+	lpPhysHit hits[64];
+	lpPhysMove moves[64];
+	int hitCount, moveCount;
+} IpTick;
+
+// A hit is a tie when its speed lies within 1 mm/s of the threshold, its pair is reported twice, or its pair's least
+// separation (the engine that has it, this tick) lies within the band of the speculative distance
+static bool IpHitTie( const IpTick* x, int k, lpIcTwin* t, const IpScene* s, float threshold )
+{
+	const lpPhysHit* h = x->hits + k;
+	int twice = 0;
+	for ( int j = 0; j < x->hitCount; ++j )
+	{
+		twice += x->hits[j].pair == h->pair ? 1 : 0;
+	}
+	static IpPair pairs[512];
+	int n = IpTouching( t, s, pairs );
+	float least = -1.0f;
+	for ( int j = 0; j < n; ++j )
+	{
+		least = pairs[j].a == h->pieceA && pairs[j].b == h->pieceB ? pairs[j].separation : least;
+	}
+	return fabsf( h->speed - threshold ) <= 0.001f || twice > 1 || least >= IP_SPECULATIVE - IP_BAND;
+}
+
+// One tick's hits judged: the reports in one engine only (by pair), then those both have in another order
+static void IpJudgeHits( const IpTick* x, const IpTick* y, lpIcTwin* tx, lpIcTwin* ty, const IpScene* s, float h,
+						 int* ties, int* untied )
+{
+	for ( int side = 0; side < 2; ++side )
+	{
+		const IpTick* a = side ? y : x;
+		const IpTick* b = side ? x : y;
+		for ( int k = 0; k < a->hitCount; ++k )
+		{
+			bool found = false;
+			for ( int j = 0; j < b->hitCount && !found; ++j )
+			{
+				found = b->hits[j].pair == a->hits[k].pair;
+			}
+			bool tie = !found && IpHitTie( a, k, side ? ty : tx, s, h );
+			*ties += !found && tie ? 1 : 0, *untied += !found && !tie ? 1 : 0;
+		}
+	}
+	for ( int k = 0; k < x->hitCount && k < y->hitCount && x->hitCount == y->hitCount; ++k )
+	{
+		bool tie = IpHitTie( x, k, tx, s, h ) || IpHitTie( y, k, ty, s, h );
+		bool swapped = x->hits[k].pair != y->hits[k].pair;
+		*ties += swapped && tie ? 1 : 0, *untied += swapped && !tie ? 1 : 0;
+	}
+}
+
+static int IpMovesDiffer( const IpTick* x, const IpTick* y )
+{
+	int n = x->moveCount != y->moveCount ? 1 : 0;
+	for ( int k = 0; k < x->moveCount && k < y->moveCount; ++k )
+	{
+		n += x->moves[k].body != y->moves[k].body || x->moves[k].fellAsleep != y->moves[k].fellAsleep ? 1 : 0;
+	}
+	return n;
+}
+
+static void IpRecord( lpIcTwin* t, IpTick* r )
+{
+	const lpPhysBody* b;
+	lpPhys* p = lpIcTwin_Phys( t, &b );
+	const lpPhysHit* h;
+	const lpPhysMove* m;
+	r->hitCount = lpPhys_GetHits( p, &h );
+	r->moveCount = lpPhys_GetMoves( p, &m );
+	LP_ASSERT( r->hitCount <= 64 && r->moveCount <= 64 );
+	r->hitCount > 0 ? (void)memcpy( r->hits, h, (size_t)r->hitCount * sizeof( lpPhysHit ) ) : (void)0; // h NULL at 0
+	r->moveCount > 0 ? (void)memcpy( r->moves, m, (size_t)r->moveCount * sizeof( lpPhysMove ) ) : (void)0;
+}
+
+// The drop scenes (a ground and 24 boxes of three shapes, from 0.3 to 1.45 m, level or turned, two at each height so
+// hits share a tick), sleep off, hits at 1 m/s, on the core (t[0]) and Box3D; mixed: the ground's and the even boxes'
+// hit events off
+static void IpDrop( lpIcTwin* t[2], IpScene* s, bool mixed )
+{
+	static const double half[3][3] = { { 0.25, 0.25, 0.25 }, { 0.5, 0.1, 0.5 }, { 0.1, 0.5, 0.1 } };
+	for ( int e = 0; e < 2; ++e )
+	{
+		lpIwDef d = IpDef( false );
+		t[e] = lpIcTwin_CreatePhys( &d, e == 0, 1.0f );
+		s->defs[0] = lpIcBox( 20, 0.5, 20, 0, -0.5, 0, 0 );
+		for ( int k = 0; k < 24; ++k )
+		{
+			const double* h = half[k % 3];
+			lpIwBodyDef b = lpIcBox( h[0], h[1], h[2], -15.0 + 2.5 * ( k % 12 ), h[1] + 0.3 + 0.1 * ( k / 2 ),
+									 k < 12 ? -3.0 : 3.0, 1000 );
+			lpCosSin cs = lpComputeCosSin( k % 4 == 3 ? 0.15f : 0.0f ); // a quarter turned 0.3 about z: an edge first
+			b.q[2] = cs.sine, b.q[3] = cs.cosine;
+			s->defs[k + 1] = b;
+		}
+		s->count = 25, s->first = 1;
+		for ( int k = 0; k < s->count; ++k )
+		{
+			lpIcTwin_SetHits( t[e], !mixed || k % 2 == 1 );
+			lpIcTwin_Add( t[e], s->defs + k );
+		}
+	}
+}
+
+// Row 2, hits and moves: the drop scenes, each tick's hits and moves in the same order and count on both engines
+// outside ties; faults: two hits swapped, two moves swapped
+static int TestIphysHits( void )
+{
+	static IpScene s;
+	lpIcTwin* t[2];
+	IpDrop( t, &s, false );
+	static IpTick x[2];
+	int hits = 0, ties = 0, untied = 0, moves = 0, moveDiffers = 0, swapCaught = 0, swapTries = 0, moveCaught = 0;
+	for ( int tick = 0; tick < 120; ++tick )
+	{
+		lpIcTwin_Step( t[0] ), lpIcTwin_Step( t[1] );
+		IpRecord( t[0], x + 0 ), IpRecord( t[1], x + 1 );
+		hits += x[1].hitCount, moves += x[1].moveCount;
+		IpJudgeHits( x + 0, x + 1, t[0], t[1], &s, 1.0f, &ties, &untied );
+		moveDiffers += IpMovesDiffer( x + 0, x + 1 );
+		for ( int k = 0; k + 1 < x[0].hitCount; ++k ) // the fault: two hits of other pairs swapped
+		{
+			if ( x[0].hits[k].pair != x[0].hits[k + 1].pair && !IpHitTie( x + 0, k, t[0], &s, 1.0f ) &&
+				 !IpHitTie( x + 0, k + 1, t[0], &s, 1.0f ) )
+			{
+				static IpTick f;
+				f = x[0];
+				f.hits[k] = x[0].hits[k + 1], f.hits[k + 1] = x[0].hits[k];
+				int ft = 0, fu = 0;
+				IpJudgeHits( &f, x + 1, t[0], t[1], &s, 1.0f, &ft, &fu );
+				swapTries += 1, swapCaught += fu > 0 ? 1 : 0;
+				break;
+			}
+		}
+		if ( x[0].moveCount >= 2 )
+		{
+			static IpTick f;
+			f = x[0];
+			f.moves[0] = x[0].moves[1], f.moves[1] = x[0].moves[0];
+			moveCaught += IpMovesDiffer( &f, x + 1 ) > 0 ? 1 : 0;
+		}
+	}
+	printf( "  hits: %d on Box3D over 2 s, %d ties (%.1f%%), %d untied; two swapped: caught on %d of %d ticks\n", hits,
+			ties, 100.0 * ties / ( hits > 0 ? hits : 1 ), untied, swapCaught, swapTries );
+	printf( "  moves: %d on Box3D, %d differ; two swapped: caught on %d of 120 ticks\n", moves, moveDiffers, moveCaught );
+	ENSURE( hits > 0 && untied == 0 && ties * 20 <= hits && swapTries > 0 && swapCaught == swapTries );
+	ENSURE( moveDiffers == 0 && moveCaught == 120 );
+	lpIcTwin_Destroy( t[0] ), lpIcTwin_Destroy( t[1] );
+	return 0;
+}
+
+// Row 2, hits with hit events off (phys_int.c's per-shape gate, Box3D's contact.c:791/843): the mixed drop scene, a
+// pair hits on either engine only when one of its shapes has hit events, and the hits match Box3D's outside ties;
+// the fault (every pair reports) is the gate's mutant, run by hand
+static int TestIphysHitsOff( void )
+{
+	static IpScene s;
+	lpIcTwin* t[2];
+	IpDrop( t, &s, true );
+	static IpTick x[2];
+	int hits = 0, off = 0, ties = 0, untied = 0;
+	for ( int tick = 0; tick < 120; ++tick )
+	{
+		lpIcTwin_Step( t[0] ), lpIcTwin_Step( t[1] );
+		IpRecord( t[0], x + 0 ), IpRecord( t[1], x + 1 );
+		hits += x[1].hitCount;
+		for ( int e = 0; e < 2; ++e )
+		{
+			for ( int k = 0; k < x[e].hitCount; ++k ) // the ground and the even boxes have none
+			{
+				off += x[e].hits[k].pieceA % 2 == 0 && x[e].hits[k].pieceB % 2 == 0 ? 1 : 0;
+			}
+		}
+		IpJudgeHits( x + 0, x + 1, t[0], t[1], &s, 1.0f, &ties, &untied );
+	}
+	printf( "  hits, events off on the ground and the even boxes: %d on Box3D, %d on pairs with none, %d ties, %d "
+			"untied\n",
+			hits, off, ties, untied );
+	ENSURE( hits > 0 && off == 0 && untied == 0 && ties * 20 <= hits );
+	lpIcTwin_Destroy( t[0] ), lpIcTwin_Destroy( t[1] );
+	return 0;
+}
+
+static lpPhysCastHit IpCast( lpPhys* p, const double o[3], const double d[3], double radius, const int* skip )
+{
+	lpPhysCastSkip k = { skip, skip ? 1 : 0, -1, false, false, true };
+	lpPos origin = { (float)o[0], (float)o[1], (float)o[2] };
+	lpVec3 t = { (float)d[0], (float)d[1], (float)d[2] };
+	if ( radius > 0.0 )
+	{
+		lpVec3 at = lpVec3_zero;
+		return lpPhys_CastShape( p, origin, &at, 1, (float)radius, t, lp_physQueryAll, &k );
+	}
+	return lpPhys_CastRay( p, origin, t, lp_physQueryAll, &k );
+}
+
+// A cast's Box3D answer is a tie when it changes with the origin moved the band across the cast (four ways), or when
+// the shape behind its hit is hit within the band of it
+static bool IpCastTie( lpPhys* p, const double o[3], const double d[3], double radius, lpPhysCastHit h )
+{
+	double len = sqrt( d[0] * d[0] + d[1] * d[1] + d[2] * d[2] );
+	double u[3] = { -d[2], 0.0, d[0] }, lu = sqrt( u[0] * u[0] + u[2] * u[2] ); // across: horizontal, then up-ish
+	u[0] = lu > 0 ? u[0] / lu : 1.0, u[2] = lu > 0 ? u[2] / lu : 0.0;
+	double v[3] = { d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0] };
+	for ( int i = 0; i < 3; ++i )
+	{
+		v[i] /= len;
+	}
+	for ( int k = 0; k < 4; ++k )
+	{
+		const double* a = k < 2 ? u : v;
+		double s = k & 1 ? -IP_BAND : IP_BAND, m[3] = { o[0] + s * a[0], o[1] + s * a[1], o[2] + s * a[2] };
+		lpPhysCastHit g = IpCast( p, m, d, radius, NULL );
+		if ( g.hit != h.hit || g.piece != h.piece )
+		{
+			return true;
+		}
+	}
+	lpPhysCastHit behind = h.hit ? IpCast( p, o, d, radius, &h.piece ) : h; // pieces are the bodies' indices
+	return behind.hit && ( behind.fraction - h.fraction ) * len <= IP_BAND;
+}
+
+// Row 2, queries: step 4's rows through phys.h on pile200 posed where the core settled it (8 s): 2,000 rays and 500
+// casts of a 5 cm ball, each bit-equal to lpIw_CastRay / lpIw_CastShape's and as Box3D's (hit, piece, the stop
+// within the band) outside ties; 300 boxes' pieces equal lpIw_OverlapBox's, each within 2 cm of the box by its
+// bounds; faults: a cast's stop 1 mm long, a box's piece dropped
+static int TestIphysQueries( void )
+{
+	static IpScene s;
+	lpIcTwin* settle = IpMake( &s, 1, true, true, 1000.0f );
+	for ( int tick = 0; tick < 480; ++tick )
+	{
+		lpIcTwin_Step( settle );
+	}
+	lpIcTwin* ti = IpPosed( &s, settle, true, false, 1000.0f );
+	lpIcTwin* tb = IpPosed( &s, settle, false, false, 1000.0f );
+	const lpPhysBody *bi, *bb;
+	lpPhys* pi = lpIcTwin_Phys( ti, &bi );
+	lpPhys* pb = lpIcTwin_Phys( tb, &bb );
+	int iw;
+	lpIWorld* w = lpPhys_IntegerWorld( pi, bi[0], &iw );
+	lpRandom r;
+	lpRandom_Seed( &r, 12, 1 );
+	int casts = 0, ties = 0, untied = 0, exact = 0, faultCaught = 0, faultRows = 0;
+	for ( int k = 0; k < 2500; ++k, ++casts )
+	{
+		double radius = k < 2000 ? 0.0 : 0.05, o[3], d[3];
+		for ( int i = 0; i < 3; ++i )
+		{
+			double a = lpRandom_Float( &r );
+			o[i] = i == 1 ? 0.2 + 5.0 * a : -2.4 + 4.8 * a;
+		}
+		for ( int i = 0; i < 3; ++i )
+		{
+			double a = lpRandom_Float( &r );
+			d[i] = i == 1 ? -1.0 - 4.0 * a : -3.0 + 6.0 * a;
+		}
+		lpPhysCastHit hi = IpCast( pi, o, d, radius, NULL ), hb = IpCast( pb, o, d, radius, NULL );
+		lpIwSkip none = { NULL, 0, -1, false, true };
+		lpIwFilter all = { ~0ull, ~0ull };
+		double of[3] = { (float)o[0], (float)o[1], (float)o[2] }, df[3] = { (float)d[0], (float)d[1], (float)d[2] };
+		lpIwHit h = radius > 0.0 ? lpIw_CastShape( w, of, (float)radius, df, all, &none )
+								 : lpIw_CastRay( w, of, df, all, &none );
+		float want[8] = { h.hit ? (float)h.fraction : FLT_MAX, (float)h.point[0], (float)h.point[1], (float)h.point[2],
+						  (float)h.normal[0], (float)h.normal[1], (float)h.normal[2], (float)( h.hit ? h.shape.key : -1 ) };
+		float got[8] = { hi.fraction, hi.point.x, hi.point.y, hi.point.z,
+						 hi.normal.x, hi.normal.y, hi.normal.z, (float)hi.piece };
+		exact += hi.hit == h.hit && memcmp( want, got, sizeof( want ) ) == 0 ? 1 : 0;
+		double len = sqrt( d[0] * d[0] + d[1] * d[1] + d[2] * d[2] );
+		bool same = hi.hit == hb.hit && hi.piece == hb.piece &&
+					( !hi.hit || fabs( hi.fraction - hb.fraction ) * len <= IP_BAND );
+		bool tie = !same && IpCastTie( pb, o, d, radius, hb );
+		ties += tie ? 1 : 0, untied += !same && !tie ? 1 : 0;
+		if ( same && hi.hit ) // the fault: the core's stop 1 mm long
+		{
+			faultRows += 1;
+			faultCaught += fabs( hi.fraction + 0.001 / len - hb.fraction ) * len > IP_BAND ? 1 : 0;
+		}
+	}
+	int boxes = 0, boxExact = 0, far = 0, dropCaught = 0;
+	for ( int k = 0; k < 300; ++k, ++boxes )
+	{
+		double c[3], e[3];
+		for ( int i = 0; i < 3; ++i )
+		{
+			double a = lpRandom_Float( &r );
+			c[i] = i == 1 ? 0.2 + 2.0 * a : -2.4 + 4.8 * a;
+		}
+		for ( int i = 0; i < 3; ++i )
+		{
+			e[i] = 0.05 + 0.4 * lpRandom_Float( &r );
+		}
+		lpAABB box = { { (float)( c[0] - e[0] ), (float)( c[1] - e[1] ), (float)( c[2] - e[2] ) },
+					   { (float)( c[0] + e[0] ), (float)( c[1] + e[1] ), (float)( c[2] + e[2] ) } };
+		const int* found;
+		int n = lpPhys_OverlapBox( pi, box, lp_physQueryAll, &found );
+		const lpIwShapeRef* refs;
+		double lo[3] = { box.lowerBound.x, box.lowerBound.y, box.lowerBound.z };
+		double hi[3] = { box.upperBound.x, box.upperBound.y, box.upperBound.z };
+		int m = lpIw_OverlapBox( w, lo, hi, (lpIwFilter){ ~0ull, ~0ull }, &refs );
+		bool equal = n == m;
+		for ( int j = 0; j < n && equal; ++j )
+		{
+			equal = found[j] == refs[j].key;
+		}
+		boxExact += equal ? 1 : 0;
+		for ( int j = 0; j < n; ++j )
+		{
+			lpAABB b = lpPhys_GetBounds( pi, bi[found[j]] );
+			bool apart = b.lowerBound.x > box.upperBound.x + 0.02f || b.upperBound.x < box.lowerBound.x - 0.02f ||
+						 b.lowerBound.y > box.upperBound.y + 0.02f || b.upperBound.y < box.lowerBound.y - 0.02f ||
+						 b.lowerBound.z > box.upperBound.z + 0.02f || b.upperBound.z < box.lowerBound.z - 0.02f;
+			far += apart ? 1 : 0;
+		}
+		dropCaught += n > 0 && n - 1 != m ? 1 : 0; // the fault: the core's first piece dropped (n > 0 rows)
+		dropCaught += n == 0 ? 1 : 0;
+	}
+	printf( "  queries: %d casts (2,000 rays, 500 balls), %d bit-equal to the core's, %d ties (%.1f%%), %d untied; the "
+			"1 mm fault caught on %d of %d\n",
+			casts, exact, ties, 100.0 * ties / casts, untied, faultCaught, faultRows );
+	printf( "  boxes: %d, %d equal to the core's, %d members past 2 cm by their bounds; a piece dropped caught on %d\n",
+			boxes, boxExact, far, dropCaught );
+	ENSURE( exact == casts && untied == 0 && ties * 20 <= casts && faultCaught == faultRows && faultRows > 0 );
+	ENSURE( boxExact == boxes && far == 0 && dropCaught == boxes );
+	lpIcTwin_Destroy( settle ), lpIcTwin_Destroy( ti ), lpIcTwin_Destroy( tb );
+	return 0;
+}
+
+static int IpCompareInts( const void* a, const void* b )
+{
+	int x = *(const int*)a, y = *(const int*)b;
+	return ( x > y ) - ( x < y );
+}
+
+// The bodies a call reported touched since lpPhys_ClearTouched, sorted, once each
+static int IpTouched( lpPhys* p, int* out, int capacity )
+{
+	static uint8_t seen[IP_BODIES];
+	const int* t;
+	int n = lpPhys_GetTouched( p, &t ), m = 0;
+	memset( seen, 0, sizeof( seen ) );
+	for ( int k = 0; k < n; ++k ) // a body touched once a row: kept once; past the buffer a failure, never a write
+	{
+		if ( t[k] < 0 || t[k] >= IP_BODIES || m >= capacity )
+		{
+			return -1;
+		}
+		out[m] = t[k];
+		m += seen[t[k]] ? 0 : 1;
+		seen[t[k]] = 1;
+	}
+	qsort( out, (size_t)m, sizeof( int ), IpCompareInts );
+	return m;
+}
+
+// The core's rows (the next step's carried, rows and kept) of bodies other than iw, hashed in order
+static uint64_t IpOtherRows( const lpIWorld* w, int iw )
+{
+	uint64_t h = 0xCBF29CE484222325ull;
+	for ( int k = 0; k < w->prevCount; ++k )
+	{
+		if ( (int)w->prev[k].bodyA != iw && (int)w->prev[k].bodyB != iw )
+		{
+			h = lpMix64( h ^ w->prevKeys[k] );
+			const uint8_t* b = (const uint8_t*)( w->prev + k );
+			for ( size_t i = 0; i < sizeof( lpkManifold ); ++i )
+			{
+				h = ( h ^ b[i] ) * 0x100000001B3ull;
+			}
+		}
+	}
+	return h;
+}
+
+// Every other body's motion, hashed; its sleep in awake (asleep 0, awake 1)
+static uint64_t IpOthers( lpPhys* p, const lpPhysBody* b, const IpScene* s, int skip, uint8_t* awake )
+{
+	uint64_t h = 0;
+	for ( int k = s->first; k < s->count; ++k )
+	{
+		if ( k != skip )
+		{
+			lpWorldTransform x;
+			lpVec3 v, w;
+			lpPhys_GetMotion( p, b[k], &x, &v, &w );
+			float f[13] = { x.p.x, x.p.y, x.p.z, x.q.v.x, x.q.v.y, x.q.v.z, x.q.s, v.x, v.y, v.z, w.x, w.y, w.z };
+			uint32_t u[13];
+			memcpy( u, f, sizeof( u ) );
+			awake[k] = lpPhys_IsAwake( p, b[k] ) ? 1 : 0;
+			for ( int i = 0; i < 13; ++i )
+			{
+				h = lpMix64( h ^ u[i] );
+			}
+		}
+	}
+	return h;
+}
+
+// Row 2, a body's type (lpPhys_SetDynamic, ruling 3 on phys_int): turned static, a body reports touched what Box3D's
+// does (itself, its touching partners, a sleeping island it wakes), and on the core every other body's motion and rows
+// are as they were, and each is awake after the call only if it was or was reported touched (woken). On pile200 posed
+// where the core settled it, stepped once (awake), six bodies; on stack10 asleep on both engines, three. Faults: a body
+// not touched reported touched; every row's partner reported touched (the unfiltered line: touched as Box3D's on 0)
+static int TestIphysSetDynamic( void )
+{
+	static IpScene s;
+	static int ti[IP_BODIES + 1], tb[IP_BODIES + 1];
+	static uint8_t before[IP_BODIES], after[IP_BODIES];
+	int rows = 0, same = 0, kept = 0, caught = 0, asleep = 0;
+	lpIcTwin* settle = IpMake( &s, 1, true, true, 1000.0f );
+	for ( int tick = 0; tick < 480; ++tick )
+	{
+		lpIcTwin_Step( settle );
+	}
+	for ( int row = 0; row < 9; ++row, ++rows )
+	{
+		int which = row < 6 ? 1 : 0, k = which ? 5 + 37 * row : 2 + 3 * ( row - 6 );
+		lpIcTwin* t[2];
+		for ( int e = 0; e < 2; ++e )
+		{
+			t[e] = which ? IpPosed( &s, settle, e == 0, true, 1000.0f ) : IpMake( &s, 0, e == 0, true, 1000.0f );
+			for ( int tick = 0; tick < ( which ? 1 : 400 ); ++tick )
+			{
+				lpIcTwin_Step( t[e] );
+			}
+		}
+		const lpPhysBody *bi, *bb;
+		lpPhys* pi = lpIcTwin_Phys( t[0], &bi );
+		lpPhys* pb = lpIcTwin_Phys( t[1], &bb );
+		asleep += !lpPhys_IsAwake( pi, bi[k] ) && !lpPhys_IsAwake( pb, bb[k] ) ? 1 : 0;
+		int iw;
+		const lpIWorld* w = lpPhys_IntegerWorld( pi, bi[k], &iw );
+		uint64_t others = IpOthers( pi, bi, &s, k, before ), otherRows = IpOtherRows( w, iw );
+		lpPhys_ClearTouched( pi ), lpPhys_ClearTouched( pb );
+		lpPhys_SetDynamic( pi, bi[k], false ), lpPhys_SetDynamic( pb, bb[k], false );
+		int ni = IpTouched( pi, ti, IP_BODIES ), nb = IpTouched( pb, tb, IP_BODIES ); // ti[ni]: the fault's slot
+		ENSURE( ni >= 0 && nb >= 0 );
+		bool equal = ni == nb && memcmp( ti, tb, (size_t)ni * sizeof( int ) ) == 0;
+		same += equal ? 1 : 0;
+		bool woke = true;
+		uint64_t now = IpOthers( pi, bi, &s, k, after );
+		for ( int j = s.first; j < s.count; ++j )
+		{
+			bool told = bsearch( &j, ti, (size_t)ni, sizeof( int ), IpCompareInts ) != NULL;
+			woke = woke && ( j == k || after[j] == ( before[j] || told ) );
+		}
+		kept += now == others && IpOtherRows( w, iw ) == otherRows && woke ? 1 : 0;
+		ti[ni] = s.count; // the fault: a body not reported (none has that index), reported
+		caught += ni + 1 != nb || memcmp( ti, tb, (size_t)nb * sizeof( int ) ) != 0 ? 1 : 0;
+		if ( !equal )
+		{
+			printf( "  %s body %d: the core reports %d touched, Box3D %d\n", which ? "pile200" : "stack10", k, ni, nb );
+		}
+		lpIcTwin_Destroy( t[0] ), lpIcTwin_Destroy( t[1] );
+	}
+	lpIcTwin_Destroy( settle );
+	printf( "  a body turned static: %d rows (%d asleep), 0 ties; touched as Box3D's on %d, the others' motion, sleep "
+			"and rows kept on %d; a body touched besides: caught on %d\n",
+			rows, asleep, same, kept, caught );
+	ENSURE( same == rows && kept == rows && caught == rows && asleep == 3 );
+	return 0;
+}
+
+// Row 2, a velocity set (lpPhys_SetLinearVelocity, lpPhys_SetAngularVelocity; Box3D's body.c:1213, 1248): on stack10
+// asleep on both engines, a zero set leaves the body asleep on both and the core's state as it was (its hash, every
+// row, the body's still ticks and island), still asleep a tick later; a nonzero one, linear or angular, wakes it on
+// both, and a zero then written to the awake body reads zero on both. Fault: the unconditional wake, by hand
+static int TestIphysSetVelocity( void )
+{
+	static IpScene s;
+	const int k = 5;
+	int rows = 0, kept = 0, woke = 0, zeroed = 0;
+	for ( int row = 0; row < 4; ++row, ++rows ) // zero linear, zero angular, nonzero linear, nonzero angular
+	{
+		lpIcTwin* t[2];
+		for ( int e = 0; e < 2; ++e )
+		{
+			t[e] = IpMake( &s, 0, e == 0, true, 1000.0f );
+			for ( int tick = 0; tick < 400; ++tick )
+			{
+				lpIcTwin_Step( t[e] );
+			}
+		}
+		const lpPhysBody *bi, *bb;
+		lpPhys* pi = lpIcTwin_Phys( t[0], &bi );
+		lpPhys* pb = lpIcTwin_Phys( t[1], &bb );
+		ENSURE( !lpPhys_IsAwake( pi, bi[k] ) && !lpPhys_IsAwake( pb, bb[k] ) );
+		int iw;
+		const lpIWorld* w = lpPhys_IntegerWorld( pi, bi[k], &iw );
+		uint64_t hash = lpIw_Hash( w ), rowsHash = IpOtherRows( w, -1 );
+		int32_t still = w->still[iw], island = w->island[iw];
+		lpVec3 x = { 0.0f, row >= 2 ? 0.05f : 0.0f, 0.0f };
+		for ( int e = 0; e < 2; ++e )
+		{
+			lpPhys* p = e ? pb : pi;
+			lpPhysBody b = e ? bb[k] : bi[k];
+			row % 2 == 0 ? lpPhys_SetLinearVelocity( p, b, x ) : lpPhys_SetAngularVelocity( p, b, x );
+		}
+		bool ai = lpPhys_IsAwake( pi, bi[k] ), ab = lpPhys_IsAwake( pb, bb[k] );
+		if ( row < 2 )
+		{
+			bool same = !ai && !ab && lpIw_Hash( w ) == hash && IpOtherRows( w, -1 ) == rowsHash &&
+						w->still[iw] == still && w->island[iw] == island;
+			lpIcTwin_Step( t[0] ), lpIcTwin_Step( t[1] );
+			kept += same && !lpPhys_IsAwake( pi, bi[k] ) && !lpPhys_IsAwake( pb, bb[k] ) ? 1 : 0;
+		}
+		else
+		{
+			woke += ai && ab ? 1 : 0;
+			lpVec3 zero = lpVec3_zero;
+			for ( int e = 0; e < 2; ++e )
+			{
+				lpPhys* p = e ? pb : pi;
+				lpPhysBody b = e ? bb[k] : bi[k];
+				row % 2 == 0 ? lpPhys_SetLinearVelocity( p, b, zero ) : lpPhys_SetAngularVelocity( p, b, zero );
+			}
+			lpVec3 vi = row % 2 == 0 ? lpPhys_GetLinearVelocity( pi, bi[k] ) : lpPhys_GetAngularVelocity( pi, bi[k] );
+			lpVec3 vb = row % 2 == 0 ? lpPhys_GetLinearVelocity( pb, bb[k] ) : lpPhys_GetAngularVelocity( pb, bb[k] );
+			zeroed += vi.x == 0.0f && vi.y == 0.0f && vi.z == 0.0f && vb.x == 0.0f && vb.y == 0.0f && vb.z == 0.0f &&
+							  lpPhys_IsAwake( pi, bi[k] ) && lpPhys_IsAwake( pb, bb[k] )
+						  ? 1
+						  : 0;
+		}
+		lpIcTwin_Destroy( t[0] ), lpIcTwin_Destroy( t[1] );
+	}
+	printf( "  a velocity set on a sleeper: %d rows, 0 ties; a zero one left it asleep and the core as it was on %d of "
+			"2; a nonzero one woke it on %d of 2, a zero then read zero on %d\n",
+			rows, kept, woke, zeroed );
+	ENSURE( kept == 2 && woke == 2 && zeroed == 2 );
+	return 0;
+}
+
+int IphysTest( void )
+{
+	RUN_TEST( TestIphysBodies, MECHANISM );
+	RUN_TEST( TestIphysPoses, MECHANISM );
+	RUN_TEST( TestIphysTouching, MECHANISM );
+	RUN_TEST( TestIphysHits, MECHANISM );
+	RUN_TEST( TestIphysHitsOff, MECHANISM );
+	RUN_TEST( TestIphysQueries, MECHANISM );
+	RUN_TEST( TestIphysSetDynamic, MECHANISM );
+	RUN_TEST( TestIphysSetVelocity, MECHANISM );
+	return 0;
+}

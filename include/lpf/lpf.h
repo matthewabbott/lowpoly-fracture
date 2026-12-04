@@ -168,6 +168,14 @@ typedef enum lpPairMode
 	lp_modeNothing,
 } lpPairMode;
 
+// The rigid-body backend (milestone 12): Box3D, or the integer core (src/icore: the same bits on every machine, CPU or
+// GPU), behind src/phys.h
+typedef enum lpPhysics
+{
+	lp_physicsBox3D,
+	lp_physicsInteger,
+} lpPhysics;
+
 typedef struct lpWorldDef
 {
 	lpVec3 gravity; // m/s^2 (the physics world is the lpf world's own)
@@ -261,6 +269,8 @@ typedef struct lpWorldDef
 	// which meet static things (the ground, structures, rubble), pass by light bodies, full debris and balls, and meet
 	// moving linked bodies one-way (lpBounceLight, after the step)
 	uint8_t pairModes[LP_PAIR_CLASSES][LP_PAIR_CLASSES];
+	int physics; // lpPhysics (lpDefaultWorldDef: lp_physicsBox3D unless lpf_test, lpf_bench or the sandbox set another)
+	int lag;	 // ticks from a command to its effect on the integer core: 0 (Box3D's) or 1 (milestone 12's step 5d)
 } lpWorldDef;
 
 lpWorldDef lpDefaultWorldDef( void );

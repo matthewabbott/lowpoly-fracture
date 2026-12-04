@@ -45,6 +45,7 @@
 #include <vector>
 
 extern "C" void Sandbox_PlaceWindow( int x, int y ); // sokol_impl.c
+extern "C" void lpSetDefaultPhysics( int physics ); // src/world.h: --physics integer
 
 namespace
 {
@@ -2119,6 +2120,8 @@ int main( int argc, char** argv )
 			o.scene = lpSceneFromName( v );
 		else if ( strcmp( a, "--workers" ) == 0 )
 			o.workers = atoi( v );
+		else if ( strcmp( a, "--physics" ) == 0 ) // integer: the integer core (milestone 12)
+			lpSetDefaultPhysics( strcmp( v, "integer" ) == 0 ? lp_physicsInteger : lp_physicsBox3D );
 		else if ( strcmp( a, "--input-delay" ) == 0 )
 			o.inputDelay = atoi( v ) < 0 ? 0 : atoi( v );
 		else if ( strcmp( a, "--host" ) == 0 )
@@ -2225,7 +2228,7 @@ int main( int argc, char** argv )
 		else
 		{
 			printf( "usage: sandbox [--scene walls|house|town|tower|pile|lumber|ruins|yard|keep|track|mech] [--workers N] [--frames N] [--screenshot out.png]\n"
-					"               [--screenshot-at f1,f2,...] [--dump tick:path.json]\n"
+					"               [--screenshot-at f1,f2,...] [--dump tick:path.json] [--physics box3d|integer]\n"
 					"               [--script file] [--record file] [--hash-log file] [--bombard period] [--fragment-scale F] [--full-jobs N]\n"
 					"               [--max-debris N] [--rest N] [--render-scale F] [--vsync 0|1] [--camera x,y,z,yawDeg,pitchDeg] [--hide-ui] [--follow]\n"
 					"               [--input-delay ticks] [--host [127.0.0.1:]port [--peers N] | --join host:port]\n"

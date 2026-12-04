@@ -5,6 +5,7 @@
 #pragma once
 
 #include "iworld.h"
+#include "phys.h"
 
 typedef struct lpIcTwin lpIcTwin;
 
@@ -19,6 +20,11 @@ lpIcTwin* lpIcTwin_Create( bool box3d, const lpIwDef* def ); // Box3D takes the 
 // last step's hits as lpPhys_GetHits orders them (pair keys and approach speeds; returns the count)
 lpIcTwin* lpIcTwin_CreateHits( const lpIwDef* def, float hitSpeed );
 int lpIcTwin_Hits( const lpIcTwin* t, uint64_t* pairs, float* speeds, int capacity );
+// Through phys.h on either backend (row 2's tables, test/test_iphys.c): Box3D's caches as the engine has them, every
+// shape with hit events; and the world with the bodies' handles (body k's at k)
+lpIcTwin* lpIcTwin_CreatePhys( const lpIwDef* def, bool integer, float hitSpeed );
+lpPhys* lpIcTwin_Phys( const lpIcTwin* t, const lpPhysBody** bodies );
+void lpIcTwin_SetHits( lpIcTwin* t, bool hits ); // the shapes added after: hit events on or off (phys.h's twins)
 void lpIcTwin_Destroy( lpIcTwin* t );
 int lpIcTwin_Add( lpIcTwin* t, const lpIwBodyDef* def );
 void lpIcTwin_Remove( lpIcTwin* t, int body );

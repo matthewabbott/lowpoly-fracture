@@ -3,7 +3,7 @@
 // sweep), the narrowphase (last tick's contacts recycled), rows by pair key with last tick's impulses carried by
 // feature id and the birth allowance, the colouring (§5), the solve (Box3D's stages and soft step, colour by colour,
 // the remainder last), spheres swept against statics, poses, still counters and islands.
-#include "iworld.h"
+#include "iworld_int.h"
 
 #include "core.h"
 #include "tasks.h"
@@ -11,120 +11,6 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
-
-#define LP_IW_DYNAMIC 1u
-#define LP_IW_AWAKE 2u
-#define LP_IW_REMOVED 4u
-#define LP_IW_WAKE 8u // woken at the end of this tick
-#define LP_IW_FAST 16u // moved more than half its smallest extent last tick: no recycling (Box3D's isFast)
-
-#define LP_IW_SLOP 20972		 // Box3D's linear slop, 0.005 m in Q9.22
-#define LP_IW_SPECULATIVE 83886	 // 4 linear slop, 2 cm
-#define LP_IW_SLEEP_SPEED 209715 // 0.05 m/s, Q9.22
-#define LP_IW_SLEEP_TICKS 30
-#define LP_IW_RESTITUTION_PASSES 2 // Box3D's default (b3DefaultWorldDef: restitutionIterations = 2)
-#define LP_IW_MAX_COLOURS 32
-#define LP_IW_CHUNKS 16 // the parallel kernels' ranges: fixed, so any worker count gives the same calls
-#define LP_IW_POOLED 256 // a kernel over fewer indices runs on the caller (any split gives the same bits)
-
-struct lpIWorld
-{
-	lpIwDef def;
-	int tick;
-	int count, capacity;
-	lpkShape* shapes;  // by collider: a body's shapes (a compound's boxes baked into its frame: posed as their body)
-	lpkPose* cposes;   // by collider: its body's pose
-	uint32_t* owner;   // by collider: its body
-	int32_t* material; // 2 a collider: friction and restitution, Q1.30
-	int32_t* first;	   // by body: its first collider (a body's colliders follow one another)
-	int colliders, colliderCapacity;
-	lpkPose* poses;
-	lpkBodyState* states;
-	lpkBodyMass* masses;
-	double* force;		 // 6 a body: F and its torque about the centre (lpIw_ApplyForce), cleared by the step
-	lpkBodyPush* pushes; // the step's, from force
-	lpkQ4* rotations;
-	uint8_t* flags;
-	int32_t* still;	 // still ticks
-	int32_t* born;	 // the tick it was added at
-	int32_t* extent; // the farthest point from the centre, Q9.22 (the sleep test's lever)
-	int32_t* inner;	 // the smallest half extent, Q9.22 (isFast)
-	int32_t* island; // a sleeper's island (its root when it fell asleep)
-	int64_t* bounds; // 6 a collider: min x y z, max x y z, Q32.32
-	int32_t* key;	 // by collider: the host's, for queries
-	uint64_t* filter; // 2 a collider: category and mask
-	int64_t* qbounds; // as bounds, at the poses (no travel), for queries: made when queryStale
-	bool queryStale;
-	lpIwShapeRef* found; // lpIw_OverlapBox's
-	uint32_t* awake; // the awake dynamic bodies, by index
-	int awakeCount;
-
-	lpkPairIn* pairs;
-	uint64_t* pairKeys;
-	uint32_t* pairList;
-	lpkContactOut* contacts;
-	int pairCount, pairCapacity;
-	lpkContactOut* lastContacts; // last tick's pairs: recycling, the SAT cache
-	uint64_t* lastKeys;
-	int lastCount, lastCapacity;
-
-	lpkManifold* rows; // this tick's, by key
-	uint64_t* rowKeys;
-	int32_t* rowBirth; // 2 a row: the birth separation (Q9.22, <= 0) and the birth tick
-	uint32_t* rowList;
-	int rowCount, rowCapacity;
-	int colourCapacity; // order, colour, hubSide, gathers and jointOrder: the rows and the joints
-	lpkManifold* prev; // last tick's
-	uint64_t* prevKeys;
-	int32_t* prevBirth;
-	int prevCount, prevCapacity;
-
-	lpkSweepItem* sweepItems; // the hull sweeps' (§4)
-	int sweepCapacity;
-
-	lpkHullVertex* hullVertices; // the hulls' (a box's 8, its 6 faces; the box's half-edges are the first 24)
-	lpkHullFace* hullFaces;
-	uint32_t* hullEdges;
-	int hullVertexCount, hullFaceCount, hullEdgeCount;
-	lpkHullFace* patches; // the static hulls' ghost patches (narrow.h), rebuilt when the statics change
-	int patchCount, patchCapacity, ghostPatches;
-	bool ghostsStale;
-
-	int32_t* parent; // union-find
-	lpkV3* center;	 // by body: its centre of mass in its frame, from its origin, at its e_r (the joints' anchors)
-
-	// the joints (step 3b): by index (its key); the tick's in jointList, its rows in the colouring after the manifolds
-	lpkJoint* joints;
-	uint8_t* jointOn;
-	int jointCount, jointCapacity;
-	uint32_t* jointList;
-	int jointRows;
-	uint32_t* jointOrder; // by the colouring's place: a joint's index (order holds its row)
-	int32_t colourJoint[LP_IW_MAX_COLOURS + 2]; // a colour's first joint in order (its manifolds come first)
-	uint64_t* joined; // the joined body pairs (lo << 32 | hi), sorted: they never collide (a wheel's do)
-	int joinedCount;
-	lpIwWheelDef* wheels; // by joint: a wheel's definition (step 3c)
-	uint8_t* sliding;	  // by joint: a wheel at its circle last tick (its grip this tick)
-	lpkJointParams jointParams;
-
-	// the colouring (§5), rebuilt each tick: rows by colour (the remainder last), the copied bodies by colour
-	uint32_t* order;
-	int32_t* colour; // by row; the remainder is def.colours
-	int32_t* hubSide; // by row: 1 when A is a deferred hub, 2 when B is
-	int32_t colourStart[LP_IW_MAX_COLOURS + 2];
-	lpkHub* hubs;
-	uint32_t* entries;
-	uint64_t* items; // (colour, body, entry), sorted
-	int hubStart[LP_IW_MAX_COLOURS + 2];
-	int itemCapacity;
-	lpkBodyState* copies; // by body
-	lpkGather* gathers;	  // by row
-	int32_t* degree;	  // by body: the rows that write it
-	int32_t* best;		  // by body: the round's highest uncoloured row
-	uint32_t* used;		  // by body: the colours its rows took
-	lpkSolveParams params;
-	lpIwStats stats;
-};
 
 lpIwDef lpIw_DefaultDef( void )
 {
@@ -157,19 +43,6 @@ lpIwBodyDef lpIw_DefaultBodyDef( void )
 	d.density = 1000.0;
 	d.friction = 0.6;
 	return d;
-}
-
-// x 2^s rounded to nearest, in doubles (exact up to the rounding: a power of two, then one addition)
-static int64_t Q( double x, int s )
-{
-	double y = ldexp( x, s );
-	return (int64_t)( y < 0.0 ? -floor( -y + 0.5 ) : floor( y + 0.5 ) );
-}
-
-static int32_t Q32( double x, int s )
-{
-	int64_t y = Q( x, s );
-	return (int32_t)( y > LPK_MAX32 ? LPK_MAX32 : ( y < -LPK_MAX32 ? -LPK_MAX32 : y ) );
 }
 
 // The exponent e with x 2^e in [2^(bits-1), 2^bits) (the toy's exp_for)
@@ -245,7 +118,7 @@ void lpIw_Destroy( lpIWorld* w )
 					   w->gathers,	w->degree,	 w->best,	  w->used,	   w->hullVertices, w->hullFaces, w->hullEdges,
 					   w->sweepItems, w->patches, w->cposes, w->owner, w->material, w->first, w->center,
 					   w->joints,	w->jointOn,	 w->jointList, w->jointOrder, w->joined, w->wheels, w->sliding,
-					   w->key,		w->filter,	 w->qbounds,  w->found,  w->force,	 w->pushes };
+					   w->key,		w->filter,	 w->qbounds,  w->found,  w->force,	 w->pushes, w->sleepSpeed };
 	for ( size_t i = 0; i < sizeof( arrays ) / sizeof( arrays[0] ); ++i )
 	{
 		free( arrays[i] );
@@ -298,17 +171,6 @@ static void BoxHull( lpIWorld* w, lpkShape* s )
 		h->normal = lpkV3Make( f / 2 == 0 ? one : 0, f / 2 == 1 ? one : 0, f / 2 == 2 ? one : 0 );
 		h->offset = f / 2 == 0 ? s->ext.x : ( f / 2 == 1 ? s->ext.y : s->ext.z );
 		h->edge = boxFaceEdges[f];
-	}
-}
-
-// v turned by the unit quaternion q (x, y, z, s), in doubles
-static void Turn3( const double* q, const double* v, double* out )
-{
-	double t[3] = { 2.0 * ( q[1] * v[2] - q[2] * v[1] ), 2.0 * ( q[2] * v[0] - q[0] * v[2] ),
-					2.0 * ( q[0] * v[1] - q[1] * v[0] ) }; // v + s t + q x t, t = 2 q x v
-	for ( int k = 0; k < 3; ++k )
-	{
-		out[k] = v[k] + q[3] * t[k] + ( q[( k + 1 ) % 3] * t[( k + 2 ) % 3] - q[( k + 2 ) % 3] * t[( k + 1 ) % 3] );
 	}
 }
 
@@ -631,6 +493,7 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 		GROW( w->rotations, c );
 		GROW( w->flags, c );
 		GROW( w->still, c );
+		GROW( w->sleepSpeed, c );
 		GROW( w->born, c );
 		GROW( w->extent, c );
 		GROW( w->inner, c );
@@ -748,7 +611,7 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 	memset( w->force + 6 * i, 0, 6 * sizeof( double ) ), memset( w->pushes + i, 0, sizeof( lpkBodyPush ) );
 	w->flags[i] = d->dynamic ? LP_IW_DYNAMIC | LP_IW_AWAKE : 0u;
 	w->ghostsStale = w->ghostsStale || !d->dynamic;
-	w->still[i] = 0;
+	w->still[i] = 0, w->sleepSpeed[i] = LP_IW_SLEEP_SPEED;
 	w->born[i] = w->tick;
 	w->island[i] = -1;
 	return i;
@@ -760,11 +623,34 @@ void lpIw_SetGravityScale( lpIWorld* w, int body, double scale )
 	w->masses[body].gravity = Q32( -w->def.gravity * h * scale, LPK_S_V ); // gravityDelta's bits at scale 1
 }
 
+// Box3D's b3DestroyBody: its rows and pairs go at once, kept ones too (b3DestroyBodyContacts, body.c:393), a row's
+// other body woken (b3DestroyContact, contact.c:475: every row touches)
 void lpIw_RemoveBody( lpIWorld* w, int body )
 {
 	w->ghostsStale = w->ghostsStale || !( w->flags[body] & LP_IW_DYNAMIC );
 	w->flags[body] = LP_IW_REMOVED;
 	w->queryStale = true;
+	int n = 0;
+	for ( int k = 0; k < w->prevCount; ++k )
+	{
+		int a = (int)w->prev[k].bodyA, b = (int)w->prev[k].bodyB;
+		if ( a == body || b == body )
+		{
+			lpIw_Wake( w, a == body ? b : a );
+			continue;
+		}
+		w->prev[n] = w->prev[k], w->prevKeys[n] = w->prevKeys[k];
+		w->prevBirth[2 * n] = w->prevBirth[2 * k], w->prevBirth[2 * n + 1] = w->prevBirth[2 * k + 1], n += 1;
+	}
+	w->prevCount = n, n = 0;
+	for ( int k = 0; k < w->lastCount; ++k )
+	{
+		if ( (int)w->owner[w->lastKeys[k] >> 32] != body && (int)w->owner[(uint32_t)w->lastKeys[k]] != body )
+		{
+			w->lastContacts[n] = w->lastContacts[k], w->lastKeys[n++] = w->lastKeys[k];
+		}
+	}
+	w->lastCount = n;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -815,8 +701,6 @@ static void JointFrame( const lpIWorld* w, int body, const double* p, const doub
 	*lp = lpkV3Make( Q32( p[0], LPK_S_R - eR ) - c.x, Q32( p[1], LPK_S_R - eR ) - c.y, Q32( p[2], LPK_S_R - eR ) - c.z );
 }
 
-static void Wake( lpIWorld* w, int body );
-
 int lpIw_AddJoint( lpIWorld* w, const lpIwJointDef* d )
 {
 	LP_ASSERT( d->bodyA >= 0 && d->bodyA < w->count && d->bodyB >= 0 && d->bodyB < w->count && d->bodyA != d->bodyB );
@@ -860,7 +744,7 @@ int lpIw_AddJoint( lpIWorld* w, const lpIwJointDef* d )
 	{
 		if ( w->island[i] == root )
 		{
-			Wake( w, i );
+			lpIw_Wake( w, i );
 		}
 	}
 	return k;
@@ -940,7 +824,7 @@ void lpIw_SetWheel( lpIWorld* w, int wheel, const lpIwWheelTick* t )
 	int g = t->ground;
 	if ( g >= 0 && ( w->flags[d->chassis] & LP_IW_AWAKE ) )
 	{
-		Wake( w, g );
+		lpIw_Wake( w, g );
 	}
 	w->sliding[wheel] = g >= 0 && lpIw_GetWheel( w, wheel ).sliding;
 	w->jointOn[wheel] = g >= 0;
@@ -1276,7 +1160,8 @@ static void FindPairs( lpIWorld* w )
 			const int64_t* bb = w->bounds + 6 * b;
 			if ( !( ( w->flags[w->owner[a]] | w->flags[w->owner[b]] ) & LP_IW_AWAKE ) || w->owner[a] == w->owner[b] ||
 				 ba[1] > bb[4] || bb[1] > ba[4] || ba[2] > bb[5] || bb[2] > ba[5] ||
-				 ( w->joinedCount > 0 && IsJoined( w, w->owner[a], w->owner[b] ) ) )
+				 ( w->joinedCount > 0 && IsJoined( w, w->owner[a], w->owner[b] ) ) ||
+				 !( w->filter[2 * a + 1] & w->filter[2 * b] ) || !( w->filter[2 * a] & w->filter[2 * b + 1] ) ) // Box3D's
 			{
 				continue;
 			}
@@ -1310,7 +1195,7 @@ static void FindPairs( lpIWorld* w )
 		{
 			last += 1;
 		}
-		bool fast = ( ( w->flags[w->owner[p->bodyA]] | w->flags[w->owner[p->bodyB]] ) & LP_IW_FAST ) != 0;
+		bool fast = ( ( w->flags[w->owner[p->bodyA]] | w->flags[w->owner[p->bodyB]] ) & ( LP_IW_FAST | LP_IW_REMADE ) ) != 0;
 		if ( last < w->lastCount && w->lastKeys[last] == w->pairKeys[k] )
 		{
 			p->prev = (uint32_t)last + 1u;
@@ -1488,7 +1373,7 @@ static void Restore( lpIWorld* w )
 {
 	uint8_t* island = (uint8_t*)calloc( (size_t)( w->count > 0 ? w->count : 1 ), 1 );
 	int from = w->awakeCount, n = 0;
-	for ( int i = 0; i < w->count; ++i ) // a sleeper's island is its root's (Wake's, or a new body's: its own)
+	for ( int i = 0; i < w->count; ++i ) // a sleeper's island is its root's (lpIw_Wake's, or a new body's: its own)
 	{
 		uint8_t woken = ( w->flags[i] & ( LP_IW_WAKE | LP_IW_AWAKE ) ) == LP_IW_WAKE ? 1u : 0u;
 		island[w->island[i] >= 0 ? w->island[i] : i] |= woken;
@@ -2114,9 +1999,8 @@ static void Finalize( lpIWorld* w )
 		p->q = lpkQuatNormalize( lpkQuatMul( s->dq, p->q ) );
 		s->dp = lpkV3Make( 0, 0, 0 );
 		s->dq = lpkQ4Make( 0, 0, 0, 1 << LPK_S_Q );
-		int64_t turn = (int64_t)lpkLen3( s->w ) * w->extent[i] >> LPK_S_W; // Q9.22
-		int64_t speed = (int64_t)lpkLen3( s->v ) + turn;
-		w->still[i] = speed <= LP_IW_SLEEP_SPEED ? w->still[i] + 1 : 0;
+		int64_t speed = lpIw_Speed( w, i );
+		w->still[i] = speed <= w->sleepSpeed[i] ? w->still[i] + 1 : 0;
 	}
 	for ( int i = 0; i < w->count; ++i )
 	{
@@ -2173,7 +2057,7 @@ static void Finalize( lpIWorld* w )
 			f = (uint8_t)( f & ~LP_IW_AWAKE );
 			w->island[i] = Find( w->parent, i );
 		}
-		w->flags[i] = (uint8_t)( f & ~LP_IW_WAKE );
+		w->flags[i] = (uint8_t)( f & ~( LP_IW_WAKE | LP_IW_REMADE ) );
 	}
 	free( busy );
 	free( wakeIsland );
@@ -2388,7 +2272,8 @@ static void Ghosts( lpIWorld* w )
 }
 
 // Last tick's entries (*keys, *items of size bytes, *births: *count) for the next: this tick's (n, sorted) and the last
-// tick's whose bodies have no bit of bits in mark and are not removed, merged by key (the two never share a key)
+// tick's whose bodies have no bit of bits in mark (a removed body's left at lpIw_RemoveBody), merged by key (the two
+// never share a key)
 static void* Keep( const lpIWorld* w, const uint8_t* mark, uint8_t bits, uint64_t** keys, void* items, int32_t** births,
 				   int* count, int* capacity, const uint64_t* nk, const void* now, const int32_t* nb, int n, size_t size )
 {
@@ -2402,7 +2287,7 @@ static void* Keep( const lpIWorld* w, const uint8_t* mark, uint8_t bits, uint64_
 		bool old = k < *count && ( j == n || ( *keys )[k] < nk[j] );
 		uint64_t key = old ? ( *keys )[k] : nk[j];
 		uint32_t a = w->owner[key >> 32], b = w->owner[(uint32_t)key];
-		if ( !old || ( !( ( mark[a] | mark[b] ) & bits ) && !( ( w->flags[a] | w->flags[b] ) & LP_IW_REMOVED ) ) )
+		if ( !old || !( ( mark[a] | mark[b] ) & bits ) )
 		{
 			K[m] = key;
 			memcpy( I + (size_t)m * size, old ? was + (size_t)k * size : ni + (size_t)j * size, size );
@@ -2427,7 +2312,9 @@ static void* Keep( const lpIWorld* w, const uint8_t* mark, uint8_t bits, uint64_
 void lpIw_Step( lpIWorld* w )
 {
 	uint64_t total = w->stats.saturationsTotal, queried = w->stats.queryCounted;
+	int remade = w->stats.remade;
 	memset( &w->stats, 0, sizeof( w->stats ) );
+	w->stats.remade = remade;
 	w->stats.saturationsTotal = total;
 	w->stats.queryCounted = queried;
 	w->awakeCount = 0;
@@ -2511,7 +2398,7 @@ void lpIw_Step( lpIWorld* w )
 	Finalize( w );
 
 	// this tick's pairs and rows become last tick's, with those kept of bodies asleep or static through the tick (a
-	// woken body's rows are the tick's now; a removed body's go, as b3DestroyBody's at body.c:393)
+	// woken body's rows are the tick's now)
 	uint8_t* mark = (uint8_t*)calloc( (size_t)( w->count > 0 ? w->count : 1 ), 1 );
 	for ( int k = 0; k < w->awakeCount; ++k )
 	{
@@ -2580,29 +2467,59 @@ bool lpIw_IsAwake( const lpIWorld* w, int body )
 	return ( w->flags[body] & LP_IW_AWAKE ) != 0;
 }
 
-static void Wake( lpIWorld* w, int body )
+int64_t lpIw_Speed( const lpIWorld* w, int body )
+{
+	const lpkBodyState* s = w->states + body;
+	return (int64_t)lpkLen3( s->v ) + ( (int64_t)lpkLen3( s->w ) * w->extent[body] >> LPK_S_W ); // Q9.22
+}
+
+void lpIw_Wake( lpIWorld* w, int body )
 {
 	if ( ( w->flags[body] & LP_IW_DYNAMIC ) && !( w->flags[body] & LP_IW_AWAKE ) )
 	{
 		w->flags[body] |= LP_IW_AWAKE;
 		w->island[body] = -1;
 		w->still[body] = 0;
+		w->states[body].v = lpkV3Make( 0, 0, 0 ); // at rest: b3WakeSolverSet's identity state (solver_set.c:62)
+		w->states[body].w = lpkV3Make( 0, 0, 0 );
 	}
 }
 
+// Box3D's test of a set velocity, in floats (b3LengthSquared > 0)
+static bool lpIwNonzero( const double x[3] )
+{
+	float a = (float)x[0], b = (float)x[1], c = (float)x[2];
+	return a * a + b * b + c * c > 0.0f;
+}
+
+// Box3D's b3Body_SetLinearVelocity, then b3Body_SetAngularVelocity (body.c:1213, 1248): a nonzero value wakes the
+// body at rest, then is written; a sleeper left asleep keeps no state and takes nothing (rows and timer kept)
 void lpIw_SetVelocity( lpIWorld* w, int body, const double v[3], const double omega[3] )
 {
 	lpkBodyState* s = w->states + body;
-	s->v = lpkV3Make( Q32( v[0], LPK_S_V ), Q32( v[1], LPK_S_V ), Q32( v[2], LPK_S_V ) );
-	s->w = lpkV3Make( Q32( omega[0], LPK_S_W ), Q32( omega[1], LPK_S_W ), Q32( omega[2], LPK_S_W ) );
-	Wake( w, body );
+	if ( v && lpIwNonzero( v ) )
+	{
+		lpIw_Wake( w, body );
+	}
+	if ( v && ( w->flags[body] & LP_IW_AWAKE ) )
+	{
+		s->v = lpkV3Make( Q32( v[0], LPK_S_V ), Q32( v[1], LPK_S_V ), Q32( v[2], LPK_S_V ) );
+	}
+	if ( omega && lpIwNonzero( omega ) )
+	{
+		lpIw_Wake( w, body );
+	}
+	if ( omega && ( w->flags[body] & LP_IW_AWAKE ) )
+	{
+		s->w = lpkV3Make( Q32( omega[0], LPK_S_W ), Q32( omega[1], LPK_S_W ), Q32( omega[2], LPK_S_W ) );
+	}
 }
 
 void lpIw_ApplyForce( lpIWorld* w, int body, const double f[3], const double point[3], bool wake )
 {
 	if ( wake )
 	{
-		Wake( w, body );
+		lpIw_Wake( w, body );
 	}
 	if ( w->flags[body] & LP_IW_AWAKE ) // Box3D's: a sleeper left asleep takes nothing (body.c:1385)
 	{
@@ -2612,6 +2529,208 @@ void lpIw_ApplyForce( lpIWorld* w, int body, const double f[3], const double poi
 		a[0] += f[0], a[1] += f[1], a[2] += f[2];
 		a[3] += r[1] * f[2] - r[2] * f[1], a[4] += r[2] * f[0] - r[0] * f[2], a[5] += r[0] * f[1] - r[1] * f[0];
 	}
+}
+
+// Box3D's b3Body_SetTransform: the centre's pose, without waking (bounds and queries follow at the next step or query)
+void lpIw_SetTransform( lpIWorld* w, int body, const double c[3], const double q[4] )
+{
+	lpkPose* pose = w->poses + body;
+	pose->p = ( lpkPos3 ){ Q( c[0], LPK_S_P ), Q( c[1], LPK_S_P ), Q( c[2], LPK_S_P ) };
+	pose->q = lpkQuatNormalize( lpkQ4Make( Q32( q[0], LPK_S_Q ), Q32( q[1], LPK_S_Q ), Q32( q[2], LPK_S_Q ),
+										   Q32( q[3], LPK_S_Q ) ) );
+	w->queryStale = true;
+}
+
+// Box3D's b3Body_ApplyLinearImpulse: at once, on an awake body, I_w from the pose now (as the last step left Box3D's)
+void lpIw_ApplyImpulse( lpIWorld* w, int body, const double j[3], const double point[3], bool wake )
+{
+	if ( wake )
+	{
+		lpIw_Wake( w, body );
+	}
+	if ( w->flags[body] & LP_IW_AWAKE )
+	{
+		const lpkBodyMass* m = w->masses + body;
+		const lpkSym3 n = m->invIl;
+		double c[3], q[4], v[3], o[3], l[3], a[3], t[3], inv = ldexp( m->invMass, -m->eM ), s = ldexp( 1.0, -m->eI );
+		lpIw_GetPosition( w, body, c ), lpIw_GetRotation( w, body, q ), lpIw_GetVelocity( w, body, v, o );
+		double r[3] = { point[0] - c[0], point[1] - c[1], point[2] - c[2] }, qi[4] = { -q[0], -q[1], -q[2], q[3] };
+		t[0] = r[1] * j[2] - r[2] * j[1], t[1] = r[2] * j[0] - r[0] * j[2], t[2] = r[0] * j[1] - r[1] * j[0];
+		Turn3( qi, t, l ); // the torque in the body's frame, I_l^-1 there, and back
+		a[0] = s * ( n.xx * l[0] + n.xy * l[1] + n.xz * l[2] ), a[1] = s * ( n.xy * l[0] + n.yy * l[1] + n.yz * l[2] );
+		a[2] = s * ( n.xz * l[0] + n.yz * l[1] + n.zz * l[2] );
+		Turn3( q, a, t );
+		for ( int k = 0; k < 3; ++k )
+		{
+			v[k] += inv * j[k], o[k] += t[k];
+		}
+		lpIw_SetVelocity( w, body, v, o );
+	}
+}
+
+// Box3D's b3Body_ComputeAABB: its colliders' boxes at the pose (the core's: no tighter than Box3D's), no margin
+void lpIw_GetBounds( lpIWorld* w, int body, double lo[3], double hi[3] )
+{
+	int64_t b[6], grow = (int64_t)LP_IW_SPECULATIVE << ( LPK_S_P - LPK_S_S );
+	for ( int k = 0; k < 3; ++k )
+	{
+		lo[k] = 1e300, hi[k] = -1e300;
+	}
+	for ( int c = w->first[body]; c < w->colliders && (int)w->owner[c] == body; ++c )
+	{
+		Bound( w, c, b, false );
+		for ( int k = 0; k < 3; ++k )
+		{
+			lo[k] = fmin( lo[k], ldexp( (double)( b[k] + grow ), -LPK_S_P ) );
+			hi[k] = fmax( hi[k], ldexp( (double)( b[3 + k] - grow ), -LPK_S_P ) );
+		}
+	}
+}
+
+// Last tick's contact of a pair key (lastKeys sorted), -1 none
+int lpIw_FindLast( const lpIWorld* w, uint64_t key )
+{
+	int lo = 0, hi = w->lastCount;
+	while ( lo < hi )
+	{
+		int mid = lo + ( hi - lo ) / 2;
+		lo = w->lastKeys[mid] < key ? mid + 1 : lo, hi = w->lastKeys[mid] < key ? hi : mid;
+	}
+	return lo < w->lastCount && w->lastKeys[lo] == key ? lo : -1;
+}
+
+typedef struct KeyAt
+{
+	uint64_t key;
+	int at;
+} KeyAt;
+
+static int CompareKeyAt( const void* a, const void* b ) // keys are unique
+{
+	uint64_t x = ( (const KeyAt*)a )->key, y = ( (const KeyAt*)b )->key;
+	return ( x > y ) - ( x < y );
+}
+
+// Last tick's pairs (keys, items of size bytes, rows' birth) through a remade body: its colliders [from, from + n) to
+// their piece's in [to, to + m), or dropped (all of them cold), a dropped row's bodies woken (Box3D's touching contact
+// destroyed); a pair whose colliders swap order is flipped (a row: b3FlipPair's ids, A and B, the friction negated; a
+// contact: dropped, its SAT cache with it), then all sorted again
+static void Rekey( lpIWorld* w, uint64_t* keys, int* count, char* items, size_t size, int32_t* birth, int from, int n,
+				   int to, int m, bool cold )
+{
+	KeyAt* order = (KeyAt*)malloc( (size_t)( *count > 0 ? *count : 1 ) * sizeof( KeyAt ) );
+	int kept = 0;
+	for ( int k = 0; k < *count; ++k )
+	{
+		uint32_t c[2] = { (uint32_t)( keys[k] >> 32 ), (uint32_t)keys[k] };
+		bool dropped = false;
+		for ( int s = 0; s < 2; ++s )
+		{
+			int j = to;
+			while ( (int)c[s] >= from && (int)c[s] < from + n && j < to + m && w->key[j] != w->key[c[s]] )
+			{
+				j += 1;
+			}
+			dropped = dropped || ( (int)c[s] >= from && (int)c[s] < from + n && ( cold || j == to + m ) );
+			c[s] = (int)c[s] >= from && (int)c[s] < from + n ? (uint32_t)j : c[s];
+		}
+		lpkManifold* r = birth ? (lpkManifold*)( items + (size_t)k * size ) : NULL;
+		if ( r && dropped && !cold )
+		{
+			lpIw_Wake( w, (int)r->bodyA ), lpIw_Wake( w, (int)r->bodyB );
+		}
+		if ( dropped || ( c[0] > c[1] && r == NULL ) )
+		{
+			continue;
+		}
+		for ( uint32_t j = 0; r && c[0] > c[1] && j < r->pointCount; ++j )
+		{
+			r->points[j].id = lpkFlipId( r->points[j].id );
+		}
+		if ( r && c[0] > c[1] )
+		{
+			uint32_t a = r->bodyA;
+			r->bodyA = r->bodyB, r->bodyB = a;
+			r->frictionImpulse = lpkV3Make( -r->frictionImpulse.x, -r->frictionImpulse.y, -r->frictionImpulse.z );
+		}
+		order[kept].key = c[0] < c[1] ? (uint64_t)c[0] << 32 | c[1] : (uint64_t)c[1] << 32 | c[0], order[kept++].at = k;
+	}
+	qsort( order, (size_t)kept, sizeof( KeyAt ), CompareKeyAt );
+	char* moved = (char*)malloc( (size_t)( kept > 0 ? kept : 1 ) * ( size + 2 * sizeof( int32_t ) ) );
+	int32_t* born = (int32_t*)( moved + (size_t)kept * size );
+	for ( int k = 0; k < kept; ++k )
+	{
+		keys[k] = order[k].key;
+		memcpy( moved + (size_t)k * size, items + (size_t)order[k].at * size, size );
+		memcpy( born + 2 * k, birth ? birth + 2 * order[k].at : born + 2 * k, birth ? 2 * sizeof( int32_t ) : 0 );
+	}
+	kept > 0 ? (void)memcpy( items, moved, (size_t)kept * size ) : (void)0; // items NULL while never grown
+	kept > 0 && birth ? (void)memcpy( birth, born, (size_t)kept * 2 * sizeof( int32_t ) ) : (void)0;
+	*count = kept;
+	free( order );
+	free( moved );
+}
+
+static void Swap( void* data, size_t size, int a, int b )
+{
+	char t[sizeof( lpkBodyMass )], *x = (char*)data + (size_t)a * size, *y = (char*)data + (size_t)b * size;
+	memcpy( t, x, size ), memcpy( x, y, size ), memcpy( y, t, size );
+}
+
+// A body whose shapes (or type: cold, its contacts dropped) changed, made again at its index from def's shapes, mass
+// and type (its pose and velocity ignored): its origin and the origin's velocity kept and its centre moved with the
+// mass (b3UpdateBodyMassData), its gravity scale, sleep threshold, sleep state, force and birth kept. The new colliders
+// are appended (the old ones left to a removed body); its pairs follow their pieces (Rekey) and are not recycled this
+// tick (LP_IW_REMADE, counted: the one difference from Box3D's, whose contacts keep their manifolds). Its index, or -1
+int lpIw_Remake( lpIWorld* w, int body, const lpIwBodyDef* def, bool cold )
+{
+	lpIwBodyDef d = *def;
+	double c[3], o[3], t[3], l[3];
+	int s = LPK_S_R - w->masses[body].eR, from = w->first[body], n = 0;
+	lpIw_GetPosition( w, body, c ), lpIw_GetRotation( w, body, d.q ), lpIw_GetVelocity( w, body, d.v, d.w );
+	l[0] = ldexp( w->center[body].x, -s ), l[1] = ldexp( w->center[body].y, -s ), l[2] = ldexp( w->center[body].z, -s );
+	Turn3( d.q, l, t );
+	memcpy( o, d.w, sizeof( o ) );
+	for ( int k = 0; k < 3; ++k )
+	{
+		d.p[k] = c[k] - t[k], d.v[k] -= o[( k + 1 ) % 3] * t[( k + 2 ) % 3] - o[( k + 2 ) % 3] * t[( k + 1 ) % 3];
+	}
+	while ( from + n < w->colliders && (int)w->owner[from + n] == body )
+	{
+		n += 1;
+	}
+	int i = lpIw_AddBody( w, &d );
+	if ( i < 0 )
+	{
+		return -1;
+	}
+	for ( int k = w->first[i]; k < w->colliders; ++k )
+	{
+		w->owner[k] = (uint32_t)body;
+	}
+	for ( int k = from; k < from + n; ++k )
+	{
+		w->owner[k] = (uint32_t)i;
+	}
+	int32_t gravity = w->masses[body].gravity;
+	uint8_t awake = w->flags[body] & LP_IW_AWAKE, dynamic = w->flags[body] & LP_IW_DYNAMIC;
+	Swap( w->first, sizeof( int32_t ), body, i ), Swap( w->poses, sizeof( lpkPose ), body, i );
+	Swap( w->states, sizeof( lpkBodyState ), body, i ), Swap( w->masses, sizeof( lpkBodyMass ), body, i );
+	Swap( w->extent, sizeof( int32_t ), body, i ), Swap( w->inner, sizeof( int32_t ), body, i );
+	Swap( w->center, sizeof( lpkV3 ), body, i );
+	w->masses[body].gravity = gravity;
+	w->flags[body] = (uint8_t)( def->dynamic ? LP_IW_DYNAMIC | LP_IW_REMADE | ( cold ? 0u : awake ) : 0u );
+	w->flags[i] = LP_IW_REMOVED;
+	if ( cold ) // a new type: b3Body_SetType wakes the body (not its partners)
+	{
+		lpIw_Wake( w, body );
+	}
+	w->ghostsStale = w->ghostsStale || !dynamic || !def->dynamic;
+	w->stats.remade += 1;
+	int to = w->first[body], m = w->colliders - to;
+	Rekey( w, w->lastKeys, &w->lastCount, (char*)w->lastContacts, sizeof( lpkContactOut ), NULL, from, n, to, m, cold );
+	Rekey( w, w->prevKeys, &w->prevCount, (char*)w->prev, sizeof( lpkManifold ), w->prevBirth, from, n, to, m, cold );
+	return body;
 }
 
 lpIwStats lpIw_GetStats( const lpIWorld* w )

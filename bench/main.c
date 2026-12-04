@@ -487,6 +487,11 @@ int main( int argc, char** argv )
 			scene = lpSceneFromName( v );
 			++i;
 		}
+		else if ( strcmp( a, "--physics" ) == 0 ) // integer: every world on the integer core (milestone 12)
+		{
+			lpSetDefaultPhysics( strcmp( v, "integer" ) == 0 ? lp_physicsInteger : lp_physicsBox3D );
+			++i;
+		}
 		else if ( strcmp( a, "--workers" ) == 0 )
 		{
 			workerCount = 0;
@@ -753,7 +758,7 @@ int main( int argc, char** argv )
 		{
 			printf( "usage: lpf_bench [--scene walls|house|town|tower|pile|lumber|ruins|yard|keep|track|mech] [--workers 1,4,8] [--ticks N]\n"
 					"                 [--period N] [--fragment-scale F] [--max-debris N] [--full-jobs N] [--stress-work total,perStructure]\n"
-					"                 [--json path]\n"
+					"                 [--json path] [--physics box3d|integer]\n"
 					"                 [--hash-log path] [--tick-log path] [--script path] [--dump tick:path.json] [--check-hash]\n"
 					"                 [--session path] [--twin velocity|warm:tick[:ulps] [--repair motion,warm,sleep[@delay]] [--cone path]]\n"
 					"                 [--host [127.0.0.1:]port [--peers N] | --join host:port] [--input-delay N] [--inject-desync tick]\n"

@@ -4,7 +4,7 @@
 // come from the exact weld test (xpoly.h); the weld census (check/wcensus.h) measures them against the GJK distance,
 // and a test checks Box3D's own (extern/box3d/PATCHES.md). The profile and the contact visit serve lpf_bench's debris
 // measurements (bench/debris.c). Nothing under src/, scenes/ or app/ may include it (the build's scan of includes,
-// src/CMakeLists.txt). Implemented in phys_box3d.c.
+// src/CMakeLists.txt). Implemented in phys_box3d.c, lpPhys_IntegerWorld in phys.c.
 
 #pragma once
 
@@ -37,3 +37,8 @@ void lpPhys_VisitContacts( const lpPhys* p, lpPhysContactVisitFcn* fcn, void* co
 // (test/test_iworld.c): its pairs are born on other ticks than Box3D's enlarged boxes make them, so recycling's phase
 // differs (m12-integer-core.md §14), and one row's carried impulses meet another point order (§5)
 void lpPhys_SetContactCaches( lpPhys* p, bool recycle, bool warmStart );
+
+// The integer backend's core and a body's index in it, the body built first (phys_int.c, for row 2's tables in
+// test/test_iphys.c: phys.h's reads against lpIw_Get*); NULL on Box3D
+typedef struct lpIWorld lpIWorld;
+lpIWorld* lpPhys_IntegerWorld( const lpPhys* p, lpPhysBody body, int* index );

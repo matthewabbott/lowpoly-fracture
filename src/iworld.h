@@ -103,6 +103,7 @@ void lpIw_Destroy( lpIWorld* w );
 int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* def ); // its index; a body added after the first step is born
 void lpIw_RemoveBody( lpIWorld* w, int body );			 // it collides with nothing from the next step on
 void lpIw_SetGravityScale( lpIWorld* w, int body, double scale ); // Box3D's: g times scale (1 when added)
+int lpIw_Remake( lpIWorld* w, int body, const lpIwBodyDef* def, bool cold ); // its shapes changed: at its index
 int lpIw_AddJoint( lpIWorld* w, const lpIwJointDef* def ); // its index (its key); bodies at rest stay asleep
 void lpIw_RemoveJoint( lpIWorld* w, int joint );
 // A hinge's servo (§3, link.c's lpDriveMotors in the substep): speed gain (target - angle) + feed within +-top, its
@@ -158,7 +159,13 @@ void lpIw_GetRotation( const lpIWorld* w, int body, double q[4] );
 void lpIw_GetVelocity( const lpIWorld* w, int body, double v[3], double omega[3] );
 double lpIw_GetMass( const lpIWorld* w, int body );
 bool lpIw_IsAwake( const lpIWorld* w, int body );
-void lpIw_SetVelocity( lpIWorld* w, int body, const double v[3], const double omega[3] ); // wakes it
+void lpIw_SetVelocity( lpIWorld* w, int body, const double v[3], const double omega[3] ); // nonzero wakes; NULL kept
+void lpIw_Wake( lpIWorld* w, int body );
+int64_t lpIw_Speed( const lpIWorld* w, int body ); // |v| + |w| extent, Q9.22: the sleep test's
+void lpIw_SetTransform( lpIWorld* w, int body, const double c[3], const double q[4] ); // the centre's; no wake
+void lpIw_ApplyImpulse( lpIWorld* w, int body, const double j[3], const double point[3], bool wake );
+void lpIw_GetBounds( lpIWorld* w, int body, double lo[3], double hi[3] );
+int lpIw_FindLast( const lpIWorld* w, uint64_t key ); // last tick's contact of a pair key, -1 none
 // Box3D's b3Body_ApplyForce: F (N) at a world point, applied every substep of the next step (torque about the centre)
 // to an awake body (woken when wake)
 void lpIw_ApplyForce( lpIWorld* w, int body, const double f[3], const double point[3], bool wake );
@@ -182,6 +189,7 @@ typedef struct lpIwStats
 	uint64_t saturationsTotal;
 	uint64_t queryCounted; // the queries' saturations, since the world was made
 	double deepest; // the deepest point this step, m (>= 0)
+	int remade;		// bodies made again (lpIw_Remake), since the world was made
 } lpIwStats;
 
 lpIwStats lpIw_GetStats( const lpIWorld* w );

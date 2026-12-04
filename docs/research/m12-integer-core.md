@@ -141,7 +141,8 @@ a hub: below 2^59.
 step 5, when there are two entries (not before: no one-entry indirection on Box3D), `src/phys.c` dispatches each
 `lpPhys_` call through a table of two; `phys_box3d.c` keeps its code, `src/phys_int.c` implements the calls on
 `src/icore/`. Box3D's headers stay in `phys_box3d.c` alone; `src/icore/` never includes `world.h`. Box3D's immediate
-setters, tyre solve, piece-index cast ties and hash bytes stay as they are behind the switch.
+setters, tyre solve, piece-index cast ties and hash bytes stay as they are behind the switch. phys_int.c builds what
+calls changed before any call that reads or writes the core, so a read never moves work (`TestHashKeptRows`).
 
 **The neutral half lands first, on Box3D (R7):** global keys (§6), cast skip lists instead of the six accept callbacks
 (phys.h:336: each decides bodies to skip, a class mask and "ignore start-inside hits"), and the class-pair table behind
@@ -789,6 +790,9 @@ them twice: the gyro (94ae9f4: the pile's trajectory, and integrate v's kernel; 
 - **CBMC** on each helper (`lpMul64` and its rounding, `lpSat*`, `lpAddSat`, `lpDivQ31`, `lpRsqrtQ31`, `isqrt64`, the
   integer atan2, quaternion normalisation): no UB on any input and the stated property; and on one contact row and one
   gather under their input contracts as `__CPROVER_assume`. `tools/kernels.py --prove`, on the Spark, not in CI.
+  The gate's solver is Kissat (`--prove --sat kissat`); with MiniSat, `--prove`'s default, neither `ProveLeverMass`
+  nor `ProveNarrow` finishes in 2 hours (Kissat: 7 s and 95 to 97 s, at b29627c and d87136e), so every "CBMC 30"
+  gate of milestone 12 ran with Kissat, and the times below are Kissat's.
   The 20 proofs (`test/icore/prove.c`, about 10 minutes on six threads) state less than this where CBMC cannot
   afford a product compared with another product (the stated property needs one; none finished in 6 to 9 minutes):
   `lpkDivQ31` is shown exact only for divisors that are powers of two, `isqrt64` only below 2^30, and `lpkDiscScale`
@@ -904,7 +908,7 @@ them twice: the gyro (94ae9f4: the pile's trajectory, and integrate v's kernel; 
   `ProveGhost` (no UB on any patch, any point below 2^30, either frame; no point added; order kept). The patches are
   built in doubles from the integers when the statics change (iworld.c's `Ghosts`), as a body's mass is: on every
   machine the same, IEEE operations and `sqrt` only.
-- **Lever masses (2c step 3, contact.c's `lpkLeverMass`).** `ProveLeverMass` (12 s): for a lever below 2^29 units
+- **Lever masses (2c step 3, contact.c's `lpkLeverMass`).** `ProveLeverMass` (7 s): for a lever below 2^29 units
   (512 m at e_r 4) and u below 2^30, the dot, at any shift, is below 2^30 and unsaturated whenever its exact value is
   below 2^(sh + 30) less half a unit. Argued, not proved: with a row of the inverse inertia summing below 2^30
   (iworld.c takes e_I from the largest row sum), u = invI r >> 29 is below 2^30, unsaturated: at most
@@ -1269,11 +1273,16 @@ Lines: core + tests (callers where marked). Days: agent-days, re-estimated after
 | 5 | the dispatch table; commands, reads after writes, overlay, lag setting, hash, switches [e] | 1,000 + 1,500 | 14 |
 | 6 | islands and units, sets with held boundaries, images, per-unit rates and catch-up | 800 + 500 | 8 |
 | 7 | the catalogue at lag 0, the lag-1 list, S15, `moon` 2^14 timed and in CI, the integer ladder | 500 + tuning | 14 |
-| 8 | performance: profile, layouts, manifold copies (5.9%), intrinsics if needed; siege at 1, 4 workers | 300-700 | 8 |
+| 8 | (M12.1) profile, layouts, manifold copies (5.9%), intrinsics if needed; siege at 1, 4 workers | 300-700 | 8 |
 | 9 | close: docs, perf-log, the simplicity review | docs | 4 |
 
 Lines: the owner's ruling, 2026-12-03: every line cap and stop is report-only to M12's close (raw counts still
 reported); the cut follows the milestone. The lab cap (families.c, 720) and `--full` at 210 s stay.
+Milestones, the owner, 2026-12-03: M12 closes at steps 5-7 and 9, with what is unmet named. Step 8 (the twin at 2.5
+times, the tyre cast and the ray at 3 times Box3D, the cost tripwires), ghosts at scale, lag 1 and the overpass recount
+move to M12.1, a performance milestone where redesigns are allowed; after M12, development pauses for the owner's cut.
+Row 8 stayed in M12 and is met (efb79ec, 4f25659); the core's reaction on a moving ground (the rear tyre's kick, 0.0032
+against Box3D's 1.54 m/s) goes to M12.1 as a record, unjudged.
 
 [a] 1,800 until 2c step 3; 2,000 by the lead's ruling, ghost edges having come 40% past their estimate. 2c closed
 at the lever bits (1,928 + 590) on boxes and compounds of boxes; what needs a body that is not a box moved to 2d.
@@ -2024,7 +2033,12 @@ step's share most of it. So §13 gate 8's "asked first" fired and the speed come
   callers 60: report 200, stop 240): 3c's moves (the dispatch in wheel.c and link.c, the cast budget, parked
   chassis, wheels torn off, the stress loads, the steering ramp, the tyre's spin and pose), the pinched ball and
   the wreck on wheels. 5d, [e] and lag 1 (report 380, stop 450). Step 5: 1,500 lines, tests 600; the targets
-  sum to 1,530: past 1,500 is a report, not a stop (each sub-step's stop stands; 5s is step 8's).
+  sum to 1,530: past 1,500 is a report, not a stop (each sub-step's stop stands; 5s is step 8's). Measured (l.1279),
+  `git diff --numstat`, docs, kernels.lock and lab apart: 5a1 code 1,367 net, tests 1,106 (the plan's error: phys_int
+  at 330, 4 lines a call, and hits put in 5a2); 5a2 holds the class table, spheres, joints, custom filters, rolling
+  resistance and SetAwake(false), refused by name, always on, until it lands. Re-projected at 2.1 times: 5a2 about
+  480 (230 ruled), 5b 630, 5c 440; with 5d′ as drafted (69), step 5's code comes to about 3,300 (1,714 on the books)
+  against 1,500, tests 1,527 on the books against 600.
 - *Row 8 (the board under driven wheels):* met before step 5 (below); step 5 remeasures it once through phys.h.
 
 Rows (bars here, before any step 5 code or number; a miss a stop unless reported):
@@ -2038,7 +2052,8 @@ Rows (bars here, before any step 5 code or number; a miss a stop unless reported
    whose approach speed on either lies within 1 mm/s of the threshold, or two reports at equal keys; ties counted
    per table and reported, a table past 5% ties to the lead before it is judged (a report). A fault injected per
    call family (a pose off by one unit, a touching pair dropped, two hits swapped), caught outside ties, as step
-   4's: one escaping adds the case, or a stop.
+   4's: one escaping adds the case, or a stop. The centre's bar is half a unit of the body's grid (2^(e_r-24) m), not
+   2^-24 relative: the core stores it on that grid, so correct rounding is the most it can meet (worst 0.4998).
 3. *Reads after writes (5b):* §3's tests on both backends (split, cast and destroy in one tick; slot reuse across
    a step; a moving car's and a limb's hits); impact.c:1019-1041 and split.c:102-106 unchanged.
 4. *The suites at lag 0 (gate 5):* every outcome and determinism test of links, vehicles, rigs, systems, world,
@@ -2053,14 +2068,15 @@ Rows (bars here, before any step 5 code or number; a miss a stop unless reported
    worker within 10% of Box3D's step on it).
 8. *Cost (a tripwire to the lead):* each suite's time on the integer backend beside its projection; past 3 times
    it, to the lead. No per-suite time bar; a test's timeout kills only a hang past 10 times.
-9. *Row 8 (reported):* remeasured through phys.h, per engine; unmet stands.
+9. *Row 8 (reported):* remeasured through phys.h, per engine, beside 4f25659's peaks (bar 0.029712377); a miss
+   comes to the lead.
 - *Hashes.* Box3D's never move; the integer ladder (bench/hashes.json) recorded at 5a's close, protected from
   then, each later move named in its commit.
 - *Sent back (stop):* a Box3D hash moving; a 5s answer not bit-identical; a saturation or refusal uncounted; an
   integer hash differing across workers, compilers or legs; a sub-step past its stop; `--full` past its bar; an
   asan report; a suite failure without a named cause; a new lpnum.h helper or mechanism beyond this list.
 - *Moves on:* islands, units and images (6); the catalogue's re-judgements and moon (7); the step's speed and the
-  tyre's 3 times Box3D (8); row 8's fix (the owner).
+  tyre's 3 times Box3D (8).
 
 Box recycling moved from 2c to 2a (the toy's stack bars were reached with it, so 2a's boxes cannot be judged without
 it), within 2a's cap. Step 1 came to 2,557 lines (3e468ae; core about 1,190, harness about 1,370: battery, row

@@ -141,6 +141,10 @@ static void lpPoseWheel( lpWorld* w, lpWheel* wh, lpWorldTransform xf, lpPhysBod
 int lpCreateVehicle( lpWorld* w, const lpVehicleDef* def )
 {
 	lpGuardFp( w ); // computes in float between steps, on the caller's thread
+	if ( w->def.physics == lp_physicsInteger )
+	{
+		lpPhys_Refuse( "a vehicle (milestone 12's step 5c)", def->body, def->wheelCount );
+	}
 	if ( def->body < 0 || def->body >= w->bodies.count || def->wheels == NULL || def->wheelCount < 1 ||
 		 def->wheelCount > LP_MAX_VEHICLE_WHEELS || w->linkCount + def->wheelCount > w->def.maxLinks )
 	{

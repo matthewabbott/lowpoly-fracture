@@ -3,7 +3,7 @@
 // their path). Box3D's ids pack into the handles (b3Store*Id), values cross by copy (same layouts, so exact), user
 // data is index + 1 (0 for none), and reports are re-ordered here into our own total order.
 
-#include "phys.h"
+#include "phys_table.h"
 #include "phys_extra.h"
 
 #include "core.h"
@@ -16,24 +16,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-typedef struct lpPhysOrder
-{
-	uint64_t key;
-	int index;
-} lpPhysOrder;
-
-typedef struct lpHitRecord
-{
-	lpPhysHit hit;
-	int event; // in Box3D's report
-} lpHitRecord;
-
-struct lpPhys
+struct lpB3World
 {
 	b3WorldId world;
 	lpPhysPairFcn* pairFilter;
 	void* context;
-	b3ContactEvents events; // of the last lpPhys_GetHits, valid until the next step
+	b3ContactEvents events; // of the last lpB3_GetHits, valid until the next step
 	LP_ARRAY( b3ContactData ) contactData;
 	LP_ARRAY( lpPhysOrder ) order;
 	LP_ARRAY( lpPhysContact ) contacts;
@@ -44,8 +32,8 @@ struct lpPhys
 	LP_ARRAY( uint64_t ) keys;
 	LP_ARRAY( uint64_t ) keyScratch;
 	LP_ARRAY( int ) pieces;
-	LP_ARRAY( int ) touched; // bodies a call changed (lpPhys_GetTouched)
-	LP_ARRAY( b3BodyId ) island; // a sleeping island, gathered before a call wakes it (lpPhys_SetDynamic)
+	LP_ARRAY( int ) touched; // bodies a call changed (lpB3_GetTouched)
+	LP_ARRAY( b3BodyId ) island; // a sleeping island, gathered before a call wakes it (lpB3_SetDynamic)
 	LP_ARRAY( uint32_t ) islandStamp; // per body index: the gathering that saw it
 	LP_ARRAY( b3JointId ) joints;
 	LP_ARRAY( int ) woken;
@@ -156,7 +144,7 @@ static inline int lpShapeIndex( b3ShapeId shape )
 
 static bool lpPairFilterB3( b3ShapeId shapeA, b3ShapeId shapeB, void* context )
 {
-	const lpPhys* p = context;
+	const lpB3World* p = context;
 	return p->pairFilter( lpShapeIndex( shapeA ), lpShapeIndex( shapeB ), p->context );
 }
 
@@ -169,7 +157,7 @@ static int lpBox3dAssert( const char* condition, const char* fileName, int lineN
 }
 
 // A call changed the body's engine state: noted for the incremental hash
-static void lpTouch( lpPhys* p, b3BodyId id )
+static void lpTouch( lpB3World* p, b3BodyId id )
 {
 	intptr_t data = (intptr_t)b3Body_GetUserData( id );
 	if ( data > 0 )
@@ -178,22 +166,22 @@ static void lpTouch( lpPhys* p, b3BodyId id )
 	}
 }
 
-int lpPhys_GetTouched( const lpPhys* p, const int** bodies )
+int lpB3_GetTouched( const lpB3World* p, const int** bodies )
 {
 	*bodies = p->touched.data;
 	return p->touched.count;
 }
 
-void lpPhys_ClearTouched( lpPhys* p )
+void lpB3_ClearTouched( lpB3World* p )
 {
 	p->touched.count = 0;
 }
 
-lpPhys* lpPhys_Create( const lpPhysDef* def )
+lpB3World* lpB3_Create( const lpPhysDef* def )
 {
 	b3SetAssertFcn( lpBox3dAssert );
-	lpPhys* p = lpAlloc( sizeof( lpPhys ) );
-	memset( p, 0, sizeof( lpPhys ) );
+	lpB3World* p = lpAlloc( sizeof( lpB3World ) );
+	memset( p, 0, sizeof( lpB3World ) );
 	b3WorldDef wd = b3DefaultWorldDef();
 	wd.gravity = lpB3Vec( def->gravity );
 	wd.workerCount = (uint32_t)( def->workerCount > 1 ? def->workerCount : 1 );
@@ -208,7 +196,7 @@ lpPhys* lpPhys_Create( const lpPhysDef* def )
 	return p;
 }
 
-void lpPhys_Destroy( lpPhys* p )
+void lpB3_Destroy( lpB3World* p )
 {
 	b3DestroyWorld( p->world );
 	lpArray_Free( p->contactData );
@@ -229,21 +217,22 @@ void lpPhys_Destroy( lpPhys* p )
 	lpFree( p );
 }
 
-void lpPhys_Step( lpPhys* p, float timeStep, int subStepCount )
+void lpB3_Step( lpB3World* p, float timeStep, int subStepCount )
 {
 	p->events = ( b3ContactEvents ){ 0 };
 	b3World_Step( p->world, timeStep, subStepCount );
 }
 
-lpPhysCounters lpPhys_GetCounters( const lpPhys* p )
+lpPhysCounters lpB3_GetCounters( const lpB3World* p )
 {
 	b3Counters c = b3World_GetCounters( p->world );
 	lpPhysCounters out = { c.shapeCount, c.contactCount, c.awakeContactCount };
 	return out;
 }
 
-lpPhysProfile lpPhys_GetProfile( const lpPhys* p )
+lpPhysProfile lpPhys_GetProfile( const lpPhys* phys )
 {
+	const lpB3World* p = lpPhys_Box3DWorld( phys );
 	b3Profile f = b3World_GetProfile( p->world );
 	b3Counters c = b3World_GetCounters( p->world );
 	return (lpPhysProfile){ f.step,			 f.pairs,		 f.collide,	  f.solve,
@@ -271,14 +260,16 @@ static void lpVisitContactState( void* shapeA, void* shapeB, void* bodyA, void* 
 			v->context );
 }
 
-void lpPhys_VisitContacts( const lpPhys* p, lpPhysContactVisitFcn* fcn, void* context )
+void lpPhys_VisitContacts( const lpPhys* phys, lpPhysContactVisitFcn* fcn, void* context )
 {
+	const lpB3World* p = lpPhys_Box3DWorld( phys );
 	lpContactVisit v = { fcn, context };
 	b3World_VisitContactState( p->world, false, lpVisitContactState, &v );
 }
 
-void lpPhys_SetContactCaches( lpPhys* p, bool recycle, bool warmStart )
+void lpPhys_SetContactCaches( lpPhys* phys, bool recycle, bool warmStart )
 {
+	lpB3World* p = lpPhys_Box3DWorld( phys );
 	b3World_SetContactRecycleDistance( p->world, recycle ? B3_CONTACT_RECYCLE_DISTANCE : 0.0f );
 	b3World_EnableWarmStarting( p->world, warmStart );
 }
@@ -294,7 +285,7 @@ lpPhysBodyDef lpPhys_DefaultBodyDef( void )
 	return def;
 }
 
-lpPhysBody lpPhys_CreateBody( lpPhys* p, const lpPhysBodyDef* def )
+lpPhysBody lpB3_CreateBody( lpB3World* p, const lpPhysBodyDef* def )
 {
 	b3BodyDef bd = b3DefaultBodyDef();
 	bd.type = def->dynamic ? b3_dynamicBody : b3_staticBody;
@@ -311,28 +302,28 @@ lpPhysBody lpPhys_CreateBody( lpPhys* p, const lpPhysBodyDef* def )
 	return lpPhysBodyOf( b3CreateBody( p->world, &bd ) );
 }
 
-void lpPhys_DestroyBody( lpPhys* p, lpPhysBody body )
+void lpB3_DestroyBody( lpB3World* p, lpPhysBody body )
 {
 	b3DestroyBody( lpB3Body( body ) );
 }
 
-bool lpPhys_IsValidBody( const lpPhys* p, lpPhysBody body )
+bool lpB3_IsValidBody( const lpB3World* p, lpPhysBody body )
 {
 	return b3Body_IsValid( lpB3Body( body ) );
 }
 
-int lpPhys_GetShapeCount( const lpPhys* p, lpPhysBody body )
+int lpB3_GetShapeCount( const lpB3World* p, lpPhysBody body )
 {
 	return b3Body_GetShapeCount( lpB3Body( body ) );
 }
 
-bool lpPhys_IsDynamic( const lpPhys* p, lpPhysBody body )
+bool lpB3_IsDynamic( const lpB3World* p, lpPhysBody body )
 {
 	return b3Body_GetType( lpB3Body( body ) ) == b3_dynamicBody;
 }
 
 // Adds a sleeping dynamic body to the island being gathered, once
-static void lpIslandVisit( lpPhys* p, b3BodyId id )
+static void lpIslandVisit( lpB3World* p, b3BodyId id )
 {
 	intptr_t data = (intptr_t)b3Body_GetUserData( id );
 	if ( data <= 0 || b3Body_GetType( id ) == b3_staticBody || b3Body_IsAwake( id ) )
@@ -361,7 +352,7 @@ static int lpCompareInts( const void* a, const void* b )
 // wakes the body's solver set: PATCHES.md). Its contact partners and the island (connected by touching contacts and
 // joints: Box3D splits one before it sleeps) are gathered first, and those it changed are reported as touched, in
 // body-index order, for the state hash: every partner, and the island's bodies it woke
-void lpPhys_SetDynamic( lpPhys* p, lpPhysBody body, bool dynamic )
+void lpB3_SetDynamic( lpB3World* p, lpPhysBody body, bool dynamic )
 {
 	b3BodyId id = lpB3Body( body );
 	p->stamp += 1;
@@ -426,59 +417,59 @@ void lpPhys_SetDynamic( lpPhys* p, lpPhysBody body, bool dynamic )
 	}
 }
 
-lpWorldTransform lpPhys_GetTransform( const lpPhys* p, lpPhysBody body )
+lpWorldTransform lpB3_GetTransform( const lpB3World* p, lpPhysBody body )
 {
 	return lpTransformOf( b3Body_GetTransform( lpB3Body( body ) ) );
 }
 
-lpPos lpPhys_GetWorldCenter( const lpPhys* p, lpPhysBody body )
+lpPos lpB3_GetWorldCenter( const lpB3World* p, lpPhysBody body )
 {
 	return lpVec( b3Body_GetWorldCenter( lpB3Body( body ) ) );
 }
 
-lpVec3 lpPhys_GetLocalCenter( const lpPhys* p, lpPhysBody body )
+lpVec3 lpB3_GetLocalCenter( const lpB3World* p, lpPhysBody body )
 {
 	return lpVec( b3Body_GetLocalCenter( lpB3Body( body ) ) );
 }
 
-lpVec3 lpPhys_GetLinearVelocity( const lpPhys* p, lpPhysBody body )
+lpVec3 lpB3_GetLinearVelocity( const lpB3World* p, lpPhysBody body )
 {
 	return lpVec( b3Body_GetLinearVelocity( lpB3Body( body ) ) );
 }
 
-lpVec3 lpPhys_GetAngularVelocity( const lpPhys* p, lpPhysBody body )
+lpVec3 lpB3_GetAngularVelocity( const lpB3World* p, lpPhysBody body )
 {
 	return lpVec( b3Body_GetAngularVelocity( lpB3Body( body ) ) );
 }
 
-lpVec3 lpPhys_GetPointVelocity( const lpPhys* p, lpPhysBody body, lpPos point )
+lpVec3 lpB3_GetPointVelocity( const lpB3World* p, lpPhysBody body, lpPos point )
 {
 	return lpVec( b3Body_GetWorldPointVelocity( lpB3Body( body ), lpB3Vec( point ) ) );
 }
 
-void lpPhys_SetLinearVelocity( lpPhys* p, lpPhysBody body, lpVec3 v )
+void lpB3_SetLinearVelocity( lpB3World* p, lpPhysBody body, lpVec3 v )
 {
 	b3Body_SetLinearVelocity( lpB3Body( body ), lpB3Vec( v ) );
 	lpTouch( p, lpB3Body( body ) );
 }
 
-void lpPhys_SetAngularVelocity( lpPhys* p, lpPhysBody body, lpVec3 omega )
+void lpB3_SetAngularVelocity( lpB3World* p, lpPhysBody body, lpVec3 omega )
 {
 	b3Body_SetAngularVelocity( lpB3Body( body ), lpB3Vec( omega ) );
 	lpTouch( p, lpB3Body( body ) );
 }
 
-float lpPhys_GetMass( const lpPhys* p, lpPhysBody body )
+float lpB3_GetMass( const lpB3World* p, lpPhysBody body )
 {
 	return b3Body_GetMass( lpB3Body( body ) );
 }
 
-lpMatrix3 lpPhys_GetInvInertia( const lpPhys* p, lpPhysBody body )
+lpMatrix3 lpB3_GetInvInertia( const lpB3World* p, lpPhysBody body )
 {
 	return lpMatrixOf( b3Body_GetWorldInverseRotationalInertia( lpB3Body( body ) ) );
 }
 
-void lpPhys_UpdateMass( lpPhys* p, lpPhysBody body, float inertiaRadius )
+void lpB3_UpdateMass( lpB3World* p, lpPhysBody body, float inertiaRadius )
 {
 	b3BodyId id = lpB3Body( body );
 	b3Body_ApplyMassFromShapes( id );
@@ -494,19 +485,19 @@ void lpPhys_UpdateMass( lpPhys* p, lpPhysBody body, float inertiaRadius )
 	}
 }
 
-void lpPhys_ApplyForce( lpPhys* p, lpPhysBody body, lpVec3 force, lpPos point, bool wake )
+void lpB3_ApplyForce( lpB3World* p, lpPhysBody body, lpVec3 force, lpPos point, bool wake )
 {
 	b3Body_ApplyForce( lpB3Body( body ), lpB3Vec( force ), lpB3Vec( point ), wake );
 	lpTouch( p, lpB3Body( body ) );
 }
 
-void lpPhys_ApplyImpulse( lpPhys* p, lpPhysBody body, lpVec3 impulse, lpPos point, bool wake )
+void lpB3_ApplyImpulse( lpB3World* p, lpPhysBody body, lpVec3 impulse, lpPos point, bool wake )
 {
 	b3Body_ApplyLinearImpulse( lpB3Body( body ), lpB3Vec( impulse ), lpB3Vec( point ), wake );
 	lpTouch( p, lpB3Body( body ) );
 }
 
-void lpPhys_GetMotion( const lpPhys* p, lpPhysBody body, lpWorldTransform* transform, lpVec3* linear, lpVec3* angular )
+void lpB3_GetMotion( const lpB3World* p, lpPhysBody body, lpWorldTransform* transform, lpVec3* linear, lpVec3* angular )
 {
 	(void)p;
 	b3WorldTransform xf;
@@ -517,7 +508,7 @@ void lpPhys_GetMotion( const lpPhys* p, lpPhysBody body, lpWorldTransform* trans
 	*angular = lpVec( w );
 }
 
-float lpPhys_GetSleepTime( const lpPhys* p, lpPhysBody body )
+float lpB3_GetSleepTime( const lpB3World* p, lpPhysBody body )
 {
 	(void)p;
 	return b3Body_GetSleepTime( lpB3Body( body ) );
@@ -525,13 +516,13 @@ float lpPhys_GetSleepTime( const lpPhys* p, lpPhysBody body )
 
 // ---- the two-world lab ----
 
-void lpPhys_SetTransform( lpPhys* p, lpPhysBody body, lpWorldTransform transform )
+void lpB3_SetTransform( lpB3World* p, lpPhysBody body, lpWorldTransform transform )
 {
 	b3Body_SetTransform( lpB3Body( body ), lpB3Vec( transform.p ), lpB3Quat( transform.q ) );
 	lpTouch( p, lpB3Body( body ) );
 }
 
-void lpPhys_SetSleepTime( lpPhys* p, lpPhysBody body, float seconds )
+void lpB3_SetSleepTime( lpB3World* p, lpPhysBody body, float seconds )
 {
 	b3Body_SetSleepTime( lpB3Body( body ), seconds );
 	lpTouch( p, lpB3Body( body ) );
@@ -567,7 +558,7 @@ static void lpNudgeContact( void* shapeA, void* shapeB, void* bodyA, void* bodyB
 	nudge->other = a == nudge->body ? ( s->staticB ? -1 : b ) : ( s->staticA ? -1 : a );
 }
 
-bool lpPhys_NudgeContact( lpPhys* p, int body, int ulps, int* other )
+bool lpB3_NudgeContact( lpB3World* p, int body, int ulps, int* other )
 {
 	lpNudge nudge = { p->world, body, ulps, false, -1 };
 	b3World_VisitContactState( p->world, false, lpNudgeContact, &nudge );
@@ -640,7 +631,7 @@ static void lpPutContact( void* shapeA, void* shapeB, void* bodyA, void* bodyB, 
 	}
 }
 
-int lpPhys_CopyContacts( lpPhys* dst, const lpPhys* src, const uint8_t* bodies, int bodyCount )
+int lpB3_CopyContacts( lpB3World* dst, const lpB3World* src, const uint8_t* bodies, int bodyCount )
 {
 	lpCopyContacts c = { bodies, bodyCount };
 	c.world = dst->world;
@@ -658,8 +649,8 @@ typedef struct lpContactSums
 {
 	const uint8_t* only;
 	uint8_t onlyBits;
-	uint64_t* sums;		   // added into (lpPhys_HashContacts), or
-	lpPhysContactHash* out; // one record per slot (lpPhys_HashContactRange), from slot `base`
+	uint64_t* sums;		   // added into (lpB3_HashContacts), or
+	lpPhysContactHash* out; // one record per slot (lpB3_HashContactRange), from slot `base`
 	int base;
 	int bodyCount;
 } lpContactSums;
@@ -729,19 +720,19 @@ static void lpHashContactState( void* shapeA, void* shapeB, void* bodyA, void* b
 	}
 }
 
-void lpPhys_HashContacts( lpPhys* p, uint64_t* sums, int bodyCount )
+void lpB3_HashContacts( lpB3World* p, uint64_t* sums, int bodyCount )
 {
 	lpContactSums out = { NULL, 0, sums, NULL, 0, bodyCount };
 	b3World_VisitContactState( p->world, false, lpHashContactState, &out );
 }
 
-int lpPhys_GetContactSlotCount( const lpPhys* p )
+int lpB3_GetContactSlotCount( const lpB3World* p )
 {
 	return b3World_GetContactSlotCount( p->world );
 }
 
-void lpPhys_HashContactRange( const lpPhys* p, int begin, int end, const uint8_t* only, uint8_t onlyBits, int bodyCount,
-							  lpPhysContactHash* records )
+void lpB3_HashContactRange( const lpB3World* p, int begin, int end, const uint8_t* only, uint8_t onlyBits,
+							  int bodyCount, lpPhysContactHash* records )
 {
 	for ( int i = begin; i < end; ++i )
 	{
@@ -751,12 +742,12 @@ void lpPhys_HashContactRange( const lpPhys* p, int begin, int end, const uint8_t
 	b3World_VisitContactStateRange( p->world, false, begin, end, lpHashContactState, &out );
 }
 
-bool lpPhys_IsAwake( const lpPhys* p, lpPhysBody body )
+bool lpB3_IsAwake( const lpB3World* p, lpPhysBody body )
 {
 	return b3Body_IsAwake( lpB3Body( body ) );
 }
 
-bool lpPhys_IsStill( const lpPhys* p, lpPhysBody body )
+bool lpB3_IsStill( const lpB3World* p, lpPhysBody body )
 {
 	b3BodyId id = lpB3Body( body );
 	float speed = b3Length( b3Body_GetLinearVelocity( id ) ) +
@@ -764,35 +755,35 @@ bool lpPhys_IsStill( const lpPhys* p, lpPhysBody body )
 	return speed <= b3Body_GetSleepThreshold( id );
 }
 
-float lpPhys_GetSleepThreshold( const lpPhys* p, lpPhysBody body )
+float lpB3_GetSleepThreshold( const lpB3World* p, lpPhysBody body )
 {
 	return b3Body_GetSleepThreshold( lpB3Body( body ) );
 }
 
-void lpPhys_SetAwake( lpPhys* p, lpPhysBody body, bool awake )
+void lpB3_SetAwake( lpB3World* p, lpPhysBody body, bool awake )
 {
 	b3Body_SetAwake( lpB3Body( body ), awake );
 	lpTouch( p, lpB3Body( body ) );
 }
 
-void lpPhys_SetSleepThreshold( lpPhys* p, lpPhysBody body, float speed )
+void lpB3_SetSleepThreshold( lpB3World* p, lpPhysBody body, float speed )
 {
 	b3Body_SetSleepThreshold( lpB3Body( body ), speed );
 	lpTouch( p, lpB3Body( body ) );
 }
 
-void lpPhys_SetGravityScale( lpPhys* p, lpPhysBody body, float scale )
+void lpB3_SetGravityScale( lpB3World* p, lpPhysBody body, float scale )
 {
 	b3Body_SetGravityScale( lpB3Body( body ), scale );
 	lpTouch( p, lpB3Body( body ) );
 }
 
-lpAABB lpPhys_GetBounds( const lpPhys* p, lpPhysBody body )
+lpAABB lpB3_GetBounds( const lpB3World* p, lpPhysBody body )
 {
 	return lpAABBOf( b3Body_ComputeAABB( lpB3Body( body ) ) );
 }
 
-lpVec3 lpPhys_GetMaxExtent( const lpPhys* p, lpPhysBody body )
+lpVec3 lpB3_GetMaxExtent( const lpB3World* p, lpPhysBody body )
 {
 	return lpVec( b3Body_GetMaxExtent( lpB3Body( body ) ) );
 }
@@ -958,7 +949,7 @@ static b3ShapeDef lpB3ShapeDef( const lpPhysShapeDef* def )
 	return sd;
 }
 
-void lpPhys_SetRollingResistance( lpPhys* p, lpPhysShape shape, float rollingResistance )
+void lpB3_SetRollingResistance( lpB3World* p, lpPhysShape shape, float rollingResistance )
 {
 	b3SurfaceMaterial m = b3Shape_GetSurfaceMaterial( lpB3Shape( shape ) );
 	if ( m.rollingResistance != rollingResistance )
@@ -968,7 +959,8 @@ void lpPhys_SetRollingResistance( lpPhys* p, lpPhysShape shape, float rollingRes
 	}
 }
 
-lpPhysShape lpPhys_CreateSphereShape( lpPhys* p, lpPhysBody body, const lpPhysShapeDef* def, lpVec3 center, float radius )
+lpPhysShape lpB3_CreateSphereShape( lpB3World* p, lpPhysBody body, const lpPhysShapeDef* def, lpVec3 center,
+								   float radius )
 {
 	b3ShapeDef sd = lpB3ShapeDef( def );
 	b3Sphere sphere = { lpB3Vec( center ), radius };
@@ -976,32 +968,32 @@ lpPhysShape lpPhys_CreateSphereShape( lpPhys* p, lpPhysBody body, const lpPhysSh
 	return lpPhysShapeOf( b3CreateSphereShape( lpB3Body( body ), &sd, &sphere ) );
 }
 
-lpPhysShape lpPhys_CreateHullShape( lpPhys* p, lpPhysBody body, const lpPhysShapeDef* def, const lpPhysHull* hull )
+lpPhysShape lpB3_CreateHullShape( lpB3World* p, lpPhysBody body, const lpPhysShapeDef* def, const lpPhysHull* hull )
 {
 	b3ShapeDef sd = lpB3ShapeDef( def );
 	lpTouch( p, lpB3Body( body ) );
 	return lpPhysShapeOf( b3CreateHullShape( lpB3Body( body ), &sd, (const b3HullData*)hull ) );
 }
 
-void lpPhys_DestroyShape( lpPhys* p, lpPhysShape shape )
+void lpB3_DestroyShape( lpB3World* p, lpPhysShape shape )
 {
 	lpTouch( p, b3Shape_GetBody( lpB3Shape( shape ) ) );
 	b3DestroyShape( lpB3Shape( shape ), false );
 }
 
-bool lpPhys_IsValidShape( const lpPhys* p, lpPhysShape shape )
+bool lpB3_IsValidShape( const lpB3World* p, lpPhysShape shape )
 {
 	return b3Shape_IsValid( lpB3Shape( shape ) );
 }
 
-lpPhysBody lpPhys_GetShapeBody( const lpPhys* p, lpPhysShape shape )
+lpPhysBody lpB3_GetShapeBody( const lpB3World* p, lpPhysShape shape )
 {
 	return lpPhysBodyOf( b3Shape_GetBody( lpB3Shape( shape ) ) );
 }
 
 // ---- joints ----
 
-lpPhysJoint lpPhys_CreateJoint( lpPhys* p, const lpPhysJointDef* def )
+lpPhysJoint lpB3_CreateJoint( lpB3World* p, const lpPhysJointDef* def )
 {
 	b3JointDef base = b3DefaultWeldJointDef().base; // the common part is the same for every type
 	base.bodyIdA = lpB3Body( def->bodyA );
@@ -1065,59 +1057,59 @@ lpPhysJoint lpPhys_CreateJoint( lpPhys* p, const lpPhysJointDef* def )
 	return lpPhysJointOf( id );
 }
 
-void lpPhys_DestroyJoint( lpPhys* p, lpPhysJoint joint, bool wakeBodies )
+void lpB3_DestroyJoint( lpB3World* p, lpPhysJoint joint, bool wakeBodies )
 {
 	lpTouch( p, b3Joint_GetBodyA( lpB3Joint( joint ) ) );
 	lpTouch( p, b3Joint_GetBodyB( lpB3Joint( joint ) ) );
 	b3DestroyJoint( lpB3Joint( joint ), wakeBodies );
 }
 
-bool lpPhys_IsValidJoint( const lpPhys* p, lpPhysJoint joint )
+bool lpB3_IsValidJoint( const lpB3World* p, lpPhysJoint joint )
 {
 	return b3Joint_IsValid( lpB3Joint( joint ) );
 }
 
-void lpPhys_GetJointBodies( const lpPhys* p, lpPhysJoint joint, lpPhysBody* a, lpPhysBody* b )
+void lpB3_GetJointBodies( const lpB3World* p, lpPhysJoint joint, lpPhysBody* a, lpPhysBody* b )
 {
 	*a = lpPhysBodyOf( b3Joint_GetBodyA( lpB3Joint( joint ) ) );
 	*b = lpPhysBodyOf( b3Joint_GetBodyB( lpB3Joint( joint ) ) );
 }
 
-void lpPhys_WakeJoint( lpPhys* p, lpPhysJoint joint )
+void lpB3_WakeJoint( lpB3World* p, lpPhysJoint joint )
 {
 	b3Joint_WakeBodies( lpB3Joint( joint ) );
 	lpTouch( p, b3Joint_GetBodyA( lpB3Joint( joint ) ) );
 	lpTouch( p, b3Joint_GetBodyB( lpB3Joint( joint ) ) );
 }
 
-void lpPhys_GetJointLoad( const lpPhys* p, lpPhysJoint joint, lpVec3* force, lpVec3* torque )
+void lpB3_GetJointLoad( const lpB3World* p, lpPhysJoint joint, lpVec3* force, lpVec3* torque )
 {
 	*force = lpVec( b3Joint_GetConstraintForce( lpB3Joint( joint ) ) );
 	*torque = lpVec( b3Joint_GetConstraintTorque( lpB3Joint( joint ) ) );
 }
 
-int lpPhys_GetJointImpulses( const lpPhys* p, lpPhysJoint joint, float* impulses, int capacity )
+int lpB3_GetJointImpulses( const lpB3World* p, lpPhysJoint joint, float* impulses, int capacity )
 {
 	(void)p;
 	return b3Joint_GetImpulses( lpB3Joint( joint ), impulses, capacity );
 }
 
-float lpPhys_GetHingeAngle( const lpPhys* p, lpPhysJoint joint )
+float lpB3_GetHingeAngle( const lpB3World* p, lpPhysJoint joint )
 {
 	return b3RevoluteJoint_GetAngle( lpB3Joint( joint ) );
 }
 
-void lpPhys_SetHingeMotor( lpPhys* p, lpPhysJoint joint, float speed )
+void lpB3_SetHingeMotor( lpB3World* p, lpPhysJoint joint, float speed )
 {
 	b3RevoluteJoint_SetMotorSpeed( lpB3Joint( joint ), speed );
 }
 
-void lpPhys_SetBallMotor( lpPhys* p, lpPhysJoint joint, lpVec3 omega )
+void lpB3_SetBallMotor( lpB3World* p, lpPhysJoint joint, lpVec3 omega )
 {
 	b3SphericalJoint_SetMotorVelocity( lpB3Joint( joint ), lpB3Vec( omega ) );
 }
 
-void lpPhys_SetMotorMaxTorque( lpPhys* p, lpPhysJoint joint, float torque )
+void lpB3_SetMotorMaxTorque( lpB3World* p, lpPhysJoint joint, float torque )
 {
 	b3JointId id = lpB3Joint( joint );
 	if ( b3Joint_GetType( id ) == b3_revoluteJoint )
@@ -1130,35 +1122,24 @@ void lpPhys_SetMotorMaxTorque( lpPhys* p, lpPhysJoint joint, float torque )
 	}
 }
 
-float lpPhys_GetHingeMotorTorque( const lpPhys* p, lpPhysJoint joint )
+float lpB3_GetHingeMotorTorque( const lpB3World* p, lpPhysJoint joint )
 {
 	return b3RevoluteJoint_GetMotorTorque( lpB3Joint( joint ) );
 }
 
-lpVec3 lpPhys_GetBallMotorTorque( const lpPhys* p, lpPhysJoint joint )
+lpVec3 lpB3_GetBallMotorTorque( const lpB3World* p, lpPhysJoint joint )
 {
 	return lpVec( b3SphericalJoint_GetMotorTorque( lpB3Joint( joint ) ) );
 }
 
-void lpPhys_SetRopeLength( lpPhys* p, lpPhysJoint joint, float length )
+void lpB3_SetRopeLength( lpB3World* p, lpPhysJoint joint, float length )
 {
 	b3DistanceJoint_SetLengthRange( lpB3Joint( joint ), 0.0f, length );
 }
 
 // ---- reports ----
 
-static int lpComparePhysOrder( const void* a, const void* b )
-{
-	const lpPhysOrder* x = a;
-	const lpPhysOrder* y = b;
-	if ( x->key != y->key )
-	{
-		return ( x->key > y->key ) - ( x->key < y->key );
-	}
-	return ( x->index > y->index ) - ( x->index < y->index );
-}
-
-int lpPhys_GetBodyContacts( lpPhys* p, lpPhysBody body, const lpPhysContact** contacts )
+int lpB3_GetBodyContacts( lpB3World* p, lpPhysBody body, const lpPhysContact** contacts )
 {
 	b3BodyId id = lpB3Body( body );
 	p->contacts.count = 0;
@@ -1186,10 +1167,7 @@ int lpPhys_GetBodyContacts( lpPhys* p, lpPhysBody body, const lpPhysContact** co
 		lpPhysOrder order = { ( (uint64_t)( piece + 1 ) << 32 ) | (uint64_t)( otherPiece + 1 ), k };
 		lpArray_Push( p->order, order );
 	}
-	if ( p->order.count > 1 )
-	{
-		qsort( p->order.data, (size_t)p->order.count, sizeof( lpPhysOrder ), lpComparePhysOrder );
-	}
+	lpPhys_SortOrder( p->order.data, p->order.count );
 
 	for ( int o = 0; o < p->order.count; ++o )
 	{
@@ -1215,7 +1193,7 @@ int lpPhys_GetBodyContacts( lpPhys* p, lpPhysBody body, const lpPhysContact** co
 	return p->contacts.count;
 }
 
-bool lpPhys_IsTouching( lpPhys* p, lpPhysBody body )
+bool lpB3_IsTouching( lpB3World* p, lpPhysBody body )
 {
 	// Box3D lists touching contacts only: the first, if it is one of a piece's with points, answers; else the full search
 	b3BodyId id = lpB3Body( body );
@@ -1235,39 +1213,10 @@ bool lpPhys_IsTouching( lpPhys* p, lpPhysBody body )
 		return true;
 	}
 	const lpPhysContact* contacts;
-	return lpPhys_GetBodyContacts( p, body, &contacts ) > 0;
+	return lpB3_GetBodyContacts( p, body, &contacts ) > 0;
 }
 
-static int lpCompareHits( const void* a, const void* b )
-{
-	const lpHitRecord* rx = a;
-	const lpHitRecord* ry = b;
-	const lpPhysHit* x = &rx->hit;
-	const lpPhysHit* y = &ry->hit;
-	if ( x->pair != y->pair )
-	{
-		return ( x->pair > y->pair ) - ( x->pair < y->pair );
-	}
-	if ( x->speed != y->speed )
-	{
-		return x->speed > y->speed ? -1 : 1; // the fastest first
-	}
-	if ( x->point.x != y->point.x )
-	{
-		return x->point.x < y->point.x ? -1 : 1;
-	}
-	if ( x->point.y != y->point.y )
-	{
-		return x->point.y < y->point.y ? -1 : 1;
-	}
-	if ( x->point.z != y->point.z )
-	{
-		return x->point.z < y->point.z ? -1 : 1;
-	}
-	return ( rx->event > ry->event ) - ( rx->event < ry->event ); // identical hits: either order acts the same
-}
-
-int lpPhys_GetHits( lpPhys* p, const lpPhysHit** hits )
+int lpB3_GetHits( lpB3World* p, const lpPhysHit** hits )
 {
 	p->events = b3World_GetContactEvents( p->world );
 	p->hitRecords.count = 0;
@@ -1283,10 +1232,7 @@ int lpPhys_GetHits( lpPhys* p, const lpPhysHit** hits )
 		lpArray_Push( p->hitRecords, record );
 	}
 	int count = p->hitRecords.count;
-	if ( count > 1 )
-	{
-		qsort( p->hitRecords.data, (size_t)count, sizeof( lpHitRecord ), lpCompareHits );
-	}
+	lpPhys_SortHits( p->hitRecords.data, count );
 	lpArray_Reserve( p->hits, count );
 	lpArray_Reserve( p->hitEvents, count );
 	for ( int i = 0; i < count; ++i )
@@ -1300,7 +1246,7 @@ int lpPhys_GetHits( lpPhys* p, const lpPhysHit** hits )
 	return count;
 }
 
-bool lpPhys_GetContactCentroid( const lpPhys* p, int hit, lpPos* point )
+bool lpB3_GetContactCentroid( const lpB3World* p, int hit, lpPos* point )
 {
 	if ( hit < 0 || hit >= p->hitEvents.count || p->hitEvents.data[hit] >= p->events.hitCount )
 	{
@@ -1331,7 +1277,7 @@ bool lpPhys_GetContactCentroid( const lpPhys* p, int hit, lpPos* point )
 	return true;
 }
 
-int lpPhys_GetMoves( lpPhys* p, const lpPhysMove** moves )
+int lpB3_GetMoves( lpB3World* p, const lpPhysMove** moves )
 {
 	b3BodyEvents events = b3World_GetBodyEvents( p->world );
 	lpArray_Reserve( p->keys, events.moveCount );
@@ -1381,7 +1327,7 @@ static int lpCompareIndex( const void* a, const void* b )
 
 static bool lpCollectPieceFcn( b3ShapeId shapeId, void* context )
 {
-	lpPhys* p = context;
+	lpB3World* p = context;
 	int piece = lpShapeIndex( shapeId );
 	if ( piece >= 0 )
 	{
@@ -1390,7 +1336,7 @@ static bool lpCollectPieceFcn( b3ShapeId shapeId, void* context )
 	return true;
 }
 
-int lpPhys_OverlapBox( lpPhys* p, lpAABB box, lpPhysFilter filter, const int** pieces )
+int lpB3_OverlapBox( lpB3World* p, lpAABB box, lpPhysFilter filter, const int** pieces )
 {
 	p->pieces.count = 0;
 	b3World_OverlapAABB( p->world, lpB3AABB( box ), lpQueryFilter( filter ), lpCollectPieceFcn, p );
@@ -1464,7 +1410,7 @@ static float lpCastFcn( b3ShapeId shapeId, b3Pos point, b3Vec3 normal, float fra
 	return lpNextUp( h->fraction ); // equal fractions still come in, so the tie rule sees them
 }
 
-lpPhysCastHit lpPhys_CastRay( const lpPhys* p, lpPos origin, lpVec3 translation, lpPhysFilter filter,
+lpPhysCastHit lpB3_CastRay( const lpB3World* p, lpPos origin, lpVec3 translation, lpPhysFilter filter,
 							  const lpPhysCastSkip* skip )
 {
 	lpCastState s = { skip, { false, FLT_MAX, { 0 }, { 0 }, -1, -1 } };
@@ -1472,7 +1418,7 @@ lpPhysCastHit lpPhys_CastRay( const lpPhys* p, lpPos origin, lpVec3 translation,
 	return s.hit;
 }
 
-lpPhysCastHit lpPhys_CastShape( const lpPhys* p, lpPos origin, const lpVec3* points, int count, float radius,
+lpPhysCastHit lpB3_CastShape( const lpB3World* p, lpPos origin, const lpVec3* points, int count, float radius,
 								lpVec3 translation, lpPhysFilter filter, const lpPhysCastSkip* skip )
 {
 	LP_ASSERT( count <= LP_PHYS_MAX_POINTS );

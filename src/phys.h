@@ -68,6 +68,7 @@ typedef struct lpPhysDef
 	float hitSpeed; // contacts that start at this approach speed or faster are reported as hits
 	lpPhysPairFcn* pairFilter; // for shapes created with customFilter
 	void* context;
+	bool integer; // the integer core (src/phys_int.c), else Box3D (lpWorldDef.physics)
 } lpPhysDef;
 
 typedef struct lpPhysCounters
@@ -77,6 +78,8 @@ typedef struct lpPhysCounters
 	int awakeContacts;
 } lpPhysCounters;
 
+// A call or feature the integer backend cannot do yet, named: fatal in every build (never a silent difference)
+void lpPhys_Refuse( const char* what, int piece, int count );
 lpPhys* lpPhys_Create( const lpPhysDef* def );
 void lpPhys_Destroy( lpPhys* p );
 void lpPhys_Step( lpPhys* p, float timeStep, int subStepCount );
@@ -103,6 +106,7 @@ bool lpPhys_IsValidBody( const lpPhys* p, lpPhysBody body );
 int lpPhys_GetShapeCount( const lpPhys* p, lpPhysBody body );
 
 bool lpPhys_IsDynamic( const lpPhys* p, lpPhysBody body );
+// b3Body_SetType's: the body's contacts dropped, the body woken (not its partners); turned static, its island woken
 void lpPhys_SetDynamic( lpPhys* p, lpPhysBody body, bool dynamic );
 
 lpWorldTransform lpPhys_GetTransform( const lpPhys* p, lpPhysBody body );
@@ -215,7 +219,8 @@ typedef struct lpPhysShapeDef
 	float rollingResistance; // spheres only: rolling slows as on a soft floor (0: none)
 } lpPhysShapeDef;
 
-// A hull shape; the body's mass is left alone (lpPhys_UpdateMass)
+// A hull shape; the body's mass is left alone (lpPhys_UpdateMass). The hull outlives the shape (a piece's does): the
+// integer backend reads it when it builds the body
 lpPhysShape lpPhys_CreateHullShape( lpPhys* p, lpPhysBody body, const lpPhysShapeDef* def, const lpPhysHull* hull );
 // Sets a shape's rolling resistance (spheres only), when it differs
 void lpPhys_SetRollingResistance( lpPhys* p, lpPhysShape shape, float rollingResistance );

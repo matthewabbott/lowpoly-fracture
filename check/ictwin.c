@@ -25,7 +25,9 @@ struct lpIcTwin
 	lpPhysJoint* joints;
 	double ( *servos )[5]; // Box3D's: target, gain, feed, top, maxTorque (top < 0: none)
 	int jointCount;
-	bool hits; // shapes with hit events (lpIcTwin_CreateHits)
+	bool hits; // shapes with hit events (lpIcTwin_CreatePhys, _CreateHits)
+	lpPhysHull** hulls; // kept while their shapes live (phys.h)
+	int hullCount;
 };
 
 lpIcTwin* lpIcTwin_Create( bool box3d, const lpIwDef* def )
@@ -45,14 +47,19 @@ lpIcTwin* lpIcTwin_Create( bool box3d, const lpIwDef* def )
 	return t;
 }
 
-lpIcTwin* lpIcTwin_CreateHits( const lpIwDef* def, float hitSpeed )
+lpIcTwin* lpIcTwin_CreatePhys( const lpIwDef* def, bool integer, float hitSpeed )
 {
 	lpIcTwin* t = (lpIcTwin*)calloc( 1, sizeof( lpIcTwin ) );
 	t->def = *def;
-	lpPhysDef pd = { { 0.0f, (float)-def->gravity, 0.0f }, 1, hitSpeed, NULL, NULL };
+	lpPhysDef pd = { { 0.0f, (float)-def->gravity, 0.0f }, 1, hitSpeed, NULL, NULL, integer };
 	t->phys = lpPhys_Create( &pd );
 	t->hits = true;
 	return t;
+}
+
+lpIcTwin* lpIcTwin_CreateHits( const lpIwDef* def, float hitSpeed )
+{
+	return lpIcTwin_CreatePhys( def, false, hitSpeed );
 }
 
 int lpIcTwin_Hits( const lpIcTwin* t, uint64_t* pairs, float* speeds, int capacity )
@@ -66,6 +73,17 @@ int lpIcTwin_Hits( const lpIcTwin* t, uint64_t* pairs, float* speeds, int capaci
 	return n;
 }
 
+void lpIcTwin_SetHits( lpIcTwin* t, bool hits )
+{
+	t->hits = hits;
+}
+
+lpPhys* lpIcTwin_Phys( const lpIcTwin* t, const lpPhysBody** bodies )
+{
+	*bodies = t->bodies;
+	return t->phys;
+}
+
 void lpIcTwin_Destroy( lpIcTwin* t )
 {
 	if ( t->phys )
@@ -76,6 +94,11 @@ void lpIcTwin_Destroy( lpIcTwin* t )
 	{
 		lpIw_Destroy( t->world );
 	}
+	for ( int k = 0; k < t->hullCount; ++k )
+	{
+		lpPhys_DestroyHull( t->hulls[k] );
+	}
+	free( t->hulls );
 	free( t->bodies );
 	free( t->defs );
 	free( t->joints );
@@ -210,7 +233,8 @@ static void AddBox( lpIcTwin* t, lpPhysBody b, const lpPhysShapeDef* sd, const d
 												   hull ? c->indices : loops );
 	LP_ASSERT( made != NULL );
 	lpPhys_CreateHullShape( t->phys, b, sd, made );
-	lpPhys_DestroyHull( made );
+	t->hulls = (lpPhysHull**)realloc( t->hulls, (size_t)( t->hullCount + 1 ) * sizeof( lpPhysHull* ) );
+	t->hulls[t->hullCount++] = made;
 }
 
 // A hull of points as the engine makes a piece's (their exact hull, as an authored part's, then lpShape_CreateHull)

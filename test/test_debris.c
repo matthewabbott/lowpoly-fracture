@@ -377,6 +377,94 @@ static int TestFreezeWakesIsland( void )
 	return 0;
 }
 
+// The kept hash against a full one every tick (read: false reads nothing, the hash only at the end) through a stack
+// falling asleep, a box dropped on it (woken by the hit), a box broken, two made in one tick, a sleeper removed and
+// two turned static (made again cold); the run's last hash, or 0 when the kept one differed or the stack did not
+// sleep and wake
+static uint64_t KeptRun( int engine, int workers, bool read )
+{
+	int physics = lpDefaultWorldDef().physics;
+	lpSetDefaultPhysics( engine );
+	Sim s = CreateSimWorkers( -1, workers );
+	lpSetDefaultPhysics( physics );
+	s.world->def.freezeRubble = false, s.world->def.debrisScale = 0.0f; // every piece full debris: no ball or light
+	int box[5];
+	for ( int i = 0; i < 5; ++i )
+	{
+		lpVec3 at = { i < 3 ? 0.0f : 2.0f * (float)( i - 2 ), 0.25f + 0.5f * (float)( i < 3 ? i : 0 ), 0.0f };
+		box[i] = AddBox( &s, at, (lpVec3){ 0.25f, 0.25f, 0.25f }, lp_wood, lpVec3_zero );
+	}
+	char message[256];
+	bool ok = true, slept = false, woke = false;
+	const char* name = engine == lp_physicsInteger ? "integer" : "Box3D";
+	for ( int tick = 0; tick < 420 && ok; ++tick )
+	{
+		if ( tick == 150 )
+		{
+			AddBox( &s, (lpVec3){ 0.1f, 3.0f, 0.0f }, (lpVec3){ 0.1f, 0.1f, 0.1f }, lp_stone, lpVec3_zero );
+		}
+		if ( tick == 250 ) // its pieces made as the step ends, built by the next read or step
+		{
+			lpImpactDef im = { .point = { 4.0f, 0.5f, 0.0f }, .direction = { 0.0f, -1.0f, 0.0f }, .radius = 0.5f,
+							   .energy = 20000.0f };
+			lpWorld_AddImpact( s.world, &im );
+		}
+		if ( tick == 300 ) // two bodies made between steps: built by the next read or step, in the order made
+		{
+			AddBox( &s, (lpVec3){ -3.0f, 0.25f, 0.0f }, (lpVec3){ 0.25f, 0.25f, 0.25f }, lp_wood, lpVec3_zero );
+			AddBox( &s, (lpVec3){ -3.0f, 0.8f, 0.0f }, (lpVec3){ 0.25f, 0.25f, 0.25f }, lp_wood, lpVec3_zero );
+			ok = !read || lpWorld_CheckHash( s.world, message, (int)sizeof( message ) );
+		}
+		if ( tick == 360 )
+		{
+			lpConvertToGhost( s.world, box[3] );
+			for ( int i = 0; i < 2; ++i ) // two freezes in one step, built by the next read or step
+			{
+				lpBody* b = s.world->bodies.data + box[i];
+				b->kind = lp_kindRubble; // as lpFreezeBody does: filed as rubble, then static
+				lpFileBody( s.world, box[i] );
+				lpPhys_SetDynamic( s.world->phys, b->id, false );
+				lpHashMark( s.world, box[i] );
+			}
+			ok = !read || lpWorld_CheckHash( s.world, message, (int)sizeof( message ) ); // at once, as a freeze's
+			lpConvertToGhost( s.world, box[1] ); // frozen, then gone: its rows dropped once (made cold, or removed)
+		}
+		Run( &s, 1 );
+		bool asleep = read && !lpPhys_IsAwake( s.world->phys, s.world->bodies.data[box[2]].id );
+		slept = slept || ( tick < 150 && asleep ), woke = woke || ( slept && tick > 150 && !asleep );
+		ok = ok && ( !read || lpWorld_CheckHash( s.world, message, (int)sizeof( message ) ) );
+		if ( !ok )
+		{
+			printf( "  %s, tick %d: %s\n", name, tick, message );
+		}
+	}
+	uint64_t hash = lpWorld_Hash( s.world );
+	int bodies = s.world->bodies.count;
+	if ( read )
+	{
+		printf( "  %-7s: the kept hash %s the full one over 420 ticks (asleep %d, woken by the drop %d, %d bodies)\n",
+				name, ok ? "equals" : "differs from", slept, woke, bodies );
+	}
+	DestroySim( &s );
+	return ok && ( slept || !read ) && ( woke || !read ) ? hash : 0;
+}
+
+// The kept hash equals a full one every tick on both engines (KeptRun): a sleeping body's contacts stay in the hash
+// (the integer core's slots are the rows it carries, a sleeper's kept ones too, as Box3D's every contact). Reading
+// changes nothing: on the integer engine, the runs that read every tick and those that never read end on one hash, at
+// 1 and 8 workers (a read builds what calls left to build, phys_int.c, as the step would)
+static int TestHashKeptRows( void )
+{
+	uint64_t box3d = KeptRun( lp_physicsBox3D, 1, true ), read1 = KeptRun( lp_physicsInteger, 1, true );
+	uint64_t none1 = KeptRun( lp_physicsInteger, 1, false ), read8 = KeptRun( lp_physicsInteger, 8, true );
+	uint64_t none8 = KeptRun( lp_physicsInteger, 8, false );
+	printf( "  integer's last hash: read every tick %016llx at 1 worker, %016llx at 8; never read %016llx, %016llx\n",
+			(unsigned long long)read1, (unsigned long long)read8, (unsigned long long)none1, (unsigned long long)none8 );
+	ENSURE( box3d != 0 && read1 != 0 );
+	ENSURE( none1 == read1 && read8 == read1 && none8 == read1 );
+	return 0;
+}
+
 // With tiny budgets, bodies move down the ladder and the caps hold once the ladder has caught up
 static int TestBudgetLadder( void )
 {
@@ -785,6 +873,7 @@ int DebrisTest( void )
 	RUN_TEST( TestShove, OUTCOME );
 	RUN_TEST( TestFragileRubble, OUTCOME );
 	RUN_TEST( TestFreezeWakesIsland, MECHANISM );
+	RUN_TEST( TestHashKeptRows, MECHANISM );
 	RUN_TEST( TestFallenDeckRests, OUTCOME );
 	RUN_TEST( TestBudgetLadder, OUTCOME );
 	RUN_TEST( TestDeferredFracture, MECHANISM );

@@ -32,6 +32,8 @@ typedef struct lpSessionField
 // (it only prints), workerCount (results do not depend on it) and pairModes (a line for each entry that is not the
 // default's, so a default table adds none).
 static const lpSessionField lp_defFields[] = {
+	LP_DEF_FIELD( physics, lp_fieldInt ),
+	LP_DEF_FIELD( lag, lp_fieldInt ),
 	LP_DEF_FIELD( gravity, lp_fieldVec3 ),
 	LP_DEF_FIELD( seed, lp_fieldU64 ),
 	LP_DEF_FIELD( maxFullDebris, lp_fieldInt ),
@@ -86,7 +88,7 @@ static const lpSessionField lp_defFields[] = {
 
 // A field added to one of these defs must go into its line or digest below, or be left out with a reason; these sizes
 // (on 64-bit targets) fail to compile until it is
-_Static_assert( sizeof( void* ) != 8 || sizeof( lpWorldDef ) == 496,
+_Static_assert( sizeof( void* ) != 8 || sizeof( lpWorldDef ) == 504,
 				"lpWorldDef changed: describe the new field in lp_defFields" );
 _Static_assert( sizeof( void* ) != 8 || sizeof( lpMaterialDef ) == 120, "lpMaterialDef changed: digest the new field" );
 _Static_assert( sizeof( void* ) != 8 || sizeof( lpJointDef ) == 24, "lpJointDef changed: digest the new field" );

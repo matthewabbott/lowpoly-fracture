@@ -904,7 +904,8 @@ static int TestIworldJointHost( void )
 // W1 (§4, Box3D's wake): a box asleep on the ground, a smaller one dropped on it. The rows kept while it slept: its
 // ground row's impulses as the tick it fell asleep stored them; on the tick the drop touches it, the row is solved warm
 // (its prepare reads those impulses bit for bit, the box moved by it) and not collided again. A removed sleeper's kept
-// rows go at the next step (b3DestroyBody); a joint from an awake body wakes a sleeper's island at once (b3LinkJoint)
+// rows go at the next step (b3DestroyBody); a cold remake (b3Body_SetType) leaves none; a joint from an awake body
+// wakes a sleeper's island at once (b3LinkJoint)
 typedef struct WakeRun // the head of iworld.c's lpIwRun, the dispatch the lab hook is given
 {
 	uint32_t ( *solve )( const lpkSolveArgs*, uint32_t, uint32_t );
@@ -975,6 +976,17 @@ static int TestIworldWake( void )
 	lpIw_RemoveBody( w, 3 );
 	lpIw_Step( w );
 	ENSURE( !lpIw_IsAwake( w, 3 ) && before >= 1 && lpIw_GetStats( w ).kept == before - 1 );
+	for ( ; tick < 600 && lpIw_IsAwake( w, 1 ); ++tick )
+	{
+		lpIw_Step( w );
+	}
+	ENSURE( !lpIw_IsAwake( w, 1 ) );
+	lpIw_labHook = WakeHook;
+	lpIw_Remake( w, 1, &a, true );
+	wakeFound = 0;
+	lpIw_Step( w );
+	lpIw_labHook = NULL;
+	ENSURE( wakeFound == 1 && wakeSeen.points[0].normalImpulse == 0 && wakeSeen.eP == 0 );
 	lpIw_Destroy( w );
 	w = lpIw_Create( &d );
 	lpIw_AddBody( w, &g ), lpIw_AddBody( w, &a ), lpIw_AddBody( w, &e );

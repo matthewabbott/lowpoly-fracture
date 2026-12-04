@@ -187,9 +187,17 @@ static bool lpTakeTables( lpWorld* w, const lpWorldDef* def )
 	return true;
 }
 
+static int lp_defaultPhysics; // lp_physicsBox3D
+
+void lpSetDefaultPhysics( int physics )
+{
+	lp_defaultPhysics = physics;
+}
+
 lpWorldDef lpDefaultWorldDef( void )
 {
 	lpWorldDef def = { 0 };
+	def.physics = lp_defaultPhysics;
 	def.gravity = (lpVec3){ 0.0f, -10.0f, 0.0f };
 	def.seed = 1;
 	def.maxFullDebris = 400;
@@ -530,7 +538,8 @@ lpWorld* lpCreateWorld( const lpWorldDef* def )
 	lpWorld* w = lpAlloc( sizeof( lpWorld ) );
 	memset( w, 0, sizeof( lpWorld ) );
 	w->def = *def;
-	if ( lpTakeTables( w, def ) == false )
+	if ( lpTakeTables( w, def ) == false || def->physics < lp_physicsBox3D || def->physics > lp_physicsInteger ||
+		 def->lag != 0 ) // lag 1 comes with milestone 12's step 5d
 	{
 		lpFree( w );
 		return NULL;
@@ -578,6 +587,7 @@ lpWorld* lpCreateWorld( const lpWorldDef* def )
 	pd.hitSpeed = lpMinFloat( def->hitSpeed, def->wakeSpeed ); // hits start at the wake speed (waking fragile rubble)
 	pd.pairFilter = lpPairFilter;
 	pd.context = w;
+	pd.integer = def->physics == lp_physicsInteger;
 	w->phys = lpPhys_Create( &pd );
 	w->tasks = lpTaskPool_Create( def->workerCount );
 	w->hash = lpAlloc( sizeof( lpHashCache ) );

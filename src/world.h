@@ -829,6 +829,9 @@ static inline const lpJointDef* lpJoint( const lpWorld* w, int joint )
 
 // ---- shared internals (world.c, impact.c, split.c, step.c) ----
 
+// The backend lpDefaultWorldDef names (lpPhysics), set once at start: lpf_test's, lpf_bench's and the sandbox's
+// --physics integer
+void lpSetDefaultPhysics( int physics );
 int lpAllocBody( lpWorld* w );
 // After anything that changes a body's class (alive, kind, a scrap's sinkTicks) or what it adds to its class's counts (a
 // rubble or scrap body's pieces, frozenOnLink): files it again. lpNextFiled: the first body of the class at an index at

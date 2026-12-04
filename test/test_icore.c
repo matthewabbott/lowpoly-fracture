@@ -174,6 +174,7 @@ static int TestIcoreSolve3( void )
 }
 
 int IworldTest( void );
+int IphysTest( void );
 
 int IcoreTest( void )
 {
@@ -181,5 +182,6 @@ int IcoreTest( void )
 	RUN_TEST( TestIcoreContactRows, MECHANISM );
 	RUN_TEST( TestIcoreContactPush, MECHANISM );
 	RUN_TEST( TestIcoreSolve3, MECHANISM );
-	return IworldTest();
+	int failed = IworldTest();
+	return failed ? failed : IphysTest(); // step 5's row 2 (test_iphys.c)
 }

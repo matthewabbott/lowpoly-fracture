@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "test_macros.h"
+#include "world.h"
 #include "unattended.h"
 
 #include <stdlib.h>
@@ -129,6 +130,7 @@ static int Usage( void )
 {
 	printf( "usage: lpf_test [--kind outcome|determinism|mechanism] [--contract] [suite [TestName]]\n"
 			"       lpf_test --list | --check-catalogue docs/catalogue.md\n"
+			"       lpf_test --physics integer ...  (every world on the integer core, milestone 12)\n"
 			"       lpf_test --fuzz n geom TestWeldCheck  (n pairs in place of its 250000; n at least that, so every "
 			"case is met)\n"
 			"suites: poly fracture world debris stress links vehicles systems rigs geom cuts icore ihub iccd\n" );
@@ -155,6 +157,10 @@ int main( int argc, char** argv )
 		else if ( strcmp( a, "--fuzz" ) == 0 && i + 1 < argc )
 		{
 			lp_testFuzz = atoi( argv[++i] );
+		}
+		else if ( strcmp( a, "--physics" ) == 0 && i + 1 < argc ) // integer: every world on the integer core
+		{
+			lpSetDefaultPhysics( strcmp( argv[++i], "integer" ) == 0 ? lp_physicsInteger : lp_physicsBox3D );
 		}
 		else if ( strcmp( a, "--contract" ) == 0 )
 		{

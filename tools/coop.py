@@ -278,7 +278,7 @@ class Session:
 
     @staticmethod
     def launch(name='default', scene='track', players=2, delay=4, size=(960, 540), cameras=None, scripts=None,
-               bombard=0, running=False, allow_input=False):
+               bombard=0, running=False, allow_input=False, physics='box3d'):
         """Starts one sandbox per player (p0 hosts), held, and returns once every one is in the session"""
         Session.stop_named(name)
         folder = os.path.join(ROOT, name)
@@ -296,6 +296,7 @@ class Session:
         common += [] if running else ['--paused']
         common += ['--allow-input'] if allow_input else []
         common += ['--bombard', str(bombard)] if bombard > 0 else []
+        common += ['--physics', physics] if physics != 'box3d' else []
         try:
             for k in range(players):
                 args = list(common)
@@ -634,10 +635,11 @@ def main(argv):
             a.add_argument('--bombard', type=int, default=0)
             a.add_argument('--running', action='store_true', help='the clock runs at 60 Hz instead of held')
             a.add_argument('--allow-input', action='store_true', help='real keys and mouse count too')
+            a.add_argument('--physics', default='box3d', choices=['box3d', 'integer'], help='the rigid-body backend')
             o = a.parse_args(argv[1:])
             w, _, h = o.size.partition('x')
             s = Session.launch(name, o.scene, o.players, o.delay, (int(w), int(h)), _pairs(o.camera), _pairs(o.script),
-                               o.bombard, o.running, o.allow_input)
+                               o.bombard, o.running, o.allow_input, o.physics)
             for p, st in zip(s.players, s.states()):
                 _print(p.name, {'ok': True, 'port': p.port, 'pid': p.pid, 'tick': st['tick'], 'role': st['role'],
                                 'session': st.get('session', {}).get('state', 'solo'), 'log': p.log})
