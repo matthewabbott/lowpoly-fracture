@@ -1492,10 +1492,9 @@ static int32_t IpGroundRolling( const lpPhys* p, lpPhysBody ball )
 // come back with their resistance (Restore; Box3D's woken contacts are not collided again). Bars (the plan's, 5a2 R):
 // the spin each tick within 2^-12 of the start's of Box3D's, and at rest (the spin at most that) within a tick of
 // Box3D's; (a) also a ball without resistance beside it whose rows keep no rolling impulse, every tick; (g) the impulse
-// on the ball the same across the swap; (h), ruled, by its mechanism: the row with the ground woken with the resistance
-// it kept (its spin and rest are printed as the wake's: the core wakes a sleeper touched by a ball two ticks before
-// Box3D, without resistance too, UNMET in §14 pending its probe); (i) the radius below. The faults are the mutants run
-// by hand
+// on the ball the same across the swap; (h) the bars too, and the row with the ground woken with the resistance it kept
+// (a ball touching a ball only on overlap, as Box3D's: before, the core woke the sleeper two ticks early); (i) the
+// radius below. The faults are the mutants run by hand
 static int TestIphysRolling( void )
 {
 	static const double spin[8] = { 1.0, 3.0, 10.0, 3.0, 10.0, 3.0, 3.0, 10.0 };
@@ -1551,7 +1550,9 @@ static int TestIphysRolling( void )
 						after );
 			}
 			lpIcTwin_Step( t[0] ), lpIcTwin_Step( t[1] );
-			lpIcBodyRead r[2] = { lpIcTwin_Read( t[0], ball ), lpIcTwin_Read( t[1], ball ) };
+			lpIcBodyRead r[2];
+			r[0] = lpIcTwin_Read( t[0], ball ); // one lookup a statement
+			r[1] = lpIcTwin_Read( t[1], ball );
 			bool wakes = row == 7 && woken < 0 && r[0].awake && tick > 50;
 			woken = wakes ? IpGroundRolling( p, pb[ball] ) : woken;
 			double d = fabs( r[0].w[0] - r[1].w[0] ) + fabs( r[0].w[1] - r[1].w[1] ) + fabs( r[0].w[2] - r[1].w[2] );
@@ -1600,10 +1601,10 @@ static int TestIphysRolling( void )
 	printf( "  rolling (i): %d hulls' radii within %.1e m of a quarter of Box3D's inner radius (bar 2^-24 m)\n",
 			ps.count, radiusWorst );
 	printf( "  rolling: %d ticks, %d past the bar, %d rows not at rest as Box3D's, %d rolling impulses without "
-			"resistance; the swap %s; (h) woken with resistance %d (kept %d), %d misses (the wake's)\n",
+			"resistance; the swap %s; (h) woken with resistance %d (kept %d), %d misses\n",
 			ticks, misses, restMisses, still, swapped ? "kept the impulse" : "changed it", woken, kept, wakeMisses );
 	ENSURE( misses == 0 && restMisses == 0 && still == 0 && swapped && radiusWorst <= ldexp( 1.0, -LPK_S_R ) );
-	ENSURE( kept > 0 && woken == kept );
+	ENSURE( kept > 0 && woken == kept && wakeMisses == 0 );
 	return 0;
 }
 

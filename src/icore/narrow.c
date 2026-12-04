@@ -1453,7 +1453,7 @@ LPK_KERNEL( lpkCollide, lpkCollideArgs )
 		m.point[0] = lpkMulSV( lpkAddSat( ra, lpkAsr32( sep, 1 ) ), n, LPK_S_Q );
 		m.sep[0] = sep;
 		m.normal = n;
-		m.count = sep <= margin ? 1u : 0u;
+		m.count = sep <= 0 ? 1u : 0u; // overlap only, as Box3D's b3CollideSpheres (convex_manifold.c:445): no speculation
 	}
 	else
 	{

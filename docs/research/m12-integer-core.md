@@ -2371,10 +2371,11 @@ Gates, and what sends the design back:
 - *V4 at large ratios:* the toy's ratio scene lost 1.43e-4 m at tick 1 under 2,000:1, untraced; the overpass has 1e8.
 - *The lag and stress loads after a snap* ("the mechanism is not pinned down", the lag verdict): at lag 1 only, listed.
 - *Key collisions* in fracture cells are counted, not prevented; slangc is pinned to a release.
-- *UNMET, pending a probe (5a2 R):* a sleeping ball touched by a rolling ball wakes two ticks before Box3D's (tick 62
-  against 64, with no resistance too), so TestIphysRolling's row (h) misses its bars (spin 2.3 rad/s, at rest 80
-  against 75, 18 ticks past) and is judged by its mechanism; and a ball that is collider A against a static hull
-  settles apart from Box3D for ~25 ticks (y 0.09990 against 0.09948 m at tick 6).
+- *Fixed (5a2, the wake):* a sleeping ball touched by a rolling ball woke two ticks before Box3D's: the core's
+  sphere pair kept a speculative point within the margin, Box3D's b3CollideSpheres (convex_manifold.c:445) only on
+  overlap. The pair now touches on overlap only; TestIphysRolling's row (h) meets its bars (at rest 75 on both).
+- *UNMET, pending a probe (5a2 R):* a ball that is collider A against a static hull settles apart from Box3D for ~25
+  ticks (y 0.09990 against 0.09948 m at tick 6).
 - *Fixed (5a2, the ghost rule):* debris TestBallsLand failed on the core (25 bodies awake at 5 s, 2-5 cm into the
   ground): fragments born in the stone wall had their contacts on its covered faces refused and sank. A point is now
   refused only while the body is at the seam's outer surface (§4); it passes, 0 awake, 6 frozen below 0 at the wall's
