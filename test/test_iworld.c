@@ -849,6 +849,33 @@ static int TestIworldGyro( void )
 	return 0;
 }
 
+// w held to the rotations' contract before the gyroscopic step turns it (lpkGuardW): a box turned 0.7 rad about
+// (1, 2, 3), weightless, spun at the format's edge (2,048 rad/s on each axis: past |w| <= 2^30 in Q11.20, where the
+// turn overflowed int32) is clamped and counted, then capped as Box3D caps it; spun at 500 rad/s it is not touched
+static int TestIworldGuardW( void )
+{
+	const double needle[4] = { 0.0916432938695913, 0.1832865877391826, 0.2749298816087739, 0.9393727128473789 };
+	for ( int edge = 0; edge < 2; ++edge )
+	{
+		lpIcTwin* t = lpIcTwin_Ground( false, 10, 0 );
+		lpIwBodyDef b = lpIcBox( 0.2, 0.2, 0.2, 0, 5, 0, 1000 );
+		memcpy( b.q, needle, sizeof( b.q ) );
+		int i = lpIcTwin_Add( t, &b );
+		const double v[3] = { 0, 0, 0 }, w[3] = { edge ? 2048 : 500, edge ? -2048 : -500, edge ? 2048 : 500 };
+		lpIcTwin_SetVelocity( t, i, v, w );
+		lpIcTwin_Step( t );
+		uint32_t saturations = lpIw_GetStats( lpIcTwin_World( t ) ).saturations;
+		lpIcBodyRead r = lpIcTwin_Read( t, i );
+		double speed = sqrt( r.w[0] * r.w[0] + r.w[1] * r.w[1] + r.w[2] * r.w[2] );
+		printf( "  spun at %s rad/s: %u saturations, %.1f rad/s after the step\n", edge ? "2,048" : "500", saturations,
+				speed );
+		ENSURE( edge ? saturations == 1 : saturations == 0 );
+		ENSURE( speed < 47.2 ); // Box3D's cap: 0.25 pi a step (47.1 rad/s)
+		lpIcTwin_Destroy( t );
+	}
+	return 0;
+}
+
 // The joints' host (3b's first commit, no joint solved yet): two overlapping boxes joined never collide, a joint is a
 // row of the tick, joined bodies share an island (a sleeper wakes with its partner), a body with 20 welds overflows the
 // colours into the remainder (its gathers run)
@@ -1806,6 +1833,7 @@ int IworldTest( void )
 	RUN_TEST( TestIworldGhostEdges, MECHANISM );
 	RUN_TEST( TestIworldCompounds, MECHANISM );
 	RUN_TEST( TestIworldGyro, MECHANISM );
+	RUN_TEST( TestIworldGuardW, MECHANISM );
 	RUN_TEST( TestIworldJointHost, MECHANISM );
 	RUN_TEST( TestIworldWake, MECHANISM );
 	RUN_TEST( TestIworldHits, MECHANISM );

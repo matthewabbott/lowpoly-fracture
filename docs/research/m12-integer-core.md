@@ -1378,6 +1378,9 @@ with the same integrator.
   is measured on every body the core's tests, the iscenes and pile200's 40 seeds make (graveyard 35c29f7: at most
   0.566 of half a diagonal). The contract: `lpIw_Create` asserts hz times substeps at least 240; a lower step rate
   needs J scaled by h, and B40 rerun.
+- *w's guard (5a2):* a 2 mm ball crushed in TestYardCart's cart spun w past 2^30 in Q11.20 (Box3D's floats: 5,506
+  rad/s, sign flipping each substep), and lpkInvRotate overflowed; `lpkGuardW` clamps each axis to 2^29 (512 rad/s)
+  first, counted, bit-identical below (`ProveGuardW`: |w|^2 <= 2^60 for any w; `TestIworldGuardW`).
 
 *3b, the joints* (the estimate and the bars, fixed before any 3b code or number; the lead's GO at 3a's close).
 Box3D's weld, revolute, spherical and distance joints (weld_joint.c, revolute_joint.c, spherical_joint.c,

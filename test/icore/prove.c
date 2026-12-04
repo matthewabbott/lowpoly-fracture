@@ -523,6 +523,18 @@ void ProveStep3Small( void )
 	(void)lpkClampLen3( AnyVector(), m );
 }
 
+// The guard on w before the gyroscopic step turns it, lpkGuardW: for any w the result meets lpkInvRotate's contract
+// (|w|^2 <= 2^60, ProveRotate60's), and a w within 2^29 on each axis keeps its bits
+void ProveGuardW( void )
+{
+	lpkV3 w = lpkV3Make( AnyValue(), AnyValue(), AnyValue() );
+	lpkV3 r = lpkGuardW( w );
+	ASSERT( Square( r.x ) + Square( r.y ) + Square( r.z ) <= (int64_t)1 << 60, "|r|^2 <= 2^60" );
+	bool within = w.x >= -( 1 << 29 ) && w.x <= 1 << 29 && w.y >= -( 1 << 29 ) && w.y <= 1 << 29 &&
+				  w.z >= -( 1 << 29 ) && w.z <= 1 << 29;
+	ASSERT( !within || ( r.x == w.x && r.y == w.y && r.z == w.z ), "kept within" );
+}
+
 // The gyroscopic step's J (3a), lpkGyroColumn: no saturation for any w, h in (0, 1/240 s] and a normalised inertia
 // (diagonal 0 to 2^30, off-diagonals within 2^29 + 64: measured on every body, graveyard 35c29f7)
 void ProveGyroColumn( void )

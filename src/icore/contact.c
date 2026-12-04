@@ -750,6 +750,20 @@ LPK_FN lpkV3 lpkGyroColumn( lpkSym3 n, lpkV3 w, int32_t h, int32_t c )
 	return lpkAddSat3( j, lpkCross3( u, nc, LPK_S_Q ) );
 }
 
+// w held to the rotations' contract (|w|^2 <= 2^60, ProveRotate60) before it is turned: each component within 2^29
+// (512 rad/s in Q11.20), a saturation when that bites. Box3D's floats go past it in a squeeze (a 2 mm ball crushed
+// in a crevice: 5,506 rad/s before its cap, its sign flipping each substep); bit-identical below it
+LPK_FN lpkV3 lpkGuardW( lpkV3 w )
+{
+	int32_t m = 1 << 29;
+	lpkV3 r = lpkV3Make( lpkClamp( w.x, -m, m ), lpkClamp( w.y, -m, m ), lpkClamp( w.z, -m, m ) );
+	if ( r.x != w.x || r.y != w.y || r.z != w.z )
+	{
+		LPK_SATURATED();
+	}
+	return r;
+}
+
 // b3IntegrateVelocitiesTask: gravity, and the gyroscopic term's one Newton step on I (w2 - w1) + h w2 x I w2 = 0 in
 // the body's frame (w1 its w, I its normalised inertia): w2 = w1 - J^-1 b, b = h w1 x I w1 (exact, then narrowed: 0 on
 // an isotropic body), J = I + skew(h w1) I - skew(h I w1) (lpkGyroColumn), J^-1 b turned to the world and taken
@@ -768,7 +782,7 @@ LPK_KERNEL( lpkIntegrateVelocities, lpkSolveArgs )
 	s.v = lpkAddSat3( lpkV3Make( 0, LPK_BUF( masses )[i].gravity, 0 ), s.v );
 	lpkBodyPush f = LPK_BUF( pushes )[i];
 	s.v = lpkAddSat3( f.dv, s.v );
-	s.w = lpkAddSat3( f.dw, s.w );
+	s.w = lpkGuardW( lpkAddSat3( f.dw, s.w ) );
 	lpkQ4 q = lpkQuatMul( s.dq, LPK_BUF( rotations )[i] );
 	lpkV3 w = lpkInvRotate( q, s.w );
 	lpkV3 iw = lpkMulSym( n, w, LPK_S_Q );
