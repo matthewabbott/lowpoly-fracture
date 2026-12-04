@@ -1806,7 +1806,7 @@ static int TestIphysJointRecycle( void )
 		{
 			const lpPhysBody* h;
 			lpPhys* p = lpIcTwin_Phys( t, &h );
-			int iw;
+			int iw = 0;
 			lpIWorld* w = e == 0 ? lpPhys_IntegerWorld( p, h[1], &iw ) : NULL;
 			if ( w != NULL )
 			{
