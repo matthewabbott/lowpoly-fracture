@@ -1515,4 +1515,9 @@ lpkHullFace lpkPointHull( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape s, lpkV3 c, 
 	lpkHullFace f = { m.normal, m.sep[0], 0u };
 	return f;
 }
+
+uint32_t lpkFlipId( uint32_t id ) // lpkFlipPair, for the host (lpIw_Remake's flipped rows)
+{
+	return lpkFlipPair( id );
+}
 #endif

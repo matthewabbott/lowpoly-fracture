@@ -149,6 +149,7 @@ uint32_t lpkSweep( const lpkCollideArgs* args, uint32_t begin, uint32_t end );
 lpkContactOut lpkSeam( lpkContactOut w, lpkContactOut l, uint32_t dw, uint32_t dl, lpkPose sw, lpkPose sl, int32_t eD,
 					   int32_t eW, int32_t eL ); // lpkMergeSeam (narrow.c), for the host
 lpkHullFace lpkPointHull( const lpkCollideArgs* args, lpkShape s, lpkV3 c, int32_t ep ); // for query.c's cast
+uint32_t lpkFlipId( uint32_t id ); // lpkFlipPair, for the host
 #endif
 
 #endif
