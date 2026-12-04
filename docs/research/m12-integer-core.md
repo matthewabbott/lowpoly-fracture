@@ -2371,6 +2371,9 @@ Gates, and what sends the design back:
 - *V4 at large ratios:* the toy's ratio scene lost 1.43e-4 m at tick 1 under 2,000:1, untraced; the overpass has 1e8.
 - *The lag and stress loads after a snap* ("the mechanism is not pinned down", the lag verdict): at lag 1 only, listed.
 - *Key collisions* in fracture cells are counted, not prevented; slangc is pinned to a release.
+- *Fixed (5b-2, a joint on built bodies):* `lpPi_CreateJoint` made both ends again (`lpIw_Remake`), so the core did not
+  recycle their pairs the tick after, where `b3CreateJoint` leaves them; it now builds only an end not built yet (a
+  shapeless anchor, empty). `TestIphysJointRecycle`; row (d)'s joint moves neither hash.
 - *Fixed (5a2, the wake):* a sleeping ball touched by a rolling ball woke two ticks before Box3D's: the core's
   sphere pair kept a speculative point within the margin, Box3D's b3CollideSpheres (convex_manifold.c:445) only on
   overlap. The pair now touches on overlap only; TestIphysRolling's row (h) meets its bars (at rest 75 on both).

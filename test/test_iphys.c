@@ -12,6 +12,7 @@
 #include "ictwin.h"
 #include "iworld_int.h"
 #include "phys_extra.h"
+#include "test_sim.h"
 #include "world.h"
 
 #include <float.h>
@@ -1690,6 +1691,158 @@ static int TestIphysSetVelocity( void )
 	return 0;
 }
 
+// Row 3 (d), writes in the hash: for each phys.h write the engine makes, on each backend's lpWorld (a two-part box and
+// a box resting on the ground, 20 ticks, or 90 asleep, rubble left unfrozen), the full hash (lpHashCategories: every
+// element read now) before the write and after it, before the step. Bar: it moves on the core if and only if it moves
+// on Box3D; the categories moved printed. A joint on built bodies moves neither (5b-2: neither is made again); a mass
+// update alone is skipped until the core hashes a body made again (5b-2)
+static int TestIphysWriteHash( void )
+{
+	static const char* names[20] = { "create",	"destroy", "transform", "velocity", "spin",		"impulse",	 "impulse asleep",
+									 "force",	"sleep",	 "wake",	  "sleep time", "threshold", "gravity",	 "static",
+									 "dynamic", "shape gone", "mass",	  "rolling",	"joint",	 "joint gone" };
+	int parity = 0, movedBoth = 0, kinds = 0;
+	char line[512] = "";
+	for ( int kind = 0; kind < 20; ++kind )
+	{
+		if ( kind == 8 || kind == 10 || kind == 16 ) // the lab's alone (lab.c), refused by name on the core; mass: 5b-2
+		{
+			continue;
+		}
+		uint32_t moved[2] = { 0, 0 };
+		for ( int e = 0; e < 2; ++e )
+		{
+			lpWorldDef wd = lpDefaultWorldDef();
+			wd.physics = e ? lp_physicsBox3D : lp_physicsInteger;
+			wd.freezeRubble = false; // a sleeper stays a body
+			Sim s = CreateSimDef( wd, -1 );
+			lpWorld* w = s.world;
+			lpPartDef parts[2] = { lpDefaultPartDef(), lpDefaultPartDef() };
+			for ( int k = 0; k < 2; ++k )
+			{
+				parts[k].halfExtents = ( lpVec3 ){ 0.2f, 0.2f, 0.2f };
+				parts[k].transform.p = ( lpVec3 ){ k ? 0.2f : -0.2f, 0.0f, 0.0f };
+			}
+			lpObjectDef def = ObjectDef( parts, 2, false );
+			def.transform.p = ( lpVec3 ){ 0.0f, 0.2f, 0.0f };
+			int a = lpCreateObject( w, &def );
+			def.partCount = 1, def.transform.p = ( lpVec3 ){ 2.0f, 0.2f, 0.0f };
+			int b = lpCreateObject( w, &def );
+			Run( &s, kind == 6 || kind == 9 ? 90 : 20 ); // asleep for an impulse that does not wake, and a wake
+			lpPhys* p = w->phys;
+			LP_ASSERT( !( kind == 6 || kind == 9 ) || !lpPhys_IsAwake( w->phys, w->bodies.data[a].id ) );
+			lpPhysBody ia = w->bodies.data[a].id, ib = w->bodies.data[b].id;
+			lpPhysShape shape = w->pieces.data[w->bodies.data[a].pieces.data[0]].shapeId;
+			lpPos centre = lpPhys_GetWorldCenter( p, ia );
+			lpPhysJointDef jd = { lp_physWeld, ia, ib, lpTransform_identity, lpTransform_identity };
+			lpPhysJoint joint = { 0 };
+			kind == 14 ? lpPhys_SetDynamic( p, ia, false ) : (void)0;
+			joint = kind == 19 ? lpPhys_CreateJoint( p, &jd ) : joint;
+			uint64_t before[lp_hashCategoryCount], after[lp_hashCategoryCount];
+			lpHashCategories( w, before );
+			lpWorldTransform xf = lpPhys_GetTransform( p, ia );
+			xf.p.y += 0.01f;
+			switch ( kind )
+			{
+				case 0: def.transform.p.x = -2.0f, lpCreateObject( w, &def ); break;
+				case 1: lpDestroyBody( w, b, false ); break;
+				case 2: lpPhys_SetTransform( p, ia, xf ); break;
+				case 3: lpPhys_SetLinearVelocity( p, ia, ( lpVec3 ){ 0.0f, 1.0f, 0.0f } ); break;
+				case 4: lpPhys_SetAngularVelocity( p, ia, ( lpVec3 ){ 0.0f, 1.0f, 0.0f } ); break;
+				case 5:
+				case 6: lpPhys_ApplyImpulse( p, ia, ( lpVec3 ){ 0.0f, 5.0f, 0.0f }, centre, kind == 5 ); break;
+				case 7: lpPhys_ApplyForce( p, ia, ( lpVec3 ){ 0.0f, 100.0f, 0.0f }, centre, true ); break;
+				case 8:
+				case 9: lpPhys_SetAwake( p, ia, kind == 9 ); break;
+				case 10: lpPhys_SetSleepTime( p, ia, 0.3f ); break;
+				case 11: lpPhys_SetSleepThreshold( p, ia, 0.2f ); break;
+				case 12: lpPhys_SetGravityScale( p, ia, 0.5f ); break;
+				case 13:
+				case 14: lpPhys_SetDynamic( p, ia, kind == 14 ); break;
+				case 15: lpPhys_DestroyShape( p, shape ); break;
+				case 16: lpPhys_UpdateMass( p, ia, 0.0f ); break;
+				case 17: lpPhys_SetRollingResistance( p, shape, 0.1f ); break;
+				case 18: lpPhys_CreateJoint( p, &jd ); break;
+				default: lpPhys_DestroyJoint( p, joint, false ); break;
+			}
+			lpHashCategories( w, after );
+			for ( int c = 0; c < lp_hashCategoryCount; ++c )
+			{
+				moved[e] |= before[c] != after[c] ? 1u << c : 0u;
+			}
+			DestroySim( &s );
+		}
+		kinds += 1, parity += ( moved[0] != 0 ) == ( moved[1] != 0 ) ? 1 : 0;
+		movedBoth += moved[0] != 0 && moved[1] != 0 ? 1 : 0;
+		size_t n = strlen( line );
+		snprintf( line + n, sizeof( line ) - n, "%s%s %x/%x", kind ? ", " : "", names[kind], moved[0], moved[1] );
+	}
+	printf( "  (d) writes in the hash (categories moved, core/Box3D): %s\n", line );
+	printf( "  (d) the hash moves on both or neither on %d of %d write kinds (on both: %d)\n", parity, kinds, movedBoth );
+	ENSURE( parity == kinds );
+	return 0;
+}
+
+// Row 3 (d), a joint on built bodies (5b-2): two boxes resting side by side on the ground, touching, welded with
+// collide off; the tick after, on both backends the pair between them gone and each one's ground pair kept, and on the
+// core neither body made again (LP_IW_REMADE clear: b3CreateJoint leaves its bodies' contacts' caches, joint.c:213
+// destroys only the pair between them) and every pair recycled as before the joint
+static int TestIphysJointRecycle( void )
+{
+	int before[2] = { 0, 0 }, after[2] = { 0, 0 }, between[2] = { 0, 0 }, recycled[2] = { 0, 0 }, pairs[2] = { 0, 0 };
+	bool remade = true;
+	for ( int e = 0; e < 2; ++e )
+	{
+		lpIwDef d = IpDef( false );
+		lpIcTwin* t = lpIcTwin_CreatePhys( &d, e == 0, 1000.0f );
+		lpIwBodyDef ground = lpIcBox( 10, 0.5, 10, 0, -0.5, 0, 0 ), a = lpIcBox( 0.25, 0.25, 0.25, 0, 0.25, 0, 1000 );
+		lpIwBodyDef b = lpIcBox( 0.25, 0.25, 0.25, 0.5, 0.25, 0, 1000 );
+		lpIcTwin_Add( t, &ground ), lpIcTwin_Add( t, &a ), lpIcTwin_Add( t, &b );
+		for ( int tick = 0; tick < 30; ++tick )
+		{
+			lpIcTwin_Step( t );
+		}
+		for ( int k = 0; k < 2; ++k )
+		{
+			const lpPhysBody* h;
+			lpPhys* p = lpIcTwin_Phys( t, &h );
+			int iw;
+			lpIWorld* w = e == 0 ? lpPhys_IntegerWorld( p, h[1], &iw ) : NULL;
+			if ( w != NULL )
+			{
+				lpIwStats s = lpIw_GetStats( w );
+				recycled[k] = s.recycled, pairs[k] = s.pairs;
+			}
+			for ( int body = 1; body < 3; ++body )
+			{
+				const lpPhysContact* c;
+				int n = lpPhys_GetBodyContacts( p, h[body], &c );
+				for ( int j = 0; j < n; ++j )
+				{
+					int* count = c[j].other == 0 ? ( k ? after : before ) : between;
+					count[e] += k == 1 || c[j].other == 0 ? 1 : 0;
+				}
+			}
+			if ( k == 0 )
+			{
+				lpIwJointDef jd = lpIw_DefaultJointDef();
+				jd.bodyA = 1, jd.bodyB = 2, jd.pB[0] = -0.5, jd.collide = false;
+				lpIcTwin_AddJoint( t, &jd );
+				remade = w != NULL ? ( ( w->flags[iw] | w->flags[iw + 1] ) & LP_IW_REMADE ) != 0 : remade;
+				lpIcTwin_Step( t );
+			}
+		}
+		lpIcTwin_Destroy( t );
+	}
+	printf( "  (d) a joint on two built bodies: ground contacts before %d, %d and after %d, %d (core, Box3D); the pair "
+			"between them after: %d, %d; the core's pairs recycled %d of %d before, %d of %d after; made again: %s\n",
+			before[0], before[1], after[0], after[1], between[0], between[1], recycled[0], pairs[0], recycled[1],
+			pairs[1], remade ? "yes" : "no" );
+	ENSURE( before[0] > 0 && before[1] > 0 && after[0] == before[0] && after[1] == before[1] );
+	ENSURE( between[0] == 0 && between[1] == 0 && !remade && recycled[1] == pairs[1] && recycled[0] == pairs[0] );
+	return 0;
+}
+
 int IphysTest( void )
 {
 	RUN_TEST( TestIphysBodies, MECHANISM );
@@ -1705,5 +1858,7 @@ int IphysTest( void )
 	RUN_TEST( TestIphysBalls, MECHANISM );
 	RUN_TEST( TestIphysBallOfPieces, MECHANISM );
 	RUN_TEST( TestIphysRolling, MECHANISM );
+	RUN_TEST( TestIphysWriteHash, MECHANISM );
+	RUN_TEST( TestIphysJointRecycle, MECHANISM );
 	return 0;
 }

@@ -883,7 +883,7 @@ static lpPiBody* lpPiJointBody( const lpPiWorld* p, const lpPiJoint* j, int side
 }
 
 // b3CreateJoint: its bodies touched; an awake body's joint wakes the other's island (lpIw_AddJoint); a static anchor
-// with no shapes is built empty
+// with no shapes is built empty; a built body is not made again (its pairs recycle, as b3CreateJoint leaves them)
 lpPhysJoint lpPi_CreateJoint( lpPiWorld* p, const lpPhysJointDef* def )
 {
 	static const int types[4] = { LPK_JOINT_WELD, LPK_JOINT_HINGE, LPK_JOINT_BALL, LPK_JOINT_ROPE };
@@ -894,7 +894,7 @@ lpPhysJoint lpPi_CreateJoint( lpPiWorld* p, const lpPhysJointDef* def )
 	{
 		lpPiBody* r = p->bodies.data + ( ends[k].handle - 1 );
 		r->joints += 1;
-		lpPiDirty( p, (int)ends[k].handle - 1 );
+		r->iw < 0 ? lpPiDirty( p, (int)ends[k].handle - 1 ) : (void)0; // built once only: a shapeless anchor, empty
 		int iw;
 		lpPiGet( p, ends[k], &iw );
 		double* at = k ? d.pB : d.pA;
