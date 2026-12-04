@@ -115,7 +115,8 @@ static bool rawQ1;
 
 #define FIELD( type, member, n ) { (uint16_t)offsetof( type, member ), (uint16_t)( n ), 0 }
 static const Field stateFields[] = { FIELD( lpkBodyState, v, 6 ), FIELD( lpkBodyState, dp, 3 ) }; // not dq
-static const Field massFields[] = { FIELD( lpkBodyMass, invIl, 13 ) }; // invIl, invIw, invMass
+static const Field massFields[] = { FIELD( lpkBodyMass, invIl, 13 ), FIELD( lpkBodyMass, gravity, 1 ) }; // not the e*
+static const Field pushFields[] = { FIELD( lpkBodyPush, dv, 6 ) }; // dv, dw
 static Field manifoldFields[3 * LPK_MANIFOLD_POINTS + 4];
 static const Field gatherFields[] = { { 0, sizeof( lpkGather ) / 8, 2 } };
 static const Field poseFields[] = { { (uint16_t)offsetof( lpkPose, p ), 3, 1 } }; // not q
@@ -194,13 +195,13 @@ static void Slots( const lpIWorld* w, int f, const lpkSolveArgs* a, const lpkCol
 		Set( 1, a->list, 4, listed, false, NULL, 0 );
 		Set( 2, a->manifolds, sizeof( lpkManifold ), w->rowCount, true, manifoldFields, 3 * LPK_MANIFOLD_POINTS + 4 );
 		Set( 3, a->bodies, sizeof( lpkBodyState ), w->count, true, stateFields, 2 );
-		Set( 4, a->masses, sizeof( lpkBodyMass ), w->count, true, massFields, 1 );
+		Set( 4, a->masses, sizeof( lpkBodyMass ), w->count, true, massFields, 2 );
 		Set( 5, a->rotations, sizeof( lpkQ4 ), w->count, false, NULL, 0 );
 		Set( 6, a->copies, sizeof( lpkBodyState ), w->count, true, stateFields, 2 );
 		Set( 7, a->gathers, sizeof( lpkGather ), w->rowCount + w->jointRows, true, gatherFields, 1 ); // joints' last
 		Set( 8, a->hubs, sizeof( lpkHub ), w->itemCapacity, false, NULL, 0 );
 		Set( 9, a->entries, 4, w->itemCapacity, false, NULL, 0 );
-		Set( 10, a->pushes, sizeof( lpkBodyPush ), w->count, false, NULL, 0 );
+		Set( 10, a->pushes, sizeof( lpkBodyPush ), w->count, false, pushFields, 1 );
 		return;
 	}
 	bool sweep = f == 12;
@@ -356,7 +357,7 @@ static uint32_t RunCpu( int f, const lpIwRun* r, const lpkCollideArgs* c, uint32
 	{
 		lpkSolveArgs a = *r->solveArgs;
 		a.params = b[0], a.list = a.list ? b[1] : NULL, a.manifolds = b[2], a.bodies = b[3], a.masses = b[4];
-		a.rotations = b[5], a.copies = b[6], a.gathers = b[7], a.hubs = b[8], a.entries = b[9];
+		a.rotations = b[5], a.copies = b[6], a.gathers = b[7], a.hubs = b[8], a.entries = b[9], a.pushes = b[10];
 		return r->solve( &a, 0, count );
 	}
 	lpkCollideArgs a = r ? *r->collideArgs : *c;
