@@ -1446,14 +1446,14 @@ static int TestIphysBallOfPieces( void )
 #endif
 }
 
-// The core's rolling impulse on the ball (body b of p) from its row with the ground (its sign as the row's B), and its
+// The core's rolling impulse on the ball (body ball of p) from its row with the ground (its sign as the row's B), and its
 // rows without resistance: their impulses, which must stay zero. The core's world is looked up here, in a statement of
 // its own: the lookup writes the ball's index, and C leaves the order of a call's arguments open (as two arguments of
 // one call, Windows x64 read the index first)
-static double IpRolling( const lpPhys* p, lpPhysBody b, int* still )
+static double IpRolling( const lpPhys* p, lpPhysBody ball, int* still )
 {
 	int iw;
-	const lpIWorld* w = lpPhys_IntegerWorld( p, b, &iw );
+	const lpIWorld* w = lpPhys_IntegerWorld( p, ball, &iw );
 	double on = 0.0;
 	for ( int k = 0; k < w->prevCount; ++k )
 	{
@@ -1466,11 +1466,11 @@ static double IpRolling( const lpPhys* p, lpPhysBody b, int* still )
 	return on;
 }
 
-// The resistance of the core's row between body b of p and a static one, Q8.24 (-1: none)
-static int32_t IpGroundRolling( const lpPhys* p, lpPhysBody b )
+// The resistance of the core's row between body ball of p and a static one, Q8.24 (-1: none)
+static int32_t IpGroundRolling( const lpPhys* p, lpPhysBody ball )
 {
 	int iw;
-	const lpIWorld* w = lpPhys_IntegerWorld( p, b, &iw );
+	const lpIWorld* w = lpPhys_IntegerWorld( p, ball, &iw );
 	int32_t r = -1;
 	for ( int k = 0; k < w->prevCount; ++k )
 	{
