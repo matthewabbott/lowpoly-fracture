@@ -557,6 +557,25 @@ static void Car( int ticksRun ) // iscene's sixth (bench/iscene.c): four wheels 
 	(void)ticksRun, lpIScene_Run( 5, NULL );
 }
 
+static void Board( int ticksRun ) // row 8 (TestIworldBoard): the right tyres over a 10 kg board, a dynamic ground
+{
+	lpIwDef def = lpIw_DefaultDef();
+	lpIWorld* w = lpIw_Create( &def );
+	lpIwBodyDef g = lpIcBox( 100, 0.5, 100, 0, -0.5, 0, 0 ), b = lpIcBox( 0.25, 0.012, 0.7, 0.78, 0.012, 1.35, 600 );
+	lpIwBodyDef c = lpIcBox( 0.85, 0.3, 2.1, 0, 1.05, 0, 415 );
+	lpIw_AddBody( w, &g ), lpIw_AddBody( w, &b ), lpIw_AddBody( w, &c );
+	for ( int k = 0; k < 4 + 4 * ticksRun; ++k ) // the wheels (0, 1 the rear, driven), then each tick's
+	{
+		lpIwWheelDef d = { .chassis = 2, .mount = { k & 1 ? 0.78 : -0.78, -0.3, k & 2 ? 1.35 : -1.35 }, .radius = 0.36,
+						   .width = 0.24, .restLength = 0.5, .maxLength = 0.5, .stiffness = 34371, .damping = 3907,
+						   .grip = 1.2, .slidingGrip = 0.8, .driveForce = k & 2 ? 0 : 5000, .maxSpeed = 30 };
+		lpIwWheelTick t = { .frame = { 0, 0, 0, 1 }, .supply = 1, .throttle = 1 };
+		k < 4 ? (void)lpIw_AddWheel( w, &d ) : lpIw_CastWheel( w, k % 4, ( lpIwFilter ){ ~0ull, ~0ull }, &t );
+		k < 4 ? (void)0 : ( lpIw_SetWheel( w, k % 4, &t ), k % 4 == 3 ? lpIw_Step( w ) : (void)0 );
+	}
+	lpIw_Destroy( w );
+}
+
 // The first pass picks the ticks, the second compares them
 static void Scene( const char* name, void ( *run )( int ), int ticksRun )
 {
@@ -653,8 +672,10 @@ int main( int argc, char** argv )
 	Family deck[FAMILIES];
 	memcpy( deck, fam, sizeof( fam ) );
 	Scene( "the joints (iscene's fifth)", Joints, 240 );
-	Family joints[FAMILIES];
+	Family joints[FAMILIES], board[FAMILIES];
 	memcpy( joints, fam, sizeof( fam ) );
+	Scene( "the board under the tyres (row 8)", Board, 90 );
+	memcpy( board, fam, sizeof( fam ) );
 	fixedTicks = carTicks;
 	Scene( "the car (iscene's sixth)", Car, 240 );
 	fixedTicks = NULL;
@@ -662,10 +683,12 @@ int main( int argc, char** argv )
 	int unchecked = 0;
 	for ( int f = 0; f < FAMILIES; ++f )
 	{
-		bool none = rock[f].dispatches + deck[f].dispatches + joints[f].dispatches + fam[f].dispatches == 0;
+		bool none = rock[f].dispatches + deck[f].dispatches + joints[f].dispatches + board[f].dispatches +
+						fam[f].dispatches == 0;
 		unchecked += none;
 		none ? printf( "NOT CHECKED: %s (no non-empty dispatch compared)\n", names[f] ) : 0;
-		rock[f].wildSaturating + deck[f].wildSaturating + joints[f].wildSaturating + fam[f].wildSaturating == 0
+		rock[f].wildSaturating + deck[f].wildSaturating + joints[f].wildSaturating + board[f].wildSaturating +
+					fam[f].wildSaturating == 0
 			? printf( "no saturating dispatch: %s\n", names[f] )
 			: 0;
 	}
