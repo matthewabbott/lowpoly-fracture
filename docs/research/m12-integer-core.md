@@ -1654,8 +1654,9 @@ their bars say how far.
   now 0. Off repo (graveyard step3c-wheel, `w3c core 10` with W3C_CAPLOCK and joint.c's copy traced): the flag the
   same on all 38 board wheel-ticks, the capped magnitude within 0.021% on the 25 compared ticks (0.42% at tick 52,
   where the board turns most in the tick), B's total exact; the board's speed change at the contact at most 0.035
-  of most. The dynamic-ground path, the board 1000 times as dense: the core's tick sums within 0.177% of the
-  static-board arbiter in the core's order (3, 0, 1, 2 then 1, 0, 2, 3), free throughout. Against Box3D's 19
+  of most. The x1000 board, both sides cast by lpIw_CastWheel, free throughout: within +0.7285% of the static-board
+  arbiter (wheel 1, t57) on the cast's friction (W3C_HITFRICTION: the board's 0.6, as wheel.c's), unchanged by row 8;
+  pre-registered, a miss: wheel 1 t56-59 +17.9 to +20.3% (the core on the ground's 0.8). Against Box3D's 19
   (recorded, §14): the flag on all 24 clear ticks (9 bound, 15 free); tick 5 marginal (wheel 3: the core bound at
   55.324 against 55.880-55.885 N s); the magnitudes outside the 1% band on 17 of 25 ticks (wheel 3 ticks 6-12 +1.8
   to +4.3%, ticks 15-20 to -5.7%; wheel 1 ticks 56-59 +3.4 to +15%). Rows 1-9 bit-identical to commit 3; 0
