@@ -1406,7 +1406,25 @@ LPK_KERNEL( lpkCollide, lpkCollideArgs )
 		lpkV3 ea = lpkExtentP( sa, ep );
 		lpkV3 eb = lpkExtentP( sb, ep );
 		lpkV3 e = lpkV3Make( lpkMax( ea.x, eb.x ), lpkMax( ea.y, eb.y ), lpkMax( ea.z, eb.z ) );
-		if ( pr.recycle != 0u && lpkRecycleTest( last, pa, pb, rel, e, ep ) )
+		bool keep = false;
+		if ( pr.recycle != 0u )
+		{
+			// Box3D tests a hull and a sphere with the hull as A whichever came first (contact.c:132, 159: sphere-hull
+			// not primary, flipped; sphere-sphere and hull-hull primary), so a sphere as A is tested as B: the cache's
+			// bodies swapped, A's centre in B's frame (a box is a hull)
+			bool flip = sa.type == LPK_SHAPE_SPHERE && sb.type != LPK_SHAPE_SPHERE;
+			keep = !flip && lpkRecycleTest( last, pa, pb, rel, e, ep );
+			if ( flip )
+			{
+				lpkContactOut swap = last;
+				swap.qA = last.qB;
+				swap.qB = last.qA;
+				swap.relP = lpkNeg3( lpkInvRotate( last.qB, lpkRotate( last.qA, last.relP ) ) );
+				swap.relQ = lpkConj( last.relQ );
+				keep = lpkRecycleTest( swap, pb, pa, lpkNeg3( lpkInvRotate( pb.q, dw ) ), e, ep );
+			}
+		}
+		if ( keep )
 		{
 			LPK_BUF( contacts )[k] = lpkRecycle( last, pa, pb, sa, sb, dw, ep );
 			return;

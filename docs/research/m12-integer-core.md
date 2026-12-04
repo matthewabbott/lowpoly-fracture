@@ -2374,8 +2374,9 @@ Gates, and what sends the design back:
 - *Fixed (5a2, the wake):* a sleeping ball touched by a rolling ball woke two ticks before Box3D's: the core's
   sphere pair kept a speculative point within the margin, Box3D's b3CollideSpheres (convex_manifold.c:445) only on
   overlap. The pair now touches on overlap only; TestIphysRolling's row (h) meets its bars (at rest 75 on both).
-- *UNMET, pending a probe (5a2 R):* a ball that is collider A against a static hull settles apart from Box3D for ~25
-  ticks (y 0.09990 against 0.09948 m at tick 6).
+- *Fixed (5a2, the ball as A):* a ball that was collider A against a hull drifted from Box3D (0.885 mm at tick 40):
+  Box3D recycles a hull-sphere pair with the hull as A (contact.c:132, 159), the core now tests it so (narrow.c's
+  swap); TestIphysRolling's row (j) meets (b)'s bars.
 - *Fixed (5a2, the ghost rule):* debris TestBallsLand failed on the core (25 bodies awake at 5 s, 2-5 cm into the
   ground): fragments born in the stone wall had their contacts on its covered faces refused and sank. A point is now
   refused only while the body is at the seam's outer surface (§4); it passes, 0 awake, 6 frozen below 0 at the wall's

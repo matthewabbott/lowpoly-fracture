@@ -1493,20 +1493,21 @@ static int32_t IpGroundRolling( const lpPhys* p, lpPhysBody ball )
 // the spin each tick within 2^-12 of the start's of Box3D's, and at rest (the spin at most that) within a tick of
 // Box3D's; (a) also a ball without resistance beside it whose rows keep no rolling impulse, every tick; (g) the impulse
 // on the ball the same across the swap; (h) the bars too, and the row with the ground woken with the resistance it kept
-// (a ball touching a ball only on overlap, as Box3D's: before, the core woke the sleeper two ticks early); (i) the
-// radius below. The faults are the mutants run by hand
+// (a ball touching a ball only on overlap, as Box3D's: before, the core woke the sleeper two ticks early); (j) (b) with
+// the ball added before the ground, collider A, at (b)'s bars (Box3D's pair is the ground's first: its contact recycled
+// as the hull's), its height printed; (i) the radius below. The faults are the mutants run by hand
 static int TestIphysRolling( void )
 {
-	static const double spin[8] = { 1.0, 3.0, 10.0, 3.0, 10.0, 3.0, 3.0, 10.0 };
+	static const double spin[9] = { 1.0, 3.0, 10.0, 3.0, 10.0, 3.0, 3.0, 10.0, 3.0 };
 	int misses = 0, restMisses = 0, still = 0, ticks = 0, wakeMisses = 0;
 	int32_t kept = -1, woken = -1; // (h)'s row with the ground: its resistance before the switch, and as woken
 	bool swapped = true;
-	for ( int row = 0; row < 8; ++row )
+	for ( int row = 0; row < 9; ++row )
 	{
 		lpIcTwin* t[2];
 		int ball = 0, rest[2] = { -1, -1 };
 		bool moved[2] = { row != 7, row != 7 };
-		double worst = 0.0, top = ldexp( spin[row], -12 );
+		double worst = 0.0, top = ldexp( spin[row], -12 ), high = 0.0; // high: (j)'s centre's height from Box3D's
 		for ( int e = 0; e < 2; ++e )
 		{
 			lpIwDef d = IpDef( row == 7 );
@@ -1514,8 +1515,15 @@ static int TestIphysRolling( void )
 			double hy = row == 5 ? 1.0 : 0.1;
 			lpIwBodyDef ground = lpIcBox( 10, hy, 10, 0, -hy, 0, 0 ), b = lpIcBall( 0.1, -3.0, 0.1, 0, 2400 );
 			b.rolling = 0.2, b.v[0] = row == 7 ? 0.0 : 0.1 * spin[row], b.w[2] = row == 7 ? 0.0 : -spin[row];
+			if ( row == 8 ) // (j): the ball collider A
+			{
+				ball = lpIcTwin_Add( t[e], &b );
+			}
 			lpIcTwin_Add( t[e], &ground );
-			ball = lpIcTwin_Add( t[e], &b );
+			if ( row != 8 )
+			{
+				ball = lpIcTwin_Add( t[e], &b );
+			}
 			lpIwBodyDef loose = lpIcBall( 0.1, 3.0, 0.1, 0, 2400 );
 			loose.v[0] = 0.3, loose.w[2] = -3.0;
 			row == 0 ? (void)lpIcTwin_Add( t[e], &loose ) : (void)0;
@@ -1556,6 +1564,7 @@ static int TestIphysRolling( void )
 			bool wakes = row == 7 && woken < 0 && r[0].awake && tick > 50;
 			woken = wakes ? IpGroundRolling( p, pb[ball] ) : woken;
 			double d = fabs( r[0].w[0] - r[1].w[0] ) + fabs( r[0].w[1] - r[1].w[1] ) + fabs( r[0].w[2] - r[1].w[2] );
+			high = fmax( high, fabs( r[0].p[1] - r[1].p[1] ) );
 			worst = fmax( worst, d ), misses += d > top && row != 7 ? 1 : 0, wakeMisses += d > top && row == 7 ? 1 : 0;
 			ticks += 1;
 			for ( int e = 0; e < 2; ++e )
@@ -1570,7 +1579,11 @@ static int TestIphysRolling( void )
 		restMisses += late && row != 7 ? 1 : 0, wakeMisses += late && row == 7 ? 1 : 0;
 		printf( "  rolling (%c): from %.0f rad/s, the spin's worst %.1e rad/s (bar %.1e), at rest at tick %d on the "
 				"core, %d on Box3D\n",
-				'a' + row, spin[row], worst, top, rest[0], rest[1] );
+				row == 8 ? 'j' : 'a' + row, spin[row], worst, top, rest[0], rest[1] );
+		if ( row == 8 )
+		{
+			printf( "  rolling (j): the centre's height within %.1e m of Box3D's\n", high );
+		}
 		lpIcTwin_Destroy( t[0] ), lpIcTwin_Destroy( t[1] );
 	}
 	// (i) the hulls' radius for rolling: Box3D's innerRadius as hull.c:2131-2138 computes it, in floats from its own
