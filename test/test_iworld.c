@@ -1821,6 +1821,139 @@ static int TestIworldLimbs( void )
 	return 0;
 }
 
+// A body wedged in a static's ghost patch (lpkUnghost: refused only while it reaches through the seam's outer surface
+// no deeper than the band): on a ground 0.2 m thick, a wall of two static blocks (1 x 0.5 x 0.6 m, one on the other)
+// and a stone ball (0.02 m) or box born in it: at the wall's foot 1 cm and 5 cm in (centre 1 cm up), and in the seam
+// between the blocks 5 cm in; the control, a box dropped in the open. 600 ticks, sleep on, the wall added after the
+// ground and before it. Bars (ruled): against the core with no patches (lpIwDef.ghosts false: no refusal, and none of
+// 2e's seam handling either: Seams' merge, FindPairs' pairs not recycled), both orders: the lowest y, the
+// settled y and z within 0.5 mm, asleep within 2 ticks, but for the ground last the 1 cm ball and the box at the foot,
+// printed (2e's seam handling: patches kept with nothing refused give the rule's own numbers; §14); against Box3D in
+// the first order: the settled y within 5 mm, asleep by Box3D's tick + 30, inside the wall's footprint; the control as
+// the core with no patches. The first ticks' excursion is the order the two wedge rows are solved in (hash priority,
+// the reverse of Box3D's: §14)
+typedef struct Wedge
+{
+	double low, y, z;
+	int rest;
+	bool out; // its centre past the wall's footprint
+} Wedge;
+
+static Wedge WedgeRun( int which, int engine, bool groundLast ) // engine 0: Box3D, 1: the core, 2: no patches
+{
+	lpIwDef d = lpIw_DefaultDef();
+	d.ghosts = engine != 2;
+	lpIcTwin* t = lpIcTwin_Create( engine == 0, &d );
+	lpIwBodyDef g = lpIcBox( 5, 0.1, 5, 0, -0.1, 0, 0 ), w0 = lpIcBox( 0.5, 0.25, 0.3, 0, 0.25, 0, 0 );
+	lpIwBodyDef w1 = lpIcBox( 0.5, 0.25, 0.3, 0, 0.75, 0, 0 );
+	const double at[6][2] = { { 0.2, 1.0 }, { 0.01, 0.29 }, { 0.01, 0.25 }, { 0.5, 0.25 }, { 0.5, 0.25 }, { 0.01, 0.25 } };
+	lpIwBodyDef b = which == 0 ? lpIcBox( 0.03, 0.03, 0.03, 0, at[0][0], at[0][1], 2400 )
+							   : lpIcBall( 0.02, 0, at[which][0], at[which][1], 2400 );
+	b = which >= 4 ? lpIcBox( 0.02, 0.02, 0.02, 0, at[which][0], at[which][1], 2400 ) : b;
+	if ( !groundLast )
+	{
+		lpIcTwin_Add( t, &g );
+	}
+	lpIcTwin_Add( t, &w0 );
+	lpIcTwin_Add( t, &w1 );
+	if ( groundLast )
+	{
+		lpIcTwin_Add( t, &g );
+	}
+	int i = lpIcTwin_Add( t, &b );
+	Wedge r = { 9.0, 0.0, 0.0, -1, false };
+	for ( int k = 0; k < 600; ++k )
+	{
+		lpIcTwin_Step( t );
+		lpIcBodyRead x = lpIcTwin_Read( t, i );
+		r.low = x.p[1] < r.low ? x.p[1] : r.low;
+		r.rest = !x.awake && r.rest < 0 ? k + 1 : r.rest;
+		r.y = x.p[1], r.z = x.p[2];
+		r.out = r.out || fabs( x.p[0] ) > 0.5 || fabs( x.p[2] ) > ( which == 0 ? 1.1 : 0.3 );
+	}
+	lpIcTwin_Destroy( t );
+	return r;
+}
+
+static int TestIworldGhostWedge( void )
+{
+	static const char* names[6] = { "the control, a box in the open", "a ball at the foot, 1 cm in",
+									"a ball at the foot, 5 cm in", "a ball in the seam, 5 cm in",
+									"a box in the seam, 5 cm in", "a box at the foot, 5 cm in" };
+	for ( int which = 0; which < 6; ++which )
+	{
+		for ( int last = 0; last < 2; ++last )
+		{
+			Wedge on = WedgeRun( which, 1, last );
+			Wedge off = WedgeRun( which, 2, last );
+			printf( "  %s%s: lowest y %.4f, settled (y %.4f, z %.4f), asleep at %d%s; no patches %.4f (%.4f, %.4f), %d\n",
+					names[which], last ? " (the ground last)" : "", on.low, on.y, on.z, on.rest, on.out ? ", out" : "",
+					off.low, off.y, off.z, off.rest );
+			bool seams = last && ( which == 1 || which == 5 ); // 2e's seam handling decides these (printed)
+			ENSURE( seams || ( fabs( on.low - off.low ) <= 5e-4 && fabs( on.y - off.y ) <= 5e-4 &&
+							   fabs( on.z - off.z ) <= 5e-4 ) );
+			ENSURE( seams || ( on.rest >= 0 && off.rest >= 0 && abs( on.rest - off.rest ) <= 2 ) );
+			if ( !last )
+			{
+				Wedge box3d = WedgeRun( which, 0, false );
+				printf( "    Box3D: lowest y %.4f, settled (y %.4f, z %.4f), asleep at %d\n", box3d.low, box3d.y, box3d.z,
+						box3d.rest );
+				ENSURE( fabs( on.y - box3d.y ) <= 5e-3 && box3d.rest >= 0 && on.rest <= box3d.rest + 30 );
+				ENSURE( which != 0 || ( on.low == off.low && on.y == off.y && on.z == off.z && on.rest == off.rest ) );
+				ENSURE( !on.out );
+			}
+		}
+	}
+	return 0;
+}
+
+// The rule's threshold at the kernel (lpkCollide on a seam of two static slabs side by side, their tops one plane):
+// a box (0.1 m) or a ball (0.02 m) pressed 1 cm into the left slab's covered side, reaching through the tops' plane
+// 1.5 band (kept) or 0.5 band (refused): the band is the pair's at rest (LP_IW_SPECULATIVE, 2 cm), the flat side's
+// offset out by the slop (5 mm). Gravity off, one step; the points of the row with the left slab, as prepare sees it
+static int ghostSeen = -1;
+
+static void GhostHook( const lpIWorld* w, const void* run, const lpkCollideArgs* sweep, bool after )
+{
+	const WakeRun* r = (const WakeRun*)run;
+	for ( uint32_t k = 0; r && r->solve == lpkPrepareContacts && !after && k < r->count; ++k )
+	{
+		const lpkManifold* m = r->args->manifolds + r->args->list[k];
+		ghostSeen = m->bodyA == 0u || m->bodyB == 0u ? (int)m->pointCount : ghostSeen;
+	}
+	(void)w, (void)sweep;
+}
+
+static int TestIworldGhostReach( void )
+{
+	for ( int ball = 0; ball < 2; ++ball )
+	{
+		for ( int deep = 0; deep < 2; ++deep )
+		{
+			lpIwDef d = lpIw_DefaultDef();
+			d.gravity = 0.0, d.sleep = false;
+			lpIcTwin* t = lpIcTwin_Create( false, &d );
+			lpIwBodyDef s = lpIcBox( 1, 0.5, 1, -1, -0.5, 0, 0 ), n = lpIcBox( 1, 0.5, 1, 1, -0.5, 0, 0 );
+			lpIcTwin_Add( t, &s );
+			lpIcTwin_Add( t, &n );
+			double reach = deep ? 0.03 : 0.01, below = reach - 0.005; // its lowest point under the tops
+			double r = ball ? 0.02 : 0.1, in = deep ? 0.01 : 0.002;	  // into the left slab's side
+			lpIwBodyDef b = ball ? lpIcBall( r, r - in, r - below, 0, 2400 ) : lpIcBox( r, r, r, r - in, r - below, 0, 2400 );
+			lpIcTwin_Add( t, &b );
+			ghostSeen = -1;
+			lpIw_labHook = GhostHook;
+			lpIcTwin_Step( t );
+			lpIw_labHook = NULL;
+			int points = ghostSeen < 0 ? 0 : ghostSeen;
+			printf( "  a %s reaching %.1f band through the seam's flat side: %d points with the left slab\n",
+					ball ? "ball" : "box", deep ? 1.5 : 0.5, points );
+			ENSURE( deep ? points > 0 : points == 0 );
+			lpIcTwin_Destroy( t );
+		}
+	}
+	return 0;
+}
+
 int IworldTest( void )
 {
 	RUN_TEST( TestIworldRangeAnchors, MECHANISM );
@@ -1831,6 +1964,8 @@ int IworldTest( void )
 	RUN_TEST( TestIworldScenes, MECHANISM );
 	RUN_TEST( TestIworldDrops, MECHANISM );
 	RUN_TEST( TestIworldGhostEdges, MECHANISM );
+	RUN_TEST( TestIworldGhostWedge, MECHANISM );
+	RUN_TEST( TestIworldGhostReach, MECHANISM );
 	RUN_TEST( TestIworldCompounds, MECHANISM );
 	RUN_TEST( TestIworldGyro, MECHANISM );
 	RUN_TEST( TestIworldGuardW, MECHANISM );

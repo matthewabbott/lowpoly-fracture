@@ -234,8 +234,11 @@ islands never couple through one (§6).
    sides, and the contact is that face's: the static's reference face is it, or the other body's face is the
    reference and the static's face nearest the normal is it; an edge pair or a sphere's contact is refused when its
    normal leans towards the neighbour (past 2^-20). Points on the static's other faces are never refused (a crate
-   rocking on the seam keeps its support; a rule by the normal alone refused those and moved slides aside). The SAT,
-   its cache and the sweeps are untouched. `TestIworldGhostEdges`: S15's 192 slides of the crate (3 and 8 m/s,
+   rocking on the seam keeps its support; a rule by the normal alone refused those and moved slides aside). Only while
+   the other body is at the outer surface (5a2, `lpkReach`): it reaches through the patch's flat sides no deeper than
+   the margin; a body deeper, or on a patch without a flat side, is in the neighbour or wedged between the two and keeps
+   its points, as Box3D's (`TestIworldGhostWedge`, `TestIworldGhostReach`). The SAT, its cache and the sweeps are
+   untouched. `TestIworldGhostEdges`: S15's 192 slides of the crate (3 and 8 m/s,
    flat, pitched 3 degrees, yawed 20) over two slabs end to end against one slab differ by at most 4.0 mm along,
    25.0 mm aside and 0.087 m/s of hop; without the patches 70 of them catch (25 cm or 0.25 m/s; up to 5.05 m short,
    up at 2.27 m/s), Box3D's 115 of 264 in the engine's test. Turned 30 degrees about y (48 slides): 3.2 mm, 20.0 mm,
@@ -923,7 +926,12 @@ d6fbe6b5c34e775d (was 07ae858aeabc54fd), the saturations 187,310.
 - **Ghost edges (2c step 3, narrow.c's `lpkGhost`, `lpkUnghost`).** Integers only on the kernel's side: a point
   below 2^30 P units against a patch plane's unit-ish normal projects within 2^62, the offset times 2^30 within 2^61,
   so the plane distance never wraps; a refused point only removes a point, the others kept in order. Proved:
-  `ProveGhost` (no UB on any patch, any point below 2^30, either frame; no point added; order kept). The patches are
+  `ProveGhost` (no UB on any patch, any point below 2^30, either frame; no point added; order kept). `lpkReach` (5a2)
+  adds two such projections (the other body's point and its frame's offset) and the offset rescaled: `ProveReach`
+  (7 s) runs it free of UB and proves the same products' sums never wrap for points below 2^30 (lpkGhost's contract;
+  lpkCollide refuses a pair 2^29 apart, narrow.c:1395, inside it), assuming the side's normal in the other body's frame
+  unit-ish; its mutant (any int32 point) finds the wrap. That its result equals those sums is not proved (§14).
+  `ProveUnghost`: a ball as the other body (a hull's 63 by 128 loops outgrew CBMC). The patches are
   built in doubles from the integers when the statics change (iworld.c's `Ghosts`), as a body's mass is: on every
   machine the same, IEEE operations and `sqrt` only.
 - **Lever masses (2c step 3, contact.c's `lpkLeverMass`).** `ProveLeverMass` (7 s): for a lever below 2^29 units
@@ -2367,8 +2375,21 @@ Gates, and what sends the design back:
   against 64, with no resistance too), so TestIphysRolling's row (h) misses its bars (spin 2.3 rad/s, at rest 80
   against 75, 18 ticks past) and is judged by its mechanism; and a ball that is collider A against a static hull
   settles apart from Box3D for ~25 ticks (y 0.09990 against 0.09948 m at tick 6).
-- *UNMET, cause under diagnosis (5a2 R):* debris TestBallsLand on the core: 25 bodies awake at 5 s, mostly balls made
-  hulls again (lp_ballSettling), 2-5 cm into the ground (separation -0.049 m, v_y about -0.23 m/s); resistance 0 too.
+- *Fixed (5a2, the ghost rule):* debris TestBallsLand failed on the core (25 bodies awake at 5 s, 2-5 cm into the
+  ground): fragments born in the stone wall had their contacts on its covered faces refused and sank. A point is now
+  refused only while the body is at the seam's outer surface (§4); it passes, 0 awake, 6 frozen below 0 at the wall's
+  front foot (lowest -0.0258 m, Box3D 10 there, lowest -0.0075): rubble frozen at rest where Box3D leaves 9 of its 10,
+  on the ground's patch under the footprint, which has no flat side: their points are always kept, the rule never
+  decides them (at 2 bands the run differs elsewhere: 8 below, lowest -0.0137).
+- *Not proved (5a2, the ghost rule):* ProveReachEqual, lpkReach's result equal to ProveReach's sums floored and
+  saturated, timed out (> 20 min; the kernel reads its side at a symbolic index); it rests on review,
+  `TestIworldGhostReach` and its four mutants, in the class of ProveRayPlane and ProveCastStep.
+- *The proofs' assumptions, unit-ish vectors (each component within 2^30 + 1024):* ProveSweep's axis, ProveGhost's
+  normal, ProveReach's side normal in the other body's frame (lpkMulTV of the frame's matrix, any unit-ish columns).
+- *M12.1 (step 8), the wedge's order:* a body wedged between two statics is pushed by their two rows in the reverse of
+  Box3D's order (hash priority, 3b row 5): its first ticks swing the other way (a ball in a seam 8.1 mm down, Box3D up).
+- *M12.1, 2e's seam handling in the wedge:* order-dependent: with the ground added after the wall, a 1 cm ball at its
+  foot settles out of it at (0.0199, z 0.3200) against (0, 0.2900) without patches (`TestIworldGhostWedge`).
 
 ### 15. Open questions for the owner
 

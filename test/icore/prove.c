@@ -466,7 +466,8 @@ void ProveGhost( void )
 	(void)lpkToFrame( lpkInvert( f ), PointBelow30() );
 }
 
-// lpkUnghost keeps m's points in order and adds none (a patch of a face and one side, a face to pick from)
+// lpkUnghost keeps m's points in order and adds none (a patch of a face and one side, a face to pick from), the other
+// body a ball (lpkReach in it free of UB for any frame, its centre below 2^30)
 void ProveUnghost( void )
 {
 	lpkHullFace planes[2] = { AnyPlane(), AnyPlane() }, faces[1] = { AnyPlane() };
@@ -490,12 +491,86 @@ void ProveUnghost( void )
 	uint32_t face = nondet_uint32() % 3u;
 	face = face == 2u ? LPK_HULL_FACES + 1u : ( face == 1u ? LPK_HULL_FACES : 0u );
 	lpkV3 n = lpkV3Make( UnitComponent(), UnitComponent(), UnitComponent() );
-	lpkLocal r = lpkUnghost( LPK_ARGS_PASS m, s, none, false, n, face, 2, nondet_int32() & 0x7fffffff );
+	lpkShape o = { 0 }; // a ball: its reach any value as the points go (a hull's is ProveReach's)
+	o.type = LPK_SHAPE_SPHERE;
+	lpkFrame fo;
+	fo.r = lpkMatrix( UnitQuat() );
+	fo.t = PointBelow30();
+	int32_t rad = nondet_int32();
+	ASSUME( rad >= 0 && rad < 1 << 30 );
+	lpkLocal r = lpkUnghost( LPK_ARGS_PASS m, s, none, false, n, face, 2, nondet_int32() & 0x7fffffff, o, fo, rad );
 	ASSERT( r.count <= m.count, "no point added" );
 	for ( uint32_t k = 1u; k < 4u; ++k )
 	{
 		ASSERT( k >= r.count || r.id[k - 1u] < r.id[k], "in order" );
 	}
+}
+
+// lpkReach's sums never wrap (narrow.c, §8): ProveReach runs lpkReach (free of UB, in bounds) and, beside it, the
+// same sums from the same lpkMulWide products in plain 64-bit arithmetic, which --signed-overflow-check asserts never
+// overflow: a flat side's unit-ish normal and any offset, the other body a ball (radius below 2^30) or a hull's vertex,
+// its centre or the vertex below 2^30 P units an axis (lpkGhost's contract, points below 2^30; lpkCollide refuses a
+// pair 2^29 apart, narrow.c:1395, inside it), any e_r and e_p. Assumed: the side's normal in o's frame unit-ish
+// (|d| <= 2^30 + 1024, as a rotation leaves it). Not proved: that lpkReach's result equals these sums
+// (ProveReachEqual timed out, §14); that rests on review, TestIworldGhostReach and its mutants. Its proof mutant (any
+// int32 coordinates) finds the wrap: past 2^30, not below
+static int64_t Dot64Plain( lpkV3 a, lpkV3 b )
+{
+	return lpkMulWide( a.x, b.x ) + lpkMulWide( a.y, b.y ) + lpkMulWide( a.z, b.z );
+}
+
+static lpkV3 Unitish( void )
+{
+	int32_t x = UnitComponent();
+	int32_t y = UnitComponent();
+	int32_t z = UnitComponent();
+	return lpkV3Make( x, y, z );
+}
+
+void ProveReach( void )
+{
+	lpkHullFace planes[2];
+	planes[0] = AnyPlane(); // one draw a statement
+	planes[1] = AnyPlane();
+	planes[0].edge = 1u; // a patch of one side, flat
+	planes[1].edge = 1u + nondet_uint32() % 255u;
+	lpkHullVertex vertex[1];
+	int32_t vx = nondet_int32();
+	int32_t vy = nondet_int32();
+	int32_t vz = nondet_int32();
+	vertex[0].p = lpkV3Make( vx, vy, vz );
+	vertex[0].edge = 0u;
+	lpkCollideArgs args = { 0 };
+	args.patches = planes;
+	args.vertices = vertex;
+	const lpkCollideArgs* lpkArgs = &args;
+	lpkShape s = { 0 };
+	s.eR = (int32_t)( nondet_uint32() % 5u );
+	s.patchCount = 2u;
+	int32_t ep = s.eR + 2 + (int32_t)( nondet_uint32() % 3u );
+	lpkShape o = { 0 };
+	o.type = nondet_uint32() % 2u == 0u ? LPK_SHAPE_SPHERE : LPK_SHAPE_HULL;
+	o.vertexCount = 1u;
+	o.eR = ep - 2 - (int32_t)( nondet_uint32() % 3u );
+	lpkV3 v = lpkVertex( LPK_ARGS_PASS o, 0u, ep );
+	ASSUME( v.x > -( 1 << 30 ) && v.x < 1 << 30 && v.y > -( 1 << 30 ) && v.y < 1 << 30 && v.z > -( 1 << 30 ) &&
+			v.z < 1 << 30 );
+	lpkFrame fo;
+	fo.r.c0 = Unitish();
+	fo.r.c1 = Unitish();
+	fo.r.c2 = Unitish();
+	fo.t = PointBelow30();
+	int32_t rad = nondet_int32();
+	ASSUME( rad >= 0 && rad < 1 << 30 );
+	lpkV3 n = planes[1].normal;
+	lpkV3 d = lpkMulTV( fo.r, n ); // the normal in o's frame: unit-ish, as a rotation leaves it
+	ASSUME( lpkAbs( d.x ) <= ( 1 << 30 ) + 1024 && lpkAbs( d.y ) <= ( 1 << 30 ) + 1024 &&
+			lpkAbs( d.z ) <= ( 1 << 30 ) + 1024 );
+	(void)lpkReach( LPK_ARGS_PASS s, 0u, o, fo, rad, ep );
+	int64_t lo = o.type == LPK_SHAPE_SPHERE ? Dot64Plain( n, fo.t ) - lpkMulWide( rad, LPK_ONE ) :
+											  Dot64Plain( d, v ) + Dot64Plain( n, fo.t );
+	int64_t depth = lpkMulWide( lpkRescale( planes[1].offset, ep - s.eR ), LPK_ONE ) - lo; // no overflow: no wrap
+	(void)depth;
 }
 
 // Step 3's helpers (3a), free of UB on any input: lpkSolve3 and lpkInvSym3 (k within +-2^7), lpkTwist (within [-pi,

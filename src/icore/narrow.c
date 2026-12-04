@@ -1262,11 +1262,13 @@ LPK_KERNEL( lpkSweep, lpkCollideArgs )
 // inside every side, and the contact is the face's: face, the static's face that the contact is on (its reference
 // face, or the face the normal is closest to when the other body's face is the reference), is the patch's; or for
 // face LPK_HULL_FACES (an edge pair, a sphere), the normal n (out of the static, Q1.30) leans towards the neighbour
-// (n . g past 2^-20). Exact in 64 bits (|x| below 2^30, unit normals: sums below 2^62)
-LPK_FN bool lpkGhost( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape s, lpkV3 x, lpkV3 n, uint32_t face, int32_t ep,
-					  int32_t band )
+// (n . g past 2^-20): the patch's first plane + 1 (in s's patches), else 0. Exact in 64 bits (|x| below 2^30, unit
+// normals: sums below 2^62)
+LPK_FN uint32_t lpkGhost( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape s, lpkV3 x, lpkV3 n, uint32_t face, int32_t ep,
+						  int32_t band )
 {
 	uint32_t left = 0u;
+	uint32_t head = 0u;
 	bool inside = false;
 	for ( uint32_t k = 0u; k < LPK_PATCH_MAX; ++k )
 	{
@@ -1280,6 +1282,7 @@ LPK_FN bool lpkGhost( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape s, lpkV3 x, lpkV
 				bool its = face == LPK_HULL_FACES ? lpkDot64( h.normal, n ) > ( (int64_t)1 << 40 ) : ( h.edge >> 8 ) == face;
 				inside = its && d <= (int64_t)band && -d <= (int64_t)band;
 				left = h.edge & 255u;
+				head = k;
 			}
 			else
 			{
@@ -1287,19 +1290,57 @@ LPK_FN bool lpkGhost( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape s, lpkV3 x, lpkV
 				left -= 1u;
 				if ( left == 0u && inside )
 				{
-					return true;
+					return head + 1u;
 				}
 			}
 		}
 	}
-	return false;
+	return 0u;
 }
 
-// m's points less those on a covered patch of the static s; other: s is B and f is B's frame in A's (m's frame A's),
-// else m is in s's frame; n is m's normal out of s in s's frame; face as lpkGhost's, LPK_HULL_FACES + 1: the face n is
-// closest to (the first of equals)
+// How far the other body o reaches through the outer surface at s's patch at head: the least, over the patch's flat
+// sides (a seam's, where the faces on both sides are one plane: the surface a body slides on across it), of the side's
+// offset less o's least projection on its normal (o's frame fo in s's; a sphere: its centre fo.t and radius rad), each
+// exact in 64 bits as lpkGhost's; P units, floored; LPK_MAX32 for a patch without a flat side
+LPK_FN int32_t lpkReach( LPK_ARGS_PARAM( lpkCollideArgs ) lpkShape s, uint32_t head, lpkShape o, lpkFrame fo,
+						 int32_t rad, int32_t ep )
+{
+	uint32_t sides = LPK_BUF( patches )[s.patchStart + head].edge & 255u;
+	int64_t least = 0;
+	bool none = true;
+	for ( uint32_t k = 1u; k < LPK_PATCH_MAX; ++k )
+	{
+		uint32_t at = head + ( k < sides ? k : sides );
+		lpkHullFace h = LPK_BUF( patches )[s.patchStart + ( at < s.patchCount ? at : head )];
+		if ( k <= sides && at < s.patchCount && h.edge != 0u )
+		{
+			int64_t lo = lpkSubWrap64( lpkDot64( h.normal, fo.t ), lpkMulWide( rad, LPK_ONE ) );
+			if ( o.type != LPK_SHAPE_SPHERE )
+			{
+				lpkV3 d = lpkMulTV( fo.r, h.normal );
+				int64_t low = 0;
+				for ( uint32_t v = 0u; v < LPK_HULL_VERTICES; ++v )
+				{
+					int64_t y = v < o.vertexCount ? lpkDot64( d, lpkVertex( LPK_ARGS_PASS o, v, ep ) ) : 0;
+					low = v < o.vertexCount && ( v == 0u || y < low ) ? y : low;
+				}
+				lo = lpkAddWrap64( low, lpkDot64( h.normal, fo.t ) );
+			}
+			int64_t d = lpkSubWrap64( lpkMulWide( lpkRescale( h.offset, ep - s.eR ), LPK_ONE ), lo );
+			least = none || d < least ? d : least;
+			none = false;
+		}
+	}
+	return none ? LPK_MAX32 : lpkSat32( lpkAsr64( least, LPK_S_Q ) );
+}
+
+// m's points less those on a covered patch of the static s while the other body o is at the outer surface, reaching
+// through it (lpkReach) no deeper than band: a body deeper, or on a patch without a flat side, is in the neighbour or
+// wedged between the two, and keeps its points (Box3D's). other: s is B and f is B's frame in A's (m's frame A's), else
+// m is in s's frame; n is m's normal out of s in s's frame; face as lpkGhost's, LPK_HULL_FACES + 1: the face n is
+// closest to (the first of equals); fo: o's frame in s's (rad: a sphere's radius, P units)
 LPK_FN lpkLocal lpkUnghost( LPK_ARGS_PARAM( lpkCollideArgs ) lpkLocal m, lpkShape s, lpkFrame f, bool other, lpkV3 n,
-							uint32_t face, int32_t ep, int32_t band )
+							uint32_t face, int32_t ep, int32_t band, lpkShape o, lpkFrame fo, int32_t rad )
 {
 	if ( face == LPK_HULL_FACES + 1u )
 	{
@@ -1314,10 +1355,15 @@ LPK_FN lpkLocal lpkUnghost( LPK_ARGS_PARAM( lpkCollideArgs ) lpkLocal m, lpkShap
 	}
 	lpkLocal r = m;
 	r.count = 0u;
+	uint32_t last = 0u;
+	int32_t reach = 0;
 	for ( uint32_t i = 0u; i < 4u; ++i )
 	{
 		lpkV3 x = other ? lpkToFrame( lpkInvert( f ), m.point[i] ) : m.point[i];
-		if ( i < m.count && !lpkGhost( LPK_ARGS_PASS s, x, n, face, ep, band ) )
+		uint32_t head = i < m.count ? lpkGhost( LPK_ARGS_PASS s, x, n, face, ep, band ) : 0u;
+		reach = head != 0u && head != last ? lpkReach( LPK_ARGS_PASS s, head - 1u, o, fo, rad, ep ) : reach;
+		last = head != 0u ? head : last;
+		if ( i < m.count && ( head == 0u || reach > band ) )
 		{
 			r.point[r.count] = m.point[i];
 			r.sep[r.count] = m.sep[i];
@@ -1389,7 +1435,8 @@ LPK_KERNEL( lpkCollide, lpkCollideArgs )
 			uint32_t own = other ? LPK_AXIS_FACE_B : LPK_AXIS_FACE_A;
 			uint32_t face = m.satType == own ? ( other ? m.satB : m.satA ) : LPK_HULL_FACES + 1u;
 			face = m.satType == LPK_AXIS_EDGE ? LPK_HULL_FACES : face;
-			m = lpkUnghost( LPK_ARGS_PASS m, other ? sb : sa, f, other, n, face, ep, margin );
+			m = lpkUnghost( LPK_ARGS_PASS m, other ? sb : sa, f, other, n, face, ep, margin, other ? sa : sb,
+							other ? lpkInvert( f ) : f, 0 );
 		}
 	}
 	else if ( sa.type == LPK_SHAPE_SPHERE && sb.type == LPK_SHAPE_SPHERE )
@@ -1421,8 +1468,10 @@ LPK_KERNEL( lpkCollide, lpkCollideArgs )
 			lpkFrame none; // unused: m is in the hull's frame
 			none.r = lpkMatrix( qf );
 			none.t = lpkV3Make( 0, 0, 0 );
+			lpkFrame at = none; // the ball's centre in the hull's frame
+			at.t = lpkInvRotate( qf, frameB ? lpkNeg3( dw ) : dw );
 			m = lpkUnghost( LPK_ARGS_PASS m, hull, none, false, frameB ? lpkNeg3( m.normal ) : m.normal, LPK_HULL_FACES, ep,
-							margin );
+							margin, ball, at, lpkRescale( ball.radius, ep - ball.eR ) );
 		}
 	}
 
