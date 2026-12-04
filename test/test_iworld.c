@@ -5,6 +5,7 @@
 #include "test_macros.h"
 
 #include "ictwin.h"
+#include "lpf/lpmath.h"
 #include "tasks.h"
 
 #include <stdlib.h>
@@ -1042,11 +1043,11 @@ static int TestIworldHits( void )
 	for ( int k = 0; k < 25; ++k )
 	{
 		const double* h = half[( k + 2 ) % 3];
-		double turn = k > 0 && k % 4 == 0 ? 0.3 : 0.0; // a quarter turned about z: an edge lands first
+		lpCosSin cs = lpComputeCosSin( k > 0 && k % 4 == 0 ? 0.15f : 0.0f ); // a quarter turned 0.3 about z: an edge first
 		lpIwBodyDef b = k == 0 ? lpIcBox( 20, 0.5, 20, 0, -0.5, 0, 0 )
 							   : lpIcBox( h[0], h[1], h[2], -15.0 + 2.5 * ( ( k - 1 ) % 12 ), h[1] + 0.3 + 0.1 * ( ( k - 1 ) / 2 ),
 										  k <= 12 ? -3.0 : 3.0, 1000 );
-		b.q[2] = sin( turn / 2 ), b.q[3] = cos( turn / 2 );
+		b.q[2] = cs.sine, b.q[3] = cs.cosine;
 		lpIcTwin_Add( t[0], &b ), lpIcTwin_Add( t[1], &b );
 	}
 	uint64_t pairs[64];
