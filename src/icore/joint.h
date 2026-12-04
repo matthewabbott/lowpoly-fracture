@@ -76,7 +76,8 @@ LPK_STRUCT( lpkJoint )
 	int32_t shRB;
 	int32_t shLA; // a lever's share of the point block -> eK (lpkLeverMass's)
 	int32_t shLB;
-	lpkSym3 invISum; // IA + IB in eT (the angular blocks)
+	lpkSym3 invISum; // IA + IB in eT (the angular blocks) [a dynamic ground's: given in the tick's earlier substeps, xx
+					 // xy xz at e_P, and how many of them were capped, yy]
 	lpkV3 axisZ;	 // a hinge's axis (A's frame's z in the world; a ball's cone axis), Q1.30 [the ground's normal]
 	lpkV3 perpAxisX; // its axis block's Jacobians (half length; a ball's swing axis), Q1.30: the warm start's, then each
 					 // solve's
@@ -90,7 +91,7 @@ LPK_STRUCT( lpkJoint )
 	// carried from tick to tick (Box3D's warm starting), at e_P
 	int32_t eP; // the impulses' exponent (0: none yet)
 	lpkV3 linearImpulse;  // [the spring, along and across; the stop's lowerImpulse]
-	lpkV3 angularImpulse; // a weld's; a ball motor's [the tick's own (lpkWheelReact): the impulses on A, S]
+	lpkV3 angularImpulse; // a weld's; a ball motor's [the substep's own (lpkWheelReact): the impulses on A, S]
 	int32_t perpX;		  // a hinge's axis block [x, y and upperImpulse z: what a dynamic ground was given, R]
 	int32_t perpY;
 	int32_t motorImpulse; // [the reaction's most: the chassis's speed at the contact + LP_WHEEL_KICK, Q9.22]
@@ -106,6 +107,7 @@ LPK_STRUCT( lpkJointParams )
 	int32_t biasRate;	  // Q8.24
 	int32_t massScale;	  // Q1.30
 	int32_t impulseScale; // Q1.30
+	int32_t share;		  // a substep's share of the tick, 1 / substeps, Q1.30 (a wheel's reaction cap a substep)
 };
 
 // The joint kernels' buffers: the list is of joints (all the tick's for prepare, a colour's for the others)

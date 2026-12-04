@@ -1489,6 +1489,57 @@ static int TestIworldWheels( void )
 	return 0;
 }
 
+// Step 4's row 8: the car (a box of 1777 kg, the kit's wheels) settles asleep with its front right tyre on a 10 kg board,
+// then drives off it and its rear right tyre over it. The board takes its reaction a substep at a time, from the launch's
+// tick (its wake in that tick), and its peak speed stays within the bar: 1.5 x Box3D's 19 runs on this scene (0.0199 m/s
+// at most, the registered harness's jitter; graveyard 2026-12-03-m12-row8-board, b3test.c)
+static int TestIworldBoard( void )
+{
+	lpIwDef def = lpIw_DefaultDef();
+	def.hz = 60, def.gravity = 10;
+	lpIWorld* w = lpIw_Create( &def );
+	lpIwBodyDef g = lpIcBox( 100, 0.5, 100, 0, -0.5, 0, 0 ), b = lpIcBox( 0.25, 0.012, 0.7, 0.78, 0.012, 1.35, 599.64 );
+	lpIwBodyDef c = lpIcBox( 0.85, 0.3, 2.1, 0, 1.05, 0, 415 );
+	g.friction = 0.8, b.friction = 0.6, b.restitution = 0.05; // ground's and wood's
+	lpIw_AddBody( w, &g );
+	int board = lpIw_AddBody( w, &b ), car = lpIw_AddBody( w, &c ), launch = 180;
+	lpIwWheelDef e = { .chassis = car, .mount = { 0, -0.3, 0 }, .radius = 0.36, .width = 0.24, .restLength = 0.5,
+					   .maxLength = 0.5, .stiffness = 34371, .damping = 3907.4, .grip = 1.2, .slidingGrip = 0.8,
+					   .handbrakeGrip = 0.5, .rollFactor = 0.3, .rollingResistance = 0.015, .brakeForce = 3750,
+					   .maxSpeed = 30 }, d[4];
+	for ( int i = 0; i < 4; ++i )
+	{
+		d[i] = e, d[i].mount[0] = i & 1 ? 0.78 : -0.78, d[i].mount[2] = i & 2 ? 1.35 : -1.35;
+		d[i].driveForce = i & 2 ? 0 : 5000;
+		lpIw_AddWheel( w, d + i );
+	}
+	double peak = 0, first = 0, none[3] = { 0, 0, 0 }, v[3], o[3];
+	bool slept = false;
+	for ( int k = 0; k < launch + 60; ++k ) // row 8's window (the rear tyre leaving the board kicks it: Box3D 1.54 m/s)
+	{
+		slept = slept || ( k < launch && !lpIw_IsAwake( w, board ) );
+		if ( k == launch ) // wheel.c wakes the chassis on a changed control
+		{
+			lpIw_ApplyForce( w, car, none, none, true );
+		}
+		for ( int i = 0; i < 4; ++i )
+		{
+			lpIwWheelTick t = { .frame = { 0, 0, 0, 1 }, .supply = 1, .throttle = k >= launch };
+			lpIw_CastWheel( w, i, ( lpIwFilter ){ ~0ull, ~0ull }, &t );
+			lpIw_SetWheel( w, i, &t );
+		}
+		lpIw_Step( w );
+		lpIwWheelState s = lpIw_GetWheel( w, 3 );
+		first = k == launch ? sqrt( s.reaction[0] * s.reaction[0] + s.reaction[1] * s.reaction[1] ) + fabs( s.reaction[2] ) : first;
+		lpIw_GetVelocity( w, board, v, o );
+		peak = k >= launch ? fmax( peak, sqrt( v[0] * v[0] + v[1] * v[1] + v[2] * v[2] ) ) : peak;
+	}
+	printf( "  board peak %.6f m/s (bar 0.029854), the launch tick's reaction %.3f N s\n", peak, first );
+	ENSURE( slept && first > 1 && peak <= 0.029853819 && !lpIw_GetStats( w ).saturationsTotal );
+	lpIw_Destroy( w );
+	return 0;
+}
+
 // Row 7 (3b): a 5 kg box (0.2 m) hanging still for 1 s below a static on each type, from its top's centre (the rope
 // 0.3 m): the joint's force on it within 1% of its weight and of Box3D's 19 (49.99999-50 N, the graveyard harness)
 static int TestIworldLoads( void )
@@ -1621,6 +1672,7 @@ int IworldTest( void )
 	RUN_TEST( TestIworldRope, MECHANISM );
 	RUN_TEST( TestIworldLoads, MECHANISM );
 	RUN_TEST( TestIworldWheels, MECHANISM );
+	RUN_TEST( TestIworldBoard, MECHANISM );
 	RUN_TEST( TestIworldQueries, MECHANISM );
 	RUN_TEST( TestIworldLimbs, MECHANISM );
 	RUN_TEST( TestIworldGravityScale, MECHANISM );

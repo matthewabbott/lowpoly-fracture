@@ -231,6 +231,7 @@ lpIWorld* lpIw_Create( const lpIwDef* def )
 	SoftConstants( fmin( 60.0, 0.25 * def->hz * def->substeps ), 2.0, h, &jp->biasRate, &jp->massScale,
 				   &jp->impulseScale );
 	jp->biasRate = JointBias( fmin( 60.0, 0.25 * def->hz * def->substeps ), 2.0, h );
+	jp->share = Q32( 1.0 / def->substeps, LPK_S_Q );
 	return w;
 }
 
@@ -930,12 +931,17 @@ int lpIw_AddWheel( lpIWorld* w, const lpIwWheelDef* d )
 	return k;
 }
 
-// The tick's controls (the frames lpIw_CastWheel's): lpSolveTyres' with this wheel's sliding of the last tick
+// The tick's controls (the frames lpIw_CastWheel's): lpSolveTyres' with this wheel's sliding of the last tick; an
+// awake chassis wakes its dynamic ground for this step (wheel.c:569's force, b3Body_ApplyForce's wake)
 void lpIw_SetWheel( lpIWorld* w, int wheel, const lpIwWheelTick* t )
 {
 	lpkJoint* j = w->joints + wheel;
 	const lpIwWheelDef* d = w->wheels + wheel;
 	int g = t->ground;
+	if ( g >= 0 && ( w->flags[d->chassis] & LP_IW_AWAKE ) )
+	{
+		Wake( w, g );
+	}
 	w->sliding[wheel] = g >= 0 && lpIw_GetWheel( w, wheel ).sliding;
 	w->jointOn[wheel] = g >= 0;
 	j->linearImpulse.y = j->linearImpulse.z = 0; // the tyre from zero each tick (wheel.c:440-442): an axle is null
@@ -967,9 +973,12 @@ lpIwWheelState lpIw_GetWheel( const lpIWorld* w, int wheel )
 	bool on = w->jointOn[wheel] != 0;
 	double m = sqrt( (double)( (uint64_t)( y * y ) + (uint64_t)( z * z ) ) ); // in uint64: both -2^31 fit
 	bool edge = s * m >= 0.999 * ldexp( j->gain, -LPK_S_BR ) * load;
-	const int32_t* g = &j->angularImpulse.x; // a dynamic ground's: given (R) less than the tick's sum (lpkWheelReact)
-	bool bound = ( j->flags & LPK_SOLVE_B ) != 0u && ( g[0] != j->perpX || g[1] != j->perpY || g[2] != j->upperImpulse );
-	double e = ldexp( 1.0, -j->eP ), react[3] = { e * j->perpX, e * j->perpY, e * j->upperImpulse };
+	const int32_t* g = &j->angularImpulse.x; // a dynamic ground's: a substep capped (lpkWheelReact), its tick's sum
+	bool dyn = ( j->flags & LPK_SOLVE_B ) != 0u;
+	bool bound = dyn && ( j->invISum.yy > 0 || g[0] != j->perpX || g[1] != j->perpY || g[2] != j->upperImpulse );
+	double e = dyn ? ldexp( 1.0, -j->eP ) : 0.0, react[3] = { e * ( (double)j->invISum.xx + j->perpX ),
+															  e * ( (double)j->invISum.xy + j->perpY ),
+															  e * ( (double)j->invISum.xz + j->upperImpulse ) };
 	lpIwWheelState r = { load, a, c, on, on && load > 0.0 && edge, { react[0], react[1], react[2] }, bound };
 	return r;
 }

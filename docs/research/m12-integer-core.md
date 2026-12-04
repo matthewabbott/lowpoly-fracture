@@ -2024,9 +2024,7 @@ step's share most of it. So §13 gate 8's "asked first" fired and the speed come
   chassis, wheels torn off, the stress loads, the steering ramp, the tyre's spin and pose), the pinched ball and
   the wreck on wheels. 5d, [e] and lag 1 (report 380, stop 450). Step 5: 1,500 lines, tests 600; the targets
   sum to 1,530: past 1,500 is a report, not a stop (each sub-step's stop stands; 5s is step 8's).
-- *Row 8 (the board under driven wheels):* step 5 moves wheel.c's tick onto 3c's row unchanged and does not fix
-  it. A vehicles failure traced to a board or loose piece under a driven wheel goes to the lead as row 8, never
-  tuned; row 8 is remeasured once through phys.h, each engine's own peak, and recorded. The owner's block stands.
+- *Row 8 (the board under driven wheels):* met before step 5 (below); step 5 remeasures it once through phys.h.
 
 Rows (bars here, before any step 5 code or number; a miss a stop unless reported):
 1. *Box3D unchanged:* its 28 hashes, iscene's six, the battery and q4's digests in every commit; Box3D's ladder
@@ -2160,15 +2158,13 @@ Gates, and what sends the design back:
   on 3c's plane cast, and 15 on the core's cast (the F1'' build, graveyard 37b166a, before the step fix and the
   pick; wheel 1's ticks 57-59 too).
   A game moving backends sees boards kicked by the same cap and moved faster: the next item.
-- *Boards under driven wheels (step 4; unmet; owner: the M12 plan's agent, about a day, estimate, unfunded, with 2e):*
-  row 10's board peaks at 0.391 m/s on the core's cast (0.503 on 3c's plane cast) against Box3D's 0.0198 (bar 0.030),
-  inputs matched (wood's 0.6 and 0.05), the casts agreeing (41 board ticks, 0 missed). Tick 51's 0.24 m/s is the
-  response to the edge's normal (the normal held up: 0.0004 there, yet a 0.459 peak); wheel 1 carries 7.5-10.5 kN
-  (Box3D's 6.3-7.1), grips the drive's 5000 N where Box3D's slides at 3.6-3.9 kN, the board sinking 3 mm and rocking
-  (1.2 rad/s). It blocks M12's close unless the owner makes it record-only.
-  Re-judged after the pick (each engine's own peak, 9 digits): the core 0.391134140 m/s (0.391154968 before it),
-  Box3D's 19 0.019762255-0.019808251 (bar 0.029712377). c331956's message says 0.0198: that was Box3D's, read
-  through the harness's shared peak with no board in the core (fixed off repo, graveyard step4-queries c3/peak).
+- *Boards under driven wheels (step 4; met, m12 row 8):* the core front-loaded the capped tick sum into the first
+  substeps (the 10 kg board -2.47 m/s at tick 51's first); B now takes each substep's capped share (most / n), as Box3D
+  integrates wheel.c's force h F a substep (wheel.c:568-569, solver.c:98-102), woken that tick (body.c:1380-1382).
+  Peak 0.0254 m/s sleep on, 0.0056 awake (bar 0.0297; Box3D's 19 0.0198 at t32, wheel 3 leaving the board): the
+  core's at t31, its spring unloaded on the edge's normal (damping on n, joint.c:616; wheel.c's on up, :445).
+  Unexplained, given to row 5's spring: wheel 1 lands at 10.7 kN (Box3D 7.1), ~5% under after. Observed, unjudged:
+  past row 8's window the rear tyre leaving the board kicks it (Box3D 1.54 m/s, the core 0.45).
 - *A wheel's reach (3c):* the contact is anchored on the ground body at Q8.24 x 2^e_r from its centre (128 m x
   2^e_r), as a joint's anchor: the host names the ground body under the wheel (the harness's tile: row 4 past
   z = 128 m on the first tile saturated 11,540 times before it did).
