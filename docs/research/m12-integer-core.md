@@ -161,7 +161,8 @@ it. Session state. On the core (5a2's F) the table is data in the def and each b
 step's start, looked up every tick rather than kept from a pair's birth: Box3D asks again whenever a proxy is made
 again (a shape recreated, a type changed), and lpIw_Remake carries a remade body's pairs by piece.
 Balls (S): 7,888 on the 13 scenes, all of one piece; mixed bodies none by construction; 2 two-piece balls, both in
-TestRubbleLingers, refused by name; a row whose piece's shape changes type (hull and ball) is dropped, as Box3D's.
+TestRubbleLingers, refused by name; a row whose piece's shape changes type (hull and ball) is dropped (Box3D drops
+every destroyed shape's rows, whatever its type; the core carries the others: §14, a recreated shape).
 Rolling resistance (R): in the row (lpkManifold 480 to 496 bytes), solved as Box3D's SIMD path (after the normal rows,
 its cap with FLT_EPSILON's two terms); a row takes it at a fresh narrowphase only, a recycled or woken row keeping its
 own (physics_world.c:732), so on both engines a held ball's switch (debris.c:340) reaches a contact when collided
@@ -2374,6 +2375,17 @@ Gates, and what sends the design back:
 - *Fixed (5b-2, a joint on built bodies):* `lpPi_CreateJoint` made both ends again (`lpIw_Remake`), so the core did not
   recycle their pairs the tick after, where `b3CreateJoint` leaves them; it now builds only an end not built yet (a
   shapeless anchor, empty). `TestIphysJointRecycle`; row (d)'s joint moves neither hash.
+- *Fixed (5b-2, a body made again in the hash):* a row whose body carries `LP_IW_REMADE` hashes one word more
+  (`lpPiRowHash`, only when set), as Box3D's contact flags carry `b3UpdateBodyMassData`'s cleared
+  `b3_relativeTransformValid` (body.c:1043): a mass update alone (a promote, debris.c:435) moved Box3D's hash only.
+- *Unguarded (5b-2):* a phys.h shape added or removed with no `UpdateMass` before the step stops the core recycling
+  the body's other pairs that tick, where Box3D keeps them (its shapes are made with `updateBodyMass` false,
+  phys_box3d.c:943, 981); every engine caller updates the mass first (`lpApplyMass`), and rubble, the one that does
+  not, is static (never `LP_IW_REMADE`).
+- *Open, pre-5b (found in 5b-2): a recreated shape.* Box3D's `b3DestroyShape` destroys the shape's contacts
+  (shape.c:511), so a piece whose shape is made again (a tier change, `lpRecreateShapes`) starts its pairs with no
+  manifold and no warm start; the core's Rekey carries them by piece (unless cold or of another type). A mass update
+  alone recycles neither and keeps both, as Box3D's (body.c:1043).
 - *Fixed (5a2, the wake):* a sleeping ball touched by a rolling ball woke two ticks before Box3D's: the core's
   sphere pair kept a speculative point within the margin, Box3D's b3CollideSpheres (convex_manifold.c:445) only on
   overlap. The pair now touches on overlap only; TestIphysRolling's row (h) meets its bars (at rest 75 on both).

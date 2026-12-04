@@ -1695,7 +1695,7 @@ static int TestIphysSetVelocity( void )
 // a box resting on the ground, 20 ticks, or 90 asleep, rubble left unfrozen), the full hash (lpHashCategories: every
 // element read now) before the write and after it, before the step. Bar: it moves on the core if and only if it moves
 // on Box3D; the categories moved printed. A joint on built bodies moves neither (5b-2: neither is made again); a mass
-// update alone is skipped until the core hashes a body made again (5b-2)
+// update alone moves both (the core's word for a body made again, Box3D's b3UpdateBodyMassData)
 static int TestIphysWriteHash( void )
 {
 	static const char* names[20] = { "create",	"destroy", "transform", "velocity", "spin",		"impulse",	 "impulse asleep",
@@ -1705,7 +1705,7 @@ static int TestIphysWriteHash( void )
 	char line[512] = "";
 	for ( int kind = 0; kind < 20; ++kind )
 	{
-		if ( kind == 8 || kind == 10 || kind == 16 ) // the lab's alone (lab.c), refused by name on the core; mass: 5b-2
+		if ( kind == 8 || kind == 10 ) // the lab's alone (lab.c), refused by name on the core
 		{
 			continue;
 		}

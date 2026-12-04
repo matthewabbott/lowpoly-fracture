@@ -660,6 +660,9 @@ static uint64_t lpPiRowHash( const lpIWorld* w, int row )
 	uint64_t h = lpHashWords( LP_HASH_INIT, head, sizeof( head ) );
 	bool rolls = m->rollingImpulse.x != 0 || m->rollingImpulse.y != 0 || m->rollingImpulse.z != 0;
 	h = rolls ? lpHashWords( h, &m->rollingImpulse, sizeof( lpkV3 ) ) : h; // only when held
+	// a body made again this tick (not recycled next: b3UpdateBodyMassData's b3_relativeTransformValid, body.c:1043)
+	uint32_t remade = ( w->flags[w->owner[key >> 32]] | w->flags[w->owner[key & 0xFFFFFFFFu]] ) & LP_IW_REMADE;
+	h = remade != 0u ? lpHashWords( h, &remade, sizeof( remade ) ) : h; // only when set
 	for ( uint32_t j = 0; j < m->pointCount; ++j )
 	{
 		int32_t point[3] = { m->points[j].normalImpulse, m->points[j].totalNormalImpulse, (int32_t)m->points[j].id };

@@ -2804,7 +2804,10 @@ static void Swap( void* data, size_t size, int a, int b )
 // and type (its pose and velocity ignored): its origin and the origin's velocity kept and its centre moved with the
 // mass (b3UpdateBodyMassData), its gravity scale, sleep threshold, sleep state, force and birth kept. The new colliders
 // are appended (the old ones left to a removed body); its pairs follow their pieces (Rekey) and are not recycled this
-// tick (LP_IW_REMADE, counted: the one difference from Box3D's, whose contacts keep their manifolds). Its index, or -1
+// tick (LP_IW_REMADE, counted), as Box3D's after b3UpdateBodyMassData (body.c:1043), both keeping the manifold and its
+// warm start by feature id. A recreated shape's pairs are carried too (unless cold or of another type), where Box3D's
+// b3DestroyShape destroys its contacts (shape.c:511), so they start bare: open (m12-integer-core.md §14). Its index,
+// or -1
 int lpIw_Remake( lpIWorld* w, int body, const lpIwBodyDef* def, bool cold )
 {
 	lpIwBodyDef d = *def;
