@@ -814,6 +814,8 @@ static void JointFrame( const lpIWorld* w, int body, const double* p, const doub
 	*lp = lpkV3Make( Q32( p[0], LPK_S_R - eR ) - c.x, Q32( p[1], LPK_S_R - eR ) - c.y, Q32( p[2], LPK_S_R - eR ) - c.z );
 }
 
+static void Wake( lpIWorld* w, int body );
+
 int lpIw_AddJoint( lpIWorld* w, const lpIwJointDef* d )
 {
 	LP_ASSERT( d->bodyA >= 0 && d->bodyA < w->count && d->bodyB >= 0 && d->bodyB < w->count && d->bodyA != d->bodyB );
@@ -850,6 +852,16 @@ int lpIw_AddJoint( lpIWorld* w, const lpIwJointDef* d )
 														 d->type == (int)LPK_JOINT_ROPE ? LPK_S_R : LPK_S_A );
 	w->jointOn[k] = 1;
 	Joined( w );
+	uint8_t fa = w->flags[d->bodyA], fb = w->flags[d->bodyB]; // b3LinkJoint (island.c:289-296): an awake body's joint
+	int s = fa & LP_IW_AWAKE ? d->bodyB : ( fb & LP_IW_AWAKE ? d->bodyA : -1 ); // wakes the other's island
+	int root = s >= 0 && !( w->flags[s] & LP_IW_AWAKE ) ? w->island[s] : -1;
+	for ( int i = 0; root >= 0 && i < w->count; ++i )
+	{
+		if ( w->island[i] == root )
+		{
+			Wake( w, i );
+		}
+	}
 	return k;
 }
 
@@ -1457,6 +1469,105 @@ static void MakeRows( lpIWorld* w )
 			w->flags[a] |= LP_IW_WAKE;
 		}
 	}
+}
+
+// A sleeper touched by an awake body wakes this tick with its whole island, after the narrow phase and before the solve
+// (Box3D's b3LinkContact, physics_world.c:985, waking the set: island.c:207, b3WakeSolverSet at solver_set.c:36): at
+// rest, its rows kept while it slept (both bodies asleep or static last tick) back as they were kept, warm and not
+// collided again (solver_set.c:146, "Transfer touching contacts"), merged into the tick's by key
+static void Restore( lpIWorld* w )
+{
+	uint8_t* island = (uint8_t*)calloc( (size_t)( w->count > 0 ? w->count : 1 ), 1 );
+	int from = w->awakeCount, n = 0;
+	for ( int i = 0; i < w->count; ++i ) // a sleeper's island is its root's (Wake's, or a new body's: its own)
+	{
+		uint8_t woken = ( w->flags[i] & ( LP_IW_WAKE | LP_IW_AWAKE ) ) == LP_IW_WAKE ? 1u : 0u;
+		island[w->island[i] >= 0 ? w->island[i] : i] |= woken;
+	}
+	for ( int i = 0; i < w->count; ++i )
+	{
+		uint8_t f = w->flags[i];
+		int root = w->island[i] >= 0 ? w->island[i] : i;
+		if ( ( f & LP_IW_DYNAMIC ) && !( f & ( LP_IW_AWAKE | LP_IW_REMOVED ) ) && island[root] )
+		{
+			w->flags[i] = (uint8_t)( ( f | LP_IW_AWAKE ) & ~LP_IW_WAKE );
+			w->still[i] = 0, w->island[i] = -1, w->rotations[i] = w->poses[i].q;
+			w->states[i].v = lpkV3Make( 0, 0, 0 ), w->states[i].w = lpkV3Make( 0, 0, 0 );
+			memset( w->pushes + i, 0, sizeof( lpkBodyPush ) );
+			w->awake[w->awakeCount++] = (uint32_t)i;
+		}
+	}
+	memset( island, 0, (size_t)( w->count > 0 ? w->count : 1 ) );
+	for ( int k = 0; k < w->awakeCount; ++k )
+	{
+		island[w->awake[k]] = (uint8_t)( k < from ? 1 : 2 ); // awake when the tick began, or woken now
+	}
+	int* back = (int*)malloc( (size_t)( w->prevCount > 0 ? w->prevCount : 1 ) * sizeof( int ) );
+	for ( int k = 0; k < w->prevCount && w->awakeCount > from; ++k )
+	{
+		uint8_t a = island[w->prev[k].bodyA], b = island[w->prev[k].bodyB];
+		bool gone = ( w->flags[w->prev[k].bodyA] | w->flags[w->prev[k].bodyB] ) & LP_IW_REMOVED;
+		back[n] = k;
+		n += !gone && ( ( a | b ) & 1u ) == 0u && ( ( a | b ) & 2u ) != 0u ? 1 : 0;
+	}
+	if ( w->awakeCount > from )
+	{
+		lpkSolveArgs args = SolveArgs( w, &w->params, w->awake + from, w->awakeCount - from );
+		lpIwRun run = { lpkPrepareBodies, &args, NULL, (uint32_t)( w->awakeCount - from ), { 0 } };
+		RunChunks( w, &run );
+	}
+	while ( w->rowCount + n > w->rowCapacity )
+	{
+		w->rowCapacity = w->rowCapacity ? 2 * w->rowCapacity : 256;
+		GROW( w->rows, w->rowCapacity );
+		GROW( w->rowKeys, w->rowCapacity );
+		GROW( w->rowBirth, 2 * w->rowCapacity );
+		GROW( w->rowList, w->rowCapacity );
+	}
+	int32_t half = Q32( 0.5, LPK_S_S ) / w->def.hz;
+	for ( int r = w->rowCount - 1, j = n - 1, out = w->rowCount + n - 1; out >= 0; --out ) // merged from the back
+	{
+		bool kept = j >= 0 && ( r < 0 || w->prevKeys[back[j]] > w->rowKeys[r] );
+		if ( !kept )
+		{
+			w->rows[out] = w->rows[r], w->rowKeys[out] = w->rowKeys[r];
+			w->rowBirth[2 * out] = w->rowBirth[2 * r], w->rowBirth[2 * out + 1] = w->rowBirth[2 * r + 1], r -= 1;
+			continue;
+		}
+		const lpkManifold* p = w->prev + back[j];
+		lpkManifold* m = w->rows + out;
+		memset( m, 0, sizeof( *m ) ); // as MakeRows makes a carried row, from the kept points
+		m->bodyA = p->bodyA, m->bodyB = p->bodyB, m->friction = p->friction, m->restitution = p->restitution;
+		m->normal = p->normal, m->pointCount = p->pointCount;
+		for ( uint32_t i = 0; i < p->pointCount; ++i )
+		{
+			m->points[i].anchorA = p->points[i].anchorA, m->points[i].anchorB = p->points[i].anchorB;
+			m->points[i].separation = p->points[i].separation, m->points[i].id = p->points[i].id;
+			m->points[i].normalImpulse = w->def.carry ? p->points[i].normalImpulse : 0;
+		}
+		if ( w->def.carry )
+		{
+			m->eP = p->eP, m->frictionImpulse = p->frictionImpulse, m->twistImpulse = p->twistImpulse;
+		}
+		w->rowKeys[out] = w->prevKeys[back[j]];
+		w->rowBirth[2 * out] = w->prevBirth[2 * back[j]], w->rowBirth[2 * out + 1] = w->prevBirth[2 * back[j] + 1];
+		if ( w->def.allowance )
+		{
+			int64_t a0 = (int64_t)w->rowBirth[2 * out] + (int64_t)half * ( w->tick - w->rowBirth[2 * out + 1] );
+			m->allowance = (int32_t)( a0 < 0 ? a0 : 0 );
+		}
+		j -= 1;
+	}
+	w->rowCount += n;
+	for ( int r = 0; r < w->rowCount; ++r ) // the woken bodies solved from now on
+	{
+		lpkManifold* m = w->rows + r;
+		m->flags = ( w->flags[m->bodyA] & LP_IW_AWAKE ? LPK_SOLVE_A : 0u ) |
+				   ( w->flags[m->bodyB] & LP_IW_AWAKE ? LPK_SOLVE_B : 0u );
+		w->rowList[r] = (uint32_t)r;
+	}
+	free( back );
+	free( island );
 }
 
 // The tick's joints: those with a body awake (a sleeper joined to an awake body wakes when the tick ends, solved as
@@ -2267,6 +2378,43 @@ static void Ghosts( lpIWorld* w )
 	}
 }
 
+// Last tick's entries (*keys, *items of size bytes, *births: *count) for the next: this tick's (n, sorted) and the last
+// tick's whose bodies have no bit of bits in mark and are not removed, merged by key (the two never share a key)
+static void* Keep( const lpIWorld* w, const uint8_t* mark, uint8_t bits, uint64_t** keys, void* items, int32_t** births,
+				   int* count, int* capacity, const uint64_t* nk, const void* now, const int32_t* nb, int n, size_t size )
+{
+	const char *was = (const char*)items, *ni = (const char*)now;
+	int total = *count + n, m = 0;
+	uint64_t* K = (uint64_t*)malloc( (size_t)( total > 0 ? total : 1 ) * sizeof( uint64_t ) );
+	char* I = (char*)malloc( (size_t)( total > 0 ? total : 1 ) * size );
+	int32_t* B = (int32_t*)malloc( (size_t)( total > 0 ? total : 1 ) * 2 * sizeof( int32_t ) );
+	for ( int k = 0, j = 0; k < *count || j < n; )
+	{
+		bool old = k < *count && ( j == n || ( *keys )[k] < nk[j] );
+		uint64_t key = old ? ( *keys )[k] : nk[j];
+		uint32_t a = w->owner[key >> 32], b = w->owner[(uint32_t)key];
+		if ( !old || ( !( ( mark[a] | mark[b] ) & bits ) && !( ( w->flags[a] | w->flags[b] ) & LP_IW_REMOVED ) ) )
+		{
+			K[m] = key;
+			memcpy( I + (size_t)m * size, old ? was + (size_t)k * size : ni + (size_t)j * size, size );
+			B[2 * m] = births ? ( old ? *births + 2 * k : nb + 2 * j )[0] : 0;
+			B[2 * m + 1] = births ? ( old ? *births + 2 * k : nb + 2 * j )[1] : 0;
+			m += 1;
+		}
+		k += old ? 1 : 0, j += old ? 0 : 1;
+	}
+	free( *keys ), free( items ), *keys = K, *count = m, *capacity = total;
+	if ( births )
+	{
+		free( *births ), *births = B;
+	}
+	else
+	{
+		free( B );
+	}
+	return I;
+}
+
 void lpIw_Step( lpIWorld* w )
 {
 	uint64_t total = w->stats.saturationsTotal, queried = w->stats.queryCounted;
@@ -2313,6 +2461,8 @@ void lpIw_Step( lpIWorld* w )
 	RunChunks( w, &run );
 	Seams( w );
 	MakeRows( w );
+	int start = w->awakeCount; // the bodies awake when the tick began, the woken after them
+	Restore( w );
 	ListJoints( w );
 	Colour( w );
 
@@ -2351,33 +2501,20 @@ void lpIw_Step( lpIWorld* w )
 	}
 	Finalize( w );
 
-	// this tick's pairs and rows become last tick's
-	if ( w->lastCapacity < w->pairCapacity )
+	// this tick's pairs and rows become last tick's, with those kept of bodies asleep or static through the tick (a
+	// woken body's rows are the tick's now; a removed body's go, as b3DestroyBody's at body.c:393)
+	uint8_t* mark = (uint8_t*)calloc( (size_t)( w->count > 0 ? w->count : 1 ), 1 );
+	for ( int k = 0; k < w->awakeCount; ++k )
 	{
-		w->lastCapacity = w->pairCapacity;
-		GROW( w->lastContacts, w->lastCapacity );
-		GROW( w->lastKeys, w->lastCapacity );
+		mark[w->awake[k]] = (uint8_t)( k < start ? 1 : 2 );
 	}
-	if ( w->pairCount > 0 )
-	{
-		memcpy( w->lastContacts, w->contacts, (size_t)w->pairCount * sizeof( lpkContactOut ) );
-		memcpy( w->lastKeys, w->pairKeys, (size_t)w->pairCount * sizeof( uint64_t ) );
-	}
-	w->lastCount = w->pairCount;
-	if ( w->prevCapacity < w->rowCapacity )
-	{
-		w->prevCapacity = w->rowCapacity;
-		GROW( w->prev, w->prevCapacity );
-		GROW( w->prevKeys, w->prevCapacity );
-		GROW( w->prevBirth, 2 * w->prevCapacity );
-	}
-	if ( w->rowCount > 0 )
-	{
-		memcpy( w->prev, w->rows, (size_t)w->rowCount * sizeof( lpkManifold ) );
-		memcpy( w->prevKeys, w->rowKeys, (size_t)w->rowCount * sizeof( uint64_t ) );
-		memcpy( w->prevBirth, w->rowBirth, (size_t)w->rowCount * 2 * sizeof( int32_t ) );
-	}
-	w->prevCount = w->rowCount;
+	w->lastContacts = (lpkContactOut*)Keep( w, mark, 1u, &w->lastKeys, w->lastContacts, NULL, &w->lastCount,
+											&w->lastCapacity, w->pairKeys, w->contacts, NULL, w->pairCount,
+											sizeof( lpkContactOut ) );
+	w->prev = (lpkManifold*)Keep( w, mark, 3u, &w->prevKeys, w->prev, &w->prevBirth, &w->prevCount, &w->prevCapacity,
+								  w->rowKeys, w->rows, w->rowBirth, w->rowCount, sizeof( lpkManifold ) );
+	free( mark );
+	w->stats.kept = w->prevCount - w->rowCount;
 	w->stats.bodies = w->count;
 	w->stats.awake = w->awakeCount;
 	w->stats.pairs = w->pairCount;

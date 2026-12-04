@@ -168,6 +168,7 @@ typedef struct lpIwStats
 	int bodies, awake, pairs, rows, points;
 	int grownRows;		  // rows whose margin was grown past the speculative distance
 	int sweeps, sweepHits; // bodies swept, and moved back to their time of impact
+	int kept; // rows kept for bodies asleep (or static) through the step, for when they wake (§4, W1)
 	int sweepIterations, sweepIterationsMax, sweepCapped; // the hull sweeps' gaps taken (summed, most in one), capped
 	int recycled;		   // pairs whose last contact was kept
 	int ghostPatches;	   // the static faces' covered patches (ghost edges)

@@ -900,6 +900,97 @@ static int TestIworldJointHost( void )
 	return 0;
 }
 
+// W1 (§4, Box3D's wake): a box asleep on the ground, a smaller one dropped on it. The rows kept while it slept: its
+// ground row's impulses as the tick it fell asleep stored them; on the tick the drop touches it, the row is solved warm
+// (its prepare reads those impulses bit for bit, the box moved by it) and not collided again. A removed sleeper's kept
+// rows go at the next step (b3DestroyBody); a joint from an awake body wakes a sleeper's island at once (b3LinkJoint)
+typedef struct WakeRun // the head of iworld.c's lpIwRun, the dispatch the lab hook is given
+{
+	uint32_t ( *solve )( const lpkSolveArgs*, uint32_t, uint32_t );
+	const lpkSolveArgs* args;
+	const lpkCollideArgs* collide;
+	uint32_t count;
+} WakeRun;
+
+static lpkManifold wakeKept, wakeSeen;
+static int wakeFound;
+
+static void WakeHook( const lpIWorld* w, const void* run, const lpkCollideArgs* sweep, bool after )
+{
+	const WakeRun* r = (const WakeRun*)run;
+	bool store = r && r->solve == lpkStoreImpulses && after, prepare = r && r->solve == lpkPrepareContacts && !after;
+	for ( uint32_t k = 0; ( store || prepare ) && k < r->count; ++k )
+	{
+		const lpkManifold* m = r->args->manifolds + r->args->list[k];
+		if ( m->bodyA == 0u && m->bodyB == 1u )
+		{
+			*( store ? &wakeKept : &wakeSeen ) = *m;
+			wakeFound += prepare ? 1 : 0;
+		}
+	}
+	(void)w, (void)sweep;
+}
+
+static int TestIworldWake( void )
+{
+	lpIwDef d = lpIw_DefaultDef();
+	lpIWorld* w = lpIw_Create( &d );
+	lpIwBodyDef g = lpIcBox( 5, 0.5, 5, 0, -0.5, 0, 0 ), a = lpIcBox( 0.5, 0.5, 0.5, 0, 0.5, 0, 1000 );
+	lpIwBodyDef c = lpIcBox( 0.25, 0.25, 0.25, 0.3, 7.0, 0, 1000 ), e = lpIcBox( 0.5, 0.5, 0.5, 3, 0.5, 0, 1000 );
+	lpIw_AddBody( w, &g ), lpIw_AddBody( w, &a ), lpIw_AddBody( w, &c ), lpIw_AddBody( w, &e );
+	lpIw_labHook = WakeHook;
+	int tick = 0;
+	for ( ; tick < 200 && lpIw_IsAwake( w, 1 ); ++tick )
+	{
+		lpIw_Step( w );
+	}
+	lpkManifold kept = wakeKept;
+	lpIw_Step( w ), tick += 1;
+	ENSURE( !lpIw_IsAwake( w, 1 ) && lpIw_IsAwake( w, 2 ) && lpIw_GetStats( w ).kept == 2 );
+	ENSURE( kept.pointCount == 4u && kept.points[0].normalImpulse > 0 );
+	double p0[3], p1[3];
+	lpIw_GetPosition( w, 1, p0 );
+	for ( wakeFound = 0; tick < 200 && !lpIw_IsAwake( w, 1 ); ++tick )
+	{
+		lpIw_Step( w );
+	}
+	lpIw_GetPosition( w, 1, p1 );
+	printf( "  asleep, then struck at tick %d: the ground row restored %d time(s), moved %.3g mm\n", tick, wakeFound,
+			1000.0 * fabs( p1[1] - p0[1] ) );
+	ENSURE( lpIw_IsAwake( w, 1 ) && wakeFound == 1 && ( wakeSeen.flags & LPK_SOLVE_B ) && wakeSeen.eP == kept.eP );
+	for ( int k = 0; k < 4; ++k )
+	{
+		ENSURE( wakeSeen.points[k].id == kept.points[k].id &&
+				wakeSeen.points[k].normalImpulse == kept.points[k].normalImpulse );
+	}
+	ENSURE( memcmp( &wakeSeen.frictionImpulse, &kept.frictionImpulse, sizeof( lpkV3 ) ) == 0 );
+	ENSURE( wakeSeen.twistImpulse == kept.twistImpulse && p1[1] != p0[1] );
+	lpIw_labHook = NULL;
+	for ( ; tick < 400 && lpIw_IsAwake( w, 3 ); ++tick )
+	{
+		lpIw_Step( w );
+	}
+	int before = lpIw_GetStats( w ).kept;
+	lpIw_RemoveBody( w, 3 );
+	lpIw_Step( w );
+	ENSURE( !lpIw_IsAwake( w, 3 ) && before >= 1 && lpIw_GetStats( w ).kept == before - 1 );
+	lpIw_Destroy( w );
+	w = lpIw_Create( &d );
+	lpIw_AddBody( w, &g ), lpIw_AddBody( w, &a ), lpIw_AddBody( w, &e );
+	for ( tick = 0; tick < 200 && lpIw_IsAwake( w, 1 ); ++tick )
+	{
+		lpIw_Step( w );
+	}
+	lpIwBodyDef f = lpIcBox( 0.25, 0.25, 0.25, 0, 3, 0, 1000 );
+	lpIwJointDef jd = lpIw_DefaultJointDef();
+	jd.bodyA = lpIw_AddBody( w, &f ), jd.bodyB = 1, jd.type = (int)LPK_JOINT_ROPE, jd.length = 3.0;
+	ENSURE( !lpIw_IsAwake( w, 1 ) && !lpIw_IsAwake( w, 2 ) );
+	lpIw_AddJoint( w, &jd );
+	ENSURE( lpIw_IsAwake( w, 1 ) && !lpIw_IsAwake( w, 2 ) );
+	lpIw_Destroy( w );
+	return 0;
+}
+
 // The welds (3b, gates 1 and 2), the core alone against Box3D's 19-run ranges (the step-3 harness, graveyard 53f09b9):
 // a 1 x 0.1 x 0.1 m beam welded by its end to a static cube, rigid and level: its free end's sag and its tilt at 2 s
 // within +-1 mm and +-0.02 rad; at hertz 2, damping 0.1, released 0.2 rad down: its angle each 0.5 s within +-0.02
@@ -1522,6 +1613,7 @@ int IworldTest( void )
 	RUN_TEST( TestIworldCompounds, MECHANISM );
 	RUN_TEST( TestIworldGyro, MECHANISM );
 	RUN_TEST( TestIworldJointHost, MECHANISM );
+	RUN_TEST( TestIworldWake, MECHANISM );
 	RUN_TEST( TestIworldWeld, MECHANISM );
 	RUN_TEST( TestIworldHinge, MECHANISM );
 	RUN_TEST( TestIworldServo, MECHANISM );

@@ -277,6 +277,10 @@ islands never couple through one (§6).
 9. **Still and sleep:** still when the speed (linear, plus angular times the extent capped at 1 m) is under the body's
    threshold; an island sleeps when all its bodies have been still 30 ticks; sleepers stay colliders; a row with an
    awake body, a command or a broken joint wakes them, a sleeping ball inside the substep a row touches it.
+   From step 5 (W1, Box3D's b3LinkContact, physics_world.c:985, and b3WakeSolverSet, solver_set.c:36) a row that
+   touches a sleeper wakes its island in that tick, after the narrow phase and before the solve, at rest; the island's
+   rows kept while it slept (and its pairs' caches) come back as kept, warm and not collided again. A removed body's
+   kept rows go at the next step (body.c:393); a joint from an awake body wakes the other's island (island.c:289).
 10. **Reports and hash** in phys.h's orders, stamped (§3); **queries** (CPU, integers): ray, shape cast, overlap.
 
 **Continuous collision (R1).** Box3D sweeps a body against statics when it moves more than its safety factor times its
