@@ -172,10 +172,13 @@ LPK_KERNEL( lpkPrepareJoints, lpkJointArgs )
 	j.shRB = LPK_S_R - mb.eR;
 
 	// e_P, eK and the shifts as the contacts' (lpkPrepareContacts); eT for the angular blocks (IA + IB)
-	int32_t eP = 51 - ( dynA ? ( dynB ? lpkMin( trueA.eM, trueB.eM ) : trueA.eM ) : trueB.eM );
+	// (a wheel's from the chassis alone, as wheel.c's tyre masses are, wheel.c:456: B only takes its reaction)
+	bool both = dynA && dynB && j.type != LPK_JOINT_WHEEL;
+	int32_t eP = 51 - ( dynA ? ( both ? lpkMin( trueA.eM, trueB.eM ) : trueA.eM ) : trueB.eM );
 	int32_t kA = ma.eM - ma.eL;
 	int32_t kB = mb.eM - mb.eL;
-	j.eK = ( dynA ? ( dynB ? lpkMin( kA, kB ) : kA ) : kB ) - 8;
+	j.eK = ( dynA ? ( both ? lpkMin( kA, kB ) : kA ) : kB ) - 8;
+	int32_t eKR = ( dynA ? lpkMin( kA, kB ) : kB ) - 8; // B's reaction (lpkWheelReact): its mass in the format
 	j.eT = ( dynA ? ( dynB ? lpkMin( ma.eI, mb.eI ) : ma.eI ) : mb.eI ) - 1;
 	j.shMA = dynA ? lpkShiftOf( ma.eM + eP - LPK_S_V ) : 0;
 	j.shMB = dynB ? lpkShiftOf( mb.eM + eP - LPK_S_V ) : 0;
@@ -187,7 +190,7 @@ LPK_KERNEL( lpkPrepareJoints, lpkJointArgs )
 	j.invISum = dynB ? lpkSymAdd( j.invISum, lpkSymRescale( mb.invIw, lpkShiftOf( mb.eI - j.eT ) ) ) : j.invISum;
 	bool react = j.type == LPK_JOINT_WHEEL && dynB; // a wheel's dynamic ground: the tick's reaction from zero
 	int32_t mak = dynA ? lpkRescale( ma.invMass, lpkShiftOf( ma.eM - j.eK ) ) : 0;
-	int32_t mbk = dynB ? lpkRescale( mb.invMass, lpkShiftOf( mb.eM - j.eK ) ) : 0;
+	int32_t mbk = dynB && !react ? lpkRescale( mb.invMass, lpkShiftOf( mb.eM - j.eK ) ) : 0;
 	j.massK = lpkAddSat( mak, mbk );
 
 	// the warm start (Box3D's, scale 1) from last tick's exponent to this one's (a wheel's reaction: the tick's own)
@@ -239,6 +242,12 @@ LPK_KERNEL( lpkPrepareJoints, lpkJointArgs )
 		lpkBodyState sa = LPK_BUF( bodies )[j.bodyA]; // the reaction's most: the chassis's speed at the contact + 5
 		lpkV3 c = lpkAddSat3( lpkRescale3( j.frameB, -j.eRB ), j.deltaCenter );
 		j.motorImpulse = lpkAddSat( lpkLen3( lpkAddSat3( sa.v, lpkCross3( sa.w, c, 22 ) ) ), 5 << LPK_S_V );
+		lpkBodyState sb = react ? LPK_BUF( bodies )[j.bodyB] : lpkStaticState(); // B's, zero when static (wheel.c:441)
+		lpkV3 vb = lpkAddSat3( sb.v, lpkCross3( sb.w, j.frameB, LPK_S_W + j.shRB - LPK_S_V ) );
+		j.invISum.yz = react ? vb.x : j.invISum.yz;
+		j.invISum.zz = react ? vb.y : j.invISum.zz;
+		j.shLB = react ? vb.z : j.shLB;
+		j.eT = react ? eKR : j.eT;
 	}
 	int32_t shT = ( j.flags & LPK_JOINT_MOTOR ) != 0u ? lpkShiftOf( j.torqueE + LPK_S_H - eP ) : 1;
 	j.maxImpulse = lpkMul( j.torque, LPK_BUF( params )[0u].h, shT );
@@ -529,6 +538,15 @@ LPK_FN lpkJointRun lpkSolveRope( lpkJointParams p, lpkJointRun r, bool useBias )
 	return r;
 }
 
+// A wheel's velocity at the contact, the ground's less the chassis's (Q9.22): the ground's as read at the prepare
+// (wheel.c:441-442's groundVelocity, once a tick), the chassis's now
+LPK_FN lpkV3 lpkWheelVelocity( lpkJointPair s, lpkJoint j, lpkV3 rA )
+{
+	bool dynB = ( j.flags & LPK_SOLVE_B ) != 0u;
+	lpkV3 g = dynB ? lpkV3Make( j.invISum.yz, j.invISum.zz, j.shLB ) : lpkV3Make( 0, 0, 0 );
+	return lpkSubSat3( g, lpkAddSat3( s.a.v, lpkCross3( s.a.w, rA, LPK_S_W + j.shRA - LPK_S_V ) ) );
+}
+
 // A wheel's lever on A: the contact from A's centre at the prepare (B's anchor and the centres' gap), turned with A
 LPK_FN lpkV3 lpkWheelArm( lpkJointPair s, lpkJoint j )
 {
@@ -536,9 +554,10 @@ LPK_FN lpkV3 lpkWheelArm( lpkJointPair s, lpkJoint j )
 	return lpkRotate( s.a.dq, lpkRescale3( c, j.eRA ) );
 }
 
-// A wheel row's inverse mass along d (format eK): the masses, A's levers (rA x d) . IA (pA x d) (the across row's
-// impulse acts at the raised point pA, its velocity read at the contact rA; lpkLeverMass's when pA = rA), B's
-LPK_FN int32_t lpkWheelK( lpkJoint j, lpkV3 rA, lpkV3 pA, lpkV3 rB, lpkV3 d )
+// A wheel row's inverse mass along d (format eK): the chassis's alone (wheel.c:456's lpEffectiveMass), its mass and
+// levers (rA x d) . IA (pA x d) (the across row's impulse acts at the raised point pA, its velocity read at the contact
+// rA; lpkLeverMass's when pA = rA)
+LPK_FN int32_t lpkWheelK( lpkJoint j, lpkV3 rA, lpkV3 pA, lpkV3 d )
 {
 	int32_t k = j.massK;
 	if ( ( j.flags & LPK_SOLVE_A ) != 0u )
@@ -546,10 +565,6 @@ LPK_FN int32_t lpkWheelK( lpkJoint j, lpkV3 rA, lpkV3 pA, lpkV3 rB, lpkV3 d )
 		lpkV3 u = lpkMulSym( j.invIA, lpkCross3( pA, d, LPK_S_Q ), 29 );
 		int32_t sh = lpkShiftOf( 2 * LPK_S_R - 29 - 2 * j.eRA + j.eIA - j.eK );
 		k = lpkAddSat( k, lpkDot3( lpkCross3( rA, d, LPK_S_Q ), u, sh ) );
-	}
-	if ( ( j.flags & LPK_SOLVE_B ) != 0u )
-	{
-		k = lpkAddSat( k, lpkLeverMass( j.invIB, lpkCross3( rB, d, LPK_S_Q ), j.eRB, j.eIB, j.eK ) );
 	}
 	return k;
 }
@@ -575,8 +590,8 @@ LPK_FN lpkJointRun lpkWheelReact( lpkJointPair s, lpkJoint j, lpkV3 rB, lpkV3 p,
 	if ( ( j.flags & LPK_SOLVE_B ) != 0u )
 	{
 		lpkV3 u = lpkCross3( rB, lpkUnit3( j.angularImpulse ), LPK_S_Q );
-		int32_t k = lpkRescale( j.invMassB, lpkShiftOf( j.shMB - j.eP + LPK_S_V - j.eK ) );
-		lpkMantissa m = lpkRecipE( lpkAddSat( k, lpkLeverMass( j.invIB, u, j.eRB, j.eIB, j.eK ) ), j.eK );
+		int32_t k = lpkRescale( j.invMassB, lpkShiftOf( j.shMB - j.eP + LPK_S_V - j.eT ) );
+		lpkMantissa m = lpkRecipE( lpkAddSat( k, lpkLeverMass( j.invIB, u, j.eRB, j.eIB, j.eT ) ), j.eT );
 		int32_t most = lpkMul( j.motorImpulse, share, LPK_S_Q );
 		lpkV3 c = lpkClampLen3( j.angularImpulse, lpkMul( m.m, most, lpkShiftOf( m.e + LPK_S_V - j.eP ) ) );
 		lpkJoint b = j;
@@ -607,13 +622,13 @@ LPK_FN lpkJointRun lpkSolveWheel( lpkJointParams p, lpkJointRun r, bool useBias 
 	lpkV3 cA = lpkWheelArm( s, j );
 	lpkV3 rB = lpkRotate( s.b.dq, j.frameB );
 	int32_t gap = lpkSubSat( -lpkDot3( lpkAnchorGap( s, j, lpkRotate( s.a.dq, j.frameA ), rB ), n, LPK_S_Q ), j.angle );
-	int32_t k = lpkWheelK( j, cA, cA, rB, n );
+	int32_t k = lpkWheelK( j, cA, cA, n );
 	lpkMantissa mn = lpkRecipE( k, j.eK );
 	j.axialMass = mn.m;
 	j.shAx = lpkShiftOf( mn.e + LPK_S_V - j.eP );
 	int32_t gk = lpkMul( j.motorW.x, k, lpkShiftOf( j.motorW.y + j.eK - LPK_S_R ) ); // G K, Q8.24
 	int32_t is = lpkRecip( lpkAddSat( 1 << LPK_S_R, gk ), LPK_S_R, LPK_S_Q );
-	int32_t cdot = -lpkDot3( lpkAnchorVelocity( s, j, cA, rB ), n, LPK_S_Q );
+	int32_t cdot = -lpkDot3( lpkWheelVelocity( s, j, cA ), n, LPK_S_Q );
 	int32_t x = lpkMul( j.axialMass, lpkAddSat( cdot, lpkMul( j.springBiasRate, gap, LPK_S_BR + LPK_S_R - LPK_S_V ) ),
 						 j.shAx );
 	int32_t old = j.linearImpulse.x;
@@ -621,7 +636,7 @@ LPK_FN lpkJointRun lpkSolveWheel( lpkJointParams p, lpkJointRun r, bool useBias 
 	j.linearImpulse.x = lpkMax( lpkAddSat( old, soft ), 0 );
 	s = lpkJointApply( s, ja, cA, rB, lpkMulSV( old - j.linearImpulse.x, n, LPK_S_Q ), none );
 	old = j.lowerImpulse;
-	cdot = -lpkDot3( lpkAnchorVelocity( s, j, cA, rB ), n, LPK_S_Q );
+	cdot = -lpkDot3( lpkWheelVelocity( s, j, cA ), n, LPK_S_Q );
 	int32_t nu = lpkDot3( n, lpkRotate( j.frameQA, lpkV3Make( 0, LPK_ONE, 0 ) ), LPK_S_Q );
 	int64_t c = (int64_t)gap + lpkMul( j.lower, nu, LPK_S_Q );
 	j.lowerImpulse = lpkLimit( p, j, useBias, c, LPK_S_R, cdot, LPK_S_V, old );
@@ -634,9 +649,9 @@ LPK_FN lpkJointRun lpkSolveWheel( lpkJointParams p, lpkJointRun r, bool useBias 
 	int32_t limit = lpkMul( j.gain, load, LPK_S_BR );
 	int32_t side = lpkMul( j.top, limit, LPK_S_Q );
 	int32_t cap = ( j.flags & LPK_JOINT_MOTOR ) != 0u ? j.maxImpulse : lpkMul( j.feed, load, LPK_S_BR );
-	lpkV3 v = lpkAnchorVelocity( s, j, cA, rB ); // the ground's less the chassis's
-	lpkMantissa ms = lpkRecipE( lpkWheelK( j, cA, rS, rB, j.perpAxisY ), j.eK );
-	lpkMantissa mf = lpkRecipE( lpkWheelK( j, cA, cA, rB, j.perpAxisX ), j.eK );
+	lpkV3 v = lpkWheelVelocity( s, j, cA ); // the ground's less the chassis's
+	lpkMantissa ms = lpkRecipE( lpkWheelK( j, cA, rS, j.perpAxisY ), j.eK );
+	lpkMantissa mf = lpkRecipE( lpkWheelK( j, cA, cA, j.perpAxisX ), j.eK );
 	lpkV3 f = j.linearImpulse;
 	int32_t vs = lpkDot3( v, j.perpAxisY, LPK_S_Q );
 	int32_t vf = lpkAddSat( j.target, lpkDot3( v, j.perpAxisX, LPK_S_Q ) );

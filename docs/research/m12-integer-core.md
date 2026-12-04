@@ -2162,10 +2162,11 @@ Gates, and what sends the design back:
 - *Boards under driven wheels (step 4; met, m12 row 8):* the core front-loaded the capped tick sum into the first
   substeps (the 10 kg board -2.47 m/s at tick 51's first); B now takes each substep's capped share (most / n), as Box3D
   integrates wheel.c's force h F a substep (wheel.c:568-569, solver.c:98-102), woken that tick (body.c:1380-1382).
-  Peak 0.0254 m/s sleep on, 0.0056 awake (bar 0.0297; Box3D's 19 0.0198 at t32, wheel 3 leaving the board): the
-  core's at t31, its spring unloaded on the edge's normal (damping on n, joint.c:616; wheel.c's on up, :445).
+  The tyre's rows are the chassis's alone, masses and exponents (wheel.c:456), the ground's velocity read at the
+  prepare (wheel.c:441-442); B's mass only in its reaction's cap: a 0.216 kg board saturated 272 times, now 0 (0.216
+  to 10 kg). Peak 0.00078 m/s sleep on, 0.0064 awake (bar 0.0297; Box3D's 19 0.0198 at t32, wheel 3 leaving it).
   Unexplained, given to row 5's spring: wheel 1 lands at 10.7 kN (Box3D 7.1), ~5% under after. Observed, unjudged:
-  past row 8's window the rear tyre leaving the board kicks it (Box3D 1.54 m/s, the core 0.45).
+  past row 8's window the rear tyre leaving the board kicks it (Box3D 1.54 m/s, the core 0.0032).
 - *A wheel's reach (3c):* the contact is anchored on the ground body at Q8.24 x 2^e_r from its centre (128 m x
   2^e_r), as a joint's anchor: the host names the ground body under the wheel (the harness's tile: row 4 past
   z = 128 m on the first tile saturated 11,540 times before it did).

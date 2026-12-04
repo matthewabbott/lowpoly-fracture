@@ -67,7 +67,8 @@ LPK_STRUCT( lpkJoint )
 	int32_t eIA; // A's inertia exponent (split)
 	int32_t eIB;
 	int32_t eK;	 // the point block's format (as the contacts' effective masses)
-	int32_t eT;	 // the angular block's: the larger inverse inertia's format less a bit
+	int32_t eT;	 // the angular block's: the larger inverse inertia's format less a bit [a dynamic ground's: its
+				 // reaction's eK, A's and B's least (lpkWheelReact)]
 	int32_t shMA; // invMass x impulse -> velocity (Q9.22)
 	int32_t shMB;
 	int32_t shIA; // invI x angular impulse at e_P - e_r -> angular velocity (Q11.20)
@@ -75,7 +76,7 @@ LPK_STRUCT( lpkJoint )
 	int32_t shRA; // LPK_S_R - e_r
 	int32_t shRB;
 	int32_t shLA; // a lever's share of the point block -> eK (lpkLeverMass's)
-	int32_t shLB;
+	int32_t shLB;	 // [a dynamic ground's: its velocity at the contact at the prepare, z (yz, zz of invISum: x, y)]
 	lpkSym3 invISum; // IA + IB in eT (the angular blocks) [a dynamic ground's: given in the tick's earlier substeps, xx
 					 // xy xz at e_P, and how many of them were capped, yy]
 	lpkV3 axisZ;	 // a hinge's axis (A's frame's z in the world; a ball's cone axis), Q1.30 [the ground's normal]

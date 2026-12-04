@@ -1639,6 +1639,37 @@ static int TestIworldBoard( void )
 	return 0;
 }
 
+// A light ground (m12 row 8's R2): the car's front right tyre on a 0.216 kg board, driven off it. The tyre's masses are
+// the chassis's alone (wheel.c:456) and the ground's velocity is read once a tick (wheel.c:441): with the board's mass
+// in the tyre's rows, G K and the exponents went past their formats (saturations from 16 at 0.5 kg)
+static int TestIworldLightBoard( void )
+{
+	lpIwDef def = lpIw_DefaultDef();
+	def.hz = 60, def.gravity = 10;
+	lpIWorld* w = lpIw_Create( &def );
+	lpIwBodyDef g = lpIcBox( 100, 0.5, 100, 0, -0.5, 0, 0 ), b = lpIcBox( 0.25, 0.012, 0.7, 0.78, 0.012, 1.35, 12.857 );
+	lpIwBodyDef c = lpIcBox( 0.85, 0.3, 2.1, 0, 1.05, 0, 415 );
+	g.friction = 0.8, b.friction = 0.6;
+	lpIw_AddBody( w, &g );
+	int board = lpIw_AddBody( w, &b ), car = lpIw_AddBody( w, &c );
+	double on = 0;
+	for ( int k = 0; k < 4 + 4 * 90; ++k ) // the wheels (0, 1 the rear, driven), then each tick's
+	{
+		lpIwWheelDef d = { .chassis = car, .mount = { k & 1 ? 0.78 : -0.78, -0.3, k & 2 ? 1.35 : -1.35 }, .radius = 0.36,
+						   .width = 0.24, .restLength = 0.5, .maxLength = 0.5, .stiffness = 34371, .damping = 3907.4,
+						   .grip = 1.2, .slidingGrip = 0.8, .driveForce = k & 2 ? 0 : 5000, .maxSpeed = 30 };
+		lpIwWheelTick t = { .frame = { 0, 0, 0, 1 }, .supply = 1, .throttle = 1 };
+		k < 4 ? (void)lpIw_AddWheel( w, &d ) : lpIw_CastWheel( w, k % 4, ( lpIwFilter ){ ~0ull, ~0ull }, &t );
+		on += k >= 4 && t.ground == board;
+		k < 4 ? (void)0 : ( lpIw_SetWheel( w, k % 4, &t ), k % 4 == 3 ? lpIw_Step( w ) : (void)0 );
+	}
+	printf( "  %.0f wheel-ticks on the board, saturations %llu\n", on,
+			(unsigned long long)lpIw_GetStats( w ).saturationsTotal );
+	ENSURE( on >= 30 && lpIw_GetStats( w ).saturationsTotal == 0 );
+	lpIw_Destroy( w );
+	return 0;
+}
+
 // Row 7 (3b): a 5 kg box (0.2 m) hanging still for 1 s below a static on each type, from its top's centre (the rope
 // 0.3 m): the joint's force on it within 1% of its weight and of Box3D's 19 (49.99999-50 N, the graveyard harness)
 static int TestIworldLoads( void )
@@ -1773,6 +1804,7 @@ int IworldTest( void )
 	RUN_TEST( TestIworldLoads, MECHANISM );
 	RUN_TEST( TestIworldWheels, MECHANISM );
 	RUN_TEST( TestIworldBoard, MECHANISM );
+	RUN_TEST( TestIworldLightBoard, MECHANISM );
 	RUN_TEST( TestIworldQueries, MECHANISM );
 	RUN_TEST( TestIworldLimbs, MECHANISM );
 	RUN_TEST( TestIworldGravityScale, MECHANISM );
