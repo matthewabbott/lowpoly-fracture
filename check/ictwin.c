@@ -346,10 +346,13 @@ static void AddShapes( lpIcTwin* t, int i )
 	{
 		const lpIwShapeDef* c = d->shapeCount > 0 ? d->shapes + k : NULL;
 		bool asks = t->classOf != NULL && ( t->asks >> t->classOf[i] & 1u );
+		uint64_t category = c ? c->category : d->category, mask = c ? c->mask : d->mask; // 0: phys.h's query all
+		lpPhysFilter filter = category != 0 ? ( lpPhysFilter ){ category, mask } : lp_physQueryAll;
 		lpPhysShapeDef sd = { (float)( c ? c->density : d->density ), (float)( c ? c->friction : d->friction ),
-							  (float)( c ? c->restitution : d->restitution ), 0, i, lp_physQueryAll, t->hits, asks, 0.0f };
+							  (float)( c ? c->restitution : d->restitution ), 0, i, filter, t->hits, asks, 0.0f };
 		lpPhysShape s = d->shape == LPK_SHAPE_SPHERE
-							? lpPhys_CreateSphereShape( t->phys, b, &sd, lpVec3_zero, (float)d->radius )
+							? lpPhys_CreateSphereShape( t->phys, b, &sd, ( lpVec3 ){ (float)d->c[0], (float)d->c[1], (float)d->c[2] },
+														(float)d->radius )
 							: AddBox( t, b, &sd, c ? c->half : d->half, c );
 		t->shapes[i] = k == 0 ? s : t->shapes[i];
 	}
@@ -394,6 +397,14 @@ void lpIcTwin_Recreate( lpIcTwin* t, int body )
 {
 	LP_ASSERT( t->phys != NULL && t->defs[body].shapeCount <= 1 );
 	lpPhys_DestroyShape( t->phys, t->shapes[body] );
+	AddShapes( t, body );
+}
+
+void lpIcTwin_Reshape( lpIcTwin* t, int body, const lpIwBodyDef* d )
+{
+	LP_ASSERT( t->phys != NULL && t->defs[body].shapeCount <= 1 && d->shapeCount <= 1 );
+	lpPhys_DestroyShape( t->phys, t->shapes[body] );
+	t->defs[body] = *d;
 	AddShapes( t, body );
 }
 

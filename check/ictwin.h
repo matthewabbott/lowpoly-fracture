@@ -30,6 +30,7 @@ lpPhys* lpIcTwin_Phys( const lpIcTwin* t, const lpPhysBody** bodies );
 lpIcTwin* lpIcTwin_CreateClassed( const lpIwDef* def, bool integer, const uint8_t* classOf,
 								  const uint32_t solve[LP_PHYS_CLASSES], uint32_t asks );
 void lpIcTwin_Recreate( lpIcTwin* t, int body ); // its one shape destroyed and made again (as lpRecreateShapes)
+void lpIcTwin_Reshape( lpIcTwin* t, int body, const lpIwBodyDef* d ); // its one shape made again as d's (its pose kept)
 void lpIcTwin_DropShape( lpIcTwin* t, int body ); // its first shape destroyed, its mass from the rest (phys.h's)
 void lpIcTwin_Joint( const lpIcTwin* t, int joint, lpPhysJoint* out ); // phys.h's handle of a joint (phys.h's twins)
 void lpIcTwin_SetHits( lpIcTwin* t, bool hits ); // the shapes added after: hit events on or off (phys.h's twins)

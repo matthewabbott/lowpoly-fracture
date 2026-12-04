@@ -24,7 +24,9 @@ typedef struct lpPiBody
 typedef struct lpPiShape
 {
 	lpPhysShapeDef def;
-	const lpPhysHull* hull;
+	const lpPhysHull* hull; // NULL: a sphere
+	lpVec3 center;			// a sphere's, in the body's frame
+	float radius;
 	int body, next;
 	bool live;
 } lpPiShape;
@@ -172,8 +174,26 @@ static void lpPiBuild( lpPiWorld* p, int b )
 	d.dynamic = r->def.dynamic, d.inertiaRadius = r->inertiaRadius, d.shape = LPK_SHAPE_BOX, d.empty = empty;
 	lpArray_Reserve( p->defs, r->shapes );
 	lpArray_Reserve( p->hullData, r->shapes );
-	int n = 0;
+	const lpPiShape* ball = NULL; // a ball (world.c's): one sphere, the body's one shape
 	for ( int s = r->head; s >= 0; s = p->shapes.data[s].next )
+	{
+		ball = p->shapes.data[s].hull == NULL ? p->shapes.data + s : ball;
+	}
+	if ( ball != NULL && r->shapes > 1 )
+	{
+		lpPhys_Refuse( "a ball of several pieces (a sphere with other shapes: ruled after milestone 12's step 5d)",
+					   r->def.body, r->shapes );
+	}
+	if ( ball != NULL )
+	{
+		const lpPhysShapeDef* sd = &ball->def;
+		d.shape = LPK_SHAPE_SPHERE, d.radius = ball->radius;
+		d.c[0] = ball->center.x, d.c[1] = ball->center.y, d.c[2] = ball->center.z;
+		d.density = sd->density, d.friction = sd->friction, d.restitution = sd->restitution, d.key = sd->piece;
+		d.category = sd->filter.category, d.mask = sd->filter.mask, d.classed = sd->customFilter;
+	}
+	int n = 0;
+	for ( int s = ball != NULL ? -1 : r->head; s >= 0; s = p->shapes.data[s].next )
 	{
 		const lpPiShape* sh = p->shapes.data + s;
 		lpIwShapeDef* c = p->defs.data + n;
@@ -200,7 +220,7 @@ static void lpPiBuild( lpPiWorld* p, int b )
 	}
 	lpQuat rq = r->def.transform.q;
 	double q[4] = { rq.v.x, rq.v.y, rq.v.z, rq.s };
-	d.shapes = p->defs.data, d.shapeCount = r->shapes;
+	d.shapes = p->defs.data, d.shapeCount = ball != NULL ? 0 : r->shapes;
 	lpWorldTransform t = r->def.transform;
 	d.p[0] = t.p.x, d.p[1] = t.p.y, d.p[2] = t.p.z;
 	memcpy( d.q, q, sizeof( q ) );
@@ -209,8 +229,7 @@ static void lpPiBuild( lpPiWorld* p, int b )
 	int iw = r->iw < 0 ? lpIw_AddBody( p->w, &d ) : lpIw_Remake( p->w, r->iw, &d, r->cold );
 	if ( iw < 0 )
 	{
-		lpPhys_Refuse( "a body the core cannot make (a sphere with other shapes, or a hull it cannot take)", r->def.body,
-					   r->shapes );
+		lpPhys_Refuse( "a body the core cannot make (a hull it cannot take)", r->def.body, r->shapes );
 	}
 	if ( r->iw < 0 )
 	{
@@ -488,7 +507,9 @@ void lpPi_SetAwake( lpPiWorld* p, lpPhysBody body, bool awake )
 
 // ---- shapes ----
 
-lpPhysShape lpPi_CreateHullShape( lpPiWorld* p, lpPhysBody body, const lpPhysShapeDef* def, const lpPhysHull* hull )
+// A shape, appended to its body's (a sphere: hull NULL)
+static lpPhysShape lpPiAddShape( lpPiWorld* p, lpPhysBody body, const lpPhysShapeDef* def, const lpPhysHull* hull,
+								 lpVec3 center, float radius )
 {
 	if ( def->rollingResistance > 0.0f || def->piece < 0 )
 	{
@@ -497,7 +518,7 @@ lpPhysShape lpPi_CreateHullShape( lpPiWorld* p, lpPhysBody body, const lpPhysSha
 	}
 	int b = (int)body.handle - 1;
 	lpPiBody* r = p->bodies.data + b;
-	lpPiShape s = { *def, hull, b, -1, true };
+	lpPiShape s = { *def, hull, center, radius, b, -1, true };
 	lpArray_Push( p->shapes, s );
 	int at = p->shapes.count - 1, *link = &r->head; // appended last: the body's shapes in the order made
 	while ( *link >= 0 )
@@ -512,12 +533,16 @@ lpPhysShape lpPi_CreateHullShape( lpPiWorld* p, lpPhysBody body, const lpPhysSha
 	return (lpPhysShape){ (uint64_t)( at + 1 ) };
 }
 
-// A ball: spheres come with rolling resistance (world.c's balls), both milestone 12's step 5a2's
+lpPhysShape lpPi_CreateHullShape( lpPiWorld* p, lpPhysBody body, const lpPhysShapeDef* def, const lpPhysHull* hull )
+{
+	return lpPiAddShape( p, body, def, hull, lpVec3_zero, 0.0f );
+}
+
+// A ball (world.c's): the body's one shape, built as the core's sphere at its centre (lpPiBuild)
 lpPhysShape lpPi_CreateSphereShape( lpPiWorld* p, lpPhysBody body, const lpPhysShapeDef* def, lpVec3 center,
 									float radius )
 {
-	lpPhys_Refuse( "a sphere (a ball: milestone 12's step 5a2)", def->piece, 0 );
-	return (lpPhysShape){ 0 };
+	return lpPiAddShape( p, body, def, NULL, center, radius );
 }
 
 void lpPi_DestroyShape( lpPiWorld* p, lpPhysShape shape )

@@ -331,6 +331,21 @@ static double Padding( const lpIwBodyDef* d, double mass )
 	return d->inertiaRadius > 0.0 ? mass * d->inertiaRadius * d->inertiaRadius : 0.0;
 }
 
+// A body's centre at c in the frame (d->p, d->q), the origin's: its pose and velocity the centre's, c kept to give the
+// origin back (a compound's centre of mass, a sphere's centre)
+static void CentreAt( lpIWorld* w, int i, const lpIwBodyDef* d, const double c[3], int eR )
+{
+	double len = sqrt( d->q[0] * d->q[0] + d->q[1] * d->q[1] + d->q[2] * d->q[2] + d->q[3] * d->q[3] ), t[3];
+	double qb[4] = { d->q[0] / len, d->q[1] / len, d->q[2] / len, d->q[3] / len };
+	Turn3( qb, c, t );
+	double turn[3] = { d->w[1] * t[2] - d->w[2] * t[1], d->w[2] * t[0] - d->w[0] * t[2], d->w[0] * t[1] - d->w[1] * t[0] };
+	w->states[i].v = lpkV3Make( Q32( d->v[0] + turn[0], LPK_S_V ), Q32( d->v[1] + turn[1], LPK_S_V ),
+								Q32( d->v[2] + turn[2], LPK_S_V ) ); // v is the origin's (Box3D's), the centre's
+	w->poses[i].p = ( lpkPos3 ){ Q( d->p[0] + t[0], LPK_S_P ), Q( d->p[1] + t[1], LPK_S_P ),
+								 Q( d->p[2] + t[2], LPK_S_P ) };
+	w->center[i] = lpkV3Make( Q32( c[0], LPK_S_R - eR ), Q32( c[1], LPK_S_R - eR ), Q32( c[2], LPK_S_R - eR ) );
+}
+
 static void Compound( lpIWorld* w, int i, const lpIwBodyDef* d, const Child* kids )
 {
 	double mass = 0.0, c[3] = { 0.0, 0.0, 0.0 }, in[3][3] = { { 0.0 } }, reach = 0.0, inner = 1e300, cc = 0.0;
@@ -420,15 +435,7 @@ static void Compound( lpIWorld* w, int i, const lpIwBodyDef* d, const Child* kid
 	}
 	w->extent[i] = Q32( reach, LPK_S_S );
 	w->inner[i] = Q32( inner, LPK_S_S );
-	double len = sqrt( d->q[0] * d->q[0] + d->q[1] * d->q[1] + d->q[2] * d->q[2] + d->q[3] * d->q[3] ), t[3];
-	double qb[4] = { d->q[0] / len, d->q[1] / len, d->q[2] / len, d->q[3] / len };
-	Turn3( qb, c, t );
-	double turn[3] = { d->w[1] * t[2] - d->w[2] * t[1], d->w[2] * t[0] - d->w[0] * t[2], d->w[0] * t[1] - d->w[1] * t[0] };
-	w->states[i].v = lpkV3Make( Q32( d->v[0] + turn[0], LPK_S_V ), Q32( d->v[1] + turn[1], LPK_S_V ),
-								Q32( d->v[2] + turn[2], LPK_S_V ) ); // v is the origin's (Box3D's), the centre's
-	w->poses[i].p = ( lpkPos3 ){ Q( d->p[0] + t[0], LPK_S_P ), Q( d->p[1] + t[1], LPK_S_P ),
-								 Q( d->p[2] + t[2], LPK_S_P ) };
-	w->center[i] = lpkV3Make( Q32( c[0], LPK_S_R - eR ), Q32( c[1], LPK_S_R - eR ), Q32( c[2], LPK_S_R - eR ) );
+	CentreAt( w, i, d, c, eR );
 	lpkBodyMass* m = w->masses + i;
 	m->eR = eR;
 	if ( d->dynamic )
@@ -538,7 +545,7 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 		uint64_t category = c ? c->category : d->category, mask = c ? c->mask : d->mask;
 		w->filter[2 * ( w->colliders + k )] = category ? category : 1u;
 		w->filter[2 * ( w->colliders + k ) + 1] = mask ? mask : ~(uint64_t)0;
-		w->classed[w->colliders + k] = c && c->classed;
+		w->classed[w->colliders + k] = c ? c->classed : d->classed;
 	}
 	w->queryStale = true;
 	w->colliders += n;
@@ -614,6 +621,10 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 	if ( d->shapeCount > 0 )
 	{
 		Compound( w, i, d, kids );
+	}
+	if ( !box && !d->empty && ( d->c[0] != 0.0 || d->c[1] != 0.0 || d->c[2] != 0.0 ) )
+	{
+		CentreAt( w, i, d, d->c, eR ); // a sphere off its body's origin
 	}
 	free( kids );
 	w->masses[i].gravity = w->params.gravityDelta.y; // scale 1
@@ -2696,9 +2707,10 @@ static int CompareKeyAt( const void* a, const void* b ) // keys are unique
 }
 
 // Last tick's pairs (keys, items of size bytes, rows' birth) through a remade body: its colliders [from, from + n) to
-// their piece's in [to, to + m), or dropped (all of them cold), a dropped row's bodies woken (Box3D's touching contact
-// destroyed); a pair whose colliders swap order is flipped (a row: b3FlipPair's ids, A and B, the friction negated; a
-// contact: dropped, its SAT cache with it), then all sorted again
+// their piece's in [to, to + m), or dropped (all of them cold, or the piece's shape now of another type: Box3D's are
+// new shapes), a dropped row's bodies woken (Box3D's touching contact destroyed); a pair whose colliders swap order is
+// flipped (a row: b3FlipPair's ids, A and B, the friction negated; a contact: dropped, its SAT cache with it), then all
+// sorted again
 static void Rekey( lpIWorld* w, uint64_t* keys, int* count, char* items, size_t size, int32_t* birth, int from, int n,
 				   int to, int m, bool cold )
 {
@@ -2715,7 +2727,8 @@ static void Rekey( lpIWorld* w, uint64_t* keys, int* count, char* items, size_t 
 			{
 				j += 1;
 			}
-			dropped = dropped || ( (int)c[s] >= from && (int)c[s] < from + n && ( cold || j == to + m ) );
+			bool mine = (int)c[s] >= from && (int)c[s] < from + n;
+			dropped = dropped || ( mine && ( cold || j == to + m || w->shapes[j].type != w->shapes[c[s]].type ) );
 			c[s] = (int)c[s] >= from && (int)c[s] < from + n ? (uint32_t)j : c[s];
 		}
 		lpkManifold* r = birth ? (lpkManifold*)( items + (size_t)k * size ) : NULL;

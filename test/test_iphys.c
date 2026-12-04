@@ -12,11 +12,17 @@
 #include "ictwin.h"
 #include "iworld_int.h"
 #include "phys_extra.h"
+#include "world.h"
 
 #include <float.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#if !defined( _WIN32 )
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 // e_d, rows 3, 4 and 6's (§8): 2 (3 2^(e_r - 24) + 18 2^(e_p - 24) m + 2^-25 d) at e_r 0, e_p 4 and d 20 m
 #define IP_ED 3.6e-5
@@ -1228,6 +1234,218 @@ static int TestIphysJoints( void )
 	return 0;
 }
 
+// A body's contact points on its engine (lpPhys_GetBodyContacts)
+static int IpPoints( lpIcTwin* t, int body )
+{
+	const lpPhysBody* b;
+	lpPhys* p = lpIcTwin_Phys( t, &b );
+	const lpPhysContact* c;
+	return lpPhys_GetBodyContacts( p, b[body], &c );
+}
+
+// Row 2, spheres (step 5a2's S: world.c's balls through phys.h, each the body's one shape at the piece's centroid, off
+// the body's origin), each row on both engines from the same defs, sleep off, no rolling resistance (R's): (a) a 0.3 m
+// ball 0.4 m off its origin, spinning, dropped 2 m; (b) one rolling off at 3 m/s; (c) one dropped on the edge of a box
+// on the ground; (d) a 0.25 m box at rest made a ball (lpMakeBall: the piece's shape made again, a sphere), pushed at
+// 2 m/s; (e) a ball at rest made the box again (lpSettleBalls) and pushed at 1 m/s; sampled every 0.25 s for 2 s and
+// the tick after (d)'s and (e)'s change: the centres and origins within 2 cm (step 3's weld bar), the points touching
+// as Box3D's; the tick after the change the core's rows on the body all born that step (Box3D's contacts on a new shape
+// are new: a carried row's warm start moves the box made a ball only 2e-4 m). (f) the class table (F's, the engine's
+// pairModes) on balls (lp_pairBall) dropped on a light and a full box, as world.c asks it: every class (filters all),
+// else the light's alone (a ball is full); then by hand the ball's alone (Box3D asks when either shape does: the one
+// case a single shape's flag decides): each ball rests on the full box and falls through the light one on both. The
+// faults are the mutants run by hand: the centre ignored or its sign flipped (a, b, c), a single shape's class flag not
+// set (f, by hand), rows carried across a change of type (d, e), Remake keeping the old type (d, e)
+static int TestIphysBalls( void )
+{
+	double worst[5] = { 0, 0, 0, 0, 0 };
+	int samples = 0, misses = 0, pointMisses = 0;
+	bool fresh = true;
+	for ( int row = 0; row < 5; ++row )
+	{
+		lpIcTwin* t[2];
+		int body = 1;
+		for ( int e = 0; e < 2; ++e )
+		{
+			lpIwDef d = IpDef( false );
+			t[e] = lpIcTwin_CreatePhys( &d, e == 0, 1000.0f );
+			lpIwBodyDef ground = lpIcBox( 10, 0.5, 10, 0, -0.5, 0, 0 );
+			lpIcTwin_Add( t[e], &ground );
+			lpIwBodyDef b = lpIcBall( 0.3, -0.4, 2.0, 0.1, 1000 );
+			b.c[0] = 0.4, b.c[2] = -0.1, b.w[1] = 3.0, b.w[2] = 2.0;
+			if ( row == 1 )
+			{
+				b.p[1] = 0.3, b.v[0] = 3.0, b.w[1] = 0.0, b.w[2] = 0.0;
+			}
+			if ( row == 2 )
+			{
+				lpIwBodyDef box = lpIcBox( 0.5, 0.5, 0.5, 0, 0.5, 0, 1000 );
+				lpIcTwin_Add( t[e], &box );
+				b = lpIcBall( 0.25, 0.65, 2.0, 0.1, 1000 ), b.c[0] = -0.1, b.c[2] = -0.1;
+			}
+			if ( row >= 3 )
+			{
+				b = row == 3 ? lpIcBox( 0.25, 0.25, 0.25, 0, 0.25, 0, 1000 ) : lpIcBall( 0.25, 0, 0.25, 0, 1000 );
+			}
+			body = lpIcTwin_Add( t[e], &b );
+		}
+		for ( int tick = 1; tick <= 150; ++tick )
+		{
+			for ( int e = 0; e < 2 && row >= 3 && tick == 31; ++e ) // the change of type, then a push
+			{
+				lpIwBodyDef d = row == 3 ? lpIcBall( 0.25, 0, 0.25, 0, 1000 ) : lpIcBox( 0.25, 0.25, 0.25, 0, 0.25, 0, 1000 );
+				lpIcTwin_Reshape( t[e], body, &d );
+				const lpPhysBody* pb;
+				lpPhys* p = lpIcTwin_Phys( t[e], &pb );
+				lpPhys_SetLinearVelocity( p, pb[body], ( lpVec3 ){ row == 3 ? 2.0f : 1.0f, 0.0f, 0.0f } );
+			}
+			lpIcTwin_Step( t[0] ), lpIcTwin_Step( t[1] );
+			if ( tick % 15 != 0 && !( row >= 3 && tick == 31 ) )
+			{
+				continue;
+			}
+			const lpPhysBody* pb[2];
+			lpPhys* p[2] = { lpIcTwin_Phys( t[0], &pb[0] ), lpIcTwin_Phys( t[1], &pb[1] ) };
+			lpIcBodyRead r[2] = { lpIcTwin_Read( t[0], body ), lpIcTwin_Read( t[1], body ) };
+			lpWorldTransform x[2] = { lpPhys_GetTransform( p[0], pb[0][body] ), lpPhys_GetTransform( p[1], pb[1][body] ) };
+			double dc[3] = { r[0].p[0] - r[1].p[0], r[0].p[1] - r[1].p[1], r[0].p[2] - r[1].p[2] };
+			double dx[3] = { x[0].p.x - x[1].p.x, x[0].p.y - x[1].p.y, x[0].p.z - x[1].p.z };
+			double d = fmax( sqrt( dc[0] * dc[0] + dc[1] * dc[1] + dc[2] * dc[2] ),
+							 sqrt( dx[0] * dx[0] + dx[1] * dx[1] + dx[2] * dx[2] ) );
+			worst[row] = fmax( worst[row], d );
+			int points[2] = { IpPoints( t[0], body ), IpPoints( t[1], body ) };
+			samples += 1, misses += d > 0.02 ? 1 : 0, pointMisses += points[0] != points[1] ? 1 : 0;
+			if ( row >= 3 && tick == 31 ) // the core's rows on the body new, as Box3D's on its new shape
+			{
+				int iw, rows = 0, born = 0;
+				const lpIWorld* w = lpPhys_IntegerWorld( p[0], pb[0][body], &iw );
+				for ( int k = 0; k < w->prevCount; ++k )
+				{
+					bool on = (int)w->prev[k].bodyA == iw || (int)w->prev[k].bodyB == iw;
+					rows += on ? 1 : 0, born += on && w->prevBirth[2 * k + 1] == (int32_t)w->tick - 1 ? 1 : 0;
+				}
+				fresh = fresh && rows > 0 && born == rows;
+				printf( "  balls (%c): the tick after the change, %d points on the core, %d on Box3D; %d of the core's %d "
+						"rows new\n",
+						'a' + row, points[0], points[1], born, rows );
+			}
+		}
+		lpIcTwin_Destroy( t[0] ), lpIcTwin_Destroy( t[1] );
+	}
+	// (f): bodies 1, 2 a light and a full box, 3, 4 balls over them, 5 a ball over 3; world.c's filters (lpMakeShapeDef)
+	lpWorldDef wd = lpDefaultWorldDef();
+	uint32_t solve[LP_PHYS_CLASSES] = { 0 };
+	for ( int a = 0; a < LP_PAIR_CLASSES; ++a )
+	{
+		for ( int b = 0; b < LP_PAIR_CLASSES; ++b )
+		{
+			solve[a] |= wd.pairModes[a][b] == lp_modeSolve ? 1u << b : 0u;
+		}
+	}
+	static const uint8_t classOf[6] = { lp_pairGround, lp_pairLight, lp_pairFull, lp_pairBall, lp_pairBall, lp_pairBall };
+	const uint64_t mask[3] = { LP_CAT_ALL, LP_CAT_STATIC | LP_CAT_FULL,
+							   LP_CAT_STATIC | LP_CAT_FULL | LP_CAT_LIGHT | LP_CAT_VEHICLE };
+	bool classes = true;
+	// part 2 by hand: world.c never makes it (a ball asks only when every shape does); Box3D's either-side rule
+	const uint32_t asks[3] = { ~0u, 1u << lp_pairLight, 1u << lp_pairBall };
+	for ( int part = 0; part < 3; ++part )
+	{
+		bool on[2][4];
+		for ( int e = 0; e < 2; ++e )
+		{
+			lpIwDef d = IpDef( false );
+			lpIcTwin* t = lpIcTwin_CreateClassed( &d, e == 0, classOf, solve, asks[part] );
+			lpIwBodyDef ground = lpIcBox( 10, 0.5, 10, 0, -0.5, 0, 0 );
+			ground.category = LP_CAT_STATIC, ground.mask = part == 1 ? mask[0] : LP_CAT_ALL;
+			lpIcTwin_Add( t, &ground );
+			for ( int k = 0; k < 5; ++k )
+			{
+				lpIwBodyDef b = k < 2 ? lpIcBox( 0.5, 0.5, 0.5, -2.0 + 4.0 * k, 0.5, 0, 1000 )
+									  : lpIcBall( 0.25, k == 4 ? -2.05 : -2.0 + 4.0 * ( k - 2 ), 1.5 + ( k == 4 ), 0, 1000 );
+				b.c[1] = k < 2 ? 0.0 : 0.1;
+				b.category = k == 0 ? LP_CAT_LIGHT : LP_CAT_FULL, b.mask = part == 1 ? mask[k == 0 ? 1 : 2] : LP_CAT_ALL;
+				lpIcTwin_Add( t, &b );
+			}
+			memset( on[e], 0, sizeof( on[e] ) );
+			for ( int tick = 0; tick < 90; ++tick ) // touched at any tick
+			{
+				lpIcTwin_Step( t );
+				on[e][0] = on[e][0] || IpPairTouches( t, 3, 1 ) || IpPairTouches( t, 1, 3 );
+				on[e][1] = on[e][1] || IpPairTouches( t, 4, 2 ) || IpPairTouches( t, 2, 4 );
+				on[e][2] = on[e][2] || IpPairTouches( t, 3, 0 );
+				on[e][3] = on[e][3] || IpPairTouches( t, 5, 3 ) || IpPairTouches( t, 3, 5 );
+			}
+			lpIcTwin_Destroy( t );
+		}
+		printf( "  balls (f%d): on the light box %d/%d, the full box %d/%d, the ground %d/%d, a ball %d/%d (core/Box3D)\n",
+				part, on[0][0], on[1][0], on[0][1], on[1][1], on[0][2], on[1][2], on[0][3], on[1][3] );
+		classes = classes && memcmp( on[0], on[1], sizeof( on[0] ) ) == 0;
+	}
+	printf( "  balls: %d samples, %d past the bars (worst %.1e, %.1e, %.1e, %.1e, %.1e m), %d with other points "
+			"touching; the class table %s\n",
+			samples, misses, worst[0], worst[1], worst[2], worst[3], worst[4], pointMisses,
+			classes ? "as Box3D's" : "differs" );
+	ENSURE( misses == 0 && pointMisses == 0 && classes && fresh );
+	return 0;
+}
+
+// A ball of n spheres (pieces 0 to n - 1, body 7) on the integer backend, built at a step
+static void IpBall( int n )
+{
+	lpPhysDef pd = { { 0.0f, -10.0f, 0.0f }, 1, 1000.0f, NULL, NULL, true };
+	lpPhys* p = lpPhys_Create( &pd );
+	lpPhysBodyDef bd = lpPhys_DefaultBodyDef();
+	bd.dynamic = true, bd.body = 7;
+	lpPhysBody b = lpPhys_CreateBody( p, &bd );
+	for ( int k = 0; k < n; ++k )
+	{
+		lpPhysShapeDef sd = { 1000.0f, 0.6f, 0.0f, 0, k, lp_physQueryAll, false, false, 0.0f };
+		lpPhys_CreateSphereShape( p, b, &sd, ( lpVec3 ){ 0.3f * (float)k, 0.0f, 0.0f }, 0.1f );
+	}
+	lpPhys_UpdateMass( p, b, 0.0f );
+	lpPhys_Step( p, 1.0f / 60.0f, 4 );
+	lpPhys_Destroy( p );
+}
+
+// Row 2, a ball of several pieces (step 5a2's S, ruled (i)): refused by its own name on the core, seen in a child
+// (lpPhys_Refuse aborts), its whole line; a ball of one piece is not refused. No fork on Windows: skipped there
+static int TestIphysBallOfPieces( void )
+{
+	IpBall( 1 );
+#if defined( _WIN32 )
+	printf( "  ball of pieces: skipped (no fork on Windows); one piece not refused\n" );
+	return 0;
+#else
+	const char* want = "lpf: the integer physics refuses a ball of several pieces (a sphere with other shapes: "
+					   "ruled after milestone 12's step 5d) (piece 7, 2)\n";
+	int fd[2], status = 0;
+	ENSURE( pipe( fd ) == 0 );
+	fflush( stdout ), fflush( stderr );
+	pid_t child = fork();
+	ENSURE( child >= 0 );
+	if ( child == 0 ) // builds its world after the fork: no world or pool exists at it
+	{
+		dup2( fd[1], 2 ), close( fd[0] ), close( fd[1] ), alarm( 30 );
+		IpBall( 2 );
+		_exit( 0 );
+	}
+	close( fd[1] );
+	char got[512] = { 0 };
+	size_t n = 0;
+	for ( ssize_t r = 1; r > 0 && n < sizeof( got ) - 1; )
+	{
+		r = read( fd[0], got + n, sizeof( got ) - 1 - n );
+		n += r > 0 ? (size_t)r : 0;
+	}
+	close( fd[0] ), waitpid( child, &status, 0 );
+	bool aborted = WIFSIGNALED( status ) && WTERMSIG( status ) == SIGABRT;
+	printf( "  ball of pieces: one piece not refused; two: the child %s, saying %s", aborted ? "aborted" : "ended",
+			got[0] ? got : "nothing\n" );
+	ENSURE( aborted && strcmp( got, want ) == 0 );
+	return 0;
+#endif
+}
+
 // Row 2, a velocity set (lpPhys_SetLinearVelocity, lpPhys_SetAngularVelocity; Box3D's body.c:1213, 1248): on stack10
 // asleep on both engines, a zero set leaves the body asleep on both and the core's state as it was (its hash, every
 // row, the body's still ticks and island), still asleep a tick later; a nonzero one, linear or angular, wakes it on
@@ -1309,5 +1527,7 @@ int IphysTest( void )
 	RUN_TEST( TestIphysSetVelocity, MECHANISM );
 	RUN_TEST( TestIphysPairClasses, MECHANISM );
 	RUN_TEST( TestIphysJoints, MECHANISM );
+	RUN_TEST( TestIphysBalls, MECHANISM );
+	RUN_TEST( TestIphysBallOfPieces, MECHANISM );
 	return 0;
 }

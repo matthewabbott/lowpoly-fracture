@@ -160,6 +160,8 @@ R_c = 100 for debris, balls and rubble against anything, 0 between structures; R
 it. Session state. On the core (5a2's F) the table is data in the def and each body's class is read once at the
 step's start, looked up every tick rather than kept from a pair's birth: Box3D asks again whenever a proxy is made
 again (a shape recreated, a type changed), and lpIw_Remake carries a remade body's pairs by piece.
+Balls (S): 7,888 on the 13 scenes, all of one piece; mixed bodies none by construction; 2 two-piece balls, both in
+TestRubbleLingers, refused by name; a row whose piece's shape changes type (hull and ball) is dropped, as Box3D's.
 
 **Servos and tyres inside the step.** In the core a hinge motor takes a target angle, a gain and its feed-forward and
 makes a speed each substep (the toy's servo); ball-joint pose servos, jam limits and motor torque caps come through the

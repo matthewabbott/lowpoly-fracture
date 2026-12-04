@@ -69,6 +69,7 @@ typedef struct lpIwBodyDef
 	bool dynamic;
 	double half[3]; // a box's half extents, m
 	double radius;	// a sphere's
+	double c[3];	// a sphere's centre in the frame (p, q), p then the origin and v its velocity (a compound's)
 	double p[3];	// the centre
 	double q[4];	// x, y, z, s
 	double v[3];
@@ -83,6 +84,7 @@ typedef struct lpIwBodyDef
 	int shapeCount;				// at p + q c; 0, the one shape above. Refused (-1): a sphere with anything, a child that
 								// is not a solid (§14)
 	bool empty;					// static with no collider (a joint's anchor, link.c's): the shape above unused
+	bool classed;				// the one shape's: as lpIwShapeDef's
 } lpIwBodyDef;
 
 lpIwBodyDef lpIw_DefaultBodyDef( void ); // a static unit box at the origin, density 1000, friction 0.6
