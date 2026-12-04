@@ -18,6 +18,7 @@ typedef struct lpPiBody
 	int iw;		   // the core's body, -1 until built
 	int head, shapes;
 	bool dirty, live, cold;
+	int joints; // live joints on it: a static body with none but joints is built empty (link.c's anchors)
 } lpPiBody;
 
 typedef struct lpPiShape
@@ -27,6 +28,16 @@ typedef struct lpPiShape
 	int body, next;
 	bool live;
 } lpPiShape;
+
+typedef struct lpPiJoint
+{
+	lpPhysJointDef def;
+	int iw;			 // the core's
+	float speed;	 // a hinge motor's (lpPhys_SetHingeMotor: the servo at gain 0)
+	float maxTorque; // either motor's
+	lpVec3 omega;	 // a ball motor's
+	bool live;
+} lpPiJoint;
 
 typedef struct lpPiHullData
 {
@@ -40,6 +51,7 @@ struct lpPiWorld
 	lpPhysDef def;
 	LP_ARRAY( lpPiBody ) bodies;
 	LP_ARRAY( lpPiShape ) shapes;
+	LP_ARRAY( lpPiJoint ) joints;
 	LP_ARRAY( int ) dirty, ofIw, ofBody, ofPiece, touched, pieces, skip; // ofX: an X's (core body, body, piece) ours + 1
 	LP_ARRAY( uint64_t ) keys, scratch;
 	LP_ARRAY( lpPhysMove ) moves;
@@ -147,7 +159,8 @@ static void lpPiBuild( lpPiWorld* p, int b )
 {
 	lpPiBody* r = p->bodies.data + b;
 	r->dirty = false;
-	if ( r->live == false || r->shapes == 0 )
+	bool empty = r->shapes == 0 && r->joints > 0 && r->def.dynamic == false && r->iw < 0;
+	if ( r->live == false || ( r->shapes == 0 && !empty ) )
 	{
 		return;
 	}
@@ -156,7 +169,7 @@ static void lpPiBuild( lpPiWorld* p, int b )
 		lpPhys_Refuse( "a body of more than 64 shapes (milestone 12's step 5d)", r->def.body, r->shapes );
 	}
 	lpIwBodyDef d = lpIw_DefaultBodyDef();
-	d.dynamic = r->def.dynamic, d.inertiaRadius = r->inertiaRadius, d.shape = LPK_SHAPE_BOX;
+	d.dynamic = r->def.dynamic, d.inertiaRadius = r->inertiaRadius, d.shape = LPK_SHAPE_BOX, d.empty = empty;
 	lpArray_Reserve( p->defs, r->shapes );
 	lpArray_Reserve( p->hullData, r->shapes );
 	int n = 0;
@@ -233,7 +246,7 @@ lpPiWorld* lpPi_Create( const lpPhysDef* def )
 void lpPi_Destroy( lpPiWorld* p )
 {
 	lpIw_Destroy( p->w );
-	void* arrays[] = { p->bodies.data, p->shapes.data,	  p->dirty.data,	p->ofIw.data,		p->ofBody.data,
+	void* arrays[] = { p->bodies.data, p->shapes.data,	  p->joints.data,	  p->dirty.data,	p->ofIw.data,		p->ofBody.data,
 					   p->ofPiece.data, p->touched.data,  p->pieces.data,	p->skip.data,		p->keys.data,
 					   p->scratch.data, p->moves.data,	  p->order.data,	p->contacts.data, p->hitRecords.data,
 					   p->hits.data,	p->defs.data,	  p->hullData.data };
@@ -287,6 +300,14 @@ void lpPi_DestroyBody( lpPiWorld* p, lpPhysBody body )
 {
 	lpPiFlush( p ); // what calls left to build, built first: the core sees the calls in their order
 	lpPiBody* r = p->bodies.data + ( body.handle - 1 );
+	for ( int k = 0; k < p->joints.count; ++k ) // b3DestroyBody: its joints destroyed, their bodies woken
+	{
+		lpPiJoint* j = p->joints.data + k;
+		if ( j->live && ( j->def.bodyA.handle == body.handle || j->def.bodyB.handle == body.handle ) )
+		{
+			lpPi_DestroyJoint( p, (lpPhysJoint){ (uint64_t)k + 1 }, true );
+		}
+	}
 	for ( int s = r->head; s >= 0; s = p->shapes.data[s].next )
 	{
 		p->shapes.data[s].live = false, p->ofPiece.data[p->shapes.data[s].def.piece] = 0, p->shapeCount -= 1;
@@ -812,4 +833,164 @@ lpPhysCastHit lpPi_CastShape( const lpPiWorld* cp, lpPos origin, const lpVec3* p
 	double o[3] = { origin.x + points[0].x, origin.y + points[0].y, origin.z + points[0].z };
 	double t[3] = { translation.x, translation.y, translation.z };
 	return lpPiCastHit( p, lpIw_CastShape( p->w, o, radius, t, (lpIwFilter){ filter.category, filter.mask }, &s ) );
+}
+
+// ---- joints (5a2's J: step 3b's joints on phys.h, Box3D's joint.c and its types' setters and reads) ----
+
+static lpPiJoint* lpPiJointOf( const lpPiWorld* p, lpPhysJoint joint )
+{
+	lpPiFlush( p );
+	return p->joints.data + ( joint.handle - 1 );
+}
+
+static lpPiBody* lpPiJointBody( const lpPiWorld* p, const lpPiJoint* j, int side )
+{
+	return p->bodies.data + ( ( side ? j->def.bodyB : j->def.bodyA ).handle - 1 );
+}
+
+// b3CreateJoint: its bodies touched; an awake body's joint wakes the other's island (lpIw_AddJoint); a static anchor
+// with no shapes is built empty
+lpPhysJoint lpPi_CreateJoint( lpPiWorld* p, const lpPhysJointDef* def )
+{
+	static const int types[4] = { LPK_JOINT_WELD, LPK_JOINT_HINGE, LPK_JOINT_BALL, LPK_JOINT_ROPE };
+	lpPhysBody ends[2] = { def->bodyA, def->bodyB };
+	const lpTransform frames[2] = { def->frameA, def->frameB };
+	lpIwJointDef d = lpIw_DefaultJointDef();
+	for ( int k = 0; k < 2; ++k )
+	{
+		lpPiBody* r = p->bodies.data + ( ends[k].handle - 1 );
+		r->joints += 1;
+		lpPiDirty( p, (int)ends[k].handle - 1 );
+		int iw;
+		lpPiGet( p, ends[k], &iw );
+		double* at = k ? d.pB : d.pA;
+		double* q = k ? d.qB : d.qA;
+		at[0] = frames[k].p.x, at[1] = frames[k].p.y, at[2] = frames[k].p.z;
+		q[0] = frames[k].q.v.x, q[1] = frames[k].q.v.y, q[2] = frames[k].q.v.z, q[3] = frames[k].q.s;
+		*( k ? &d.bodyB : &d.bodyA ) = iw;
+	}
+	d.type = types[def->type], d.hertz = def->hertz, d.dampingRatio = def->dampingRatio;
+	d.lower = def->lowerAngle, d.upper = def->upperAngle, d.cone = def->coneAngle, d.length = def->length;
+	d.motor = def->enableMotor, d.collide = def->collideConnected;
+	lpPiJoint j = { *def, lpIw_AddJoint( p->w, &d ), 0.0f, 0.0f, { 0.0f, 0.0f, 0.0f }, true };
+	lpArray_Push( p->joints, j );
+	lpPiTouch( p, p->bodies.data + ( ends[0].handle - 1 ) );
+	lpPiTouch( p, p->bodies.data + ( ends[1].handle - 1 ) );
+	return (lpPhysJoint){ (uint64_t)p->joints.count };
+}
+
+// b3DestroyJointInternal: its bodies touched, and woken when asked
+void lpPi_DestroyJoint( lpPiWorld* p, lpPhysJoint joint, bool wakeBodies )
+{
+	lpPiJoint* j = lpPiJointOf( p, joint );
+	lpIw_RemoveJoint( p->w, j->iw );
+	j->live = false;
+	for ( int k = 0; k < 2; ++k )
+	{
+		lpPiBody* r = lpPiJointBody( p, j, k );
+		r->joints -= 1;
+		lpPiTouch( p, r );
+		if ( wakeBodies && r->live && r->iw >= 0 )
+		{
+			lpIw_Wake( p->w, r->iw );
+		}
+	}
+}
+
+bool lpPi_IsValidJoint( const lpPiWorld* p, lpPhysJoint joint )
+{
+	return joint.handle > 0 && joint.handle <= (uint64_t)p->joints.count && p->joints.data[joint.handle - 1].live;
+}
+
+void lpPi_GetJointBodies( const lpPiWorld* p, lpPhysJoint joint, lpPhysBody* a, lpPhysBody* b )
+{
+	const lpPiJoint* j = p->joints.data + ( joint.handle - 1 );
+	*a = j->def.bodyA, *b = j->def.bodyB;
+}
+
+void lpPi_WakeJoint( lpPiWorld* p, lpPhysJoint joint ) // b3Joint_WakeBodies
+{
+	const lpPiJoint* j = lpPiJointOf( p, joint );
+	for ( int k = 0; k < 2; ++k )
+	{
+		lpPiBody* r = lpPiJointBody( p, j, k );
+		if ( r->live && r->iw >= 0 )
+		{
+			lpIw_Wake( p->w, r->iw );
+		}
+		lpPiTouch( p, r );
+	}
+}
+
+void lpPi_GetJointLoad( const lpPiWorld* p, lpPhysJoint joint, lpVec3* force, lpVec3* torque )
+{
+	double f[3], t[3];
+	lpIw_GetJointLoad( p->w, lpPiJointOf( p, joint )->iw, f, t );
+	*force = lpPiV( f ), *torque = lpPiV( t );
+}
+
+// Its carried words bit for bit, in float slots (the state hash hashes them as bytes)
+int lpPi_GetJointImpulses( const lpPiWorld* p, lpPhysJoint joint, float* impulses, int capacity )
+{
+	int32_t words[12];
+	int n = lpIw_GetJointWords( p->w, lpPiJointOf( p, joint )->iw, words );
+	memcpy( impulses, words, sizeof( float ) * (size_t)( n < capacity ? n : capacity ) );
+	return n;
+}
+
+float lpPi_GetHingeAngle( const lpPiWorld* p, lpPhysJoint joint )
+{
+	return (float)lpIw_GetHingeAngle( p->w, lpPiJointOf( p, joint )->iw );
+}
+
+// A hinge's motor at a speed (b3RevoluteJoint_SetMotorSpeed): the servo at gain 0, its feed the speed
+static void lpPiMotor( lpPiWorld* p, const lpPiJoint* j )
+{
+	double omega[3] = { j->omega.x, j->omega.y, j->omega.z };
+	if ( j->def.type == lp_physHinge )
+	{
+		lpIw_SetServo( p->w, j->iw, 0.0, 0.0, j->speed, fabs( (double)j->speed ), j->maxTorque );
+	}
+	else
+	{
+		lpIw_SetBallMotor( p->w, j->iw, omega, j->maxTorque );
+	}
+}
+
+void lpPi_SetHingeMotor( lpPiWorld* p, lpPhysJoint joint, float speed )
+{
+	lpPiJoint* j = lpPiJointOf( p, joint );
+	j->speed = speed;
+	lpPiMotor( p, j );
+}
+
+void lpPi_SetBallMotor( lpPiWorld* p, lpPhysJoint joint, lpVec3 omega )
+{
+	lpPiJoint* j = lpPiJointOf( p, joint );
+	j->omega = omega;
+	lpPiMotor( p, j );
+}
+
+void lpPi_SetMotorMaxTorque( lpPiWorld* p, lpPhysJoint joint, float torque )
+{
+	lpPiJoint* j = lpPiJointOf( p, joint );
+	j->maxTorque = torque;
+	lpPiMotor( p, j );
+}
+
+float lpPi_GetHingeMotorTorque( const lpPiWorld* p, lpPhysJoint joint )
+{
+	return (float)lpIw_GetMotorTorque( p->w, lpPiJointOf( p, joint )->iw );
+}
+
+lpVec3 lpPi_GetBallMotorTorque( const lpPiWorld* p, lpPhysJoint joint )
+{
+	double t[3];
+	lpIw_GetBallMotorTorque( p->w, lpPiJointOf( p, joint )->iw, t );
+	return lpPiV( t );
+}
+
+void lpPi_SetRopeLength( lpPiWorld* p, lpPhysJoint joint, float length )
+{
+	lpIw_SetRopeLength( p->w, lpPiJointOf( p, joint )->iw, length );
 }

@@ -341,7 +341,7 @@ static void AddShapes( lpIcTwin* t, int i )
 {
 	const lpIwBodyDef* d = t->defs + i;
 	lpPhysBody b = t->bodies[i];
-	int n = d->shapeCount > 0 ? d->shapeCount : 1;
+	int n = d->empty ? 0 : d->shapeCount > 0 ? d->shapeCount : 1; // empty: no shape (a joint's anchor)
 	for ( int k = 0; k < n; ++k )
 	{
 		const lpIwShapeDef* c = d->shapeCount > 0 ? d->shapes + k : NULL;
@@ -449,6 +449,10 @@ void lpIcTwin_Step( lpIcTwin* t )
 	for ( int k = 0; k < t->jointCount; ++k ) // link.c's servo: the motor's speed from the angle at the step's start
 	{
 		const double* m = t->servos[k];
+		if ( m[3] < 0 ) // no servo (a hinge's alone has an angle)
+		{
+			continue;
+		}
 		double speed = m[1] * ( m[0] - lpPhys_GetHingeAngle( t->phys, t->joints[k] ) ) + m[2];
 		speed = speed > m[3] ? m[3] : ( speed < -m[3] ? -m[3] : speed );
 		if ( m[3] >= 0 )
@@ -517,12 +521,24 @@ int lpIcTwin_AddJoint( lpIcTwin* t, const lpIwJointDef* d )
 	jd.frameA = Frame( d->pA, d->qA ), jd.frameB = Frame( d->pB, d->qB );
 	jd.hertz = (float)d->hertz, jd.dampingRatio = (float)d->dampingRatio;
 	jd.lowerAngle = (float)d->lower, jd.upperAngle = (float)d->upper, jd.enableMotor = d->motor;
-	jd.coneAngle = (float)d->cone, jd.length = (float)d->length;
+	jd.coneAngle = (float)d->cone, jd.length = (float)d->length, jd.collideConnected = d->collide;
 	t->joints = (lpPhysJoint*)realloc( t->joints, (size_t)( t->jointCount + 1 ) * sizeof( lpPhysJoint ) );
 	t->servos = (double( * )[5])realloc( t->servos, (size_t)( t->jointCount + 1 ) * sizeof( t->servos[0] ) );
 	t->servos[t->jointCount][3] = -1;
 	t->joints[t->jointCount] = lpPhys_CreateJoint( t->phys, &jd );
 	return t->jointCount++;
+}
+
+void lpIcTwin_DropShape( lpIcTwin* t, int body )
+{
+	LP_ASSERT( t->phys != NULL );
+	lpPhys_DestroyShape( t->phys, t->shapes[body] );
+	lpPhys_UpdateMass( t->phys, t->bodies[body], (float)t->defs[body].inertiaRadius );
+}
+
+void lpIcTwin_Joint( const lpIcTwin* t, int joint, lpPhysJoint* out )
+{
+	*out = t->joints[joint];
 }
 
 lpIcBodyRead lpIcTwin_Read( const lpIcTwin* t, int body )

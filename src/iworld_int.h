@@ -94,6 +94,7 @@ struct lpIWorld
 
 	// the joints (step 3b): by index (its key); the tick's in jointList, its rows in the colouring after the manifolds
 	lpkJoint* joints;
+	lpIwJointDef* jointDefs; // as added: the frames from the origins, made again when a body is (lpIw_Remake)
 	uint8_t* jointOn;
 	int jointCount, jointCapacity;
 	uint32_t* jointList;

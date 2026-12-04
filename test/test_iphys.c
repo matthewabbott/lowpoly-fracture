@@ -1044,6 +1044,190 @@ static int TestIphysPairClasses( void )
 	return 0;
 }
 
+// Two bodies touch (a contact between them on the first's list)
+static bool IpPairTouches( lpIcTwin* t, int a, int b )
+{
+	const lpPhysBody* body;
+	lpPhys* p = lpIcTwin_Phys( t, &body );
+	const lpPhysContact* c;
+	int n = lpPhys_GetBodyContacts( p, body[a], &c );
+	bool found = false;
+	for ( int k = 0; k < n; ++k )
+	{
+		found = found || c[k].other == b;
+	}
+	return found;
+}
+
+// Row 2, joints (step 5a2's J: step 3b's joints through phys.h), each row on both engines from the same defs, sleep
+// off but in (e). (a) a 1 x 0.1 x 0.1 m beam (10 kg) hinged at its end 2 m up, its motor at 1 rad/s and 500 N m
+// (lpPhys_SetHingeMotor, _SetMotorMaxTorque); (b) the beam on a ball joint, its motor at 1 rad/s about y (its torque
+// read as link.c reads it, each axis under the hinge's bar); (c) a 0.2 m
+// cube on a 1 m rope from a static anchor with no shape (link.c's), released level; (f) the beam of two halves on a
+// free hinge, the half at the hinge dropped at 0.5 s (the body made again: its joint's frame kept from the origin);
+// sampled every 0.25 s for 2 s: the
+// hinge's angle within 0.02 rad of Box3D's, its motor torque within 2% + 1 N m, the beam's and the cube's centres
+// within 2 cm (step 3's weld bars). (d) two cubes side by side on the ground, on a rope (collideConnected: they touch
+// on both), and two on a weld (they never do). (e) two cubes asleep on the ground: a weld made keeps them asleep;
+// valid and its bodies as Box3D's on every call; destroyed without a wake they sleep on, with one they wake, as on
+// Box3D. No ties (no limits). The faults are the mutants run by hand: collideConnected ignored (d), a hinge motor's
+// sign flipped (a), a destroy that does not wake (e), a remade body's joint frames left (f)
+static int TestIphysJoints( void )
+{
+	double worst[4] = { 0, 0, 0, 0 }, worstTorque = 0, worstBall = 0;
+	int samples = 0, misses = 0;
+	static lpIwShapeDef halves[2];
+	for ( int k = 0; k < 2; ++k )
+	{
+		lpIwBodyDef h = lpIcBox( 0.25, 0.05, 0.05, k ? 0.25 : -0.25, 0, 0, 1000 );
+		memset( halves + k, 0, sizeof( halves[k] ) );
+		memcpy( halves[k].half, h.half, sizeof( h.half ) ), memcpy( halves[k].p, h.p, sizeof( h.p ) );
+		halves[k].q[3] = 1, halves[k].density = 1000, halves[k].friction = 0.6, halves[k].key = 1;
+	}
+	for ( int row = 0; row < 4; ++row )
+	{
+		lpIcTwin* t[2];
+		int joint = 0, body = 1;
+		for ( int e = 0; e < 2; ++e )
+		{
+			lpIwDef d = IpDef( false );
+			t[e] = lpIcTwin_CreatePhys( &d, e == 0, 1000.0f );
+			lpIwBodyDef ground = lpIcBox( 10, 0.5, 10, 0, -0.5, 0, 0 );
+			lpIcTwin_Add( t[e], &ground );
+			lpIwBodyDef b = row != 2 ? lpIcBox( 0.5, 0.05, 0.05, 0.5, 2.0, 0, 1000 ) : lpIcBox( 0.1, 0.1, 0.1, 4, 3, 0, 1000 );
+			b.shapes = row == 3 ? halves : NULL, b.shapeCount = row == 3 ? 2 : 0;
+			lpIwJointDef jd = lpIw_DefaultJointDef();
+			jd.bodyA = 0;
+			if ( row == 2 )
+			{
+				lpIwBodyDef anchor = lpIcBox( 0.5, 0.5, 0.5, 3, 3, 0, 0 );
+				anchor.empty = true;
+				jd.bodyA = lpIcTwin_Add( t[e], &anchor );
+			}
+			body = lpIcTwin_Add( t[e], &b );
+			jd.bodyB = body, jd.type = row == 1 ? LPK_JOINT_BALL : row == 2 ? LPK_JOINT_ROPE : LPK_JOINT_HINGE;
+			jd.pA[1] = row != 2 ? 2.0 : 0.0, jd.pB[0] = row != 2 ? -0.5 : 0.0, jd.motor = row < 2, jd.length = 1.0;
+			joint = lpIcTwin_AddJoint( t[e], &jd );
+			const lpPhysBody* pb;
+			lpPhys* p = lpIcTwin_Phys( t[e], &pb );
+			lpPhysJoint j;
+			lpIcTwin_Joint( t[e], joint, &j );
+			if ( row == 0 )
+			{
+				lpPhys_SetHingeMotor( p, j, 1.0f ), lpPhys_SetMotorMaxTorque( p, j, 500.0f );
+			}
+			if ( row == 1 )
+			{
+				lpPhys_SetBallMotor( p, j, ( lpVec3 ){ 0.0f, 1.0f, 0.0f } ), lpPhys_SetMotorMaxTorque( p, j, 500.0f );
+			}
+		}
+		for ( int tick = 1; tick <= 120; ++tick )
+		{
+			lpIcTwin_Step( t[0] ), lpIcTwin_Step( t[1] );
+			for ( int e = 0; e < 2 && row == 3 && tick == 30; ++e )
+			{
+				lpIcTwin_DropShape( t[e], body ); // the half at the hinge: the centre moves, the joint's frame stays
+			}
+			if ( tick % 15 != 0 )
+			{
+				continue;
+			}
+			lpIcBodyRead r[2] = { lpIcTwin_Read( t[0], body ), lpIcTwin_Read( t[1], body ) };
+			double dp = sqrt( ( r[0].p[0] - r[1].p[0] ) * ( r[0].p[0] - r[1].p[0] ) +
+							  ( r[0].p[1] - r[1].p[1] ) * ( r[0].p[1] - r[1].p[1] ) +
+							  ( r[0].p[2] - r[1].p[2] ) * ( r[0].p[2] - r[1].p[2] ) );
+			worst[row] = fmax( worst[row], dp );
+			bool miss = dp > 0.02;
+			if ( row == 0 )
+			{
+				const lpPhysBody* pb;
+				lpPhysJoint j[2];
+				lpIcTwin_Joint( t[0], joint, &j[0] ), lpIcTwin_Joint( t[1], joint, &j[1] );
+				float a[2] = { lpPhys_GetHingeAngle( lpIcTwin_Phys( t[0], &pb ), j[0] ),
+							   lpPhys_GetHingeAngle( lpIcTwin_Phys( t[1], &pb ), j[1] ) };
+				float m[2] = { lpPhys_GetHingeMotorTorque( lpIcTwin_Phys( t[0], &pb ), j[0] ),
+							   lpPhys_GetHingeMotorTorque( lpIcTwin_Phys( t[1], &pb ), j[1] ) };
+				double dm = fabs( (double)m[0] - m[1] );
+				worstTorque = fmax( worstTorque, dm );
+				miss = miss || fabsf( a[0] - a[1] ) > 0.02f || dm > 0.02 * fabs( (double)m[1] ) + 1.0;
+				if ( tick == 120 )
+				{
+					printf( "  joints (a): at 2 s the hinge at %.4f rad on the core, %.4f on Box3D; torque %.2f, %.2f N m\n",
+							a[0], a[1], m[0], m[1] );
+				}
+			}
+			if ( row == 1 ) // link.c's read of a ball's motor (lpPhys_GetBallMotorTorque), each axis under the hinge's bar
+			{
+				const lpPhysBody* pb;
+				lpPhysJoint j[2];
+				lpIcTwin_Joint( t[0], joint, &j[0] ), lpIcTwin_Joint( t[1], joint, &j[1] );
+				lpVec3 m[2] = { lpPhys_GetBallMotorTorque( lpIcTwin_Phys( t[0], &pb ), j[0] ),
+								lpPhys_GetBallMotorTorque( lpIcTwin_Phys( t[1], &pb ), j[1] ) };
+				double m0[3] = { m[0].x, m[0].y, m[0].z }, m1[3] = { m[1].x, m[1].y, m[1].z };
+				for ( int k = 0; k < 3; ++k )
+				{
+					double dm = fabs( m0[k] - m1[k] );
+					worstBall = fmax( worstBall, dm );
+					miss = miss || dm > 0.02 * fabs( m1[k] ) + 1.0;
+				}
+			}
+			samples += 1, misses += miss ? 1 : 0;
+		}
+		lpIcTwin_Destroy( t[0] ), lpIcTwin_Destroy( t[1] );
+	}
+	// (d) and (e): a rope's and a weld's bodies, touching; then a weld on two sleepers
+	bool touch[2][2], records = true, woke[2][2];
+	for ( int e = 0; e < 2; ++e )
+	{
+		lpIwDef d = IpDef( true );
+		lpIcTwin* t = lpIcTwin_CreatePhys( &d, e == 0, 1000.0f );
+		lpIwBodyDef ground = lpIcBox( 10, 0.5, 10, 0, -0.5, 0, 0 );
+		lpIcTwin_Add( t, &ground );
+		for ( int k = 0; k < 6; ++k )
+		{
+			lpIwBodyDef b = lpIcBox( 0.25, 0.25, 0.25, -4.0 + 3.0 * ( k / 2 ) + 0.5 * ( k % 2 ), 0.25, 0, 1000 );
+			lpIcTwin_Add( t, &b );
+		}
+		for ( int k = 0; k < 2; ++k )
+		{
+			lpIwJointDef jd = lpIw_DefaultJointDef();
+			jd.bodyA = 1 + 2 * k, jd.bodyB = 2 + 2 * k, jd.type = k == 0 ? LPK_JOINT_ROPE : LPK_JOINT_WELD;
+			jd.pA[0] = 0.25, jd.pB[0] = -0.25, jd.length = 1.0, jd.collide = k == 0;
+			lpIcTwin_AddJoint( t, &jd );
+		}
+		for ( int tick = 0; tick < 120; ++tick )
+		{
+			lpIcTwin_Step( t );
+		}
+		touch[e][0] = IpPairTouches( t, 1, 2 ), touch[e][1] = IpPairTouches( t, 3, 4 );
+		const lpPhysBody* pb;
+		lpPhys* p = lpIcTwin_Phys( t, &pb );
+		bool asleep = !lpPhys_IsAwake( p, pb[5] ) && !lpPhys_IsAwake( p, pb[6] );
+		for ( int k = 0; k < 2; ++k )
+		{
+			lpIwJointDef jd = lpIw_DefaultJointDef();
+			jd.bodyA = 5, jd.bodyB = 6, jd.pA[0] = 0.25, jd.pB[0] = -0.25;
+			lpPhysJoint j;
+			lpIcTwin_Joint( t, lpIcTwin_AddJoint( t, &jd ), &j );
+			lpPhysBody a, b;
+			lpPhys_GetJointBodies( p, j, &a, &b );
+			records = records && asleep && lpPhys_IsValidJoint( p, j ) && a.handle == pb[5].handle &&
+					  b.handle == pb[6].handle && !lpPhys_IsAwake( p, pb[5] );
+			lpPhys_DestroyJoint( p, j, k == 1 );
+			records = records && !lpPhys_IsValidJoint( p, j );
+			woke[e][k] = lpPhys_IsAwake( p, pb[5] ) && lpPhys_IsAwake( p, pb[6] );
+		}
+		lpIcTwin_Destroy( t );
+	}
+	printf( "  joints: %d samples, %d past the bars (worst %.1e, %.1e, %.1e, %.1e m, torque %.1e N m, the ball's %.1e "
+			"N m); a rope's bodies touch %d/%d, a weld's %d/%d (core/Box3D); records %s; woken by a destroy %d/%d, %d/%d\n",
+			samples, misses, worst[0], worst[1], worst[2], worst[3], worstTorque, worstBall, touch[0][0], touch[1][0],
+			touch[0][1], touch[1][1], records ? "as Box3D's" : "differ", woke[0][0], woke[1][0], woke[0][1], woke[1][1] );
+	ENSURE( misses == 0 && touch[0][0] && touch[1][0] && !touch[0][1] && !touch[1][1] && records );
+	ENSURE( !woke[0][0] && !woke[1][0] && woke[0][1] && woke[1][1] );
+	return 0;
+}
+
 // Row 2, a velocity set (lpPhys_SetLinearVelocity, lpPhys_SetAngularVelocity; Box3D's body.c:1213, 1248): on stack10
 // asleep on both engines, a zero set leaves the body asleep on both and the core's state as it was (its hash, every
 // row, the body's still ticks and island), still asleep a tick later; a nonzero one, linear or angular, wakes it on
@@ -1124,5 +1308,6 @@ int IphysTest( void )
 	RUN_TEST( TestIphysSetDynamic, MECHANISM );
 	RUN_TEST( TestIphysSetVelocity, MECHANISM );
 	RUN_TEST( TestIphysPairClasses, MECHANISM );
+	RUN_TEST( TestIphysJoints, MECHANISM );
 	return 0;
 }

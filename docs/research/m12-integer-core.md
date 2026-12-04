@@ -2041,6 +2041,7 @@ step's share most of it. So §13 gate 8's "asked first" fired and the speed come
   resistance and SetAwake(false), refused by name, always on, until it lands. Re-projected at 2.1 times: 5a2 about
   480 (230 ruled), 5b 630, 5c 440; with 5d′ as drafted (69), step 5's code comes to about 3,300 (1,714 on the books)
   against 1,500, tests 1,527 on the books against 600.
+  phys_int refuses by name any step but 1/60 s in 4 substeps (5a1; rigs TestKitStands' 8): not funded in M12.
 - *Row 8 (the board under driven wheels):* met before step 5 (below); step 5 remeasures it once through phys.h.
 
 Rows (bars here, before any step 5 code or number; a miss a stop unless reported):

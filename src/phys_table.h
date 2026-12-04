@@ -93,14 +93,7 @@ void lpPhys_SortHits( lpHitRecord* records, int count ); // by pair, the fastest
 		const lpPhysCastSkip* skip ), ( , origin, translation, filter, skip ) )                                      \
 	R( lpPhysCastHit, CastShape, ( const W* p, lpPos origin, const lpVec3* points, int count, float radius,          \
 		lpVec3 translation, lpPhysFilter filter, const lpPhysCastSkip* skip ), ( , origin, points, count, radius,    \
-		translation, filter, skip ) )
-
-// The calls the integer core takes from a later sub-step (5a2: joints, motors and the two-world lab; 5c: a
-// wheel's inertia): phys.c refuses them on it by name
-#define LP_PHYS_LATER( R, V )                                                                                        \
-	R( lpMatrix3, GetInvInertia, ( const W* p, lpPhysBody body ), ( , body ) )                                       \
-	V( SetSleepTime, ( W* p, lpPhysBody body, float seconds ), ( , body, seconds ) )                                 \
-	R( bool, NudgeContact, ( W* p, int body, int ulps, int* other ), ( , body, ulps, other ) )                       \
+		translation, filter, skip ) )                                                                                \
 	R( lpPhysJoint, CreateJoint, ( W* p, const lpPhysJointDef* def ), ( , def ) )                                    \
 	V( DestroyJoint, ( W* p, lpPhysJoint joint, bool wakeBodies ), ( , joint, wakeBodies ) )                         \
 	R( bool, IsValidJoint, ( const W* p, lpPhysJoint joint ), ( , joint ) )                                          \
@@ -116,6 +109,13 @@ void lpPhys_SortHits( lpHitRecord* records, int count ); // by pair, the fastest
 	R( float, GetHingeMotorTorque, ( const W* p, lpPhysJoint joint ), ( , joint ) )                                  \
 	R( lpVec3, GetBallMotorTorque, ( const W* p, lpPhysJoint joint ), ( , joint ) )                                  \
 	V( SetRopeLength, ( W* p, lpPhysJoint joint, float length ), ( , joint, length ) )
+
+// The calls the integer core takes from a later sub-step (the two-world lab's, after 5d; 5c: a wheel's inertia):
+// phys.c refuses them on it by name
+#define LP_PHYS_LATER( R, V )                                                                                        \
+	R( lpMatrix3, GetInvInertia, ( const W* p, lpPhysBody body ), ( , body ) )                                       \
+	V( SetSleepTime, ( W* p, lpPhysBody body, float seconds ), ( , body, seconds ) )                                 \
+	R( bool, NudgeContact, ( W* p, int body, int ulps, int* other ), ( , body, ulps, other ) )
 
 #define LP_PHYS_DECLARE_R( ret, name, params, args ) ret LP_PHYS_PREFIX( name ) params;
 #define LP_PHYS_DECLARE_V( name, params, args ) void LP_PHYS_PREFIX( name ) params;

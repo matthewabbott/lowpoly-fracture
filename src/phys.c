@@ -147,7 +147,7 @@ LP_PHYS_CALLS( LP_PHYS_WRAP_R, LP_PHYS_WRAP_V )
 	{                                                                                                                 \
 		if ( p->pi != NULL )                                                                                          \
 		{                                                                                                             \
-			lpPhys_Refuse( "lpPhys_" #name " (milestone 12's step 5a2, or 5c)", -1, 0 );                              \
+			lpPhys_Refuse( "lpPhys_" #name " (milestone 12's step 5, after 5d, or 5c)", -1, 0 );                         \
 		}                                                                                                             \
 		return lpB3_##name( p->b3 LP_UNPACK args );                                                                   \
 	}
@@ -156,7 +156,7 @@ LP_PHYS_CALLS( LP_PHYS_WRAP_R, LP_PHYS_WRAP_V )
 	{                                                                                                                 \
 		if ( p->pi != NULL )                                                                                          \
 		{                                                                                                             \
-			lpPhys_Refuse( "lpPhys_" #name " (milestone 12's step 5a2, or 5c)", -1, 0 );                              \
+			lpPhys_Refuse( "lpPhys_" #name " (milestone 12's step 5, after 5d, or 5c)", -1, 0 );                         \
 		}                                                                                                             \
 		lpB3_##name( p->b3 LP_UNPACK args );                                                                          \
 	}

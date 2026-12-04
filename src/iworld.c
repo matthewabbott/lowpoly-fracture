@@ -121,7 +121,7 @@ void lpIw_Destroy( lpIWorld* w )
 					   w->order,	w->colour,	 w->hubSide,  w->hubs,	   w->entries,	w->items,	  w->copies,
 					   w->gathers,	w->degree,	 w->best,	  w->used,	   w->hullVertices, w->hullFaces, w->hullEdges,
 					   w->sweepItems, w->patches, w->cposes, w->owner, w->material, w->first, w->center,
-					   w->joints,	w->jointOn,	 w->jointList, w->jointOrder, w->joined, w->wheels, w->sliding,
+					   w->joints,	w->jointDefs, w->jointOn,	 w->jointList, w->jointOrder, w->joined, w->wheels, w->sliding,
 					   w->key,		w->filter,	 w->qbounds,  w->found,  w->force,	 w->pushes, w->sleepSpeed,
 					   w->classed,	w->pairClass };
 	for ( size_t i = 0; i < sizeof( arrays ) / sizeof( arrays[0] ); ++i )
@@ -512,8 +512,9 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 		GROW( w->best, c );
 		GROW( w->used, c );
 	}
-	int i = w->count++, n = d->shapeCount > 0 ? d->shapeCount : 1;
-	bool box = d->shape == LPK_SHAPE_BOX;
+	LP_ASSERT( !d->empty || ( !d->dynamic && d->shapeCount == 0 ) );
+	int i = w->count++, n = d->empty ? 0 : d->shapeCount > 0 ? d->shapeCount : 1;
+	bool box = d->shape == LPK_SHAPE_BOX && !d->empty;
 	if ( w->colliders + n > w->colliderCapacity )
 	{
 		int c = w->colliderCapacity = 2 * ( w->colliders + n ) > 64 ? 2 * ( w->colliders + n ) : 64;
@@ -552,7 +553,7 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 	{
 		eR += 1; // anchors below 32 m x 2^e_r: room for the margin and the pair's sums
 	}
-	lpkShape* s = w->shapes + w->first[i];
+	lpkShape none, *s = n > 0 ? w->shapes + w->first[i] : &none;
 	memset( s, 0, sizeof( *s ) );
 	s->type = box ? LPK_SHAPE_HULL : LPK_SHAPE_SPHERE;
 	s->eR = eR;
@@ -685,7 +686,7 @@ static void Joined( lpIWorld* w )
 	{
 		uint64_t a = w->joints[k].bodyA, b = w->joints[k].bodyB;
 		w->joined[w->joinedCount] = a < b ? a << 32 | b : b << 32 | a;
-		w->joinedCount += w->jointOn[k] && w->joints[k].type != LPK_JOINT_WHEEL;
+		w->joinedCount += w->jointOn[k] && w->joints[k].type != LPK_JOINT_WHEEL && !w->jointDefs[k].collide;
 	}
 	if ( w->joinedCount > 1 )
 	{
@@ -717,6 +718,7 @@ int lpIw_AddJoint( lpIWorld* w, const lpIwJointDef* d )
 	{
 		w->jointCapacity = w->jointCapacity ? 2 * w->jointCapacity : 16;
 		GROW( w->joints, w->jointCapacity );
+		GROW( w->jointDefs, w->jointCapacity );
 		GROW( w->jointOn, w->jointCapacity );
 		GROW( w->jointList, w->jointCapacity );
 		GROW( w->wheels, w->jointCapacity );
@@ -725,6 +727,7 @@ int lpIw_AddJoint( lpIWorld* w, const lpIwJointDef* d )
 	int k = w->jointCount++;
 	lpkJoint* j = w->joints + k;
 	memset( j, 0, sizeof( *j ) );
+	w->jointDefs[k] = *d;
 	j->type = (uint32_t)d->type;
 	j->bodyA = (uint32_t)d->bodyA;
 	j->bodyB = (uint32_t)d->bodyB;
@@ -800,6 +803,44 @@ double lpIw_GetMotorTorque( const lpIWorld* w, int joint )
 {
 	const lpkJoint* j = w->joints + joint;
 	return ldexp( j->motorImpulse, -j->eP ) * w->def.hz * w->def.substeps;
+}
+
+void lpIw_GetBallMotorTorque( const lpIWorld* w, int joint, double torque[3] ) // b3SphericalJoint_GetMotorTorque
+{
+	const lpkJoint* j = w->joints + joint;
+	const int32_t a[3] = { j->angularImpulse.x, j->angularImpulse.y, j->angularImpulse.z };
+	for ( int k = 0; k < 3; ++k )
+	{
+		torque[k] = ldexp( a[k], -j->eP ) * w->def.hz * w->def.substeps;
+	}
+}
+
+double lpIw_GetHingeAngle( const lpIWorld* w, int joint ) // the solve's twist (lpkSolveHinge) at the poses
+{
+	const lpkJoint* j = w->joints + joint;
+	lpkQ4 a = lpkQuatMul( w->poses[j->bodyA].q, j->localQA ), b = lpkQuatMul( w->poses[j->bodyB].q, j->localQB );
+	int64_t dot = lpkMulWide( a.x, b.x ) + lpkMulWide( a.y, b.y ) + lpkMulWide( a.z, b.z ) + lpkMulWide( a.s, b.s );
+	b = dot < 0 ? lpkQ4Make( -b.x, -b.y, -b.z, -b.s ) : b; // lpkRelative's (joint.c): b on a's hemisphere
+	return ldexp( lpkTwist( lpkQuatMul( lpkQ4Make( -a.x, -a.y, -a.z, a.s ), b ) ), -LPK_S_A );
+}
+
+void lpIw_SetRopeLength( lpIWorld* w, int joint, double length )
+{
+	lpkJoint* j = w->joints + joint;
+	j->upper = Q32( fmax( length, 0.005 ), LPK_S_R );
+	j->linearImpulse = lpkV3Make( 0, 0, 0 );
+	j->lowerImpulse = j->upperImpulse = 0;
+	w->jointDefs[joint].length = length;
+}
+
+int lpIw_GetJointWords( const lpIWorld* w, int joint, int32_t words[12] )
+{
+	const lpkJoint* j = w->joints + joint;
+	const int32_t v[12] = { j->eP,			   j->linearImpulse.x,  j->linearImpulse.y,	 j->linearImpulse.z,
+							j->angularImpulse.x, j->angularImpulse.y, j->angularImpulse.z, j->perpX,
+							j->perpY,			 j->motorImpulse,	  j->lowerImpulse,	 j->upperImpulse };
+	memcpy( words, v, sizeof( v ) );
+	return 12;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -2762,6 +2803,19 @@ int lpIw_Remake( lpIWorld* w, int body, const lpIwBodyDef* def, bool cold )
 	Swap( w->extent, sizeof( int32_t ), body, i ), Swap( w->inner, sizeof( int32_t ), body, i );
 	Swap( w->center, sizeof( lpkV3 ), body, i );
 	w->masses[body].gravity = gravity;
+	for ( int k = 0; k < w->jointCount; ++k ) // its joints' frames from its new centre (Box3D's are from the origin)
+	{
+		const lpIwJointDef* jd = w->jointDefs + k;
+		lpkJoint* j = w->joints + k;
+		if ( j->type != LPK_JOINT_WHEEL && (int)j->bodyA == body )
+		{
+			JointFrame( w, body, jd->pA, jd->qA, &j->localQA, &j->localA );
+		}
+		if ( j->type != LPK_JOINT_WHEEL && (int)j->bodyB == body )
+		{
+			JointFrame( w, body, jd->pB, jd->qB, &j->localQB, &j->localB );
+		}
+	}
 	w->flags[body] = (uint8_t)( def->dynamic ? LP_IW_DYNAMIC | LP_IW_REMADE | ( cold ? 0u : awake ) : 0u );
 	w->flags[i] = LP_IW_REMOVED;
 	if ( cold ) // a new type: b3Body_SetType wakes the body (not its partners)

@@ -82,6 +82,7 @@ typedef struct lpIwBodyDef
 	const lpIwShapeDef* shapes; // a compound (half, density, friction and restitution above unused): its centre of mass
 	int shapeCount;				// at p + q c; 0, the one shape above. Refused (-1): a sphere with anything, a child that
 								// is not a solid (§14)
+	bool empty;					// static with no collider (a joint's anchor, link.c's): the shape above unused
 } lpIwBodyDef;
 
 lpIwBodyDef lpIw_DefaultBodyDef( void ); // a static unit box at the origin, density 1000, friction 0.6
@@ -99,6 +100,7 @@ typedef struct lpIwJointDef
 	double cone;				// a ball's cone, rad: limited when > 0
 	double length;				// a rope's, m: the most it stretches to; slack below
 	bool motor;					// a hinge's servo (lpIw_SetServo; it holds still until set), a ball's motor
+	bool collide;				// its bodies collide (Box3D's collideConnected: a rope's)
 } lpIwJointDef;
 
 lpIwJointDef lpIw_DefaultJointDef( void ); // a rigid weld of bodies 0 and 1 at their origins
@@ -119,6 +121,12 @@ double lpIw_GetMotorTorque( const lpIWorld* w, int joint ); // a hinge's, N m, a
 // torque: a rope's along its line, a ball's torque its motor's less its cone's)
 void lpIw_GetJointLoad( const lpIWorld* w, int joint, double force[3], double torque[3] );
 void lpIw_SetBallMotor( lpIWorld* w, int joint, const double omega[3], double maxTorque ); // B's spin on A's, rad/s
+void lpIw_GetBallMotorTorque( const lpIWorld* w, int joint, double torque[3] ); // N m, at the last substep
+double lpIw_GetHingeAngle( const lpIWorld* w, int joint ); // rad, at the poses (Box3D's b3RevoluteJoint_GetAngle)
+// A rope's length (b3DistanceJoint_SetLengthRange's: at least the linear slop, its impulses cleared)
+void lpIw_SetRopeLength( lpIWorld* w, int joint, double length );
+// The words a joint carries to its next solve (its exponent and impulses), for the state hash: their count, at most 12
+int lpIw_GetJointWords( const lpIWorld* w, int joint, int32_t words[12] );
 
 // A wheel (step 3c): wheel.c's tyre, a joint (LPK_JOINT_WHEEL) from a chassis to the ground its cast finds a tick;
 // the forces are this wheel's shares of wheel.c's vehicle (maxDriveForce driveShare, ...)
