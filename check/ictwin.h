@@ -15,6 +15,10 @@ typedef struct lpIcBodyRead
 } lpIcBodyRead;
 
 lpIcTwin* lpIcTwin_Create( bool box3d, const lpIwDef* def ); // Box3D takes the def's hz, substeps, gravity and sleep
+// Box3D with its caches as the engine has them and every shape with hit events, reported from hitSpeed (m/s); and the
+// last step's hits as lpPhys_GetHits orders them (pair keys and approach speeds; returns the count)
+lpIcTwin* lpIcTwin_CreateHits( const lpIwDef* def, float hitSpeed );
+int lpIcTwin_Hits( const lpIcTwin* t, uint64_t* pairs, float* speeds, int capacity );
 void lpIcTwin_Destroy( lpIcTwin* t );
 int lpIcTwin_Add( lpIcTwin* t, const lpIwBodyDef* def );
 void lpIcTwin_Remove( lpIcTwin* t, int body );

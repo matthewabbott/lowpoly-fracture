@@ -2315,7 +2315,9 @@ Gates, and what sends the design back:
 - *A sphere in a compound* is refused by an assertion in `lpIw_AddBody` (with anything, or a second sphere): the
   engine never makes one (world.c:729-740).
 - *Reports by collider:* the core has no hit events, filters or piece indices yet; when the backend gives them (step
-  5), they hang on the collider, which already keys pair state and carries its own material.
+  5), they hang on the collider, which already keys pair state and carries its own material. The core samples a point's
+  approach speed at every prepare (+0.0% a step), Box3D only for restitution or hit events (contact_solver.c:146-148);
+  the solve reads it only above 0, and the reports are gated per shape: a drop on restitution 0 hits (`TestIworldHits`).
 - *Manifold copies:* each row kernel copies its manifold in and out (the subset has no pointers), 5.9% of the deck's
   time (§11); step 8 prices it.
 - *Hull size:* a physics hull may have 128 edges (phys.h:180), the toy's at most 24; the edge query is quadratic.

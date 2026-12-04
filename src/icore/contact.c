@@ -370,7 +370,7 @@ LPK_KERNEL( lpkPrepareContacts, lpkSolveArgs )
 			lpkMantissa nm = lpkRecipE( lpkAddSat( lpkAddSat( lpkAddSat( mak, mbk ), ka ), kb ), eK );
 			cp.normalMass = nm.m;
 			cp.shN = lpkShiftOf( nm.e + LPK_S_V - eP );
-			cp.relativeVelocity = m.restitution > 0 ? lpkNormalVelocity( a, b, m, cp ) : 0;
+			cp.relativeVelocity = lpkNormalVelocity( a, b, m, cp ); // restitution, hit reports
 			m.points[i] = cp;
 		}
 	}

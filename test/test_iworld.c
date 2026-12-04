@@ -991,6 +991,105 @@ static int TestIworldWake( void )
 	return 0;
 }
 
+// The core's hits of a step, as phys.h reports them (lpPhys_GetHits, Box3D's solver.c:2000-2045): each row whose point
+// approached faster than the threshold and pushed, at its fastest such point, sorted by pair then speed (fastest
+// first); and each row's least separation, for the ties
+static uint64_t hitPairs[64];
+static float hitSpeeds[64], hitLeast[64];
+static int hitCount;
+
+static void HitHook( const lpIWorld* w, const void* run, const lpkCollideArgs* sweep, bool after )
+{
+	const WakeRun* r = (const WakeRun*)run;
+	for ( uint32_t k = 0; r && r->solve == lpkStoreImpulses && after && k < r->count; ++k )
+	{
+		const lpkManifold* m = r->args->manifolds + r->args->list[k];
+		double speed = 1.0, least = 1e9;
+		int best = -1;
+		for ( uint32_t j = 0; j < m->pointCount; ++j )
+		{
+			double v = -ldexp( m->points[j].relativeVelocity, -LPK_S_V );
+			best = v > speed && m->points[j].totalNormalImpulse > 0 ? (int)j : best, speed = best == (int)j ? v : speed;
+			least = fmin( least, ldexp( m->points[j].separation, -LPK_S_S ) );
+		}
+		uint64_t lo = ( m->bodyA < m->bodyB ? m->bodyA : m->bodyB ) + 1ull, hi = ( m->bodyA ^ m->bodyB ^ ( lo - 1 ) ) + 1ull;
+		if ( best >= 0 && hitCount < 64 )
+		{
+			int at = hitCount++;
+			while ( at > 0 && ( hitPairs[at - 1] > ( lo << 32 | hi ) ||
+								( hitPairs[at - 1] == ( lo << 32 | hi ) && hitSpeeds[at - 1] < (float)speed ) ) )
+			{
+				hitPairs[at] = hitPairs[at - 1], hitSpeeds[at] = hitSpeeds[at - 1], hitLeast[at] = hitLeast[at - 1];
+				at -= 1;
+			}
+			hitPairs[at] = lo << 32 | hi, hitSpeeds[at] = (float)speed, hitLeast[at] = (float)least;
+		}
+	}
+	(void)w, (void)sweep;
+}
+
+// Hits at restitution 0 (Box3D's contact_solver.c:146-148: a point's approach speed is sampled for restitution or for
+// hit events): 24 boxes of three shapes dropped from 0.3 to 1.45 m on a ground, restitution 0 on both, sleep off,
+// hits from 1 m/s: the core's hits each tick as Box3D's, in order and count, outside the ties of step 5's row 2 (a
+// speed within 1 mm/s of the threshold, a pair reported twice, a pair's least separation within 0.1 mm + e_d of the
+// speculative distance)
+static int TestIworldHits( void )
+{
+	static const double half[3][3] = { { 0.25, 0.25, 0.25 }, { 0.5, 0.1, 0.5 }, { 0.1, 0.5, 0.1 } };
+	lpIwDef d = lpIw_DefaultDef();
+	d.sleep = false;
+	lpIcTwin* t[2] = { lpIcTwin_Create( false, &d ), lpIcTwin_CreateHits( &d, 1.0f ) };
+	for ( int k = 0; k < 25; ++k )
+	{
+		const double* h = half[( k + 2 ) % 3];
+		double turn = k > 0 && k % 4 == 0 ? 0.3 : 0.0; // a quarter turned about z: an edge lands first
+		lpIwBodyDef b = k == 0 ? lpIcBox( 20, 0.5, 20, 0, -0.5, 0, 0 )
+							   : lpIcBox( h[0], h[1], h[2], -15.0 + 2.5 * ( ( k - 1 ) % 12 ), h[1] + 0.3 + 0.1 * ( ( k - 1 ) / 2 ),
+										  k <= 12 ? -3.0 : 3.0, 1000 );
+		b.q[2] = sin( turn / 2 ), b.q[3] = cos( turn / 2 );
+		lpIcTwin_Add( t[0], &b ), lpIcTwin_Add( t[1], &b );
+	}
+	uint64_t pairs[64];
+	float speeds[64];
+	int hits = 0, matched = 0, ties = 0, untied = 0;
+	lpIw_labHook = HitHook;
+	for ( int tick = 0; tick < 120; ++tick )
+	{
+		hitCount = 0;
+		lpIcTwin_Step( t[0] ), lpIcTwin_Step( t[1] );
+		int n = lpIcTwin_Hits( t[1], pairs, speeds, 64 );
+		hits += n;
+		bool same = n == hitCount;
+		for ( int k = 0; k < n && same; ++k )
+		{
+			same = pairs[k] == hitPairs[k];
+		}
+		matched += same ? n : 0;
+		for ( int k = 0; !same && k < hitCount; ++k ) // each of the core's, then each of Box3D's the core lacks
+		{
+			bool twice = ( k > 0 && hitPairs[k - 1] == hitPairs[k] ) || ( k + 1 < hitCount && hitPairs[k + 1] == hitPairs[k] );
+			bool tie = twice || fabsf( hitSpeeds[k] - 1.0f ) <= 0.001f || hitLeast[k] >= 0.02f - 1e-4f - 3.6e-5f;
+			ties += tie ? 1 : 0, untied += tie ? 0 : 1;
+		}
+		for ( int k = 0; !same && k < n; ++k )
+		{
+			bool found = false;
+			for ( int j = 0; j < hitCount && !found; ++j )
+			{
+				found = hitPairs[j] == pairs[k];
+			}
+			bool tie = fabsf( speeds[k] - 1.0f ) <= 0.001f;
+			ties += !found && tie ? 1 : 0, untied += !found && !tie ? 1 : 0;
+		}
+	}
+	lpIw_labHook = NULL;
+	printf( "  hits at restitution 0: %d on Box3D over 2 s, %d matched in order, %d ties, %d untied\n", hits, matched,
+			ties, untied );
+	ENSURE( hits > 0 && matched + ties >= hits && untied == 0 && ties * 20 <= hits );
+	lpIcTwin_Destroy( t[0] ), lpIcTwin_Destroy( t[1] );
+	return 0;
+}
+
 // The welds (3b, gates 1 and 2), the core alone against Box3D's 19-run ranges (the step-3 harness, graveyard 53f09b9):
 // a 1 x 0.1 x 0.1 m beam welded by its end to a static cube, rigid and level: its free end's sag and its tilt at 2 s
 // within +-1 mm and +-0.02 rad; at hertz 2, damping 0.1, released 0.2 rad down: its angle each 0.5 s within +-0.02
@@ -1665,6 +1764,7 @@ int IworldTest( void )
 	RUN_TEST( TestIworldGyro, MECHANISM );
 	RUN_TEST( TestIworldJointHost, MECHANISM );
 	RUN_TEST( TestIworldWake, MECHANISM );
+	RUN_TEST( TestIworldHits, MECHANISM );
 	RUN_TEST( TestIworldWeld, MECHANISM );
 	RUN_TEST( TestIworldHinge, MECHANISM );
 	RUN_TEST( TestIworldServo, MECHANISM );

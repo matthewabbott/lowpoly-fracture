@@ -25,6 +25,7 @@ struct lpIcTwin
 	lpPhysJoint* joints;
 	double ( *servos )[5]; // Box3D's: target, gain, feed, top, maxTorque (top < 0: none)
 	int jointCount;
+	bool hits; // shapes with hit events (lpIcTwin_CreateHits)
 };
 
 lpIcTwin* lpIcTwin_Create( bool box3d, const lpIwDef* def )
@@ -42,6 +43,27 @@ lpIcTwin* lpIcTwin_Create( bool box3d, const lpIwDef* def )
 		t->world = lpIw_Create( def );
 	}
 	return t;
+}
+
+lpIcTwin* lpIcTwin_CreateHits( const lpIwDef* def, float hitSpeed )
+{
+	lpIcTwin* t = (lpIcTwin*)calloc( 1, sizeof( lpIcTwin ) );
+	t->def = *def;
+	lpPhysDef pd = { { 0.0f, (float)-def->gravity, 0.0f }, 1, hitSpeed, NULL, NULL };
+	t->phys = lpPhys_Create( &pd );
+	t->hits = true;
+	return t;
+}
+
+int lpIcTwin_Hits( const lpIcTwin* t, uint64_t* pairs, float* speeds, int capacity )
+{
+	const lpPhysHit* h;
+	int n = lpPhys_GetHits( t->phys, &h );
+	for ( int k = 0; k < n && k < capacity; ++k )
+	{
+		pairs[k] = h[k].pair, speeds[k] = h[k].speed;
+	}
+	return n;
 }
 
 void lpIcTwin_Destroy( lpIcTwin* t )
@@ -287,7 +309,7 @@ int lpIcTwin_Add( lpIcTwin* t, const lpIwBodyDef* d )
 	{
 		const lpIwShapeDef* c = d->shapeCount > 0 ? d->shapes + k : NULL;
 		lpPhysShapeDef sd = { (float)( c ? c->density : d->density ), (float)( c ? c->friction : d->friction ),
-							  (float)( c ? c->restitution : d->restitution ), 0, i, lp_physQueryAll, false, false, 0.0f };
+							  (float)( c ? c->restitution : d->restitution ), 0, i, lp_physQueryAll, t->hits, false, 0.0f };
 		if ( d->shape == LPK_SHAPE_SPHERE )
 		{
 			lpPhys_CreateSphereShape( t->phys, b, &sd, lpVec3_zero, (float)d->radius );
