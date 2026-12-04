@@ -151,7 +151,15 @@ LP_PHYS_CALLS( LP_PHYS_WRAP_R, LP_PHYS_WRAP_V )
 		}                                                                                                             \
 		return lpB3_##name( p->b3 LP_UNPACK args );                                                                   \
 	}
-#define LP_PHYS_LATER_V( name, params, args ) LP_PHYS_LATER_R( void, name, params, args )
+#define LP_PHYS_LATER_V( name, params, args )                                                                         \
+	void lpPhys_##name params                                                                                         \
+	{                                                                                                                 \
+		if ( p->pi != NULL )                                                                                          \
+		{                                                                                                             \
+			lpPhys_Refuse( "lpPhys_" #name " (milestone 12's step 5a2, or 5c)", -1, 0 );                              \
+		}                                                                                                             \
+		lpB3_##name( p->b3 LP_UNPACK args );                                                                          \
+	}
 #define W lpPhys
 LP_PHYS_LATER( LP_PHYS_LATER_R, LP_PHYS_LATER_V )
 #undef W
