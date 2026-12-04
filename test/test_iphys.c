@@ -1493,7 +1493,8 @@ static int32_t IpGroundRolling( const lpPhys* p, lpPhysBody ball )
 // come back with their resistance (Restore; Box3D's woken contacts are not collided again). Bars (the plan's, 5a2 R):
 // the spin each tick within 2^-12 of the start's of Box3D's, and at rest (the spin at most that) within a tick of
 // Box3D's; (a) also a ball without resistance beside it whose rows keep no rolling impulse, every tick; (g) the impulse
-// on the ball the same across the swap; (h) the bars too, and the row with the ground woken with the resistance it kept
+// on the ball across the recreate Box3D's: both bare (b3DestroyShape's contact gone: none on Box3D, 0 on the core);
+// (h) the bars too, and the row with the ground woken with the resistance it kept
 // (a ball touching a ball only on overlap, as Box3D's: before, the core woke the sleeper two ticks early); (j) (b) with
 // the ball added before the ground, collider A, at (b)'s bars (Box3D's pair is the ground's first: its contact recycled
 // as the hull's), its height printed; (i) the radius below. The faults are the mutants run by hand
@@ -1554,7 +1555,11 @@ static int TestIphysRolling( void )
 					row == 6 ? lpIcTwin_Recreate( t[e], 0 ) : lpIcTwin_SetRolling( t[e], ball, 1.0 );
 				}
 				double after = IpRolling( p, pb[ball], &held );
-				swapped = swapped && ( row != 6 || ( before != 0.0 && after == before ) );
+				const lpPhysBody* bb;
+				lpPhys* pB = lpIcTwin_Phys( t[1], &bb );
+				const lpPhysContact* cB;
+				int onB = lpPhys_GetBodyContacts( pB, bb[ball], &cB ); // Box3D's: its contact destroyed with the shape
+				swapped = swapped && ( row != 6 || ( before != 0.0 && after == 0.0 && onB == 0 ) );
 				printf( "  rolling (%c): at the change the impulse on the ball %.3e, then %.3e N m s\n", 'a' + row, before,
 						after );
 			}
@@ -1615,8 +1620,8 @@ static int TestIphysRolling( void )
 	printf( "  rolling (i): %d hulls' radii within %.1e m of a quarter of Box3D's inner radius (bar 2^-24 m)\n",
 			ps.count, radiusWorst );
 	printf( "  rolling: %d ticks, %d past the bar, %d rows not at rest as Box3D's, %d rolling impulses without "
-			"resistance; the swap %s; (h) woken with resistance %d (kept %d), %d misses\n",
-			ticks, misses, restMisses, still, swapped ? "kept the impulse" : "changed it", woken, kept, wakeMisses );
+			"resistance; the recreate %s; (h) woken with resistance %d (kept %d), %d misses\n",
+			ticks, misses, restMisses, still, swapped ? "started bare as Box3D's" : "did not", woken, kept, wakeMisses );
 	ENSURE( misses == 0 && restMisses == 0 && still == 0 && swapped && radiusWorst <= ldexp( 1.0, -LPK_S_R ) );
 	ENSURE( kept > 0 && woken == kept && wakeMisses == 0 );
 	return 0;
@@ -1775,7 +1780,7 @@ static int TestIphysWriteHash( void )
 		kinds += 1, parity += ( moved[0] != 0 ) == ( moved[1] != 0 ) ? 1 : 0;
 		movedBoth += moved[0] != 0 && moved[1] != 0 ? 1 : 0;
 		size_t n = strlen( line );
-		snprintf( line + n, sizeof( line ) - n, "%s%s %x/%x", kind ? ", " : "", names[kind], moved[0], moved[1] );
+		snprintf( line + n, sizeof( line ) - n, "%s%s 0x%x/0x%x", kind ? ", " : "", names[kind], moved[0], moved[1] );
 	}
 	printf( "  (d) writes in the hash (categories moved, core/Box3D): %s\n", line );
 	printf( "  (d) the hash moves on both or neither on %d of %d write kinds (on both: %d)\n", parity, kinds, movedBoth );
@@ -1843,6 +1848,65 @@ static int TestIphysJointRecycle( void )
 	return 0;
 }
 
+// Row 3 (5b-2), a shape made again: three debris boxes stacked (0.4 m, 3 cm offsets), settled 120 ticks (asleep) or 20
+// (awake); the middle box Full to Light (light passes through debris: its rows end), or, alone on the ground, the
+// bottom box Light to Full (its ground rows go on). Box3D's b3DestroyShape destroys the shape's contacts and wakes a
+// touching one's bodies (shape.c:591, contact.c:475); the core drops a recreated shape's rows and wakes them so. Bars:
+// the converted box's height at tick 30 within 1e-4 m of Box3D's, its sleep the same, and the impulse on the bottom
+// box at the first tick within 1e-3 of Box3D's, relative
+static void IpRecreate( bool box3d, int settle, bool full, double out[3] )
+{
+	lpWorldDef wd = lpDefaultWorldDef();
+	wd.physics = box3d ? lp_physicsBox3D : lp_physicsInteger;
+	wd.freezeRubble = false;
+	Sim s = CreateSimDef( wd, -1 );
+	lpWorld* w = s.world;
+	int ids[3];
+	for ( int k = 0; k < 3; ++k )
+	{
+		lpPartDef part = lpDefaultPartDef();
+		part.halfExtents = ( lpVec3 ){ 0.2f, 0.2f, 0.2f };
+		lpObjectDef def = ObjectDef( &part, 1, false );
+		def.transform.p = ( lpVec3 ){ full ? 5.0f * (float)k : 0.03f * (float)k, full ? 0.2f : 0.2f + 0.4f * (float)k, 0.0f };
+		ids[k] = lpCreateObject( w, &def );
+		w->bodies.data[ids[k]].kind = lp_kindDebris, w->bodies.data[ids[k]].tier = lp_tierFull;
+	}
+	Run( &s, 1 );
+	full ? lpConvertToLight( w, ids[0] ) : (void)0;
+	Run( &s, settle );
+	full ? lpConvertToFull( w, ids[0] ) : lpConvertToLight( w, ids[1] );
+	Run( &s, 1 );
+	const lpPhysContact* c;
+	int n = lpPhys_GetBodyContacts( w->phys, w->bodies.data[ids[0]].id, &c );
+	out[0] = 0.0;
+	for ( int j = 0; j < n; ++j )
+	{
+		out[0] += c[j].impulse;
+	}
+	Run( &s, 29 );
+	lpPhysBody b = w->bodies.data[ids[full ? 0 : 1]].id;
+	out[1] = lpPhys_GetWorldCenter( w->phys, b ).y, out[2] = lpPhys_IsAwake( w->phys, b ) ? 1.0 : 0.0;
+	DestroySim( &s );
+}
+
+static int TestIphysRecreate( void )
+{
+	int met = 0;
+	for ( int k = 0; k < 4; ++k )
+	{
+		double o[2][3];
+		IpRecreate( false, k & 1 ? 20 : 120, k >= 2, o[0] );
+		IpRecreate( true, k & 1 ? 20 : 120, k >= 2, o[1] );
+		bool ok = fabs( o[0][1] - o[1][1] ) <= 1e-4 && o[0][2] == o[1][2] && fabs( o[0][0] - o[1][0] ) <= 1e-3 * o[1][0];
+		met += ok ? 1 : 0;
+		printf( "  recreate, %s, %s: impulse %.6f (Box3D %.6f), height %.7f (%.7f), awake %d (%d)\n",
+				k >= 2 ? "Light to Full" : "Full to Light", k & 1 ? "awake" : "asleep", o[0][0], o[1][0], o[0][1], o[1][1],
+				(int)o[0][2], (int)o[1][2] );
+	}
+	ENSURE( met == 4 );
+	return 0;
+}
+
 int IphysTest( void )
 {
 	RUN_TEST( TestIphysBodies, MECHANISM );
@@ -1860,5 +1924,6 @@ int IphysTest( void )
 	RUN_TEST( TestIphysRolling, MECHANISM );
 	RUN_TEST( TestIphysWriteHash, MECHANISM );
 	RUN_TEST( TestIphysJointRecycle, MECHANISM );
+	RUN_TEST( TestIphysRecreate, MECHANISM );
 	return 0;
 }

@@ -28,7 +28,7 @@ typedef struct lpPiShape
 	lpVec3 center;			// a sphere's, in the body's frame
 	float radius;
 	int body, next;
-	bool live;
+	bool live, fresh; // fresh: added to a body already built, until built again (lpIwShapeDef.fresh)
 } lpPiShape;
 
 typedef struct lpPiJoint
@@ -174,7 +174,7 @@ static void lpPiBuild( lpPiWorld* p, int b )
 	d.dynamic = r->def.dynamic, d.inertiaRadius = r->inertiaRadius, d.shape = LPK_SHAPE_BOX, d.empty = empty;
 	lpArray_Reserve( p->defs, r->shapes );
 	lpArray_Reserve( p->hullData, r->shapes );
-	const lpPiShape* ball = NULL; // a ball (world.c's): one sphere, the body's one shape
+	lpPiShape* ball = NULL; // a ball (world.c's): one sphere, the body's one shape
 	for ( int s = r->head; s >= 0; s = p->shapes.data[s].next )
 	{
 		ball = p->shapes.data[s].hull == NULL ? p->shapes.data + s : ball;
@@ -190,19 +190,20 @@ static void lpPiBuild( lpPiWorld* p, int b )
 		d.shape = LPK_SHAPE_SPHERE, d.radius = ball->radius;
 		d.c[0] = ball->center.x, d.c[1] = ball->center.y, d.c[2] = ball->center.z;
 		d.density = sd->density, d.friction = sd->friction, d.restitution = sd->restitution, d.key = sd->piece;
-		d.rolling = sd->rollingResistance;
+		d.rolling = sd->rollingResistance, d.fresh = ball->fresh, ball->fresh = false;
 		d.category = sd->filter.category, d.mask = sd->filter.mask, d.classed = sd->customFilter;
 	}
 	int n = 0;
 	for ( int s = ball != NULL ? -1 : r->head; s >= 0; s = p->shapes.data[s].next )
 	{
-		const lpPiShape* sh = p->shapes.data + s;
+		lpPiShape* sh = p->shapes.data + s;
 		lpIwShapeDef* c = p->defs.data + n;
 		lpPiHullData* h = p->hullData.data + n++;
 		memset( c, 0, sizeof( *c ) );
 		c->q[3] = 1, c->density = sh->def.density, c->friction = sh->def.friction;
 		c->restitution = sh->def.restitution, c->key = sh->def.piece, c->rolling = sh->def.rollingResistance;
 		c->category = sh->def.filter.category, c->mask = sh->def.filter.mask, c->classed = sh->def.customFilter;
+		c->fresh = sh->fresh, sh->fresh = false;
 		c->pointCount = lpPhys_GetHullVertexCount( sh->hull ), c->faceCount = lpPhys_GetHullFaceCount( sh->hull );
 		for ( int v = 0; v < c->pointCount; ++v )
 		{
@@ -518,7 +519,7 @@ static lpPhysShape lpPiAddShape( lpPiWorld* p, lpPhysBody body, const lpPhysShap
 	}
 	int b = (int)body.handle - 1;
 	lpPiBody* r = p->bodies.data + b;
-	lpPiShape s = { *def, hull, center, radius, b, -1, true };
+	lpPiShape s = { *def, hull, center, radius, b, -1, true, r->iw >= 0 };
 	lpArray_Push( p->shapes, s );
 	int at = p->shapes.count - 1, *link = &r->head; // appended last: the body's shapes in the order made
 	while ( *link >= 0 )

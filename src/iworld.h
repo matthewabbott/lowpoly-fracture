@@ -60,6 +60,7 @@ typedef struct lpIwShapeDef
 	int key;				   // the host's, for queries: their ties and hits (step 5's piece index)
 	uint64_t category, mask; // Box3D's shape filter, for queries (0: its defaults, category 1, mask all)
 	bool classed;			 // its pairs ask the class-pair table (lpIwDef.meets: Box3D's enableCustomFiltering)
+	bool fresh; // made again on a body already made (lpIw_Remake): its rows dropped, as b3DestroyShape's contacts
 } lpIwShapeDef;
 
 #define LP_IW_MAX_SHAPES 64 // a compound's
@@ -87,6 +88,7 @@ typedef struct lpIwBodyDef
 								// is not a solid (§14)
 	bool empty;					// static with no collider (a joint's anchor, link.c's): the shape above unused
 	bool classed;				// the one shape's: as lpIwShapeDef's
+	bool fresh;					// the one shape's: as lpIwShapeDef's
 } lpIwBodyDef;
 
 lpIwBodyDef lpIw_DefaultBodyDef( void ); // a static unit box at the origin, density 1000, friction 0.6

@@ -2732,12 +2732,13 @@ static int CompareKeyAt( const void* a, const void* b ) // keys are unique
 }
 
 // Last tick's pairs (keys, items of size bytes, rows' birth) through a remade body: its colliders [from, from + n) to
-// their piece's in [to, to + m), or dropped (all of them cold, or the piece's shape now of another type: Box3D's are
-// new shapes), a dropped row's bodies woken (Box3D's touching contact destroyed); a pair whose colliders swap order is
+// their piece's in [to, to + m), or dropped (all of them cold, or the piece's shape made again or now of another type:
+// b3DestroyShape's contacts), a dropped row's bodies woken (a touching contact destroyed, contact.c:475; a row is one,
+// MakeRows); a pair whose colliders swap order is
 // flipped (a row: b3FlipPair's ids, A and B, the friction negated; a contact: dropped, its SAT cache with it), then all
 // sorted again
 static void Rekey( lpIWorld* w, uint64_t* keys, int* count, char* items, size_t size, int32_t* birth, int from, int n,
-				   int to, int m, bool cold )
+				   int to, int m, bool cold, const lpIwBodyDef* def )
 {
 	KeyAt* order = (KeyAt*)malloc( (size_t)( *count > 0 ? *count : 1 ) * sizeof( KeyAt ) );
 	int kept = 0;
@@ -2753,7 +2754,8 @@ static void Rekey( lpIWorld* w, uint64_t* keys, int* count, char* items, size_t 
 				j += 1;
 			}
 			bool mine = (int)c[s] >= from && (int)c[s] < from + n;
-			dropped = dropped || ( mine && ( cold || j == to + m || w->shapes[j].type != w->shapes[c[s]].type ) );
+			bool fresh = j < to + m && ( def->shapeCount > 0 ? def->shapes[j - to].fresh : def->fresh ); // made again
+			dropped = dropped || ( mine && ( cold || j == to + m || w->shapes[j].type != w->shapes[c[s]].type || fresh ) );
 			c[s] = (int)c[s] >= from && (int)c[s] < from + n ? (uint32_t)j : c[s];
 		}
 		lpkManifold* r = birth ? (lpkManifold*)( items + (size_t)k * size ) : NULL;
@@ -2805,9 +2807,8 @@ static void Swap( void* data, size_t size, int a, int b )
 // mass (b3UpdateBodyMassData), its gravity scale, sleep threshold, sleep state, force and birth kept. The new colliders
 // are appended (the old ones left to a removed body); its pairs follow their pieces (Rekey) and are not recycled this
 // tick (LP_IW_REMADE, counted), as Box3D's after b3UpdateBodyMassData (body.c:1043), both keeping the manifold and its
-// warm start by feature id. A recreated shape's pairs are carried too (unless cold or of another type), where Box3D's
-// b3DestroyShape destroys its contacts (shape.c:511), so they start bare: open (m12-integer-core.md §14). Its index,
-// or -1
+// warm start by feature id; a shape made again (def's fresh) starts its pairs bare, as b3DestroyShape's contacts
+// (shape.c:511). Its index, or -1
 int lpIw_Remake( lpIWorld* w, int body, const lpIwBodyDef* def, bool cold )
 {
 	lpIwBodyDef d = *def;
@@ -2867,8 +2868,9 @@ int lpIw_Remake( lpIWorld* w, int body, const lpIwBodyDef* def, bool cold )
 	w->ghostsStale = w->ghostsStale || !dynamic || !def->dynamic;
 	w->stats.remade += 1;
 	int to = w->first[body], m = w->colliders - to;
-	Rekey( w, w->lastKeys, &w->lastCount, (char*)w->lastContacts, sizeof( lpkContactOut ), NULL, from, n, to, m, cold );
-	Rekey( w, w->prevKeys, &w->prevCount, (char*)w->prev, sizeof( lpkManifold ), w->prevBirth, from, n, to, m, cold );
+	Rekey( w, w->lastKeys, &w->lastCount, (char*)w->lastContacts, sizeof( lpkContactOut ), NULL, from, n, to, m, cold,
+		   def );
+	Rekey( w, w->prevKeys, &w->prevCount, (char*)w->prev, sizeof( lpkManifold ), w->prevBirth, from, n, to, m, cold, def );
 	return body;
 }
 
