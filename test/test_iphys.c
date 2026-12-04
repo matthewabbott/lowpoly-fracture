@@ -1446,10 +1446,14 @@ static int TestIphysBallOfPieces( void )
 #endif
 }
 
-// The core's rolling impulse on the ball (body iw) from its row with the ground (its sign as the row's B), and its rows
-// without resistance: their impulses, which must stay zero
-static double IpRolling( const lpIWorld* w, int iw, int* still )
+// The core's rolling impulse on the ball (body b of p) from its row with the ground (its sign as the row's B), and its
+// rows without resistance: their impulses, which must stay zero. The core's world is looked up here, in a statement of
+// its own: the lookup writes the ball's index, and C leaves the order of a call's arguments open (as two arguments of
+// one call, Windows x64 read the index first)
+static double IpRolling( const lpPhys* p, lpPhysBody b, int* still )
 {
+	int iw;
+	const lpIWorld* w = lpPhys_IntegerWorld( p, b, &iw );
 	double on = 0.0;
 	for ( int k = 0; k < w->prevCount; ++k )
 	{
@@ -1462,9 +1466,11 @@ static double IpRolling( const lpIWorld* w, int iw, int* still )
 	return on;
 }
 
-// The resistance of the core's row between body iw and a static one, Q8.24 (-1: none)
-static int32_t IpGroundRolling( const lpIWorld* w, int iw )
+// The resistance of the core's row between body b of p and a static one, Q8.24 (-1: none)
+static int32_t IpGroundRolling( const lpPhys* p, lpPhysBody b )
 {
+	int iw;
+	const lpIWorld* w = lpPhys_IntegerWorld( p, b, &iw );
 	int32_t r = -1;
 	for ( int k = 0; k < w->prevCount; ++k )
 	{
@@ -1519,8 +1525,8 @@ static int TestIphysRolling( void )
 		{
 			const lpPhysBody* pb;
 			lpPhys* p = lpIcTwin_Phys( t[0], &pb );
-			int iw, held = 0;
-			kept = row == 7 && tick == 50 ? IpGroundRolling( lpPhys_IntegerWorld( p, pb[ball], &iw ), iw ) : kept;
+			int held = 0;
+			kept = row == 7 && tick == 50 ? IpGroundRolling( p, pb[ball] ) : kept;
 			for ( int e = 0; e < 2 && row == 7 && ( tick == 50 || tick == 60 ); ++e ) // asleep: switched, then hit
 			{
 				lpIwBodyDef hit = lpIcBall( 0.1, -3.25, 0.1, 0, 2400 );
@@ -1534,12 +1540,12 @@ static int TestIphysRolling( void )
 			}
 			if ( tick == 10 && ( row == 3 || row == 4 || row == 6 ) )
 			{
-				double before = IpRolling( lpPhys_IntegerWorld( p, pb[ball], &iw ), iw, &held );
+				double before = IpRolling( p, pb[ball], &held );
 				for ( int e = 0; e < 2; ++e )
 				{
 					row == 6 ? lpIcTwin_Recreate( t[e], 0 ) : lpIcTwin_SetRolling( t[e], ball, 1.0 );
 				}
-				double after = IpRolling( lpPhys_IntegerWorld( p, pb[ball], &iw ), iw, &held );
+				double after = IpRolling( p, pb[ball], &held );
 				swapped = swapped && ( row != 6 || ( before != 0.0 && after == before ) );
 				printf( "  rolling (%c): at the change the impulse on the ball %.3e, then %.3e N m s\n", 'a' + row, before,
 						after );
@@ -1547,7 +1553,7 @@ static int TestIphysRolling( void )
 			lpIcTwin_Step( t[0] ), lpIcTwin_Step( t[1] );
 			lpIcBodyRead r[2] = { lpIcTwin_Read( t[0], ball ), lpIcTwin_Read( t[1], ball ) };
 			bool wakes = row == 7 && woken < 0 && r[0].awake && tick > 50;
-			woken = wakes ? IpGroundRolling( lpPhys_IntegerWorld( p, pb[ball], &iw ), iw ) : woken;
+			woken = wakes ? IpGroundRolling( p, pb[ball] ) : woken;
 			double d = fabs( r[0].w[0] - r[1].w[0] ) + fabs( r[0].w[1] - r[1].w[1] ) + fabs( r[0].w[2] - r[1].w[2] );
 			worst = fmax( worst, d ), misses += d > top && row != 7 ? 1 : 0, wakeMisses += d > top && row == 7 ? 1 : 0;
 			ticks += 1;
@@ -1557,7 +1563,7 @@ static int TestIphysRolling( void )
 				moved[e] = moved[e] || w > top;
 				rest[e] = rest[e] < 0 && moved[e] && w <= top ? tick : rest[e];
 			}
-			IpRolling( lpPhys_IntegerWorld( p, pb[ball], &iw ), iw, &still );
+			IpRolling( p, pb[ball], &still );
 		}
 		bool late = rest[0] < 0 || rest[1] < 0 || abs( rest[0] - rest[1] ) > 1;
 		restMisses += late && row != 7 ? 1 : 0, wakeMisses += late && row == 7 ? 1 : 0;
