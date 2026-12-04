@@ -32,6 +32,8 @@ struct lpIWorld
 	lpkPose* cposes;   // by collider: its body's pose
 	uint32_t* owner;   // by collider: its body
 	int32_t* material; // 2 a collider: friction and restitution, Q1.30
+	int32_t* roll;	   // 2 a collider: rolling resistance, Q1.30, and Box3D's radius for it (a sphere's, a hull's quarter
+					   // inner radius: contact.c:654-692), Q8.24
 	int32_t* first;	   // by body: its first collider (a body's colliders follow one another)
 	int colliders, colliderCapacity;
 	lpkPose* poses;

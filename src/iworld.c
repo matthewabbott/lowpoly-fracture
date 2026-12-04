@@ -120,7 +120,7 @@ void lpIw_Destroy( lpIWorld* w )
 					   w->prev,		w->prevKeys, w->prevBirth, w->parent, w->inner, w->lastContacts, w->lastKeys,
 					   w->order,	w->colour,	 w->hubSide,  w->hubs,	   w->entries,	w->items,	  w->copies,
 					   w->gathers,	w->degree,	 w->best,	  w->used,	   w->hullVertices, w->hullFaces, w->hullEdges,
-					   w->sweepItems, w->patches, w->cposes, w->owner, w->material, w->first, w->center,
+					   w->sweepItems, w->patches, w->cposes, w->owner, w->material, w->roll, w->first, w->center,
 					   w->joints,	w->jointDefs, w->jointOn,	 w->jointList, w->jointOrder, w->joined, w->wheels, w->sliding,
 					   w->key,		w->filter,	 w->qbounds,  w->found,  w->force,	 w->pushes, w->sleepSpeed,
 					   w->classed,	w->pairClass };
@@ -529,6 +529,7 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 		GROW( w->cposes, c );
 		GROW( w->owner, c );
 		GROW( w->material, 2 * c );
+		GROW( w->roll, 2 * c );
 		GROW( w->bounds, 6 * c );
 		GROW( w->key, c );
 		GROW( w->filter, 2 * c );
@@ -541,6 +542,10 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 		w->owner[w->colliders + k] = (uint32_t)i;
 		w->material[2 * ( w->colliders + k )] = Q32( c ? c->friction : d->friction, LPK_S_MS );
 		w->material[2 * ( w->colliders + k ) + 1] = Q32( c ? c->restitution : d->restitution, LPK_S_MS );
+		w->roll[2 * ( w->colliders + k )] = Q32( c ? c->rolling : d->rolling, LPK_S_MS );
+		double least = fmin( fmin( d->half[0], d->half[1] ), d->half[2] ); // a box's inner radius (Box3D's)
+		double radius = c ? 0.25 * kids[k].inner : box ? 0.25 * least : d->radius;
+		w->roll[2 * ( w->colliders + k ) + 1] = Q32( radius, LPK_S_R );
 		w->key[w->colliders + k] = c ? c->key : d->key;
 		uint64_t category = c ? c->category : d->category, mask = c ? c->mask : d->mask;
 		w->filter[2 * ( w->colliders + k )] = category ? category : 1u;
@@ -635,6 +640,12 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 	w->born[i] = w->tick;
 	w->island[i] = -1, w->pairClass[i] = 0;
 	return i;
+}
+
+void lpIw_SetRolling( lpIWorld* w, int body, int shape, double rolling )
+{
+	LP_ASSERT( shape >= 0 && w->first[body] + shape < w->colliders && rolling >= 0.0 && rolling < 2.0 );
+	w->roll[2 * ( w->first[body] + shape )] = Q32( rolling, LPK_S_MS );
 }
 
 void lpIw_SetGravityScale( lpIWorld* w, int body, double scale )
@@ -1365,6 +1376,14 @@ static void Seams( lpIWorld* w )
 // Rows: this tick's points, last tick's impulses by pair key and feature id, the birth allowance
 // ---------------------------------------------------------------------------------------------------------------------
 
+// A pair's rolling resistance at a fresh narrowphase (Box3D's b3UpdateContact, contact.c:654-692): the larger of the
+// colliders' resistances times the larger of their radii, a length (Q8.24); 0 when neither resists
+static int32_t Rolling( const lpIWorld* w, uint32_t a, uint32_t b )
+{
+	int32_t most = lpkMax( w->roll[2 * a], w->roll[2 * b] );
+	return most > 0 ? lpkMul( most, lpkMax( w->roll[2 * a + 1], w->roll[2 * b + 1] ), LPK_S_MS ) : 0;
+}
+
 static void MakeRows( lpIWorld* w )
 {
 	w->rowCount = 0;
@@ -1421,11 +1440,15 @@ static void MakeRows( lpIWorld* w )
 		}
 		bool carried = old < w->prevCount && w->prevKeys[old] == key;
 		const lpkManifold* p = carried ? w->prev + old : NULL;
+		// the rolling resistance from a fresh narrowphase; a recycled contact keeps its row's (physics_world.c:732 skips
+		// b3UpdateContact: "skips updating ... material parameters"), so a resistance set reaches it when collided again
+		m->rolling = c->recycled && p ? p->rolling : Rolling( w, ca, cb );
 		if ( p && w->def.carry )
 		{
 			m->eP = p->eP;
 			m->frictionImpulse = p->frictionImpulse;
 			m->twistImpulse = p->twistImpulse;
+			m->rollingImpulse = m->rolling > 0 ? p->rollingImpulse : m->rollingImpulse; // none without resistance
 			for ( uint32_t j = 0; j < m->pointCount; ++j )
 			{
 				for ( uint32_t i = 0; i < p->pointCount; ++i )
@@ -1528,6 +1551,7 @@ static void Restore( lpIWorld* w )
 		memset( m, 0, sizeof( *m ) ); // as MakeRows makes a carried row, from the kept points
 		m->bodyA = p->bodyA, m->bodyB = p->bodyB, m->friction = p->friction, m->restitution = p->restitution;
 		m->normal = p->normal, m->pointCount = p->pointCount;
+		m->rolling = p->rolling; // kept as the row was (Box3D's woken contacts are not collided again)
 		for ( uint32_t i = 0; i < p->pointCount; ++i )
 		{
 			m->points[i].anchorA = p->points[i].anchorA, m->points[i].anchorB = p->points[i].anchorB;
@@ -1537,6 +1561,7 @@ static void Restore( lpIWorld* w )
 		if ( w->def.carry )
 		{
 			m->eP = p->eP, m->frictionImpulse = p->frictionImpulse, m->twistImpulse = p->twistImpulse;
+			m->rollingImpulse = m->rolling > 0 ? p->rollingImpulse : m->rollingImpulse;
 		}
 		w->rowKeys[out] = w->prevKeys[back[j]];
 		w->rowBirth[2 * out] = w->prevBirth[2 * back[j]], w->rowBirth[2 * out + 1] = w->prevBirth[2 * back[j] + 1];
@@ -2749,6 +2774,7 @@ static void Rekey( lpIWorld* w, uint64_t* keys, int* count, char* items, size_t 
 			uint32_t a = r->bodyA;
 			r->bodyA = r->bodyB, r->bodyB = a;
 			r->frictionImpulse = lpkV3Make( -r->frictionImpulse.x, -r->frictionImpulse.y, -r->frictionImpulse.z );
+			r->rollingImpulse = lpkV3Make( -r->rollingImpulse.x, -r->rollingImpulse.y, -r->rollingImpulse.z );
 		}
 		order[kept].key = c[0] < c[1] ? (uint64_t)c[0] << 32 | c[1] : (uint64_t)c[1] << 32 | c[0], order[kept++].at = k;
 	}
@@ -2882,6 +2908,9 @@ uint64_t lpIw_Hash( const lpIWorld* w )
 		h = Fnv( h, &m->frictionImpulse, sizeof( lpkV3 ) );
 		h = Fnv( h, &m->twistImpulse, sizeof( int32_t ) );
 		h = Fnv( h, &m->eP, sizeof( int32_t ) );
+		bool rolls = m->rollingImpulse.x != 0 || m->rollingImpulse.y != 0 || m->rollingImpulse.z != 0;
+		LP_ASSERT( m->rolling > 0 || !rolls ); // a row without resistance never has a rolling impulse
+		h = rolls ? Fnv( h, &m->rollingImpulse, sizeof( lpkV3 ) ) : h; // only when held: older worlds keep their bits
 		for ( uint32_t j = 0; j < m->pointCount; ++j )
 		{
 			h = Fnv( h, &m->points[j].id, sizeof( uint32_t ) );

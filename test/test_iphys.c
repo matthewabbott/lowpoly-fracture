@@ -1446,6 +1446,161 @@ static int TestIphysBallOfPieces( void )
 #endif
 }
 
+// The core's rolling impulse on the ball (body iw) from its row with the ground (its sign as the row's B), and its rows
+// without resistance: their impulses, which must stay zero
+static double IpRolling( const lpIWorld* w, int iw, int* still )
+{
+	double on = 0.0;
+	for ( int k = 0; k < w->prevCount; ++k )
+	{
+		const lpkManifold* m = w->prev + k;
+		bool held = m->rollingImpulse.x != 0 || m->rollingImpulse.y != 0 || m->rollingImpulse.z != 0;
+		*still += m->rolling <= 0 && held ? 1 : 0;
+		double sign = (int)m->bodyB == iw ? 1.0 : (int)m->bodyA == iw ? -1.0 : 0.0, z = ldexp( m->rollingImpulse.z, -m->eP );
+		on += m->rolling > 0 ? sign * z : 0.0;
+	}
+	return on;
+}
+
+// The resistance of the core's row between body iw and a static one, Q8.24 (-1: none)
+static int32_t IpGroundRolling( const lpIWorld* w, int iw )
+{
+	int32_t r = -1;
+	for ( int k = 0; k < w->prevCount; ++k )
+	{
+		int a = (int)w->prev[k].bodyA, b = (int)w->prev[k].bodyB, other = a == iw ? b : a;
+		r = ( a == iw || b == iw ) && !( w->flags[other] & LP_IW_DYNAMIC ) ? w->prev[k].rolling : r;
+	}
+	return r;
+}
+
+// Row 2, rolling resistance (step 5a2's R: Box3D's, contact.c:654-692 and contact_solver.c:1956-1985), each row on
+// both engines from the same defs, sleep off: a 0.1 m stone ball (2400 kg/m^3, resistance 0.2: LP_BALL_ROLLING)
+// rolling in x on a ground 0.2 m thick (its radius 0.25 x 0.2 below the ball's) from (a) 1, (b) 3 and (c) 10 rad/s;
+// (d) from 3 and (e) from 10 rad/s, the resistance set to 1.0 (LP_BALL_ROLLING_HELD) at tick 10: Box3D's contact keeps
+// its resistance while it is recycled (physics_world.c:732, "skips updating ... material parameters"), so (d) rolls on
+// at 0.2 and (e), collided afresh, takes 1.0; (f) from 3 rad/s on a ground 2 m thick (its radius 0.25 x 1 m above the
+// ball's: Box3D's hull term decides); (g) from 3 rad/s, the ground's shape made again at tick 10 (lpIcTwin_Recreate:
+// its collider after the ball's, the row's bodies swapped); (h) sleep on, the ball at rest and asleep, its resistance
+// set to 1.0 at tick 50, then hit at 1 m/s by a ball rolling at 10 rad/s at tick 60: woken by the touch, its kept rows
+// come back with their resistance (Restore; Box3D's woken contacts are not collided again). Bars (the plan's, 5a2 R):
+// the spin each tick within 2^-12 of the start's of Box3D's, and at rest (the spin at most that) within a tick of
+// Box3D's; (a) also a ball without resistance beside it whose rows keep no rolling impulse, every tick; (g) the impulse
+// on the ball the same across the swap; (h), ruled, by its mechanism: the row with the ground woken with the resistance
+// it kept (its spin and rest are printed as the wake's: the core wakes a sleeper touched by a ball two ticks before
+// Box3D, without resistance too, UNMET in §14 pending its probe); (i) the radius below. The faults are the mutants run
+// by hand
+static int TestIphysRolling( void )
+{
+	static const double spin[8] = { 1.0, 3.0, 10.0, 3.0, 10.0, 3.0, 3.0, 10.0 };
+	int misses = 0, restMisses = 0, still = 0, ticks = 0, wakeMisses = 0;
+	int32_t kept = -1, woken = -1; // (h)'s row with the ground: its resistance before the switch, and as woken
+	bool swapped = true;
+	for ( int row = 0; row < 8; ++row )
+	{
+		lpIcTwin* t[2];
+		int ball = 0, rest[2] = { -1, -1 };
+		bool moved[2] = { row != 7, row != 7 };
+		double worst = 0.0, top = ldexp( spin[row], -12 );
+		for ( int e = 0; e < 2; ++e )
+		{
+			lpIwDef d = IpDef( row == 7 );
+			t[e] = lpIcTwin_CreatePhys( &d, e == 0, 1000.0f );
+			double hy = row == 5 ? 1.0 : 0.1;
+			lpIwBodyDef ground = lpIcBox( 10, hy, 10, 0, -hy, 0, 0 ), b = lpIcBall( 0.1, -3.0, 0.1, 0, 2400 );
+			b.rolling = 0.2, b.v[0] = row == 7 ? 0.0 : 0.1 * spin[row], b.w[2] = row == 7 ? 0.0 : -spin[row];
+			lpIcTwin_Add( t[e], &ground );
+			ball = lpIcTwin_Add( t[e], &b );
+			lpIwBodyDef loose = lpIcBall( 0.1, 3.0, 0.1, 0, 2400 );
+			loose.v[0] = 0.3, loose.w[2] = -3.0;
+			row == 0 ? (void)lpIcTwin_Add( t[e], &loose ) : (void)0;
+		}
+		for ( int tick = 1; tick <= 240; ++tick )
+		{
+			const lpPhysBody* pb;
+			lpPhys* p = lpIcTwin_Phys( t[0], &pb );
+			int iw, held = 0;
+			kept = row == 7 && tick == 50 ? IpGroundRolling( lpPhys_IntegerWorld( p, pb[ball], &iw ), iw ) : kept;
+			for ( int e = 0; e < 2 && row == 7 && ( tick == 50 || tick == 60 ); ++e ) // asleep: switched, then hit
+			{
+				lpIwBodyDef hit = lpIcBall( 0.1, -3.25, 0.1, 0, 2400 );
+				hit.v[0] = 1.0, hit.w[2] = -10.0;
+				tick == 50 ? lpIcTwin_SetRolling( t[e], ball, 1.0 ) : (void)lpIcTwin_Add( t[e], &hit );
+				if ( tick == 60 )
+				{
+					printf( "  rolling (h): the ball %s on the %s when hit\n", lpIcTwin_Read( t[e], ball ).awake ? "awake" : "asleep",
+							e == 0 ? "core" : "Box3D" );
+				}
+			}
+			if ( tick == 10 && ( row == 3 || row == 4 || row == 6 ) )
+			{
+				double before = IpRolling( lpPhys_IntegerWorld( p, pb[ball], &iw ), iw, &held );
+				for ( int e = 0; e < 2; ++e )
+				{
+					row == 6 ? lpIcTwin_Recreate( t[e], 0 ) : lpIcTwin_SetRolling( t[e], ball, 1.0 );
+				}
+				double after = IpRolling( lpPhys_IntegerWorld( p, pb[ball], &iw ), iw, &held );
+				swapped = swapped && ( row != 6 || ( before != 0.0 && after == before ) );
+				printf( "  rolling (%c): at the change the impulse on the ball %.3e, then %.3e N m s\n", 'a' + row, before,
+						after );
+			}
+			lpIcTwin_Step( t[0] ), lpIcTwin_Step( t[1] );
+			lpIcBodyRead r[2] = { lpIcTwin_Read( t[0], ball ), lpIcTwin_Read( t[1], ball ) };
+			bool wakes = row == 7 && woken < 0 && r[0].awake && tick > 50;
+			woken = wakes ? IpGroundRolling( lpPhys_IntegerWorld( p, pb[ball], &iw ), iw ) : woken;
+			double d = fabs( r[0].w[0] - r[1].w[0] ) + fabs( r[0].w[1] - r[1].w[1] ) + fabs( r[0].w[2] - r[1].w[2] );
+			worst = fmax( worst, d ), misses += d > top && row != 7 ? 1 : 0, wakeMisses += d > top && row == 7 ? 1 : 0;
+			ticks += 1;
+			for ( int e = 0; e < 2; ++e )
+			{
+				double w = fabs( r[e].w[0] ) + fabs( r[e].w[1] ) + fabs( r[e].w[2] );
+				moved[e] = moved[e] || w > top;
+				rest[e] = rest[e] < 0 && moved[e] && w <= top ? tick : rest[e];
+			}
+			IpRolling( lpPhys_IntegerWorld( p, pb[ball], &iw ), iw, &still );
+		}
+		bool late = rest[0] < 0 || rest[1] < 0 || abs( rest[0] - rest[1] ) > 1;
+		restMisses += late && row != 7 ? 1 : 0, wakeMisses += late && row == 7 ? 1 : 0;
+		printf( "  rolling (%c): from %.0f rad/s, the spin's worst %.1e rad/s (bar %.1e), at rest at tick %d on the "
+				"core, %d on Box3D\n",
+				'a' + row, spin[row], worst, top, rest[0], rest[1] );
+		lpIcTwin_Destroy( t[0] ), lpIcTwin_Destroy( t[1] );
+	}
+	// (i) the hulls' radius for rolling: Box3D's innerRadius as hull.c:2131-2138 computes it, in floats from its own
+	// planes and centre (phys.h's), a quarter of it against the core's collider's (Q8.24: within a unit), on pile200's
+	// 205 hulls
+	static IpScene ps;
+	lpIcTwin* pile = IpMake( &ps, 1, true, false, 1000.0f );
+	const lpPhysBody* pb;
+	lpPhys* pp = lpIcTwin_Phys( pile, &pb );
+	double radiusWorst = 0.0;
+	for ( int k = 0; k < ps.count; ++k )
+	{
+		const lpPhysHull* h = lpIcTwin_Hull( pile, k );
+		lpVec3 c;
+		lpPhys_GetHullVolume( h, &c );
+		float inner = FLT_MAX;
+		for ( int f = 0; f < lpPhys_GetHullFaceCount( h ); ++f )
+		{
+			lpPlane pl = lpPhys_GetHullPlane( h, f );
+			float distance = pl.normal.x * c.x + pl.normal.y * c.y + pl.normal.z * c.z - pl.offset;
+			inner = inner < -distance ? inner : -distance;
+		}
+		int iw;
+		const lpIWorld* w = lpPhys_IntegerWorld( pp, pb[k], &iw );
+		radiusWorst = fmax( radiusWorst, fabs( ldexp( w->roll[2 * w->first[iw] + 1], -LPK_S_R ) - 0.25 * inner ) );
+	}
+	lpIcTwin_Destroy( pile );
+	printf( "  rolling (i): %d hulls' radii within %.1e m of a quarter of Box3D's inner radius (bar 2^-24 m)\n",
+			ps.count, radiusWorst );
+	printf( "  rolling: %d ticks, %d past the bar, %d rows not at rest as Box3D's, %d rolling impulses without "
+			"resistance; the swap %s; (h) woken with resistance %d (kept %d), %d misses (the wake's)\n",
+			ticks, misses, restMisses, still, swapped ? "kept the impulse" : "changed it", woken, kept, wakeMisses );
+	ENSURE( misses == 0 && restMisses == 0 && still == 0 && swapped && radiusWorst <= ldexp( 1.0, -LPK_S_R ) );
+	ENSURE( kept > 0 && woken == kept );
+	return 0;
+}
+
 // Row 2, a velocity set (lpPhys_SetLinearVelocity, lpPhys_SetAngularVelocity; Box3D's body.c:1213, 1248): on stack10
 // asleep on both engines, a zero set leaves the body asleep on both and the core's state as it was (its hash, every
 // row, the body's still ticks and island), still asleep a tick later; a nonzero one, linear or angular, wakes it on
@@ -1529,5 +1684,6 @@ int IphysTest( void )
 	RUN_TEST( TestIphysJoints, MECHANISM );
 	RUN_TEST( TestIphysBalls, MECHANISM );
 	RUN_TEST( TestIphysBallOfPieces, MECHANISM );
+	RUN_TEST( TestIphysRolling, MECHANISM );
 	return 0;
 }

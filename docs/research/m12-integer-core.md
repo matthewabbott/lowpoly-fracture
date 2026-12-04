@@ -162,6 +162,11 @@ step's start, looked up every tick rather than kept from a pair's birth: Box3D a
 again (a shape recreated, a type changed), and lpIw_Remake carries a remade body's pairs by piece.
 Balls (S): 7,888 on the 13 scenes, all of one piece; mixed bodies none by construction; 2 two-piece balls, both in
 TestRubbleLingers, refused by name; a row whose piece's shape changes type (hull and ball) is dropped, as Box3D's.
+Rolling resistance (R): in the row (lpkManifold 480 to 496 bytes), solved as Box3D's SIMD path (after the normal rows,
+its cap with FLT_EPSILON's two terms); a row takes it at a fresh narrowphase only, a recycled or woken row keeping its
+own (physics_world.c:732), so on both engines a held ball's switch (debris.c:340) reaches a contact when collided
+again. Friction and restitution are recomputed on every row, which equals Box3D's keeping them only because nothing
+sets them at run time: a future setter follows rolling's rule.
 
 **Servos and tyres inside the step.** In the core a hinge motor takes a target angle, a gain and its feed-forward and
 makes a speed each substep (the toy's servo); ball-joint pose servos, jam limits and motor torque caps come through the
@@ -779,6 +784,15 @@ all three (at 2078604, 3b's close):
 At 2e (1ed34a4) they were c584e9cf3b3237ba / 304f56e438e68b9d and ae3c8fc74e763415 / c58d6b87318a973d. 3a moved
 them twice: the gyro (94ae9f4: the pile's trajectory, and integrate v's kernel; rock 5aee02b9897c1419 /
 0deaf009440d0c8b, deck wild 75aea971920693ad) and J's format (05adecd: integrate v's kernel and the pile again).
+5a2's R moved them all by the row's layout (lpkManifold 480 to 496 bytes; the digests hash whole buffers): with the
+rolling words masked every digest before it comes back (real: rock b1eaffffa36b105f, deck f0d1c93cb1b6a74b, joints
+32d6b3d4ea2f8bfd, board 5e097ee74428382c, car 7801db1c07c19d7b; wild 4 and 32 as w's guard left them, 9dba543).
+Today's, real / wild 4 / wild 32: rock c20fbd7cda47ba63 / 7e03d526c93f60e6 / 2341f9626a96d0df; deck ec2bb3d0d1b18b61
+/ 31c37bccc6f5937a / 72bedae5063598d5; joints a7087f4dc12e85b1 / 44bcc47fb8b8f764 / 1a0ef5001eddda54; board
+fb767026a50b2cbe / dda7cfa0a42ed8f3 / b5a63042a43ed6c0; car 7801db1c07c19d7b / 76427e4c48e56f0f / f62ad42ad40233a9
+(no rows: unmoved).
+The contact rows likewise (masked: as before): tame 2ebca42e9c44509a, wild ee70bb5f509e865a, the battery's rows
+d6fbe6b5c34e775d (was 07ae858aeabc54fd), the saturations 187,310.
 `icore_families` reruns the comparison; give it a step's new kernels as they come.
 
 ### 8. Verification
@@ -2349,6 +2363,12 @@ Gates, and what sends the design back:
 - *V4 at large ratios:* the toy's ratio scene lost 1.43e-4 m at tick 1 under 2,000:1, untraced; the overpass has 1e8.
 - *The lag and stress loads after a snap* ("the mechanism is not pinned down", the lag verdict): at lag 1 only, listed.
 - *Key collisions* in fracture cells are counted, not prevented; slangc is pinned to a release.
+- *UNMET, pending a probe (5a2 R):* a sleeping ball touched by a rolling ball wakes two ticks before Box3D's (tick 62
+  against 64, with no resistance too), so TestIphysRolling's row (h) misses its bars (spin 2.3 rad/s, at rest 80
+  against 75, 18 ticks past) and is judged by its mechanism; and a ball that is collider A against a static hull
+  settles apart from Box3D for ~25 ticks (y 0.09990 against 0.09948 m at tick 6).
+- *UNMET, cause under diagnosis (5a2 R):* debris TestBallsLand on the core: 25 bodies awake at 5 s, mostly balls made
+  hulls again (lp_ballSettling), 2-5 cm into the ground (separation -0.049 m, v_y about -0.23 m/s); resistance 0 too.
 
 ### 15. Open questions for the owner
 

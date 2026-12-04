@@ -349,7 +349,8 @@ static void AddShapes( lpIcTwin* t, int i )
 		uint64_t category = c ? c->category : d->category, mask = c ? c->mask : d->mask; // 0: phys.h's query all
 		lpPhysFilter filter = category != 0 ? ( lpPhysFilter ){ category, mask } : lp_physQueryAll;
 		lpPhysShapeDef sd = { (float)( c ? c->density : d->density ), (float)( c ? c->friction : d->friction ),
-							  (float)( c ? c->restitution : d->restitution ), 0, i, filter, t->hits, asks, 0.0f };
+							  (float)( c ? c->restitution : d->restitution ), 0, i, filter, t->hits, asks,
+							  (float)( c ? c->rolling : d->rolling ) };
 		lpPhysShape s = d->shape == LPK_SHAPE_SPHERE
 							? lpPhys_CreateSphereShape( t->phys, b, &sd, ( lpVec3 ){ (float)d->c[0], (float)d->c[1], (float)d->c[2] },
 														(float)d->radius )
@@ -438,6 +439,16 @@ void lpIcTwin_SetGravityScale( lpIcTwin* t, int body, double scale )
 		return;
 	}
 	lpPhys_SetGravityScale( t->phys, t->bodies[body], (float)scale );
+}
+
+void lpIcTwin_SetRolling( lpIcTwin* t, int body, double rolling )
+{
+	if ( t->world )
+	{
+		lpIw_SetRolling( t->world, body, 0, rolling );
+		return;
+	}
+	lpPhys_SetRollingResistance( t->phys, t->shapes[body], (float)rolling );
 }
 
 void lpIcTwin_ApplyForce( lpIcTwin* t, int body, const double f[3], const double point[3] )
@@ -581,6 +592,11 @@ lpIcBodyRead lpIcTwin_Read( const lpIcTwin* t, int body )
 double lpIcTwin_Mass( const lpIcTwin* t, int body )
 {
 	return t->world ? lpIw_GetMass( t->world, body ) : lpPhys_GetMass( t->phys, t->bodies[body] );
+}
+
+const lpPhysHull* lpIcTwin_Hull( const lpIcTwin* t, int k )
+{
+	return k < t->hullCount ? t->hulls[k] : NULL;
 }
 
 lpIWorld* lpIcTwin_World( lpIcTwin* t )

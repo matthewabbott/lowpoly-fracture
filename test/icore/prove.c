@@ -535,6 +535,15 @@ void ProveGuardW( void )
 	ASSERT( !within || ( r.x == w.x && r.y == w.y && r.z == w.z ), "kept within" );
 }
 
+// R's rolling cap (5a2), lpkRollingCap: free of UB on any impulse, any cap >= 0 and e_P within +-2^8 (Box3D's test and
+// scale with FLT_EPSILON at e_P: the 64-bit squares, the root's and eps's shifts clamped)
+void ProveRollingCap( void )
+{
+	int32_t top = AnyValue(), e = nondet_int32();
+	ASSUME( top >= 0 && e >= -256 && e <= 256 );
+	(void)lpkRollingCap( AnyVector(), top, e );
+}
+
 // The gyroscopic step's J (3a), lpkGyroColumn: no saturation for any w, h in (0, 1/240 s] and a normalised inertia
 // (diagonal 0 to 2^30, off-diagonals within 2^29 + 64: measured on every body, graveyard 35c29f7)
 void ProveGyroColumn( void )

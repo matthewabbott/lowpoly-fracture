@@ -51,6 +51,7 @@ typedef struct lpIwShapeDef
 {
 	double half[3], p[3], q[4]; // q: x, y, z, s
 	double density, friction, restitution;
+	double rolling;		  // Box3D's rolling resistance (phys.h's: spheres only, a hull's radius counts in a pair)
 	const double* points; // 3 a point; pointCount 0: the box
 	const double* planes; // 4 a face
 	const uint8_t* faceSizes;
@@ -77,6 +78,7 @@ typedef struct lpIwBodyDef
 	double density;
 	double friction;
 	double restitution;
+	double rolling;				// the one shape's: as lpIwShapeDef's
 	double inertiaRadius;		// m: m r^2 added to the inertia about every axis (lpObjectDef's, lpPhys_UpdateMass)
 	int key;					// the one shape's: as lpIwShapeDef's
 	uint64_t category, mask;
@@ -112,6 +114,7 @@ void lpIw_Destroy( lpIWorld* w );
 int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* def ); // its index; a body added after the first step is born
 void lpIw_RemoveBody( lpIWorld* w, int body );			 // it collides with nothing from the next step on
 void lpIw_SetGravityScale( lpIWorld* w, int body, double scale ); // Box3D's: g times scale (1 when added)
+void lpIw_SetRolling( lpIWorld* w, int body, int shape, double rolling ); // its rows take it when collided afresh
 int lpIw_Remake( lpIWorld* w, int body, const lpIwBodyDef* def, bool cold ); // its shapes changed: at its index
 int lpIw_AddJoint( lpIWorld* w, const lpIwJointDef* def ); // its index (its key); bodies at rest stay asleep
 void lpIw_RemoveJoint( lpIWorld* w, int joint );

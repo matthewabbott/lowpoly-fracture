@@ -106,6 +106,7 @@ LPK_STRUCT( lpkImpulses )
 	int32_t friction1;
 	int32_t friction2;
 	int32_t twist;
+	lpkV3 rolling;
 };
 
 LPK_FN lpkImpulses lpkImpulsesIn( lpkManifold m )
@@ -118,6 +119,7 @@ LPK_FN lpkImpulses lpkImpulsesIn( lpkManifold m )
 	r.friction1 = m.frictionImpulse1;
 	r.friction2 = m.frictionImpulse2;
 	r.twist = m.twistImpulse;
+	r.rolling = m.rollingImpulse;
 	return r;
 }
 
@@ -131,6 +133,7 @@ LPK_FN lpkImpulses lpkImpulsesNone( void )
 	r.friction1 = 0;
 	r.friction2 = 0;
 	r.twist = 0;
+	r.rolling = lpkV3Make( 0, 0, 0 );
 	return r;
 }
 
@@ -160,6 +163,7 @@ LPK_FN lpkLever lpkLeverOf( LPK_ARGS_PARAM( lpkSolveArgs ) uint32_t k, bool b )
 	l.now.friction1 = LPK_BUF( manifolds )[k].frictionImpulse1;
 	l.now.friction2 = LPK_BUF( manifolds )[k].frictionImpulse2;
 	l.now.twist = LPK_BUF( manifolds )[k].twistImpulse;
+	l.now.rolling = LPK_BUF( manifolds )[k].rollingImpulse;
 	l.normal = LPK_BUF( manifolds )[k].normal;
 	l.tangent1 = LPK_BUF( manifolds )[k].tangent1;
 	l.tangent2 = LPK_BUF( manifolds )[k].tangent2;
@@ -169,8 +173,8 @@ LPK_FN lpkLever lpkLeverOf( LPK_ARGS_PARAM( lpkSolveArgs ) uint32_t k, bool b )
 	return l;
 }
 
-// The linear impulse of a row's impulses less base's (normal, friction, twist) and its angular impulse on one side (at
-// e_P - e_r)
+// The linear impulse of a row's impulses less base's (normal, friction, twist, rolling) and its angular impulse on one
+// side (at e_P - e_r); a row without rolling resistance adds a zero vector, which leaves the sum's bits
 LPK_STRUCT( lpkRowImpulse )
 {
 	lpkV3 linear;
@@ -194,7 +198,8 @@ LPK_FN lpkRowImpulse lpkImpulseOf( lpkLever l, lpkImpulses base )
 	int32_t f1 = lpkSubSat( l.now.friction1, base.friction1 );
 	int32_t f2 = lpkSubSat( l.now.friction2, base.friction2 );
 	lpkV3 friction = lpkMulAddSV( lpkMulSV( f1, l.tangent1, LPK_S_Q ), f2, l.tangent2, LPK_S_Q );
-	lpkV3 twist = lpkMulSV( lpkSubSat( l.now.twist, base.twist ), n, LPK_S_Q );
+	lpkV3 twist = lpkAddSat3( lpkMulSV( lpkSubSat( l.now.twist, base.twist ), n, LPK_S_Q ),
+							  lpkSubSat3( l.now.rolling, base.rolling ) );
 	lpkRowImpulse r;
 	r.linear = lpkMulAddSV( friction, total, n, LPK_S_Q );
 	r.angular = lpkAddSat3( lpkAddSat3( lpkCross3( moment, n, LPK_S_Q ), lpkCross3( l.center, friction, LPK_S_R ) ),
@@ -337,6 +342,7 @@ LPK_KERNEL( lpkPrepareContacts, lpkSolveArgs )
 	m.frictionImpulse1 = lpkRescale( lpkDot3( m.frictionImpulse, m.tangent1, LPK_S_Q ), shP );
 	m.frictionImpulse2 = lpkRescale( lpkDot3( m.frictionImpulse, m.tangent2, LPK_S_Q ), shP );
 	m.twistImpulse = lpkRescale( m.twistImpulse, shP );
+	m.rollingImpulse = m.rolling > 0 ? lpkRescale3( m.rollingImpulse, shP ) : m.rollingImpulse; // zero without (host)
 
 	lpkBodyState a = lpkLoadSide( LPK_ARGS_PASS m.bodyA, dynA, false );
 	lpkBodyState b = lpkLoadSide( LPK_ARGS_PASS m.bodyB, dynB, false );
@@ -552,6 +558,38 @@ LPK_KERNEL( lpkPushContacts, lpkSolveArgs )
 	lpkFinish( LPK_ARGS_PASS k, m0, m.flags, m.bodyA, m.bodyB, m.eP, a, b );
 }
 
+// Rolling resistance's step (Box3D's rollingMass (iA + iB)^-1 times wA - wB): rel through the rescaled sum of the two
+// sides' inverse inertias as lpkAngularA and lpkAngularB apply them (a side's maps an angular impulse at e_P to Q11.20
+// at 2^-(shI + e_r)), in the smaller format less a bit (lpkSolveBall's sum); at e_P
+LPK_FN lpkV3 lpkRollingStep( lpkManifold m, lpkV3 rel )
+{
+	bool dynA = ( m.flags & LPK_SOLVE_A ) != 0u;
+	bool dynB = ( m.flags & LPK_SOLVE_B ) != 0u;
+	int32_t eA = m.shIA + LPK_S_R - m.shRA;
+	int32_t eB = m.shIB + LPK_S_R - m.shRB;
+	int32_t eT = ( dynA ? ( dynB ? lpkMin( eA, eB ) : eA ) : eB ) - 1;
+	lpkSym3 k = dynA ? lpkSymRescale( m.invIA, lpkMin( eA - eT, 62 ) ) : m.invIA;
+	k = dynB ? lpkSymAdd( k, lpkSymRescale( m.invIB, lpkMin( eB - eT, 62 ) ) ) : k;
+	return lpkSolve3( lpkV3Make( k.xx, k.xy, k.xz ), lpkV3Make( k.xy, k.yy, k.yz ), lpkV3Make( k.xz, k.yz, k.zz ), rel,
+					  eT );
+}
+
+// Box3D's rolling cap (contact_solver.c:1965-1982): |l|^2 > top^2 + eps scales l by top / (|l| + eps), eps FLT_EPSILON
+// in the impulse's units: 2^(eP - 23) here, its root 2^(eP - 11.5) (sqrt 2 at Q1.30, 2^(42 - eP) taken off); |l|^2 from
+// lpkLen3 and the squares exact in 64 bits; the scaled length top |l| / (|l| + eps) then lpkClampLen3's (top >= 0)
+LPK_FN lpkV3 lpkRollingCap( lpkV3 l, int32_t top, int32_t eP )
+{
+	int32_t len = lpkLen3( l );
+	int32_t root = lpkRescale( 1518500250, lpkClamp( 42 - eP, 0, 62 ) );
+	int32_t eps = lpkRescale( 1 << 30, lpkClamp( 53 - eP, 0, 62 ) );
+	lpkV3 r = l;
+	if ( lpkMulWide( len, len ) > lpkMulWide( top, top ) + lpkMulWide( root, root ) )
+	{
+		r = lpkClampLen3( l, lpkMul( top, lpkDivClamp( len, lpkAddSat( len, eps ), LPK_S_MS, LPK_ONE ), LPK_S_MS ) );
+	}
+	return r;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // lpkSolveContacts (b3SolveContacts_Convex without bias, Box3D's relax): rigid normal rows (speculative where apart),
 // twist friction, central friction with the disc clamp
@@ -593,6 +631,17 @@ LPK_KERNEL( lpkSolveContacts, lpkSolveArgs )
 			a = lpkImpulseA( a, m, cp.anchorA, p );
 			b = lpkImpulseB( b, m, cp.anchorB, p );
 		}
+	}
+
+	// rolling resistance (Box3D's SIMD order: after the normal rows, before twist), only with resistance
+	if ( m.rolling > 0 )
+	{
+		lpkV3 old = m.rollingImpulse;
+		lpkV3 l = lpkAddSat3( old, lpkRollingStep( m, lpkSubSat3( a.w, b.w ) ) );
+		m.rollingImpulse = lpkRollingCap( l, lpkMul( m.rolling, total, LPK_S_R ), m.eP );
+		l = lpkSubSat3( m.rollingImpulse, old );
+		a = lpkAngularA( a, m, l );
+		b = lpkAngularB( b, m, l );
 	}
 
 	// central twist friction

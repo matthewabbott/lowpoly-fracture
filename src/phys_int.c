@@ -190,6 +190,7 @@ static void lpPiBuild( lpPiWorld* p, int b )
 		d.shape = LPK_SHAPE_SPHERE, d.radius = ball->radius;
 		d.c[0] = ball->center.x, d.c[1] = ball->center.y, d.c[2] = ball->center.z;
 		d.density = sd->density, d.friction = sd->friction, d.restitution = sd->restitution, d.key = sd->piece;
+		d.rolling = sd->rollingResistance;
 		d.category = sd->filter.category, d.mask = sd->filter.mask, d.classed = sd->customFilter;
 	}
 	int n = 0;
@@ -200,7 +201,7 @@ static void lpPiBuild( lpPiWorld* p, int b )
 		lpPiHullData* h = p->hullData.data + n++;
 		memset( c, 0, sizeof( *c ) );
 		c->q[3] = 1, c->density = sh->def.density, c->friction = sh->def.friction;
-		c->restitution = sh->def.restitution, c->key = sh->def.piece;
+		c->restitution = sh->def.restitution, c->key = sh->def.piece, c->rolling = sh->def.rollingResistance;
 		c->category = sh->def.filter.category, c->mask = sh->def.filter.mask, c->classed = sh->def.customFilter;
 		c->pointCount = lpPhys_GetHullVertexCount( sh->hull ), c->faceCount = lpPhys_GetHullFaceCount( sh->hull );
 		for ( int v = 0; v < c->pointCount; ++v )
@@ -511,10 +512,9 @@ void lpPi_SetAwake( lpPiWorld* p, lpPhysBody body, bool awake )
 static lpPhysShape lpPiAddShape( lpPiWorld* p, lpPhysBody body, const lpPhysShapeDef* def, const lpPhysHull* hull,
 								 lpVec3 center, float radius )
 {
-	if ( def->rollingResistance > 0.0f || def->piece < 0 )
+	if ( def->piece < 0 )
 	{
-		lpPhys_Refuse( def->piece < 0 ? "a shape that is no piece" : "rolling resistance (milestone 12's step 5a2)",
-					   def->piece, 0 );
+		lpPhys_Refuse( "a shape that is no piece", def->piece, 0 );
 	}
 	int b = (int)body.handle - 1;
 	lpPiBody* r = p->bodies.data + b;
@@ -570,12 +570,19 @@ lpPhysBody lpPi_GetShapeBody( const lpPiWorld* p, lpPhysShape shape )
 	return (lpPhysBody){ (uint64_t)p->shapes.data[shape.handle - 1].body + 1 };
 }
 
+// b3Shape_SetSurfaceMaterial: kept for a rebuild, and the core's collider's (its place among the body's shapes) set
+// after a flush; the rows take it at the next step (Rolling, iworld.c), and nothing is touched (as phys_box3d.c's)
 void lpPi_SetRollingResistance( lpPiWorld* p, lpPhysShape shape, float rollingResistance )
 {
-	if ( rollingResistance > 0.0f )
+	lpPiShape* s = p->shapes.data + ( shape.handle - 1 );
+	s->def.rollingResistance = rollingResistance;
+	int iw, k = 0;
+	const lpPiBody* r = lpPiGet( p, (lpPhysBody){ (uint64_t)s->body + 1 }, &iw );
+	for ( int at = r->head; at != (int)shape.handle - 1; at = p->shapes.data[at].next )
 	{
-		lpPhys_Refuse( "rolling resistance (milestone 12's step 5a2)", p->shapes.data[shape.handle - 1].def.piece, 0 );
+		k += 1;
 	}
+	lpIw_SetRolling( p->w, iw, k, rollingResistance );
 }
 
 // ---- reports ----
@@ -651,6 +658,8 @@ static uint64_t lpPiRowHash( const lpIWorld* w, int row )
 	int32_t head[8] = { w->key[key >> 32], w->key[key & 0xFFFFFFFFu], (int32_t)m->pointCount, m->eP,
 						m->frictionImpulse.x, m->frictionImpulse.y, m->frictionImpulse.z, m->twistImpulse };
 	uint64_t h = lpHashWords( LP_HASH_INIT, head, sizeof( head ) );
+	bool rolls = m->rollingImpulse.x != 0 || m->rollingImpulse.y != 0 || m->rollingImpulse.z != 0;
+	h = rolls ? lpHashWords( h, &m->rollingImpulse, sizeof( lpkV3 ) ) : h; // only when held
 	for ( uint32_t j = 0; j < m->pointCount; ++j )
 	{
 		int32_t point[3] = { m->points[j].normalImpulse, m->points[j].totalNormalImpulse, (int32_t)m->points[j].id };

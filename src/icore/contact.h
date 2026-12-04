@@ -97,6 +97,8 @@ LPK_STRUCT( lpkManifold )
 	int32_t friction;	 // Q1.30
 	int32_t restitution; // Q1.30
 	int32_t allowance;	 // the birth allowance: the overlap the push leaves alone (Q9.22, <= 0; 0: none)
+	lpkV3 rollingImpulse; // rolling resistance's angular impulse on B (A's negated), kept between ticks (e_P)
+	int32_t rolling;	  // its resistance, the host's every tick (Box3D's: a length, Q8.24); <= 0: no rolling stage
 	uint32_t bodyA;
 	uint32_t bodyB;
 	uint32_t pointCount;

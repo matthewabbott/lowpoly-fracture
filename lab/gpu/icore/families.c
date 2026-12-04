@@ -140,7 +140,7 @@ static void MakeFields( void )
 	manifoldFields[n++] = ( Field )FIELD( lpkManifold, frictionImpulse, 3 );
 	manifoldFields[n++] = ( Field )FIELD( lpkManifold, invIA, 14 ); // invIA, invIB, invMassA, invMassB
 	manifoldFields[n++] = ( Field )FIELD( lpkManifold, tangentMassXX, 8 ); // the masses and the friction impulses
-	manifoldFields[n++] = ( Field )FIELD( lpkManifold, friction, 3 ); // friction, restitution, allowance
+	manifoldFields[n++] = ( Field )FIELD( lpkManifold, friction, 7 ); // to the allowance, rolling impulse and resistance
 	for ( int k = 0; k < 4; ++k )
 	{
 		size_t p = offsetof( lpkContactOut, points ) + (size_t)k * sizeof( lpkPointOut );

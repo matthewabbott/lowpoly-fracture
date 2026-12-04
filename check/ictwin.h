@@ -39,6 +39,7 @@ int lpIcTwin_Add( lpIcTwin* t, const lpIwBodyDef* def );
 void lpIcTwin_Remove( lpIcTwin* t, int body );
 void lpIcTwin_SetVelocity( lpIcTwin* t, int body, const double v[3], const double w[3] );
 void lpIcTwin_SetGravityScale( lpIcTwin* t, int body, double scale );
+void lpIcTwin_SetRolling( lpIcTwin* t, int body, double rolling ); // its first shape's rolling resistance
 void lpIcTwin_ApplyForce( lpIcTwin* t, int body, const double f[3], const double point[3] ); // for the next step
 void lpIcTwin_Step( lpIcTwin* t );
 int lpIcTwin_AddJoint( lpIcTwin* t, const lpIwJointDef* def ); // Box3D's through phys.h (collideConnected false)
@@ -50,6 +51,7 @@ void lpIcTwin_SetBallMotor( lpIcTwin* t, int joint, const double omega[3], doubl
 lpIcBodyRead lpIcTwin_Read( const lpIcTwin* t, int body );
 double lpIcTwin_Mass( const lpIcTwin* t, int body );
 lpIWorld* lpIcTwin_World( lpIcTwin* t ); // NULL on Box3D
+const lpPhysHull* lpIcTwin_Hull( const lpIcTwin* t, int k ); // phys.h's hulls in the order made (NULL past them)
 // The last step's reference choice of its touching hull pairs, the largest of them (2 face A, 3 face B, 4 an edge
 // pair; 0 for none: one pair in the range gauge's drops), and on the core whether one was an exact tie
 int lpIcTwin_Reference( const lpIcTwin* t, bool* tie );
