@@ -1268,6 +1268,9 @@ Lines: core + tests (callers where marked). Days: agent-days, re-estimated after
 | 8 | performance: profile, layouts, manifold copies (5.9%), intrinsics if needed; siege at 1, 4 workers | 300-700 | 8 |
 | 9 | close: docs, perf-log, the simplicity review | docs | 4 |
 
+Lines: the owner's ruling, 2026-12-03: every line cap and stop is report-only to M12's close (raw counts still
+reported); the cut follows the milestone. The lab cap (families.c, 720) and `--full` at 210 s stay.
+
 [a] 1,800 until 2c step 3; 2,000 by the lead's ruling, ghost edges having come 40% past their estimate. 2c closed
 at the lever bits (1,928 + 590) on boxes and compounds of boxes; what needs a body that is not a box moved to 2d.
 [b] Step 3 (the lead's rulings on its estimate: core 1,585 and tests 850 itemised; graveyard 94ee44a's probe). Step 3
@@ -2276,6 +2279,10 @@ Gates, and what sends the design back:
   and the 780 Ti and llvmpipe agree with the C. lpkRecip's one call, the wheel's spring (joint.c:611), was the only
   such call, and the car's lab showed it. r takes `| ( ud >> 32 )`, 0 in contract: the C is unchanged.
   Possibly the same class of fault as lpkIsqrt64's above (a 64-bit loop value lost), unproven.
+- *The GB10 miscompiles a 64-bit select of a constant whose high word is not 0 or -1 (580.82.09; graveyard b8788f1):*
+  lpkFloorTerm's clamp ends (contact.h:211) come back as their low word; only the lab's wild draws reach them. The
+  lab runs a probe on each GPU (lab/gpu/icore/select64.c): a device that fails it is a known-bad driver, its
+  differences printed and excused; it counts again when its driver passes. The 780 Ti and llvmpipe pass.
 - *The grip circle, not proved (3c):* lpkClampLen3( (fy, fz, 0), m ). With |f| >= 2^31 a saturation is counted
   (857,964 of 857,964 drawn), the limit 2^31 - 1 among them: f comes back unchanged, counted (13,259 of 13,259).
   Below, the contract is the rounding's: a component grows by at most 2^-24 m + 2, the result lies within the limit

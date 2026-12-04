@@ -32,6 +32,7 @@ static void LabFree( void* p )
 #include "iworld.c"
 #include "ictwin.h"
 #include "iscene.h"
+#include "select64.h"
 #include "vk_util.h"
 
 #include <stddef.h>
@@ -88,6 +89,7 @@ typedef struct Gpu
 	VkBuf buf[SLOTS + 1]; // slot 11: the counters (binding 15)
 	VkDescriptorPool pool;
 	VkDescriptorSet set;
+	bool select64; // a known-bad driver (select64.h): its differences printed and excused
 } Gpu;
 
 typedef struct Family // per scene
@@ -336,8 +338,8 @@ static int Compare( const lpIWorld* w, int f, void* const* in, void* const* want
 			slot >= 0 ? printf( " binding %d word %zu: CPU %08x GPU %08x", slot, word,
 								( (const uint32_t*)want[slot] )[word], ( (const uint32_t*)got[slot] )[word] )
 					  : printf( " CPU %u GPU %u", sat, gs );
-			printf( "\n" );
-			bad += 1;
+			printf( gpus[k].select64 ? " (excused: known-bad driver: select64)\n" : "\n" );
+			bad += !gpus[k].select64;
 		}
 	}
 	return bad;
@@ -641,6 +643,7 @@ int main( int argc, char** argv )
 		printf( "GPU %d: %s (%s, driver %u.%u)\n", k, gpus[k].g.props.deviceName, gpus[k].g.vendor,
 				VK_API_VERSION_MAJOR( gpus[k].g.props.driverVersion ),
 				VK_API_VERSION_MINOR( gpus[k].g.props.driverVersion ) );
+		gpus[k].select64 = lpSelect64_KnownBad( &gpus[k].g, argv[0] );
 	}
 	lpIw_labHook = Hook;
 	Scene( "the rock pile (pile200 of rocks, seed 1)", RockPile, 300 );

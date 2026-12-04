@@ -24,8 +24,19 @@ set(LPF_SANDBOX OFF CACHE BOOL "" FORCE)
 set(LPF_BENCH OFF CACHE BOOL "" FORCE)
 set(LPF_TESTS ON CACHE BOOL "" FORCE) # lpf_check
 add_subdirectory("${REPO}" lpf EXCLUDE_FROM_ALL)
-add_executable(icore_families families.c deck.c "${REPO}/bench/iscene.c" ../src/vk_util.c)
+add_executable(icore_families families.c deck.c select64.c "${REPO}/bench/iscene.c" ../src/vk_util.c)
 target_include_directories(icore_families PRIVATE ../src "${REPO}/src" "${REPO}/src/icore" "${REPO}/check"
 	"${REPO}/test" "${REPO}/bench")
 target_link_libraries(icore_families PRIVATE lpf_check Vulkan::Vulkan)
 target_compile_definitions(icore_families PRIVATE _CRT_SECURE_NO_WARNINGS)
+# The select64 probe's kernel (select64.h), beside the executable; without slangc the probe does not run (nothing
+# excused)
+find_program(LAB_SLANGC slangc HINTS "${REPO}/tools/bin/slang-2026.23/bin")
+if(LAB_SLANGC)
+	add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/select64.spv" DEPENDS select64.slang
+		COMMAND "${LAB_SLANGC}" "${CMAKE_CURRENT_SOURCE_DIR}/select64.slang" -target spirv -profile spirv_1_5 -entry main
+			-stage compute -o "${CMAKE_BINARY_DIR}/select64.spv")
+	add_custom_target(select64_spv ALL DEPENDS "${CMAKE_BINARY_DIR}/select64.spv")
+else()
+	message(WARNING "no slangc (tools/kernels.py fetches it into tools/bin): the select64 probe will not run")
+endif()
