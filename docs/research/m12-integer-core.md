@@ -289,6 +289,8 @@ moon panel asked for:
   pair keeps the 2 cm, as Box3D's does: grown on every pair, the margin caught flat landings a tick early on uneven
   points and doubled their spin (the range gauge, §5). Every body takes at most 8 grown rows a tick (nearest first,
   ties by pair key); past that the rest are dropped, counted and shown in the stats.
+  From step 5 a swept pair (a dynamic body's ball or hull against a static hull: the time of impact's own) keeps
+  the 2 cm: its sweep stops it, as Box3D's does; grown, its row caught E1's static domino a tick early.
 - *Time of impact* for a fast body (Box3D's test) against statics and, where its class pair's sweep ratio R_s is
   set, bodies at least R_s times heavier with which it has a row (R_s is its own column: R_c = 0, never deferred,
   does not mean swept against everything): an integer sweep (a ray against the hull's planes grown by the radius for
@@ -299,6 +301,10 @@ moon panel asked for:
   only; 2c): the body lived t of the tick, so it keeps t of the tick's gravity. Without it a body stopped by a time
   of impact is handed the whole tick's fall speed for a fraction of its fall, energy Box3D does not add (§14's
   energy item).
+- *Fast, for recycling,* by Box3D's maxMotion before the time of impact (solver.c:775-783): the tick's move and twice
+  its turn at the farthest point, or its speed's, past half its inner radius; a fast body's pairs never recycle
+  (physics_world.c:649-657). On the speed after the sweep, a box stopped short kept a recycled empty floor row and
+  sank 4.7 cm the next tick (pile200 seed 35, step 5).
 - *A ball's swept promotion* (the moon's): a ball with a grown row against an awake hull is in that hull's solve.
 
 Because sweeps only reach bodies a row already joins, an island holds everything a body can touch in the tick.
@@ -2194,6 +2200,7 @@ Gates, and what sends the design back:
   2b; if it bites, R rises or the remainder takes two passes.
 - *Grown margins:* false speculative contacts at speed (bumps sliding past corners), more rows and wider islands for
   fast bodies; grown now only for a pair fast by Box3D's test (§4).
+  From step 5 never on a swept pair (§4). B40 after it: pit worst 3.4840 cm (seed 21) against the guard 4.5800.
 - *Pairs born later than Box3D's:* Box3D's enlarged boxes (the hull's extent around each shape) make a contact ticks
   before the core's tight bounds do, so recycling's full collides fall on other ticks: a flat drop that Box3D catches
   from a recycled empty manifold (no points, then 2 mm in and pushed out softly) the core catches a tick early on four

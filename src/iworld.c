@@ -1174,10 +1174,22 @@ static int CompareKeys( const void* a, const void* b )
 // The margin of a pair: the speculative distance, grown by its approach over the tick (§4: |vB - vA| and each body's
 // turn at its farthest point, over the tick) when that is more than half the smaller inner radius of the two (Box3D's
 // isFast, a static's counted infinite); a slower pair keeps the speculative distance, as Box3D's does
-static int32_t Margin( lpIWorld* w, int a, int b )
+// Whether the time of impact sweeps collider c against collider o (Sweep, SweepHulls): c a dynamic body's, o a
+// static's, with sweeps on; a sphere (its body's one collider) against anything, a hull against a hull
+static bool Swept( const lpIWorld* w, int c, int o )
+{
+	const lpkShape* sc = w->shapes + c;
+	bool shapes = sc->type == LPK_SHAPE_SPHERE ? c == w->first[w->owner[c]] :
+												 sc->type == LPK_SHAPE_HULL && w->shapes[o].type == LPK_SHAPE_HULL;
+	return w->def.sweep && ( w->flags[w->owner[c]] & LP_IW_DYNAMIC ) && !( w->flags[w->owner[o]] & LP_IW_DYNAMIC ) &&
+		   shapes;
+}
+
+static int32_t Margin( lpIWorld* w, int ca, int cb )
 {
 	int32_t m = LP_IW_SPECULATIVE;
-	if ( w->def.grown )
+	int a = (int)w->owner[ca], b = (int)w->owner[cb];
+	if ( w->def.grown && !Swept( w, ca, cb ) && !Swept( w, cb, ca ) ) // a swept pair keeps Box3D's distance
 	{
 		const lpkBodyState* sa = w->states + a;
 		const lpkBodyState* sb = w->states + b;
@@ -1269,7 +1281,7 @@ static void FindPairs( lpIWorld* w )
 		lpkPairIn* p = w->pairs + k;
 		p->bodyA = (uint32_t)( w->pairKeys[k] >> 32 );
 		p->bodyB = (uint32_t)w->pairKeys[k];
-		p->margin = Margin( w, (int)w->owner[p->bodyA], (int)w->owner[p->bodyB] );
+		p->margin = Margin( w, (int)p->bodyA, (int)p->bodyB );
 		p->prev = 0u;
 		p->recycle = 0u;
 		w->pairList[k] = (uint32_t)k;
@@ -1786,7 +1798,7 @@ static void TimeOfImpact( lpIWorld* w, int i, int32_t t, lpkV3 dp )
 // ---------------------------------------------------------------------------------------------------------------------
 
 // The gap between a sphere's centre c (in the static's frame, P units at e_p) and a static shape, less the radius
-static int32_t Gap( const lpkShape* s, const lpkHullFace* faces, lpkV3 c, int32_t radius, int ep )
+static int32_t Gap( const lpkShape* s, const lpkHullFace* faces, lpkV3 c, int32_t radius, int ep, lpkV3* axis, int32_t* sep )
 {
 	lpkV3 e = lpkV3Make( lpkRescale( s->ext.x, ep - s->eR ), lpkRescale( s->ext.y, ep - s->eR ),
 						 lpkRescale( s->ext.z, ep - s->eR ) );
@@ -1795,7 +1807,8 @@ static int32_t Gap( const lpkShape* s, const lpkHullFace* faces, lpkV3 c, int32_
 	for ( uint32_t f = 0; f < s->faceCount && s->type == LPK_SHAPE_HULL; ++f ) // the farthest face plane: the other
 	{																			// bound, a box's no larger than its own
 		const lpkHullFace* h = faces + s->faceStart + f;
-		plane = lpkMax( plane, lpkSubSat( lpkDot3( h->normal, c, LPK_S_Q ), lpkRescale( h->offset, ep - s->eR ) ) );
+		int32_t at = lpkSubSat( lpkDot3( h->normal, c, LPK_S_Q ), lpkRescale( h->offset, ep - s->eR ) );
+		*axis = at > plane ? h->normal : *axis, plane = lpkMax( plane, at );
 	}
 	if ( s->type == LPK_SHAPE_HULL ) // its bounding box and its face planes: lower bounds on the gap
 	{
@@ -1808,6 +1821,7 @@ static int32_t Gap( const lpkShape* s, const lpkHullFace* faces, lpkV3 c, int32_
 	{
 		radius = lpkAddSat( radius, lpkRescale( s->radius, ep - s->eR ) );
 	}
+	*sep = s->type == LPK_SHAPE_HULL ? lpkSubSat( plane, radius ) : -1;
 	return lpkMax( lpkSubSat( lpkLen3( d ), radius ), lpkSubSat( plane, radius ) );
 }
 
@@ -1826,7 +1840,7 @@ static void Sweep( lpIWorld* w, int i )
 	{
 		int a = (int)w->pairs[k].bodyA, b = (int)w->pairs[k].bodyB, c = w->first[i];
 		int o = a == c ? b : ( b == c ? a : -1 );
-		if ( o < 0 || ( w->flags[w->owner[o]] & LP_IW_DYNAMIC ) )
+		if ( o < 0 || !Swept( w, c, o ) )
 		{
 			continue;
 		}
@@ -1848,7 +1862,9 @@ static void Sweep( lpIWorld* w, int i )
 		int32_t len = lpkLen3( d );
 		int32_t radius = lpkRescale( s->radius, ep - s->eR );
 		int32_t slop = lpkRescale( LP_IW_SLOP, LPK_S_S - LPK_S_R + ep );
-		if ( len <= 0 || Gap( so, w->hullFaces, c0, radius, ep ) <= slop )
+		lpkV3 n = lpkV3Make( 0, 0, 0 );
+		int32_t sep = -1;
+		if ( len <= 0 || Gap( so, w->hullFaces, c0, radius, ep, &n, &sep ) <= slop )
 		{
 			continue; // touching at the start: the rows hold it
 		}
@@ -1856,13 +1872,22 @@ static void Sweep( lpIWorld* w, int i )
 		for ( int iter = 0; iter < 32 && t < best; ++iter )
 		{
 			lpkV3 c = lpkAddSat3( c0, lpkMulSV( (int32_t)t, d, 30 ) );
-			int32_t gap = Gap( so, w->hullFaces, c, radius, ep );
+			int32_t gap = Gap( so, w->hullFaces, c, radius, ep, &n, &sep );
 			if ( gap <= slop )
 			{
 				best = t;
 				break;
 			}
-			t += ( (int64_t)( gap - slop / 2 ) << 30 ) / len;
+			// Box3D's separating axis (distance.c:1764-1830): the farthest face plane bounds the gap all the sweep long,
+			// its separation linear in t, so the time it falls to the target is safe and found at once
+			int32_t rate = -lpkDot3( n, d, LPK_S_Q );
+			if ( sep > slop && rate <= 0 )
+			{
+				break; // moving off the plane: no impact
+			}
+			int64_t ahead = sep > slop ? ( (int64_t)( sep - slop / 2 ) << 30 ) / rate : 0;
+			int64_t step = ( (int64_t)( gap - slop / 2 ) << 30 ) / len;
+			t += ahead > step ? ahead : step;
 		}
 	}
 	if ( best < ( (int64_t)1 << 30 ) )
@@ -1875,6 +1900,16 @@ static void Sweep( lpIWorld* w, int i )
 // motion, its move and twice its turn at the farthest point, and its speed over a tick, past half its inner extent)
 // against each static hull it has a pair with, through lpkSweep; the body moved to the least time of impact, its
 // velocity less the gravity of the tick it lost, as the sphere's
+// Box3D's maxMotion (solver.c:775-780): the tick's move, its turn at the farthest point twice, or its speed's, Q9.22
+static int64_t Motion( const lpIWorld* w, int i )
+{
+	const lpkBodyState* st = w->states + i;
+	int64_t turn = (int64_t)lpkLen3( lpkV3Make( st->dq.x, st->dq.y, st->dq.z ) ) * w->extent[i] >> ( LPK_S_Q - 1 );
+	int64_t moved = ( lpkLen3( st->dp ) >> ( LPK_S_DP - LPK_S_S ) ) + turn;
+	int64_t speed = ( lpkLen3( st->v ) + ( (int64_t)lpkLen3( st->w ) * w->extent[i] >> LPK_S_W ) ) / w->def.hz;
+	return moved > speed ? moved : speed;
+}
+
 static void SweepHulls( lpIWorld* w )
 {
 	int n = 0;
@@ -1882,10 +1917,7 @@ static void SweepHulls( lpIWorld* w )
 	{
 		int i = (int)w->awake[k];
 		const lpkBodyState* st = w->states + i;
-		int64_t turn = (int64_t)lpkLen3( lpkV3Make( st->dq.x, st->dq.y, st->dq.z ) ) * w->extent[i] >> ( LPK_S_Q - 1 );
-		int64_t moved = ( lpkLen3( st->dp ) >> ( LPK_S_DP - LPK_S_S ) ) + turn; // Q9.22
-		int64_t speed = ( lpkLen3( st->v ) + ( (int64_t)lpkLen3( st->w ) * w->extent[i] >> LPK_S_W ) ) / w->def.hz;
-		if ( w->shapes[w->first[i]].type != LPK_SHAPE_HULL || ( moved > speed ? moved : speed ) <= w->inner[i] / 2 )
+		if ( w->shapes[w->first[i]].type != LPK_SHAPE_HULL || Motion( w, i ) <= w->inner[i] / 2 )
 		{
 			continue;
 		}
@@ -1894,7 +1926,7 @@ static void SweepHulls( lpIWorld* w )
 		{
 			int a = (int)w->pairs[p].bodyA, b = (int)w->pairs[p].bodyB;
 			int f = (int)w->owner[a] == i ? a : ( (int)w->owner[b] == i ? b : -1 ), o = f == a ? b : a;
-			if ( f >= 0 && !( w->flags[w->owner[o]] & LP_IW_DYNAMIC ) && w->shapes[o].type == LPK_SHAPE_HULL )
+			if ( f >= 0 && Swept( w, f, o ) )
 			{
 				if ( n == w->sweepCapacity )
 				{
@@ -1965,8 +1997,6 @@ static void Finalize( lpIWorld* w )
 		int64_t turn = (int64_t)lpkLen3( s->w ) * w->extent[i] >> LPK_S_W; // Q9.22
 		int64_t speed = (int64_t)lpkLen3( s->v ) + turn;
 		w->still[i] = speed <= LP_IW_SLEEP_SPEED ? w->still[i] + 1 : 0;
-		bool fast = speed / w->def.hz > w->inner[i] / 2;
-		w->flags[i] = (uint8_t)( fast ? w->flags[i] | LP_IW_FAST : w->flags[i] & ~LP_IW_FAST );
 	}
 	for ( int i = 0; i < w->count; ++i )
 	{
@@ -2305,6 +2335,12 @@ void lpIw_Step( lpIWorld* w )
 		Rows( w, lpkRestitution, NULL );
 	}
 	AllRows( w, lpkStoreImpulses );
+	for ( int k = 0; k < w->awakeCount; ++k ) // Box3D's isFast (solver.c:780-783), on the move before any impact
+	{
+		int i = (int)w->awake[k];
+		bool fast = Motion( w, i ) > w->inner[i] / 2;
+		w->flags[i] = (uint8_t)( fast ? w->flags[i] | LP_IW_FAST : w->flags[i] & ~LP_IW_FAST );
+	}
 	if ( w->def.sweep )
 	{
 		for ( int k = 0; k < w->awakeCount; ++k )

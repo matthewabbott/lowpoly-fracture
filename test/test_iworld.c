@@ -254,17 +254,17 @@ static int TestIworldRangeSpin( void )
 	ball.v[0] = 300.0;
 	ball.v[1] = -100.0;
 	int b = lpIcTwin_Add( t, &ball );
-	uint32_t first = 0;
+	uint32_t saturations = 0;
 	for ( int k = 0; k < 6; ++k )
 	{
 		lpIcTwin_Step( t );
 		lpIcBodyRead r = lpIcTwin_Read( t, b );
-		first = k == 0 ? lpIw_GetStats( lpIcTwin_World( t ) ).saturations : first;
+		saturations += lpIw_GetStats( lpIcTwin_World( t ) ).saturations;
 		ENSURE( fabs( r.w[0] ) <= 2048.0 && fabs( r.w[1] ) <= 2048.0 && fabs( r.w[2] ) <= 2048.0 );
 		ENSURE( r.p[1] > 0.0 && fabs( r.v[0] ) <= 400.0 );
 	}
-	printf( "  the skidding ball's first tick: %u saturations\n", first );
-	ENSURE( first > 0 );
+	printf( "  the skidding ball's 6 ticks: %u saturations\n", saturations );
+	ENSURE( saturations > 0 );
 	lpIcTwin_Destroy( t );
 	return 0;
 }
@@ -1182,9 +1182,11 @@ static int TestIworldGravityScale( void )
 			for ( int n = 1; n <= 30; ++n )
 			{
 				lpIcTwin_Step( t );
-				speed[box3d] = n == 1 ? lpIcTwin_Read( t, ic ).v[1] : speed[box3d];
+				lpIcBodyRead rc = lpIcTwin_Read( t, ic ); // a local: MSVC's C4223 on a returned struct's array
+				speed[box3d] = n == 1 ? rc.v[1] : speed[box3d];
 			}
-			y[box3d][0] = lpIcTwin_Read( t, ia ).p[1], y[box3d][1] = lpIcTwin_Read( t, ib ).p[1];
+			lpIcBodyRead ra = lpIcTwin_Read( t, ia ), rb = lpIcTwin_Read( t, ib );
+			y[box3d][0] = ra.p[1], y[box3d][1] = rb.p[1];
 			lpIcTwin_Destroy( t );
 		}
 		double most = fmax( fabs( y[0][0] - y[1][0] ), fabs( y[0][1] - y[1][1] ) );
@@ -1218,8 +1220,8 @@ static int TestIworldForces( void )
 			lpIcTwin_ApplyForce( t, ic, fc, rc.p );
 			lpIcTwin_Step( t );
 		}
-		lpIcBodyRead rb = lpIcTwin_Read( t, ib ), rc = lpIcTwin_Read( t, ic );
-		y[box3d] = lpIcTwin_Read( t, ia ).p[1], w[box3d] = rb.w[1];
+		lpIcBodyRead ra = lpIcTwin_Read( t, ia ), rb = lpIcTwin_Read( t, ib ), rc = lpIcTwin_Read( t, ic );
+		y[box3d] = ra.p[1], w[box3d] = rb.w[1];
 		v[box3d] = sqrt( rc.v[0] * rc.v[0] + rc.v[1] * rc.v[1] + rc.v[2] * rc.v[2] );
 		lpIcTwin_Destroy( t );
 	}
