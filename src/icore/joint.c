@@ -89,30 +89,6 @@ LPK_FN void lpkJointFinish( LPK_ARGS_PARAM( lpkJointArgs ) lpkJoint j, lpkJointP
 	}
 }
 
-LPK_FN lpkSym3 lpkSymRescale( lpkSym3 a, int32_t sh )
-{
-	lpkSym3 r;
-	r.xx = lpkRescale( a.xx, sh );
-	r.xy = lpkRescale( a.xy, sh );
-	r.xz = lpkRescale( a.xz, sh );
-	r.yy = lpkRescale( a.yy, sh );
-	r.yz = lpkRescale( a.yz, sh );
-	r.zz = lpkRescale( a.zz, sh );
-	return r;
-}
-
-LPK_FN lpkSym3 lpkSymAdd( lpkSym3 a, lpkSym3 b )
-{
-	lpkSym3 r;
-	r.xx = lpkAddSat( a.xx, b.xx );
-	r.xy = lpkAddSat( a.xy, b.xy );
-	r.xz = lpkAddSat( a.xz, b.xz );
-	r.yy = lpkAddSat( a.yy, b.yy );
-	r.yz = lpkAddSat( a.yz, b.yz );
-	r.zz = lpkAddSat( a.zz, b.zz );
-	return r;
-}
-
 LPK_FN lpkQ4 lpkConj( lpkQ4 q )
 {
 	return lpkQ4Make( -q.x, -q.y, -q.z, q.s );
