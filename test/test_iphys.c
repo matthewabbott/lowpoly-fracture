@@ -884,6 +884,166 @@ static int TestIphysSetDynamic( void )
 	return 0;
 }
 
+// The touching pairs (sorted, as IpTouching's) the table refuses
+static int IpRefusedTouching( const IpPair* x, int n, const uint8_t* classOf, const uint32_t* solve )
+{
+	int refused = 0;
+	for ( int k = 0; k < n; ++k )
+	{
+		refused += solve[classOf[x[k].a]] >> classOf[x[k].b] & 1u ? 0 : 1;
+	}
+	return refused;
+}
+
+// Row 2, collision classes (step 5a2's F, §3's class-pair table: phys.h's pairClass, looked up each step), on the
+// engine's table (lpDefaultWorldDef's pairModes), light bodies asking it, each row stepped once on both engines from
+// the same state: the touching sets equal Box3D's outside ties, and no pair the table refuses touches on either. Rows:
+// (a) pile200 posed where the core settled it (8 s), every third rock light; (b) then rocks touching full ones demoted
+// to light, their shapes made again (lpRecreateShapes: Box3D asks again); (c) then the full rocks within reach of a
+// light one frozen (lpFreezeBody: static rubble, a type change); (d) stack10 asleep on both, its middle box demoted.
+// The faults are the mutants run by hand: a pair's verdict kept from its birth (b), the classes read after the step
+// (b, c), light against full not refused (a), a refused pair's row carried (d)
+static int TestIphysPairClasses( void )
+{
+	static IpScene s;
+	static IpPair xi[2048], xb[2048];
+	static uint8_t classOf[2][IP_BODIES];
+	lpWorldDef wd = lpDefaultWorldDef();
+	uint32_t solve[LP_PHYS_CLASSES] = { 0 };
+	for ( int a = 0; a < LP_PAIR_CLASSES; ++a )
+	{
+		for ( int b = 0; b < LP_PAIR_CLASSES; ++b )
+		{
+			solve[a] |= wd.pairModes[a][b] == lp_modeSolve ? 1u << b : 0u;
+		}
+	}
+	lpIcTwin* settle = IpMake( &s, 1, true, true, 1000.0f );
+	for ( int tick = 0; tick < 480; ++tick )
+	{
+		lpIcTwin_Step( settle );
+	}
+	int pairs = 0, ties = 0, untied = 0, refused = 0, reach = 0;
+	for ( int which = 0; which < 2; ++which )
+	{
+		lpIcTwin* t[2];
+		const lpPhysBody* b[2];
+		lpPhys* p[2];
+		static IpScene stack;
+		for ( int e = 0; e < 2; ++e )
+		{
+			for ( int k = 0; k < IP_BODIES; ++k )
+			{
+				bool light = which == 0 && k >= s.first && k % 3 == 0;
+				classOf[e][k] = (uint8_t)( k < ( which ? 1 : s.first ) ? lp_pairGround : light ? lp_pairLight : lp_pairFull );
+			}
+			lpIwDef d = IpDef( which == 1 );
+			t[e] = lpIcTwin_CreateClassed( &d, e == 0, classOf[e], solve, 1u << lp_pairLight );
+			const IpScene* from = which ? &stack : &s;
+			if ( which )
+			{
+				stack.defs[0] = lpIcBox( 10, 0.5, 10, 0, -0.5, 0, 0 );
+				for ( int i = 0; i < 10; ++i )
+				{
+					stack.defs[i + 1] = lpIcBox( 0.25, 0.25, 0.25, 0, 0.25 + 0.5 * i, 0, 1000 );
+				}
+				stack.count = 11, stack.first = 1;
+			}
+			const lpPhysBody* sb;
+			lpPhys* sp = lpIcTwin_Phys( settle, &sb );
+			for ( int k = 0; k < from->count; ++k )
+			{
+				lpIwBodyDef bd = from->defs[k];
+				if ( which == 0 && k >= s.first )
+				{
+					lpWorldTransform x = lpPhys_GetTransform( sp, sb[k] );
+					double pp[3] = { x.p.x, x.p.y, x.p.z }, q[4] = { x.q.v.x, x.q.v.y, x.q.v.z, x.q.s };
+					memcpy( bd.p, pp, sizeof( pp ) ), memcpy( bd.q, q, sizeof( q ) );
+				}
+				lpIcTwin_Add( t[e], &bd );
+			}
+			p[e] = lpIcTwin_Phys( t[e], &b[e] );
+			for ( int tick = 0; tick < ( which ? 400 : 0 ); ++tick )
+			{
+				lpIcTwin_Step( t[e] );
+			}
+		}
+		const IpScene* sc = which ? &stack : &s;
+		for ( int row = 0; row < ( which ? 1 : 3 ); ++row )
+		{
+			if ( which == 0 && row > 0 ) // (b) and (c) from the core's touching set of the last row
+			{
+				int n = IpTouching( t[0], sc, xi );
+				for ( int k = 0; k < n; ++k )
+				{
+					int lo = xi[k].a, hi = xi[k].b;
+					bool demote = row == 1 && lo >= s.first && lo % 5 == 0 && classOf[0][lo] == lp_pairFull &&
+								  classOf[0][hi] == lp_pairFull;
+					for ( int e = 0; e < 2 && demote; ++e )
+					{
+						classOf[e][lo] = lp_pairLight;
+						lpIcTwin_Recreate( t[e], lo );
+					}
+				}
+				for ( int k = sc->first; k < sc->count && row == 2; ++k )
+				{
+					bool byLight = false;
+					lpAABB box = lpPhys_GetBounds( p[0], b[0][k] );
+					for ( int j = sc->first; j < sc->count && classOf[0][k] == lp_pairFull && !byLight; ++j )
+					{
+						lpAABB o = lpPhys_GetBounds( p[0], b[0][j] );
+						byLight = classOf[0][j] == lp_pairLight && box.lowerBound.x <= o.upperBound.x &&
+							   o.lowerBound.x <= box.upperBound.x && box.lowerBound.y <= o.upperBound.y &&
+							   o.lowerBound.y <= box.upperBound.y && box.lowerBound.z <= o.upperBound.z &&
+							   o.lowerBound.z <= box.upperBound.z;
+					}
+					for ( int e = 0; e < 2 && byLight && k % 2 == 0; ++e )
+					{
+						classOf[e][k] = lp_pairRubble;
+						lpPhys_SetDynamic( p[e], b[e][k], false );
+					}
+				}
+			}
+			if ( which == 1 )
+			{
+				for ( int e = 0; e < 2; ++e )
+				{
+					ENSURE( !lpPhys_IsAwake( p[e], b[e][5] ) );
+					classOf[e][5] = lp_pairLight;
+					lpIcTwin_Recreate( t[e], 5 );
+				}
+			}
+			lpIcTwin_Step( t[0] ), lpIcTwin_Step( t[1] );
+			int ni = IpTouching( t[0], sc, xi ), nb = IpTouching( t[1], sc, xb ), rowTies = 0, rowUntied = 0;
+			IpJudgePairs( xi, ni, xb, nb, &rowTies, &rowUntied );
+			int ri = IpRefusedTouching( xi, ni, classOf[0], solve ), rb = IpRefusedTouching( xb, nb, classOf[1], solve );
+			int light = 0;
+			for ( int k = sc->first; k < sc->count; ++k )
+			{
+				light += classOf[0][k] == lp_pairLight ? 1 : 0;
+			}
+			printf( "  classes (%c): %d light, %d pairs on the core, %d on Box3D, %d ties, %d untied; refused pairs "
+					"touching: %d, %d\n",
+					'a' + ( which ? 3 : row ), light, ni, nb, rowTies, rowUntied, ri, rb );
+			pairs += nb, ties += rowTies, untied += rowUntied, refused += ri + rb;
+		}
+		lpIcTwin_Destroy( t[0] ), lpIcTwin_Destroy( t[1] );
+	}
+	// the table acts: the pairs it refuses touch when nobody asks it (row a's classes, the same poses, unclassed)
+	lpIcTwin* plain = IpPosed( &s, settle, true, false, 1000.0f );
+	lpIcTwin_Step( plain );
+	for ( int k = 0; k < IP_BODIES; ++k )
+	{
+		classOf[0][k] = (uint8_t)( k < s.first ? lp_pairGround : k % 3 == 0 ? lp_pairLight : lp_pairFull );
+	}
+	reach = IpRefusedTouching( xi, IpTouching( plain, &s, xi ), classOf[0], solve );
+	printf( "  classes: %d pairs on Box3D, %d ties (%.1f%%), %d untied, %d refused pairs touching; %d the table "
+			"refuses touch unasked\n",
+			pairs, ties, 100.0 * ties / ( pairs > 0 ? pairs : 1 ), untied, refused, reach );
+	ENSURE( untied == 0 && refused == 0 && ties * 20 <= pairs && reach > 0 );
+	lpIcTwin_Destroy( plain ), lpIcTwin_Destroy( settle );
+	return 0;
+}
+
 // Row 2, a velocity set (lpPhys_SetLinearVelocity, lpPhys_SetAngularVelocity; Box3D's body.c:1213, 1248): on stack10
 // asleep on both engines, a zero set leaves the body asleep on both and the core's state as it was (its hash, every
 // row, the body's still ticks and island), still asleep a tick later; a nonzero one, linear or angular, wakes it on
@@ -963,5 +1123,6 @@ int IphysTest( void )
 	RUN_TEST( TestIphysQueries, MECHANISM );
 	RUN_TEST( TestIphysSetDynamic, MECHANISM );
 	RUN_TEST( TestIphysSetVelocity, MECHANISM );
+	RUN_TEST( TestIphysPairClasses, MECHANISM );
 	return 0;
 }

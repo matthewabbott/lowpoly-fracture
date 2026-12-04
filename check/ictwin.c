@@ -28,6 +28,9 @@ struct lpIcTwin
 	bool hits; // shapes with hit events (lpIcTwin_CreatePhys, _CreateHits)
 	lpPhysHull** hulls; // kept while their shapes live (phys.h)
 	int hullCount;
+	const uint8_t* classOf; // the bodies' collision classes (lpIcTwin_CreateClassed), the caller's
+	uint32_t solve[LP_PHYS_CLASSES], asks;
+	lpPhysShape* shapes; // by body: its first shape (phys.h)
 };
 
 lpIcTwin* lpIcTwin_Create( bool box3d, const lpIwDef* def )
@@ -52,6 +55,31 @@ lpIcTwin* lpIcTwin_CreatePhys( const lpIwDef* def, bool integer, float hitSpeed 
 	lpIcTwin* t = (lpIcTwin*)calloc( 1, sizeof( lpIcTwin ) );
 	t->def = *def;
 	lpPhysDef pd = { { 0.0f, (float)-def->gravity, 0.0f }, 1, hitSpeed, NULL, NULL, integer };
+	t->phys = lpPhys_Create( &pd );
+	t->hits = true;
+	return t;
+}
+
+static bool TwinPair( int pieceA, int pieceB, void* context ) // Box3D's: a piece is its body here
+{
+	const lpIcTwin* t = (const lpIcTwin*)context;
+	return t->solve[t->classOf[pieceA]] >> t->classOf[pieceB] & 1u;
+}
+
+static int TwinClass( int body, void* context ) // the integer backend's
+{
+	return ( (const lpIcTwin*)context )->classOf[body];
+}
+
+lpIcTwin* lpIcTwin_CreateClassed( const lpIwDef* def, bool integer, const uint8_t* classOf,
+								  const uint32_t solve[LP_PHYS_CLASSES], uint32_t asks )
+{
+	lpIcTwin* t = (lpIcTwin*)calloc( 1, sizeof( lpIcTwin ) );
+	t->def = *def;
+	t->classOf = classOf, t->asks = asks;
+	memcpy( t->solve, solve, sizeof( t->solve ) );
+	lpPhysDef pd = { { 0.0f, (float)-def->gravity, 0.0f }, 1, 1000.0f, TwinPair, t, integer, TwinClass };
+	memcpy( pd.pairSolve, solve, sizeof( pd.pairSolve ) );
 	t->phys = lpPhys_Create( &pd );
 	t->hits = true;
 	return t;
@@ -103,6 +131,7 @@ void lpIcTwin_Destroy( lpIcTwin* t )
 	free( t->defs );
 	free( t->joints );
 	free( t->servos );
+	free( t->shapes );
 	free( t );
 }
 
@@ -202,7 +231,8 @@ static lpVec3 V( const double v[3] )
 }
 
 // A box of half extents h on body b, or a compound's child (c: a box or a hull), at its pose in the body's frame
-static void AddBox( lpIcTwin* t, lpPhysBody b, const lpPhysShapeDef* sd, const double* h, const lpIwShapeDef* c )
+static lpPhysShape AddBox( lpIcTwin* t, lpPhysBody b, const lpPhysShapeDef* sd, const double* h,
+						   const lpIwShapeDef* c )
 {
 	lpTransform x = lpTransform_identity;
 	bool hull = c && c->pointCount > 0;
@@ -232,9 +262,9 @@ static void AddBox( lpIcTwin* t, lpPhysBody b, const lpPhysShapeDef* sd, const d
 	lpPhysHull* made = lpPhys_CreateHullFromFaces( points, n, planes, hull ? c->faceSizes : sizes, faces,
 												   hull ? c->indices : loops );
 	LP_ASSERT( made != NULL );
-	lpPhys_CreateHullShape( t->phys, b, sd, made );
 	t->hulls = (lpPhysHull**)realloc( t->hulls, (size_t)( t->hullCount + 1 ) * sizeof( lpPhysHull* ) );
 	t->hulls[t->hullCount++] = made;
+	return lpPhys_CreateHullShape( t->phys, b, sd, made );
 }
 
 // A hull of points as the engine makes a piece's (their exact hull, as an authored part's, then lpShape_CreateHull)
@@ -306,6 +336,29 @@ lpIwBodyDef lpIcRock( lpIwBodyDef box, lpIcHull* h, int sides )
 	return box;
 }
 
+// Body i's shapes through phys.h, its mass from them; a classed twin's shapes ask the table when its class does
+static void AddShapes( lpIcTwin* t, int i )
+{
+	const lpIwBodyDef* d = t->defs + i;
+	lpPhysBody b = t->bodies[i];
+	int n = d->shapeCount > 0 ? d->shapeCount : 1;
+	for ( int k = 0; k < n; ++k )
+	{
+		const lpIwShapeDef* c = d->shapeCount > 0 ? d->shapes + k : NULL;
+		bool asks = t->classOf != NULL && ( t->asks >> t->classOf[i] & 1u );
+		lpPhysShapeDef sd = { (float)( c ? c->density : d->density ), (float)( c ? c->friction : d->friction ),
+							  (float)( c ? c->restitution : d->restitution ), 0, i, lp_physQueryAll, t->hits, asks, 0.0f };
+		lpPhysShape s = d->shape == LPK_SHAPE_SPHERE
+							? lpPhys_CreateSphereShape( t->phys, b, &sd, lpVec3_zero, (float)d->radius )
+							: AddBox( t, b, &sd, c ? c->half : d->half, c );
+		t->shapes[i] = k == 0 ? s : t->shapes[i];
+	}
+	if ( d->dynamic )
+	{
+		lpPhys_UpdateMass( t->phys, b, (float)d->inertiaRadius );
+	}
+}
+
 int lpIcTwin_Add( lpIcTwin* t, const lpIwBodyDef* d )
 {
 	if ( t->count == t->capacity )
@@ -313,6 +366,7 @@ int lpIcTwin_Add( lpIcTwin* t, const lpIwBodyDef* d )
 		t->capacity = t->capacity ? 2 * t->capacity : 64;
 		t->bodies = (lpPhysBody*)realloc( t->bodies, (size_t)t->capacity * sizeof( lpPhysBody ) );
 		t->defs = (lpIwBodyDef*)realloc( t->defs, (size_t)t->capacity * sizeof( lpIwBodyDef ) );
+		t->shapes = (lpPhysShape*)realloc( t->shapes, (size_t)t->capacity * sizeof( lpPhysShape ) );
 	}
 	int i = t->count++;
 	t->defs[i] = *d;
@@ -327,31 +381,20 @@ int lpIcTwin_Add( lpIcTwin* t, const lpIwBodyDef* d )
 	bd.linearVelocity = V( d->v );
 	bd.angularVelocity = V( d->w );
 	bd.body = i;
-	lpPhysBody b = t->bodies[i] = lpPhys_CreateBody( t->phys, &bd );
-	int n = d->shapeCount > 0 ? d->shapeCount : 1;
-	for ( int k = 0; k < n; ++k )
+	t->bodies[i] = lpPhys_CreateBody( t->phys, &bd );
+	AddShapes( t, i );
+	if ( d->dynamic && !t->def.sleep )
 	{
-		const lpIwShapeDef* c = d->shapeCount > 0 ? d->shapes + k : NULL;
-		lpPhysShapeDef sd = { (float)( c ? c->density : d->density ), (float)( c ? c->friction : d->friction ),
-							  (float)( c ? c->restitution : d->restitution ), 0, i, lp_physQueryAll, t->hits, false, 0.0f };
-		if ( d->shape == LPK_SHAPE_SPHERE )
-		{
-			lpPhys_CreateSphereShape( t->phys, b, &sd, lpVec3_zero, (float)d->radius );
-		}
-		else
-		{
-			AddBox( t, b, &sd, c ? c->half : d->half, c );
-		}
-	}
-	if ( d->dynamic )
-	{
-		lpPhys_UpdateMass( t->phys, b, (float)d->inertiaRadius );
-		if ( !t->def.sleep )
-		{
-			lpPhys_SetSleepThreshold( t->phys, b, 0.0f );
-		}
+		lpPhys_SetSleepThreshold( t->phys, t->bodies[i], 0.0f );
 	}
 	return i;
+}
+
+void lpIcTwin_Recreate( lpIcTwin* t, int body )
+{
+	LP_ASSERT( t->phys != NULL && t->defs[body].shapeCount <= 1 );
+	lpPhys_DestroyShape( t->phys, t->shapes[body] );
+	AddShapes( t, body );
 }
 
 void lpIcTwin_Remove( lpIcTwin* t, int body )

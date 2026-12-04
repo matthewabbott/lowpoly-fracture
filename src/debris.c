@@ -1491,3 +1491,8 @@ bool lpPairFilter( int pieceA, int pieceB, void* context )
 	int b = lpPairClassOf( w, w->pieces.data[pieceB].body );
 	return w->def.pairModes[a][b] == lp_modeSolve;
 }
+
+int lpPairClassFor( int body, void* context )
+{
+	return lpPairClassOf( context, body );
+}

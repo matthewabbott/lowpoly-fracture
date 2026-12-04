@@ -1153,6 +1153,7 @@ bool lpCanKnockLoose( lpWorld* w, const lpBody* rubble, const lpBody* mover, flo
 // Its collision class (lpPairClass) now; the pair filter asks it on the physics engine's threads, during the step
 int lpPairClassOf( const lpWorld* w, int bodyIndex );
 bool lpPairFilter( int pieceA, int pieceB, void* context );
+int lpPairClassFor( int body, void* context ); // lpPairClassOf for the integer backend (lpPhysDef.pairClass)
 
 // ---- validation (tests) ----
 

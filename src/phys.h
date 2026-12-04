@@ -60,6 +60,11 @@ static const lpPhysFilter lp_physQueryAll = { 0xFFFFFFFFFFFFFFFFull, 0xFFFFFFFFF
 // Called on the engine's worker threads when two shapes' bounds first overlap: false and the pair never collides.
 // (A GPU backend cannot call back: the rule will become data, collision classes, as for cast filters.)
 typedef bool lpPhysPairFcn( int pieceA, int pieceB, void* context );
+// The integer backend's form (§3: the class-pair table as data): a body's class (lpPhysBodyDef.body), asked of every
+// body at the step's start, the classes Box3D's pair update then sees (classes do not change in a step); a pair with a
+// customFilter shape collides when bit b of pairSolve[a] is set. Box3D's backend asks pairFilter instead
+typedef int lpPhysClassFcn( int body, void* context );
+#define LP_PHYS_CLASSES 16
 
 typedef struct lpPhysDef
 {
@@ -69,6 +74,8 @@ typedef struct lpPhysDef
 	lpPhysPairFcn* pairFilter; // for shapes created with customFilter
 	void* context;
 	bool integer; // the integer core (src/phys_int.c), else Box3D (lpWorldDef.physics)
+	lpPhysClassFcn* pairClass; // with pairSolve, the integer backend's pairFilter
+	uint32_t pairSolve[LP_PHYS_CLASSES];
 } lpPhysDef;
 
 typedef struct lpPhysCounters

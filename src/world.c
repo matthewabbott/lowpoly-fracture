@@ -586,6 +586,14 @@ lpWorld* lpCreateWorld( const lpWorldDef* def )
 	pd.workerCount = def->workerCount;
 	pd.hitSpeed = lpMinFloat( def->hitSpeed, def->wakeSpeed ); // hits start at the wake speed (waking fragile rubble)
 	pd.pairFilter = lpPairFilter;
+	pd.pairClass = lpPairClassFor;
+	for ( int a = 0; a < LP_PAIR_CLASSES; ++a )
+	{
+		for ( int b = 0; b < LP_PAIR_CLASSES; ++b )
+		{
+			pd.pairSolve[a] |= def->pairModes[a][b] == lp_modeSolve ? 1u << b : 0u;
+		}
+	}
 	pd.context = w;
 	pd.integer = def->physics == lp_physicsInteger;
 	w->phys = lpPhys_Create( &pd );

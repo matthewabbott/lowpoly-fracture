@@ -50,6 +50,8 @@ struct lpIWorld
 	int64_t* bounds; // 6 a collider: min x y z, max x y z, Q32.32
 	int32_t* key;	 // by collider: the host's, for queries
 	uint64_t* filter; // 2 a collider: category and mask
+	uint8_t* classed;	// by collider: its pairs ask def.meets
+	uint8_t* pairClass; // by body: its collision class (the host's, set before each step: phys_int.c)
 	int64_t* qbounds; // as bounds, at the poses (no travel), for queries: made when queryStale
 	bool queryStale;
 	lpIwShapeRef* found; // lpIw_OverlapBox's

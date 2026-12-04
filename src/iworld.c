@@ -30,6 +30,10 @@ lpIwDef lpIw_DefaultDef( void )
 	d.colours = 16;
 	d.rounds = 24;
 	d.deferRatio = 100;
+	for ( int k = 0; k < LP_IW_CLASSES; ++k )
+	{
+		d.meets[k] = ~0u;
+	}
 	return d;
 }
 
@@ -118,7 +122,8 @@ void lpIw_Destroy( lpIWorld* w )
 					   w->gathers,	w->degree,	 w->best,	  w->used,	   w->hullVertices, w->hullFaces, w->hullEdges,
 					   w->sweepItems, w->patches, w->cposes, w->owner, w->material, w->first, w->center,
 					   w->joints,	w->jointOn,	 w->jointList, w->jointOrder, w->joined, w->wheels, w->sliding,
-					   w->key,		w->filter,	 w->qbounds,  w->found,  w->force,	 w->pushes, w->sleepSpeed };
+					   w->key,		w->filter,	 w->qbounds,  w->found,  w->force,	 w->pushes, w->sleepSpeed,
+					   w->classed,	w->pairClass };
 	for ( size_t i = 0; i < sizeof( arrays ) / sizeof( arrays[0] ); ++i )
 	{
 		free( arrays[i] );
@@ -498,6 +503,7 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 		GROW( w->extent, c );
 		GROW( w->inner, c );
 		GROW( w->island, c );
+		GROW( w->pairClass, c );
 		GROW( w->awake, c );
 		GROW( w->parent, c );
 		GROW( w->center, c );
@@ -518,6 +524,7 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 		GROW( w->bounds, 6 * c );
 		GROW( w->key, c );
 		GROW( w->filter, 2 * c );
+		GROW( w->classed, c );
 	}
 	w->first[i] = w->colliders;
 	for ( int k = 0; k < n; ++k )
@@ -530,6 +537,7 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 		uint64_t category = c ? c->category : d->category, mask = c ? c->mask : d->mask;
 		w->filter[2 * ( w->colliders + k )] = category ? category : 1u;
 		w->filter[2 * ( w->colliders + k ) + 1] = mask ? mask : ~(uint64_t)0;
+		w->classed[w->colliders + k] = c && c->classed;
 	}
 	w->queryStale = true;
 	w->colliders += n;
@@ -613,7 +621,7 @@ int lpIw_AddBody( lpIWorld* w, const lpIwBodyDef* d )
 	w->ghostsStale = w->ghostsStale || !d->dynamic;
 	w->still[i] = 0, w->sleepSpeed[i] = LP_IW_SLEEP_SPEED;
 	w->born[i] = w->tick;
-	w->island[i] = -1;
+	w->island[i] = -1, w->pairClass[i] = 0;
 	return i;
 }
 
@@ -1127,9 +1135,43 @@ static int CompareEntry( const void* a, const void* b )
 	return x->x < y->x ? -1 : ( x->x > y->x ? 1 : ( x->i < y->i ? -1 : ( x->i > y->i ? 1 : 0 ) ) );
 }
 
+// The class-pair table (§3) refuses colliders a and b: one asks it (Box3D's custom filter) and their bodies' classes
+// do not meet. Looked up each tick, not kept from the pair's birth: Box3D asks again whenever a proxy is made again
+// (a shape recreated, a type changed), and a remade body's pairs are carried here by piece (lpIw_Remake)
+static bool Refused( const lpIWorld* w, uint32_t a, uint32_t b )
+{
+	uint32_t ca = w->pairClass[w->owner[a]], cb = w->pairClass[w->owner[b]];
+	return ( w->classed[a] | w->classed[b] ) && !( w->def.meets[ca] >> cb & 1u );
+}
+
+// Last tick's pairs and rows the table now refuses dropped, their warm starts with them (a remade body's carried, a
+// sleeper's kept: Box3D destroyed them with the proxy)
+static void DropRefused( lpIWorld* w )
+{
+	int n = 0;
+	for ( int k = 0; k < w->prevCount; ++k )
+	{
+		if ( !Refused( w, (uint32_t)( w->prevKeys[k] >> 32 ), (uint32_t)w->prevKeys[k] ) )
+		{
+			w->prev[n] = w->prev[k], w->prevKeys[n] = w->prevKeys[k];
+			w->prevBirth[2 * n] = w->prevBirth[2 * k], w->prevBirth[2 * n + 1] = w->prevBirth[2 * k + 1], n += 1;
+		}
+	}
+	w->prevCount = n, n = 0;
+	for ( int k = 0; k < w->lastCount; ++k )
+	{
+		if ( !Refused( w, (uint32_t)( w->lastKeys[k] >> 32 ), (uint32_t)w->lastKeys[k] ) )
+		{
+			w->lastContacts[n] = w->lastContacts[k], w->lastKeys[n++] = w->lastKeys[k];
+		}
+	}
+	w->lastCount = n;
+}
+
 // Sort and sweep on x over every collider in play; a pair needs an awake dynamic body, and two bodies
 static void FindPairs( lpIWorld* w )
 {
+	DropRefused( w );
 	uint64_t* order = (uint64_t*)malloc( (size_t)( w->colliders > 0 ? w->colliders : 1 ) * sizeof( uint64_t ) );
 	int64_t* minx = (int64_t*)malloc( (size_t)( w->colliders > 0 ? w->colliders : 1 ) * sizeof( int64_t ) );
 	int n = 0;
@@ -1161,7 +1203,8 @@ static void FindPairs( lpIWorld* w )
 			if ( !( ( w->flags[w->owner[a]] | w->flags[w->owner[b]] ) & LP_IW_AWAKE ) || w->owner[a] == w->owner[b] ||
 				 ba[1] > bb[4] || bb[1] > ba[4] || ba[2] > bb[5] || bb[2] > ba[5] ||
 				 ( w->joinedCount > 0 && IsJoined( w, w->owner[a], w->owner[b] ) ) ||
-				 !( w->filter[2 * a + 1] & w->filter[2 * b] ) || !( w->filter[2 * a] & w->filter[2 * b + 1] ) ) // Box3D's
+				 !( w->filter[2 * a + 1] & w->filter[2 * b] ) || !( w->filter[2 * a] & w->filter[2 * b + 1] ) || // Box3D's
+				 Refused( w, (uint32_t)a, (uint32_t)b ) )
 			{
 				continue;
 			}

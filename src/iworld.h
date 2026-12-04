@@ -18,6 +18,8 @@
 typedef struct lpTaskPool lpTaskPool;
 typedef struct lpIWorld lpIWorld;
 
+#define LP_IW_CLASSES 16 // the collision classes (lpWorldDef.pairModes'), a body's in lpIWorld.pairClass
+
 typedef struct lpIwDef
 {
 	int hz;			  // ticks a second; hz substeps at least 240 (h <= 1/240 s: lpkGyroColumn)
@@ -36,6 +38,8 @@ typedef struct lpIwDef
 	int deferRatio;	  // R_c: a row is deferred when its body H has more than C rows and R_c times the other's mass
 					  // (0: never; at most 4096)
 	lpTaskPool* pool; // the narrowphase and body kernels split over workers; NULL: one
+	uint32_t meets[LP_IW_CLASSES]; // the class-pair table (§3, Box3D's custom filter as data): bit b of meets[a], a
+								   // pair of classes a and b collides; asked of pairs with a classed collider
 } lpIwDef;
 
 lpIwDef lpIw_DefaultDef( void );
@@ -54,6 +58,7 @@ typedef struct lpIwShapeDef
 	int pointCount, faceCount;
 	int key;				   // the host's, for queries: their ties and hits (step 5's piece index)
 	uint64_t category, mask; // Box3D's shape filter, for queries (0: its defaults, category 1, mask all)
+	bool classed;			 // its pairs ask the class-pair table (lpIwDef.meets: Box3D's enableCustomFiltering)
 } lpIwShapeDef;
 
 #define LP_IW_MAX_SHAPES 64 // a compound's

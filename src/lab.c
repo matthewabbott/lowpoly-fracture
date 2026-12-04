@@ -13,6 +13,10 @@
 
 void lpLab_NudgeVelocity( lpWorld* w, int body, int ulps )
 {
+	if ( w->def.physics == lp_physicsInteger ) // a float ulp is below the core's grid (2^-22 m/s): no desync at all
+	{
+		lpPhys_Refuse( "the lab's nudges (milestone 12's step 5, after 5d)", -1, ulps );
+	}
 	if ( body < 0 || body >= w->bodies.count || w->bodies.data[body].alive == false )
 	{
 		return;

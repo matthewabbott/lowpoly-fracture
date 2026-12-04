@@ -157,7 +157,9 @@ swept against statics only). Defaults reproduce today, except that every ball co
 debris included (the owner, 2026-11-30): light against chassis and limbs one-way, light against light and full nothing,
 R_c = 100 for debris, balls and rubble against anything, 0 between structures; R_s = 100 for balls, debris and rubble
 (statics, plus bodies at least 100 times heavier), 0 for the rest. The "event only" mode is cut until a default needs
-it. Session state.
+it. Session state. On the core (5a2's F) the table is data in the def and each body's class is read once at the
+step's start, looked up every tick rather than kept from a pair's birth: Box3D asks again whenever a proxy is made
+again (a shape recreated, a type changed), and lpIw_Remake carries a remade body's pairs by piece.
 
 **Servos and tyres inside the step.** In the core a hinge motor takes a target angle, a gain and its feed-forward and
 makes a speed each substep (the toy's servo); ball-joint pose servos, jam limits and motor torque caps come through the

@@ -168,7 +168,7 @@ static void lpPiBuild( lpPiWorld* p, int b )
 		memset( c, 0, sizeof( *c ) );
 		c->q[3] = 1, c->density = sh->def.density, c->friction = sh->def.friction;
 		c->restitution = sh->def.restitution, c->key = sh->def.piece;
-		c->category = sh->def.filter.category, c->mask = sh->def.filter.mask;
+		c->category = sh->def.filter.category, c->mask = sh->def.filter.mask, c->classed = sh->def.customFilter;
 		c->pointCount = lpPhys_GetHullVertexCount( sh->hull ), c->faceCount = lpPhys_GetHullFaceCount( sh->hull );
 		for ( int v = 0; v < c->pointCount; ++v )
 		{
@@ -222,6 +222,10 @@ lpPiWorld* lpPi_Create( const lpPhysDef* def )
 	p->def = *def;
 	lpIwDef d = lpIw_DefaultDef();
 	d.gravity = -def->gravity.y;
+	for ( int k = 0; k < LP_PHYS_CLASSES && def->pairClass != NULL; ++k )
+	{
+		d.meets[k] = def->pairSolve[k];
+	}
 	p->w = lpIw_Create( &d );
 	return p;
 }
@@ -247,6 +251,14 @@ void lpPi_Step( lpPiWorld* p, float timeStep, int subStepCount )
 		lpPhys_Refuse( "a step other than 1/60 s in 4 substeps (the core's def)", -1, subStepCount );
 	}
 	lpPiFlush( p );
+	for ( int b = 0; b < p->bodies.count && p->def.pairClass != NULL; ++b ) // the classes at the step's start
+	{
+		const lpPiBody* r = p->bodies.data + b;
+		if ( r->live && r->iw >= 0 && r->def.body >= 0 )
+		{
+			p->w->pairClass[r->iw] = (uint8_t)p->def.pairClass( r->def.body, p->def.context );
+		}
+	}
 	lpIw_Step( p->w );
 }
 
@@ -457,11 +469,9 @@ void lpPi_SetAwake( lpPiWorld* p, lpPhysBody body, bool awake )
 
 lpPhysShape lpPi_CreateHullShape( lpPiWorld* p, lpPhysBody body, const lpPhysShapeDef* def, const lpPhysHull* hull )
 {
-	if ( def->customFilter || def->rollingResistance > 0.0f || def->piece < 0 )
+	if ( def->rollingResistance > 0.0f || def->piece < 0 )
 	{
-		lpPhys_Refuse( def->piece < 0 ? "a shape that is no piece"
-									  : ( def->customFilter ? "a pair filter (light debris: milestone 12's step 5a2)"
-															: "rolling resistance (milestone 12's step 5a2)" ),
+		lpPhys_Refuse( def->piece < 0 ? "a shape that is no piece" : "rolling resistance (milestone 12's step 5a2)",
 					   def->piece, 0 );
 	}
 	int b = (int)body.handle - 1;

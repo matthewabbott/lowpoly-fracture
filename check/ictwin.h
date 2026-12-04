@@ -24,6 +24,12 @@ int lpIcTwin_Hits( const lpIcTwin* t, uint64_t* pairs, float* speeds, int capaci
 // shape with hit events; and the world with the bodies' handles (body k's at k)
 lpIcTwin* lpIcTwin_CreatePhys( const lpIwDef* def, bool integer, float hitSpeed );
 lpPhys* lpIcTwin_Phys( const lpIcTwin* t, const lpPhysBody** bodies );
+// As _CreatePhys (hits from 1000 m/s), with collision classes (step 5a2's F): body k's class is classOf[k] (the
+// caller's, read as it is when asked: Box3D's pairFilter, the integer backend's pairClass), the table solve (bit b of
+// solve[a]: classes a and b collide); the shapes of a body whose class is in asks (a bit each) ask the table
+lpIcTwin* lpIcTwin_CreateClassed( const lpIwDef* def, bool integer, const uint8_t* classOf,
+								  const uint32_t solve[LP_PHYS_CLASSES], uint32_t asks );
+void lpIcTwin_Recreate( lpIcTwin* t, int body ); // its one shape destroyed and made again (as lpRecreateShapes)
 void lpIcTwin_SetHits( lpIcTwin* t, bool hits ); // the shapes added after: hit events on or off (phys.h's twins)
 void lpIcTwin_Destroy( lpIcTwin* t );
 int lpIcTwin_Add( lpIcTwin* t, const lpIwBodyDef* def );
